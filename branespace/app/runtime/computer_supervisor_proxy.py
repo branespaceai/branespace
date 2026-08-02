@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import socket
 import subprocess
 import threading
@@ -47,6 +49,10 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 )
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     ComputerExecutionLimits,
+)
+
+_OPERATION_CANCELLATION_SIGNAL = (
+    int(signal.SIGUSR1) if os.name == "posix" and hasattr(signal, "SIGUSR1") else None
 )
 
 
@@ -375,6 +381,34 @@ class ComputerProviderSupervisorProxy:
             raise RuntimeError("computer provider worker outcome is uncertain.")
         return response
 
+    def _request_operation_cancellation(
+        self,
+        lease: ComputerProviderSupervisorLease,
+        *,
+        operation_id: str,
+    ) -> bool:
+        """Best-effort signal one exact frozen or dispatched worker operation."""
+
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            return False
+        signal_number = _OPERATION_CANCELLATION_SIGNAL
+        if type(signal_number) is not int:
+            return False
+        with self._lock:
+            if (
+                self._state not in {"frozen", "dispatched"}
+                or self._close_requested.is_set()
+                or not lease._owns_proxy(self)
+                or lease._operation_id != operation_id
+            ):
+                return False
+            try:
+                observation = self._custody.signal_exact(signal_number)
+            except BaseException:
+                return False
+            return observation.is_observed_alive
+
     def close(self) -> None:
         if not self._is_creator_process():
             self._invalidate_after_fork_without_locks()
@@ -571,7 +605,13 @@ class ComputerProviderSupervisorProxy:
 class ComputerProviderSupervisorLease:
     """One exact operation/generation frozen before T1 and consumed once."""
 
-    __slots__ = ("_lock", "_operation_id", "_proxy", "_state")
+    __slots__ = (
+        "_cancellation_request_result",
+        "_lock",
+        "_operation_id",
+        "_proxy",
+        "_state",
+    )
 
     def __init__(self) -> None:
         raise TypeError("computer provider supervisor leases must be host-created.")
@@ -628,6 +668,33 @@ class ComputerProviderSupervisorLease:
         return response
 
     __call__ = invoke
+
+    def request_cancellation(self, operation_id: str) -> bool:
+        """Best-effort, idempotent cancellation of this exact operation only."""
+
+        try:
+            exact_operation_id = _require_canonical_uuid(operation_id)
+        except TypeError, ValueError:
+            return False
+        if not self._proxy._is_creator_process():
+            self._proxy._invalidate_after_fork_without_locks()
+            object.__setattr__(self, "_state", "consumed")
+            return False
+        with self._lock:
+            if exact_operation_id != self._operation_id:
+                return False
+            result = self._cancellation_request_result
+            if type(result) is bool:
+                return result
+            if self._state not in {"frozen", "consumed"}:
+                object.__setattr__(self, "_cancellation_request_result", False)
+                return False
+            result = self._proxy._request_operation_cancellation(
+                self,
+                operation_id=exact_operation_id,
+            )
+            object.__setattr__(self, "_cancellation_request_result", result is True)
+            return result is True
 
     def close(self) -> None:
         """Close an uninvoked lease only on a caller-proven pre-T1 rollback."""
@@ -703,6 +770,7 @@ def _new_operation_lease(
     operation_id: str,
 ) -> ComputerProviderSupervisorLease:
     lease = object.__new__(ComputerProviderSupervisorLease)
+    object.__setattr__(lease, "_cancellation_request_result", None)
     object.__setattr__(lease, "_lock", threading.RLock())
     object.__setattr__(lease, "_operation_id", operation_id)
     object.__setattr__(lease, "_proxy", proxy)

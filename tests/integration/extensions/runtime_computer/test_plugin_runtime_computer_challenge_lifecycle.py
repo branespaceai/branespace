@@ -66,24 +66,25 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 ),
                 durable_quarantined_physical_resource_lock_ids=(),
             )
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.freeze_prepared_resource(
-                    preparation=challenge_preparation,
-                    operation_id="00000000-0000-4000-8000-000000000128",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
+            self.assertEqual(
+                object.__getattribute__(challenge_preparation, "_state"),
+                "ready",
+            )
             handoff = _freeze_resource(
                 catalog,
                 preparation=execution_preparation,
                 operation_id="00000000-0000-4000-8000-000000000129",
+            )
+            self.assertEqual(
+                object.__getattribute__(challenge_preparation, "_state"),
+                "invalidated",
             )
 
         self.assertIsInstance(handoff, ComputerResourceOperationHandoff)
         self.assertEqual(len(manager.leases), 1)
         self.assertEqual(manager.leases[-1].invocation_count, 0)
 
-    def test_repeated_challenge_prepare_keeps_only_latest_exact_proxy_custody(
+    def test_repeated_challenge_prepare_coexists_until_exact_loser_is_revoked(
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
@@ -105,13 +106,9 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 resource_reference=record.descriptor.resource_reference,
                 durable_quarantined_physical_resource_lock_ids=(),
             )
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.freeze_prepared_resource(
-                    preparation=first,
-                    operation_id="00000000-0000-4000-8000-000000000131",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
+            self.assertEqual(object.__getattribute__(first, "_state"), "ready")
+            self.assertEqual(object.__getattribute__(second, "_state"), "ready")
+            catalog.revoke_prepared_resource_for_challenge(first)
             handoff = _freeze_resource(
                 catalog,
                 preparation=second,

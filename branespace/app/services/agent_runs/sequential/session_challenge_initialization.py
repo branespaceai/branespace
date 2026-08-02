@@ -1,0 +1,709 @@
+"""Challenge-specific transaction-time helpers for sequential initialization."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from contextlib import closing
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from threading import get_ident
+from typing import Any
+
+from branespace.app.services.agent_runs.sequential.session_contracts import (
+    SequentialRunDelegationScopeSeed,
+)
+from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
+from branespace.data_layer.sqlite.agent_run_challenges import (
+    SQLiteSequentialRunChallengeStore,
+)
+from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
+    list_shared_quarantining_physical_resource_lock_ids,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.transactions.snapshots import (
+    sqlite_read_snapshot,
+    sqlite_transaction_utc_timestamp,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunPrepareResult,
+    SequentialRunSupervisedChallenge,
+    SequentialRunSupervisedChallengeInvalidationCode,
+    invalidate_sequential_run_challenge,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentRunAuthorityScope,
+    SequentialAgentRunBinding,
+)
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialWorkerSettings,
+)
+from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSnapshot
+from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+)
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+    ScopedPermissionGrantStatus,
+)
+from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.services.plugins.activation import (
+    PluginActivationStatus,
+    activation_statuses_from_events,
+)
+
+_CONSUMPTION_AUTHORITY_UNAVAILABLE = "sequential consumption authority unavailable."
+_CONSUMPTION_AUTHORITY_SNAPSHOT_GUARD = object()
+_ACTIVATION_EVENT_TYPES = (
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialConsumptionActivationExpectation:
+    activation: ActivatedPluginManifestDigest
+    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialConsumptionGrantExpectation:
+    grant: ScopedPermissionGrant
+    authority_scope: Mapping[str, Any]
+    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialConsumptionParticipantSnapshot:
+    activation: ActivatedPluginManifestDigest
+    lifecycle: PluginLifecycleRecord
+    status: PluginActivationStatus
+    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialConsumptionGrantSnapshot:
+    record: ScopedPermissionGrantRecord
+    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode
+
+
+@dataclass(frozen=True, slots=True, repr=False, init=False)
+class _SequentialRunConsumptionAuthoritySnapshot:
+    participants: tuple[_SequentialConsumptionParticipantSnapshot, ...]
+    grants: tuple[_SequentialConsumptionGrantSnapshot, ...]
+    binding_digest: str
+    physical_resource_lock_id: str
+    owner_thread_id: int
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        participants: tuple[_SequentialConsumptionParticipantSnapshot, ...],
+        grants: tuple[_SequentialConsumptionGrantSnapshot, ...],
+        binding_digest: str,
+        physical_resource_lock_id: str,
+        owner_thread_id: int,
+    ) -> None:
+        if (
+            _guard is not _CONSUMPTION_AUTHORITY_SNAPSHOT_GUARD
+            or type(participants) is not tuple
+            or not participants
+            or any(
+                type(value) is not _SequentialConsumptionParticipantSnapshot
+                for value in participants
+            )
+            or type(grants) is not tuple
+            or not grants
+            or any(type(value) is not _SequentialConsumptionGrantSnapshot for value in grants)
+            or type(binding_digest) is not str
+            or not binding_digest
+            or type(physical_resource_lock_id) is not str
+            or not physical_resource_lock_id
+            or type(owner_thread_id) is not int
+            or owner_thread_id != get_ident()
+        ):
+            raise TypeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
+        object.__setattr__(self, "participants", participants)
+        object.__setattr__(self, "grants", grants)
+        object.__setattr__(self, "binding_digest", binding_digest)
+        object.__setattr__(self, "physical_resource_lock_id", physical_resource_lock_id)
+        object.__setattr__(self, "owner_thread_id", owner_thread_id)
+
+
+class _SequentialConsumptionAuthorityDrift(RuntimeError):
+    def __init__(
+        self,
+        invalidation_code: SequentialRunSupervisedChallengeInvalidationCode,
+    ) -> None:
+        self.invalidation_code = invalidation_code
+        super().__init__(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
+
+
+def _consume_approved_challenge_and_initialize_sequential_agent_session(
+    *,
+    app_home: Path,
+    initiator: AgentRunInitiator,
+    binding: SequentialAgentRunBinding,
+    authority_scope: SequentialAgentRunAuthorityScope,
+    delegation_scope_seed: SequentialRunDelegationScopeSeed,
+    computer_policy: SequentialRunComputerPolicy,
+    computer_limits: SequentialRunComputerLimits,
+    approved_challenge: SequentialRunSupervisedChallenge,
+    prepare_result: SequentialRunPrepareResult,
+    sealed_worker_settings: AgentRunSequentialWorkerSettings | None,
+    sealed_authority: _SequentialRunConsumptionAuthoritySnapshot | None,
+):
+    """Atomically consume approval and create the zero-Move lifecycle prefix."""
+
+    # Local import keeps the shared custody/state-machine module independent of
+    # this production-only challenge adapter at module import time.
+    from branespace.app.services.agent_runs.sequential.session_initialization import (
+        _initialize_sequential_agent_session,
+    )
+
+    return _initialize_sequential_agent_session(
+        app_home=app_home,
+        initiator=initiator,
+        binding=binding,
+        authority_scope=authority_scope,
+        delegation_scope_seed=delegation_scope_seed,
+        computer_policy=computer_policy,
+        computer_limits=computer_limits,
+        approved_challenge=approved_challenge,
+        prepare_result=prepare_result,
+        sealed_worker_settings=sealed_worker_settings,
+        sealed_authority=sealed_authority,
+        fixture_challenge_consumption_guard=None,
+    )
+
+
+def _capture_sequential_run_consumption_authority_snapshot(
+    *,
+    app_home: Path,
+    activations: tuple[_SequentialConsumptionActivationExpectation, ...],
+    grants: tuple[_SequentialConsumptionGrantExpectation, ...],
+    binding_digest: str,
+    physical_resource_lock_id: str,
+) -> _SequentialRunConsumptionAuthoritySnapshot:
+    """Seal exact Core authority rows before entering the lifecycle transaction."""
+
+    try:
+        normalized_activations = _normalize_activation_expectations(activations)
+        normalized_grants = _normalize_grant_expectations(grants)
+        if (
+            type(binding_digest) is not str
+            or not binding_digest
+            or type(physical_resource_lock_id) is not str
+            or not physical_resource_lock_id
+        ):
+            raise ValueError
+        path = database_path(app_home)
+        with (
+            closing(connect_readonly_database(path)) as connection,
+            sqlite_read_snapshot(connection),
+        ):
+            lifecycle_store = SQLitePluginLifecycleStore(connection)
+            statuses = activation_statuses_from_events(
+                SQLiteEventStore(connection).list_events_by_type(
+                    event_types=_ACTIVATION_EVENT_TYPES,
+                )
+            )
+            participant_snapshots = tuple(
+                _capture_participant_snapshot(
+                    lifecycle_store=lifecycle_store,
+                    statuses=statuses,
+                    expectation=expectation,
+                )
+                for expectation in normalized_activations
+            )
+            grant_store = SQLiteScopedPermissionGrantStore(connection)
+            grant_snapshots = tuple(
+                _capture_grant_snapshot(
+                    grant_store=grant_store,
+                    expectation=expectation,
+                )
+                for expectation in normalized_grants
+            )
+            if physical_resource_lock_id in (
+                list_shared_quarantining_physical_resource_lock_ids(connection)
+            ):
+                raise _SequentialConsumptionAuthorityDrift(
+                    SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
+                )
+        return _SequentialRunConsumptionAuthoritySnapshot(
+            _guard=_CONSUMPTION_AUTHORITY_SNAPSHOT_GUARD,
+            participants=participant_snapshots,
+            grants=grant_snapshots,
+            binding_digest=binding_digest,
+            physical_resource_lock_id=physical_resource_lock_id,
+            owner_thread_id=get_ident(),
+        )
+    except _SequentialConsumptionAuthorityDrift:
+        raise
+    except Exception:
+        raise RuntimeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE) from None
+
+
+def _normalize_activation_expectations(
+    values: tuple[_SequentialConsumptionActivationExpectation, ...],
+) -> tuple[_SequentialConsumptionActivationExpectation, ...]:
+    if type(values) is not tuple or not values:
+        raise ValueError
+    by_plugin: dict[str, _SequentialConsumptionActivationExpectation] = {}
+    for value in values:
+        if (
+            type(value) is not _SequentialConsumptionActivationExpectation
+            or type(value.activation) is not ActivatedPluginManifestDigest
+            or type(value.invalidation_code) is not SequentialRunSupervisedChallengeInvalidationCode
+        ):
+            raise ValueError
+        existing = by_plugin.get(value.activation.plugin_id)
+        if existing is not None and existing.activation != value.activation:
+            raise ValueError
+        by_plugin.setdefault(value.activation.plugin_id, value)
+    return tuple(by_plugin[plugin_id] for plugin_id in sorted(by_plugin))
+
+
+def _normalize_grant_expectations(
+    values: tuple[_SequentialConsumptionGrantExpectation, ...],
+) -> tuple[_SequentialConsumptionGrantExpectation, ...]:
+    if type(values) is not tuple or not values:
+        raise ValueError
+    by_key: dict[tuple[object, ...], _SequentialConsumptionGrantExpectation] = {}
+    for value in values:
+        if (
+            type(value) is not _SequentialConsumptionGrantExpectation
+            or type(value.grant) is not ScopedPermissionGrant
+            or not isinstance(value.authority_scope, Mapping)
+            or type(value.invalidation_code) is not SequentialRunSupervisedChallengeInvalidationCode
+        ):
+            raise ValueError
+        grant = value.grant
+        key = (
+            grant.caller_plugin_id,
+            grant.capability_name,
+            grant.risk_class,
+            grant.authority_scope_schema_id,
+            grant.authority_scope_digest,
+        )
+        existing = by_key.get(key)
+        if existing is not None and existing.authority_scope != value.authority_scope:
+            raise ValueError
+        by_key.setdefault(key, value)
+    return tuple(by_key[key] for key in sorted(by_key, key=repr))
+
+
+def _capture_participant_snapshot(
+    *,
+    lifecycle_store: SQLitePluginLifecycleStore,
+    statuses: Mapping[str, PluginActivationStatus],
+    expectation: _SequentialConsumptionActivationExpectation,
+) -> _SequentialConsumptionParticipantSnapshot:
+    activation = expectation.activation
+    lifecycle = lifecycle_store.get(activation.plugin_id)
+    status = statuses.get(activation.plugin_id)
+    if (
+        lifecycle is None
+        or status is None
+        or not _participant_is_exactly_active(
+            activation=activation,
+            lifecycle=lifecycle,
+            status=status,
+        )
+    ):
+        raise _SequentialConsumptionAuthorityDrift(expectation.invalidation_code)
+    return _SequentialConsumptionParticipantSnapshot(
+        activation=activation,
+        lifecycle=lifecycle,
+        status=status,
+        invalidation_code=expectation.invalidation_code,
+    )
+
+
+def _capture_grant_snapshot(
+    *,
+    grant_store: SQLiteScopedPermissionGrantStore,
+    expectation: _SequentialConsumptionGrantExpectation,
+) -> _SequentialConsumptionGrantSnapshot:
+    grant = expectation.grant
+    record = grant_store.get(
+        caller_plugin_id=grant.caller_plugin_id,
+        capability_name=grant.capability_name,
+        risk_class=grant.risk_class,
+        authority_scope_schema_id=grant.authority_scope_schema_id,
+        authority_scope_digest=grant.authority_scope_digest,
+    )
+    if record is None or record.status is ScopedPermissionGrantStatus.REVOKED:
+        raise _SequentialConsumptionAuthorityDrift(expectation.invalidation_code)
+    if not _grant_record_matches_expectation(record=record, expectation=expectation):
+        raise ValueError
+    return _SequentialConsumptionGrantSnapshot(
+        record=record,
+        invalidation_code=expectation.invalidation_code,
+    )
+
+
+def _participant_is_exactly_active(
+    *,
+    activation: ActivatedPluginManifestDigest,
+    lifecycle: PluginLifecycleRecord,
+    status: PluginActivationStatus,
+) -> bool:
+    return (
+        lifecycle.plugin_id == activation.plugin_id
+        and lifecycle.state is PluginLifecycleState.ENABLED
+        and status.plugin_id == activation.plugin_id
+        and status.activated
+        and status.version == lifecycle.version
+        and status.manifest_path == lifecycle.manifest_path
+        and status.manifest_digest == activation.manifest_digest
+        and status.runtime_artifact_revision == activation.runtime_artifact_revision
+    )
+
+
+def _grant_record_matches_expectation(
+    *,
+    record: ScopedPermissionGrantRecord,
+    expectation: _SequentialConsumptionGrantExpectation,
+) -> bool:
+    grant = expectation.grant
+    return (
+        type(record) is ScopedPermissionGrantRecord
+        and record.caller_plugin_id == grant.caller_plugin_id
+        and record.capability_name == grant.capability_name
+        and record.risk_class is grant.risk_class
+        and record.authority_scope_schema_id == grant.authority_scope_schema_id
+        and record.authority_scope_digest == grant.authority_scope_digest
+        and record.authority_scope == expectation.authority_scope
+        and record.status is ScopedPermissionGrantStatus.ACTIVE
+    )
+
+
+def _sealed_worker_settings_match_binding(
+    *,
+    binding: SequentialAgentRunBinding,
+    sealed: AgentRunSequentialWorkerSettings,
+) -> bool:
+    if (
+        type(binding) is not SequentialAgentRunBinding
+        or type(sealed) is not AgentRunSequentialWorkerSettings
+    ):
+        return False
+    expected = sealed.payload
+    bound = binding.payload
+    return (
+        expected["plugin_id"] == bound["agent_provider_plugin_id"]
+        and expected["manifest_digest"] == bound["agent_manifest_digest"]
+        and expected["revision"] == bound["agent_settings_revision"]
+    )
+
+
+def _sealed_authorities_match_binding(
+    binding: SequentialAgentRunBinding,
+    settings: AgentRunSequentialWorkerSettings | None,
+    authority: _SequentialRunConsumptionAuthoritySnapshot | None,
+) -> bool:
+    if settings is None or authority is None:
+        return settings is None and authority is None
+    return (
+        type(authority) is _SequentialRunConsumptionAuthoritySnapshot
+        and _sealed_worker_settings_match_binding(binding=binding, sealed=settings)
+        and authority.owner_thread_id == get_ident()
+        and authority.binding_digest == binding.digest
+        and authority.physical_resource_lock_id
+        == binding.computer_binding["physical_resource_lock_id"]
+    )
+
+
+def _current_plugin_settings_match_sealed(
+    *,
+    sealed: AgentRunSequentialWorkerSettings,
+    current: PluginSettingsSnapshot | None,
+) -> bool:
+    if type(sealed) is not AgentRunSequentialWorkerSettings:
+        return False
+    expected = sealed.payload
+    if expected["revision"] is None:
+        return current is None and not expected["settings"]
+    return (
+        type(current) is PluginSettingsSnapshot
+        and current.plugin_id == expected["plugin_id"]
+        and current.plugin_version == expected["plugin_version"]
+        and current.manifest_digest == expected["manifest_digest"]
+        and current.revision == expected["revision"]
+        and current.settings == expected["settings"]
+    )
+
+
+def _invalidate_challenge_if_worker_settings_changed_in_current_transaction(
+    *,
+    connection: Any,
+    transactions: SQLiteUnitOfWork,
+    scope: TransactionScope,
+    challenge_store: SQLiteSequentialRunChallengeStore,
+    challenge: SequentialRunSupervisedChallenge,
+    sealed: AgentRunSequentialWorkerSettings | None,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge | None:
+    if sealed is None:
+        return None
+    transactions.require_active_for_connection(scope, connection=connection)
+    current = SQLitePluginSettingsStore(connection).get(plugin_id=sealed.payload["plugin_id"])
+    if _current_plugin_settings_match_sealed(sealed=sealed, current=current):
+        return None
+    invalidated = invalidate_sequential_run_challenge(
+        challenge,
+        invalidation_code=(SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED),
+        transitioned_at=transitioned_at,
+    )
+    persisted = challenge_store.compare_and_set(
+        scope=scope,
+        expected=challenge,
+        replacement=invalidated,
+    )
+    if persisted != invalidated:
+        raise ValueError("settings-drift invalidation write is inexact.")
+    return persisted
+
+
+def _invalidate_if_consumption_seal_changed_in_current_transaction(
+    *,
+    connection: Any,
+    transactions: SQLiteUnitOfWork,
+    scope: TransactionScope,
+    challenge_store: SQLiteSequentialRunChallengeStore,
+    challenge: SequentialRunSupervisedChallenge,
+    settings: AgentRunSequentialWorkerSettings | None,
+    authority: _SequentialRunConsumptionAuthoritySnapshot | None,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge | None:
+    invalidated = _invalidate_challenge_if_worker_settings_changed_in_current_transaction(
+        connection=connection,
+        transactions=transactions,
+        scope=scope,
+        challenge_store=challenge_store,
+        challenge=challenge,
+        sealed=settings,
+        transitioned_at=transitioned_at,
+    )
+    if invalidated is not None:
+        return invalidated
+    return _invalidate_challenge_if_consumption_authority_changed_in_current_transaction(
+        connection=connection,
+        transactions=transactions,
+        scope=scope,
+        challenge_store=challenge_store,
+        challenge=challenge,
+        sealed=authority,
+        transitioned_at=transitioned_at,
+    )
+
+
+def _invalidate_challenge_if_consumption_authority_changed_in_current_transaction(
+    *,
+    connection: Any,
+    transactions: SQLiteUnitOfWork,
+    scope: TransactionScope,
+    challenge_store: SQLiteSequentialRunChallengeStore,
+    challenge: SequentialRunSupervisedChallenge,
+    sealed: _SequentialRunConsumptionAuthoritySnapshot | None,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge | None:
+    """Compare every sealed authority fact on the lifecycle write connection."""
+
+    if sealed is None:
+        return None
+    transactions.require_active_for_connection(scope, connection=connection)
+    if sealed.owner_thread_id != get_ident():
+        raise ValueError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
+    drift_code = _consumption_authority_drift_in_current_transaction(
+        connection=connection,
+        sealed=sealed,
+    )
+    if drift_code is None:
+        return None
+    invalidated = invalidate_sequential_run_challenge(
+        challenge,
+        invalidation_code=drift_code,
+        transitioned_at=transitioned_at,
+    )
+    persisted = challenge_store.compare_and_set(
+        scope=scope,
+        expected=challenge,
+        replacement=invalidated,
+    )
+    if persisted != invalidated:
+        raise ValueError("authority-drift invalidation write is inexact.")
+    return persisted
+
+
+def _consumption_authority_drift_in_current_transaction(
+    *,
+    connection: Any,
+    sealed: _SequentialRunConsumptionAuthoritySnapshot,
+) -> SequentialRunSupervisedChallengeInvalidationCode | None:
+    lifecycle_store = SQLitePluginLifecycleStore(connection)
+    statuses = activation_statuses_from_events(
+        SQLiteEventStore(connection).list_events_by_type(event_types=_ACTIVATION_EVENT_TYPES)
+    )
+    for participant in sealed.participants:
+        lifecycle = lifecycle_store.get(participant.activation.plugin_id)
+        status = statuses.get(participant.activation.plugin_id)
+        if lifecycle != participant.lifecycle or status != participant.status:
+            return participant.invalidation_code
+        if not _participant_is_exactly_active(
+            activation=participant.activation,
+            lifecycle=lifecycle,
+            status=status,
+        ):
+            return participant.invalidation_code
+
+    grant_store = SQLiteScopedPermissionGrantStore(connection)
+    for expected in sealed.grants:
+        record = expected.record
+        current = grant_store.get(
+            caller_plugin_id=record.caller_plugin_id,
+            capability_name=record.capability_name,
+            risk_class=record.risk_class,
+            authority_scope_schema_id=record.authority_scope_schema_id,
+            authority_scope_digest=record.authority_scope_digest,
+        )
+        if current != record:
+            return expected.invalidation_code
+
+    if sealed.physical_resource_lock_id in (
+        list_shared_quarantining_physical_resource_lock_ids(connection)
+    ):
+        return SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
+    return None
+
+
+def _strict_sequential_run_challenge_readback(
+    *,
+    app_home: Path,
+    expected: SequentialRunSupervisedChallenge,
+) -> SequentialRunSupervisedChallenge:
+    with closing(connect_existing_database(database_path(app_home))) as connection:
+        current = SQLiteSequentialRunChallengeStore(
+            connection,
+            transactions=SQLiteUnitOfWork(connection),
+        ).get(expected.challenge_id)
+    if current != expected:
+        raise ValueError("sequential Run challenge strict readback is inexact.")
+    return current
+
+
+def _transaction_utc_timestamp(connection: object) -> str:
+    """Read authoritative UTC only after the transaction owns the write slot."""
+
+    value = sqlite_transaction_utc_timestamp(connection)
+    parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
+        raise ValueError("transaction clock is not canonical UTC.")
+    return value
+
+
+def _seed_at_authoritative_consumption(
+    seed: SequentialRunDelegationScopeSeed,
+    *,
+    consumed_at: str,
+    lifetime_seconds: int,
+) -> SequentialRunDelegationScopeSeed:
+    consumed = datetime.strptime(consumed_at, "%Y-%m-%dT%H:%M:%SZ")
+    expires = consumed + timedelta(seconds=lifetime_seconds)
+    return replace(
+        seed,
+        consumed_at=consumed_at,
+        expires_at=expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+
+def _scope_seed_matches_approved_challenge(
+    *,
+    seed: SequentialRunDelegationScopeSeed,
+    challenge: SequentialRunSupervisedChallenge,
+) -> bool:
+    payload = challenge.payload
+    approved_at = payload["approved_at"]
+    if type(approved_at) is not str:
+        return False
+    return all(
+        left == right
+        for left, right in (
+            (seed.challenge_id, payload["challenge_id"]),
+            (seed.invocation_id, payload["invocation_id"]),
+            (seed.command_origin, payload["command_origin"]),
+            (seed.authority_scope, payload["authority_scope"]),
+            (seed.agent_binding_digest, payload["agent_binding_digest"]),
+            (seed.computer_binding_digest, payload["computer_binding_digest"]),
+            (seed.physical_resource_lock_id, payload["physical_resource_lock_id"]),
+            (seed.policy_digest, payload["policy_digest"]),
+            (seed.limits_digest, payload["limits_digest"]),
+            (seed.predicate_count, payload["predicate_count"]),
+            (seed.plan_commitment, payload["plan_commitment"]),
+            (seed.allowance_total, payload["computer_allowance"]),
+            (seed.issued_at, payload["issued_at"]),
+            (seed.approved_at, approved_at),
+        )
+    )
+
+
+def _scope_seed_matches_computer_profile(
+    *,
+    seed: SequentialRunDelegationScopeSeed,
+    policy: SequentialRunComputerPolicy,
+    limits: SequentialRunComputerLimits,
+) -> bool:
+    try:
+        exact_policy = policy.payload
+        consumed_at = datetime.fromisoformat(seed.consumed_at.replace("Z", "+00:00"))
+        expires_at = datetime.fromisoformat(seed.expires_at.replace("Z", "+00:00"))
+        presenter_pair = (
+            exact_policy["presenter_id"],
+            exact_policy["approval_method"],
+        )
+        if seed.command_origin == "local.cli":
+            expected_presenter_pair = (
+                SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+                SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            )
+            if presenter_pair != expected_presenter_pair:
+                return False
+        return (
+            seed.command_origin in tuple(exact_policy["allowed_origins"])
+            and seed.policy_digest == policy.digest
+            and seed.limits_digest == limits.digest
+            and exact_policy["limits_digest"] == limits.digest
+            and seed.predicate_count == exact_policy["predicate_count"]
+            and seed.allowance_total == exact_policy["computer_allowance"]
+            and int((expires_at - consumed_at).total_seconds())
+            == exact_policy["delegation_lifetime_seconds"]
+        )
+    except Exception:
+        return False
+
+
+__all__: tuple[str, ...] = ()

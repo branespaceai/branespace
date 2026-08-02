@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SequentialMoveLifecycleSnapshot,
+    SequentialMoveRole,
 )
 from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     SequentialTerminalCurrentnessUnavailable,
@@ -90,6 +92,12 @@ SEQUENTIAL_FAILURE_REASONS = frozenset(
         "binding_or_authority_changed",
         "memory_recall_failed",
         "model_inference_failed",
+        "computer_admission_invalid",
+        "computer_delegation_expired",
+        "computer_delegation_exhausted",
+        "computer_operation_approval_denied",
+        "computer_operation_approval_expired",
+        "computer_resource_unavailable",
     }
 )
 SEQUENTIAL_CANCELLATION_REASONS = frozenset(
@@ -104,7 +112,8 @@ class SequentialTerminalizationFence(Protocol):
     the runtime, event, and delegation stores.  It revalidates immutable
     binding/artifact/grant/output-destination currentness, exact per-Move facts
     and relations, and absence of a prepared/approved computer operation.
-    Sub-goal 1 must additionally reject every computer Move.
+    Completed computer Moves additionally require exact T1/T2 operation
+    provenance and a released common physical-resource reservation.
     """
 
     def require_terminalizable_in_current_transaction(
@@ -519,7 +528,7 @@ class SequentialAgentRunTerminalizer:
         ):
             raise _SequentialTerminalStructuralInvalid
         _require_moves_equal_snapshot(moves, snapshot)
-        if any(move.move_type not in _SUBGOAL_ONE_MOVE_TYPES for move in moves):
+        if any(move.move_type not in _SEQUENTIAL_MOVE_TYPES for move in moves):
             raise _SequentialTerminalStructuralInvalid
         return job, run, delegation, moves, metadata
 
@@ -554,8 +563,12 @@ class SequentialAgentRunTerminalizer:
         return _unavailable("delegation_revision_changed")
 
 
-_SUBGOAL_ONE_MOVE_TYPES = frozenset(
-    {SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE, SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE}
+_SEQUENTIAL_MOVE_TYPES = frozenset(
+    {
+        SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
+        SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+        SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    }
 )
 
 
@@ -588,9 +601,14 @@ def _require_known_terminal_snapshot(
     cancellation: bool,
 ) -> None:
     records = snapshot.records
+    unrecorded_attempt_count = snapshot.callback_attempt_count - len(records)
     if (
         snapshot.outcome_unknown
-        or snapshot.callback_attempt_count != len(records)
+        or unrecorded_attempt_count not in {0, 1}
+        or (
+            unrecorded_attempt_count == 1
+            and (not snapshot.poisoned or snapshot.callback_return_count != len(records))
+        )
         or snapshot.callback_return_count > snapshot.callback_attempt_count
         or bool(snapshot.cancellation_revoked) is not cancellation
     ):
@@ -598,7 +616,11 @@ def _require_known_terminal_snapshot(
     failed_indexes = [
         index for index, record in enumerate(records) if record.move.state is MoveState.FAILED
     ]
-    if len(failed_indexes) > 1 or (failed_indexes and failed_indexes[0] != len(records) - 1):
+    if (
+        len(failed_indexes) > 1
+        or (failed_indexes and failed_indexes[0] != len(records) - 1)
+        or (unrecorded_attempt_count and failed_indexes)
+    ):
         raise _SequentialTerminalStructuralInvalid
     for sequence, record in enumerate(records, start=1):
         if (
@@ -606,11 +628,20 @@ def _require_known_terminal_snapshot(
             or record.move.sequence != sequence
             or record.move.state not in {MoveState.COMPLETED, MoveState.FAILED}
             or record.terminal is None
+            or (
+                record.role is SequentialMoveRole.COMPUTER_EXECUTION
+                and record.move.state is not MoveState.COMPLETED
+            )
             or (record.move.state is MoveState.COMPLETED and record.terminal.relation_id is None)
             or (record.move.state is MoveState.FAILED and record.terminal.relation_id is not None)
         ):
             raise _SequentialTerminalStructuralInvalid
-    if failed_indexes:
+    if unrecorded_attempt_count:
+        # A callback can fail safely before T1 after admission has incremented
+        # its process-local attempt ordinal.  It has no Move or effect, every
+        # prior callback returned, and the poisoned owner cannot retry.
+        valid_return_counts = {len(records)}
+    elif failed_indexes:
         valid_return_counts = {len(records) - 1, len(records)}
     else:
         valid_return_counts = {len(records)}

@@ -1,9 +1,11 @@
-"""Exact Sub-goal-1 fixture-computer currentness proof."""
+"""Exact mounted-computer currentness and operation preparation for ADR-123."""
 
 from __future__ import annotations
 
+from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
-from threading import RLock
+from threading import RLock, get_ident
 from typing import Any, NoReturn
 
 from branespace.app.runtime.plugin_runtime_artifact_filesystem import (
@@ -30,9 +32,43 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
     PreparedComputerResource,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
+)
+from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
+    list_shared_quarantining_physical_resource_lock_ids_excluding_exact_run_operation,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.snapshots import (
+    begin_sqlite_read_snapshot,
+    rollback_sqlite_read_snapshot,
+)
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    SequentialRunComputerExecutionIntent,
+    SequentialRunComputerLimits,
+    SequentialRunComputerOperationState,
+    SequentialRunComputerPolicy,
+    create_intent_sequential_run_computer_operation,
+    sequential_run_computer_limits_from_direct,
+    validate_sequential_run_computer_execution_intent_delegation,
+)
+from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+    AgentRunSequentialMoveMetadata,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
+    SequentialRunDelegationState,
+    expire_sequential_run_delegation_at_access,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
@@ -42,10 +78,19 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.computer.resources.execution_bindings import (
     ComputerExecutionBinding,
 )
+from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
 )
+from branespace.kernel.ports.sequential_computer_executions import (
+    ComputerExecutionPhysicalResourceReservation,
+)
 
+from .computer_resource_profile import (
+    SequentialComputerOperationPreparation,
+    SequentialRunComputerResourcePreparation,
+    sequential_run_computer_resource_matches_profile,
+)
 from .currentness_contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
@@ -76,8 +121,6 @@ _COMMON_BINDING_FIELDS = (
     "principal_digest",
     "trust_class",
     "containment",
-    "policy_digest",
-    "limits_digest",
 )
 
 
@@ -98,7 +141,12 @@ class SequentialFixtureComputerCurrentnessProof:
         "_identity",
         "_lock",
         "_mounted_runtime",
+        "_owner_thread_id",
+        "_run_binding",
+        "_run_limits",
+        "_run_policy",
         "_runtime_artifact_paths",
+        "_run_resource",
         "_source_roots",
     )
 
@@ -112,6 +160,10 @@ class SequentialFixtureComputerCurrentnessProof:
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
         direct_binding: ComputerExecutionBinding,
+        run_resource: SequentialRunComputerResourcePreparation,
+        run_binding: Any,
+        run_policy: SequentialRunComputerPolicy,
+        run_limits: SequentialRunComputerLimits,
         identity: ComputerResourcePreparationIdentity,
         facet_identity: tuple[object, ...],
         runtime_artifact_paths: tuple[str, ...],
@@ -125,9 +177,14 @@ class SequentialFixtureComputerCurrentnessProof:
         self._binding = binding
         self._authority_scope = authority_scope
         self._direct_binding = direct_binding
+        self._run_resource = run_resource
+        self._run_binding = run_binding
+        self._run_policy = run_policy
+        self._run_limits = run_limits
         self._identity = identity
         self._facet_identity = facet_identity
         self._runtime_artifact_paths = runtime_artifact_paths
+        self._owner_thread_id = get_ident()
         self._lock = RLock()
 
     def inspect_fixture_computer_currentness(
@@ -139,12 +196,20 @@ class SequentialFixtureComputerCurrentnessProof:
         run_id: str,
         host_generation_id: str,
         output_flow_id: str,
+        cancellation_active_operation_id: str | None = None,
     ) -> SequentialExecutionCurrentnessResult:
         if (
             binding is not self._binding
             or authority_scope is not self._authority_scope
             or type(delegation) is not SequentialRunDelegation
             or type(run_id) is not str
+            or (
+                cancellation_active_operation_id is not None
+                and (
+                    type(cancellation_active_operation_id) is not str
+                    or delegation.active_operation_id != cancellation_active_operation_id
+                )
+            )
             or host_generation_id != self._direct_binding.host_generation_id
             or output_flow_id != SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID
         ):
@@ -157,20 +222,86 @@ class SequentialFixtureComputerCurrentnessProof:
                 or scope["physical_resource_lock_id"]
                 != self._direct_binding.physical_resource_lock_id
                 or scope["principal_digest"] != self._direct_binding.principal_digest
-                or scope["policy_digest"] != self._direct_binding.policy_digest
-                or scope["limits_digest"] != self._direct_binding.limits_digest
+                or scope["policy_digest"] != self._run_policy.digest
+                or scope["limits_digest"] != self._run_limits.digest
                 or scope["computer_output_flow_id"] != SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID
                 or authority_scope.payload["computer_output_flow_id"]
                 != SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID
-                or delegation.allowance_reserved != 0
-                or delegation.next_allowance_ordinal != 1
-                or delegation.active_operation_id is not None
+                or not _delegation_matches_run_policy(
+                    delegation=delegation,
+                    policy=self._run_policy.payload,
+                )
             ):
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         with self._lock:
+            return self._inspect_mounted_resource(
+                delegation=delegation,
+                run_id=run_id,
+                owned_active_operation_id=cancellation_active_operation_id,
+            )
+
+    def inspect_initial_computer_currentness(
+        self,
+        *,
+        binding: SequentialAgentRunBinding,
+        authority_scope: SequentialAgentRunAuthorityScope,
+        run_policy: SequentialRunComputerPolicy,
+        run_limits: SequentialRunComputerLimits,
+        host_generation_id: str,
+    ) -> SequentialExecutionCurrentnessResult:
+        """Inspect the exact mounted resource before any lifecycle exists."""
+
+        if (
+            get_ident() != self._owner_thread_id
+            or binding is not self._binding
+            or authority_scope is not self._authority_scope
+            or run_policy is not self._run_policy
+            or run_limits is not self._run_limits
+            or host_generation_id != self._direct_binding.host_generation_id
+        ):
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        with self._lock:
             return self._inspect_mounted_resource()
+
+    def prepare_computer_operation(
+        self,
+        *,
+        delegation: SequentialRunDelegation,
+        run_id: str,
+        operation_id: str,
+    ) -> SequentialComputerOperationPreparation:
+        """Prepare one exact fresh resource under the still-current Run profile."""
+
+        if type(operation_id) is not str or get_ident() != self._owner_thread_id:
+            raise RuntimeError("sequential computer operation preparation is unavailable.")
+        with self._lock:
+            current = self.inspect_fixture_computer_currentness(
+                binding=self._binding,
+                authority_scope=self._authority_scope,
+                delegation=delegation,
+                run_id=run_id,
+                host_generation_id=self._direct_binding.host_generation_id,
+                output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            )
+            if current is not SEQUENTIAL_EXECUTION_CURRENT:
+                raise RuntimeError("sequential computer operation preparation is unavailable.")
+            prepared = self._prepare_mounted_resource()
+            fresh = self._run_resource._fresh_operation_from(
+                prepared_resource=prepared,
+                delegation_id=delegation.delegation_id,
+                operation_id=operation_id,
+                lock=self._lock,
+            )
+            if not sequential_run_computer_resource_matches_profile(
+                fresh,
+                binding=self._run_binding,
+                policy=self._run_policy,
+                limits=self._run_limits,
+            ):
+                raise RuntimeError("sequential computer operation preparation is unavailable.")
+            return fresh
 
     def __copy__(self) -> NoReturn:
         raise TypeError("fixture computer currentness proof is noncopyable.")
@@ -189,71 +320,267 @@ class SequentialFixtureComputerCurrentnessProof:
     def __repr__(self) -> str:
         return "<sequential fixture computer currentness proof>"
 
-    def _inspect_mounted_resource(self) -> SequentialExecutionCurrentnessResult:
+    def _inspect_mounted_resource(
+        self,
+        *,
+        delegation: SequentialRunDelegation | None = None,
+        run_id: str | None = None,
+        owned_active_operation_id: str | None = None,
+    ) -> SequentialExecutionCurrentnessResult:
+        prepared: PreparedComputerResource | None = None
         try:
-            if (
-                type(self._catalog) is not MountedComputerResourceCatalog
-                or self._mounted_runtime.computer_resources is not self._catalog
-                or self._catalog.host_generation_id != self._identity.host_generation_id
-            ):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            fresh_runtime = load_plugin_runtime_providers(
-                home=self._app_home,
-                plugin_source_roots=self._source_roots,
-            )
-            if (
-                type(fresh_runtime) is not PluginRuntimeLoadingResult
-                or runtime_admission_unavailable_reason(
+            try:
+                if (
+                    type(self._catalog) is not MountedComputerResourceCatalog
+                    or self._mounted_runtime.computer_resources is not self._catalog
+                    or self._catalog.host_generation_id != self._identity.host_generation_id
+                ):
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                fresh_runtime = load_plugin_runtime_providers(
+                    home=self._app_home,
+                    plugin_source_roots=self._source_roots,
+                )
+                if (
+                    type(fresh_runtime) is not PluginRuntimeLoadingResult
+                    or runtime_admission_unavailable_reason(
+                        fresh_runtime,
+                        caller_plugin_id=self._direct_binding.provider_plugin_id,
+                    )
+                    is not None
+                ):
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+                fresh_facet = _one_current_facet(
                     fresh_runtime,
-                    caller_plugin_id=self._direct_binding.provider_plugin_id,
+                    provider_id=self._direct_binding.provider_id,
+                    provider_plugin_id=self._direct_binding.provider_plugin_id,
                 )
-                is not None
-            ):
+                if _facet_identity(fresh_facet) != self._facet_identity:
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                stage = verify_plugin_runtime_artifact_stage(
+                    app_home=self._app_home,
+                    plugin_id=self._direct_binding.provider_plugin_id,
+                    runtime_artifact_revision=self._direct_binding.runtime_artifact_revision,
+                )
+                if (
+                    tuple(artifact.path for artifact in stage.artifacts)
+                    != self._runtime_artifact_paths
+                ):
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                durable_quarantine_ids = (
+                    durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+                    if owned_active_operation_id is None
+                    else self._cancellation_quarantine_snapshot(
+                        delegation=delegation,
+                        run_id=run_id,
+                        operation_id=owned_active_operation_id,
+                    )
+                )
+                physical_lock_id = self._direct_binding.physical_resource_lock_id
+                if physical_lock_id in durable_quarantine_ids:
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                prepared = self._prepare_mounted_resource(
+                    durable_quarantine_ids=durable_quarantine_ids,
+                )
+                if (
+                    type(prepared) is not PreparedComputerResource
+                    or type(prepared.binding) is not ComputerExecutionBinding
+                    or prepared.binding != self._direct_binding
+                    or not _sequential_binding_matches_direct(
+                        sequential=self._binding.computer_binding,
+                        direct=prepared.binding,
+                    )
+                ):
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                if not _prepared_resource_matches_sealed_run_profile(
+                    prepared=prepared,
+                    direct_binding=self._direct_binding,
+                    run_binding=self._run_binding,
+                    run_policy=self._run_policy,
+                    run_limits=self._run_limits,
+                ):
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            except PluginRuntimeArtifactError, RuntimeArtifactValidationError:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            except _ComputerRuntimeIdentityDrift:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            except Exception:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-            fresh_facet = _one_current_facet(
-                fresh_runtime,
-                provider_id=self._direct_binding.provider_id,
-                provider_plugin_id=self._direct_binding.provider_plugin_id,
-            )
-            if _facet_identity(fresh_facet) != self._facet_identity:
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            stage = verify_plugin_runtime_artifact_stage(
-                app_home=self._app_home,
-                plugin_id=self._direct_binding.provider_plugin_id,
-                runtime_artifact_revision=self._direct_binding.runtime_artifact_revision,
-            )
-            if tuple(artifact.path for artifact in stage.artifacts) != self._runtime_artifact_paths:
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            durable_quarantine_ids = durable_quarantined_computer_resource_lock_ids(
-                home=self._app_home,
-            )
-            if self._direct_binding.physical_resource_lock_id in durable_quarantine_ids:
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            prepared = self._catalog.prepare_resource(
-                resource_reference=self._identity.resource_reference,
-                identity=self._identity,
-                durable_quarantined_physical_resource_lock_ids=durable_quarantine_ids,
+            return SEQUENTIAL_EXECUTION_CURRENT
+        finally:
+            if type(prepared) is PreparedComputerResource:
+                self._catalog.revoke_prepared_resource(prepared)
+
+    def _cancellation_quarantine_snapshot(
+        self,
+        *,
+        delegation: SequentialRunDelegation | None,
+        run_id: str | None,
+        operation_id: str,
+    ) -> tuple[str, ...]:
+        """Exclude only this Run's coherently proven, exact active T1 owner."""
+
+        if (
+            type(delegation) is not SequentialRunDelegation
+            or run_id != delegation.scope.run_id
+            or delegation.active_operation_id != operation_id
+        ):
+            raise ValueError("active computer operation lineage is unavailable.")
+        connection = connect_readonly_database(database_path(self._app_home))
+        try:
+            begin_sqlite_read_snapshot(connection)
+            operations = SQLiteSequentialRunComputerExecutionStore(connection)
+            operation = operations.get_operation(operation_id)
+            if (
+                operation is None
+                or operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED
+            ):
+                raise ValueError("active computer operation projection is unavailable.")
+            event_store = SQLiteEventStore(connection)
+            event = event_store.get_event(operation.payload["intent_event_id"])
+            if (
+                event is None
+                or event.event_type != SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
+                or event.source != SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE
+                or event.actor_id != self._binding.payload["agent_provider_plugin_id"]
+            ):
+                raise ValueError("active computer operation intent is unavailable.")
+            intent = SequentialRunComputerExecutionIntent(event.payload)
+            if (
+                create_intent_sequential_run_computer_operation(
+                    intent=intent,
+                    intent_event_id=event.id,
+                )
+                != operation
+            ):
+                raise ValueError("active computer operation projection is inconsistent.")
+            if any(
+                candidate.payload.get("operation_id") == operation_id
+                for candidate in event_store.list_events_by_type(
+                    event_types=(SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
+                )
+            ):
+                raise ValueError("active computer operation already has terminal evidence.")
+            expected_reservation = ComputerExecutionPhysicalResourceReservation(
+                physical_resource_lock_id=operation.payload["physical_resource_lock_id"],
+                operation_schema_id=SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
+                operation_id=operation.operation_id,
+                reserved_at=operation.payload["created_at"],
             )
             if (
-                type(prepared) is not PreparedComputerResource
-                or type(prepared.binding) is not ComputerExecutionBinding
-                or prepared.binding != self._direct_binding
-                or not _sequential_binding_matches_direct(
-                    sequential=self._binding.computer_binding,
-                    direct=prepared.binding,
+                operations.get_physical_resource_reservation(
+                    operation.payload["physical_resource_lock_id"]
                 )
+                != expected_reservation
             ):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        except PluginRuntimeArtifactError, RuntimeArtifactValidationError:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        except _ComputerRuntimeIdentityDrift:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        except Exception:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-        return SEQUENTIAL_EXECUTION_CURRENT
+                raise ValueError("active computer operation reservation is inconsistent.")
+            move = SQLiteRuntimeStore(connection).get_move(operation.payload["move_id"])
+            self._require_exact_active_operation_move(
+                move,
+                intent=intent,
+                delegation=delegation,
+                run_id=run_id,
+            )
+            snapshot = (
+                list_shared_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+                    connection,
+                    operation=operation,
+                )
+            )
+            rollback_sqlite_read_snapshot(connection)
+            return snapshot
+        except BaseException:
+            with suppress(Exception):
+                if connection.in_transaction:
+                    rollback_sqlite_read_snapshot(connection)
+            raise
+        finally:
+            connection.close()
+
+    def _require_exact_active_operation_move(
+        self,
+        move: Move | None,
+        *,
+        intent: SequentialRunComputerExecutionIntent,
+        delegation: SequentialRunDelegation,
+        run_id: str,
+    ) -> None:
+        payload = intent.payload
+        if (
+            type(move) is not Move
+            or move.id != payload["move_id"]
+            or move.run_id != run_id
+            or move.sequence != payload["move_sequence"]
+            or move.move_type != "agent.run.computer_execution.v1"
+            or move.state is not MoveState.RUNNING
+        ):
+            raise ValueError("active computer Move is inconsistent.")
+        metadata = AgentRunSequentialMoveMetadata(move.payload).payload
+        t1_delegation = _exact_cancellation_t1_delegation(
+            current=delegation,
+            intent=intent,
+            admission_revision=metadata["delegation_revision_at_admission"],
+        )
+        validate_sequential_run_computer_execution_intent_delegation(
+            intent,
+            delegation=t1_delegation,
+        )
+        binding = self._binding.payload
+        authority = self._authority_scope.payload
+        computer = self._run_binding
+        expected = (
+            (metadata["invocation_id"], payload["invocation_id"]),
+            (metadata["agent_provider_id"], binding["agent_provider_id"]),
+            (metadata["agent_provider_plugin_id"], binding["agent_provider_plugin_id"]),
+            (metadata["execution_profile"], binding["execution_profile"]),
+            (metadata["binding_digest"], self._binding.digest),
+            (metadata["authority_scope_schema_id"], authority["schema_id"]),
+            (metadata["authority_scope_digest"], self._authority_scope.digest),
+            (metadata["delegation_id"], t1_delegation.delegation_id),
+            (
+                metadata["delegation_scope_digest"],
+                t1_delegation.delegation_scope_digest,
+            ),
+            (metadata["delegation_revision_at_admission"], t1_delegation.revision),
+            (metadata["move_role"], "computer_execution"),
+            (metadata["role_binding_digest"], self._binding.computer_binding_digest),
+            (metadata["computer_provider_id"], computer["provider_id"]),
+            (metadata["computer_provider_plugin_id"], computer["provider_plugin_id"]),
+            (metadata["resource_reference"], computer["resource_reference"]),
+            (metadata["allowance_ordinal"], payload["allowance_ordinal"]),
+            (metadata["payload_persisted"], False),
+            (metadata["response_data_persisted"], False),
+            (payload["agent_binding_digest"], self._binding.digest),
+            (payload["binding"], computer),
+            (payload["policy"], self._run_policy.payload),
+            (payload["limits"], self._run_limits.payload),
+            (payload["physical_resource_lock_id"], self._direct_binding.physical_resource_lock_id),
+            (payload["operation_id"], t1_delegation.active_operation_id),
+        )
+        if any(actual != wanted for actual, wanted in expected):
+            raise ValueError("active computer Move lineage is inconsistent.")
+
+    def _prepare_mounted_resource(
+        self,
+        *,
+        durable_quarantine_ids: tuple[str, ...] | None = None,
+    ) -> PreparedComputerResource:
+        quarantine_ids = (
+            durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+            if durable_quarantine_ids is None
+            else durable_quarantine_ids
+        )
+        return self._catalog.prepare_resource(
+            resource_reference=self._identity.resource_reference,
+            identity=self._identity,
+            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+        )
 
 
 _FIXTURE_COMPUTER_PROOF_GUARD = object()
+
+# Production-neutral name for the same exact mounted-resource proof.  The old
+# fixture spelling remains an alias while existing Sub-goal-1 callers migrate.
+SequentialComputerCurrentnessProof = SequentialFixtureComputerCurrentnessProof
 
 
 def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
@@ -262,6 +589,7 @@ def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     prepared_resource: PreparedComputerResource,
+    run_resource: SequentialRunComputerResourcePreparation,
     binding: SequentialAgentRunBinding,
     authority_scope: SequentialAgentRunAuthorityScope,
 ) -> SequentialFixtureComputerCurrentnessProof:
@@ -273,12 +601,16 @@ def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
         if (
             type(mounted_runtime) is not MountedPluginRuntime
             or type(prepared_resource) is not PreparedComputerResource
+            or type(run_resource) is not SequentialRunComputerResourcePreparation
             or type(binding) is not SequentialAgentRunBinding
             or type(authority_scope) is not SequentialAgentRunAuthorityScope
         ):
             raise ValueError
         catalog = mounted_runtime.computer_resources
         direct = prepared_resource.binding
+        run_binding = run_resource.binding
+        run_policy = run_resource.policy
+        run_limits = run_resource.limits
         if (
             type(catalog) is not MountedComputerResourceCatalog
             or type(direct) is not ComputerExecutionBinding
@@ -287,6 +619,14 @@ def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
                 sequential=binding.computer_binding,
                 direct=direct,
             )
+            or not sequential_run_computer_resource_matches_profile(
+                run_resource,
+                binding=run_binding,
+                policy=run_policy,
+                limits=run_limits,
+            )
+            or run_binding != binding.computer_binding
+            or run_resource._direct_binding_for_currentness() != direct
             or binding.payload["host_generation_id"] != direct.host_generation_id
             or authority_scope.payload["binding_digest"] != binding.digest
             or authority_scope.payload["computer_output_flow_id"]
@@ -327,6 +667,10 @@ def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
             binding=binding,
             authority_scope=authority_scope,
             direct_binding=direct,
+            run_resource=run_resource,
+            run_binding=run_binding,
+            run_policy=run_policy,
+            run_limits=run_limits,
             identity=identity,
             facet_identity=_facet_identity(facet),
             runtime_artifact_paths=recipe.runtime_artifact_paths,
@@ -337,6 +681,29 @@ def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
         return proof
     except Exception:
         raise RuntimeError("fixture computer currentness proof is unavailable.") from None
+
+
+def _mint_sequential_computer_currentness_from_prepared_resource(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_resource: PreparedComputerResource,
+    run_resource: SequentialRunComputerResourcePreparation,
+    binding: SequentialAgentRunBinding,
+    authority_scope: SequentialAgentRunAuthorityScope,
+) -> SequentialComputerCurrentnessProof:
+    """Production-neutral mint for one exact freshly prepared resource."""
+
+    return _mint_sequential_fixture_computer_currentness_from_prepared_resource(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        prepared_resource=prepared_resource,
+        run_resource=run_resource,
+        binding=binding,
+        authority_scope=authority_scope,
+    )
 
 
 def _one_current_facet(
@@ -354,6 +721,50 @@ def _one_current_facet(
     if len(matches) != 1 or type(matches[0]) is not ComputerProviderRuntimeFacet:
         raise _ComputerRuntimeIdentityDrift
     return matches[0]
+
+
+def _exact_cancellation_t1_delegation(
+    *,
+    current: SequentialRunDelegation,
+    intent: SequentialRunComputerExecutionIntent,
+    admission_revision: int,
+) -> SequentialRunDelegation:
+    """Recover only the exact post-T1 state hidden by one lawful expiry."""
+
+    if (
+        type(current) is not SequentialRunDelegation
+        or type(intent) is not SequentialRunComputerExecutionIntent
+        or type(admission_revision) is not int
+        or current.active_operation_id is None
+    ):
+        raise ValueError("active computer T1 delegation lineage is unavailable.")
+    if current.state in {
+        SequentialRunDelegationState.ACTIVE,
+        SequentialRunDelegationState.EXHAUSTED,
+    }:
+        if admission_revision != current.revision:
+            raise ValueError("active computer T1 delegation revision drifted.")
+        return current
+    if (
+        current.state is not SequentialRunDelegationState.EXPIRED
+        or admission_revision != current.revision - 1
+    ):
+        raise ValueError("active computer T1 delegation revision drifted.")
+
+    prior = replace(
+        current,
+        state=SequentialRunDelegationState.ACTIVE,
+        revision=admission_revision,
+        state_changed_at=intent.recorded_at,
+    )
+    reproduced = expire_sequential_run_delegation_at_access(
+        prior,
+        expected_revision=admission_revision,
+        observed_at=current.state_changed_at,
+    )
+    if reproduced != current:
+        raise ValueError("expired computer T1 delegation lineage is inconsistent.")
+    return prior
 
 
 def _facet_identity(facet: ComputerProviderRuntimeFacet) -> tuple[object, ...]:
@@ -392,6 +803,67 @@ def _sequential_binding_matches_direct(
         )
     except Exception:
         return False
+
+
+def _prepared_resource_matches_sealed_run_profile(
+    *,
+    prepared: PreparedComputerResource,
+    direct_binding: ComputerExecutionBinding,
+    run_binding: Any,
+    run_policy: SequentialRunComputerPolicy,
+    run_limits: SequentialRunComputerLimits,
+) -> bool:
+    """Compare fresh mounted facts with immutable Run-profile snapshots."""
+
+    try:
+        if (
+            type(prepared) is not PreparedComputerResource
+            or type(prepared.binding) is not ComputerExecutionBinding
+            or type(direct_binding) is not ComputerExecutionBinding
+            or type(run_policy) is not SequentialRunComputerPolicy
+            or type(run_limits) is not SequentialRunComputerLimits
+            or prepared.binding != direct_binding
+            or not _sequential_binding_matches_direct(
+                sequential=run_binding,
+                direct=prepared.binding,
+            )
+            or run_binding["policy_digest"] != run_policy.digest
+            or run_binding["limits_digest"] != run_limits.digest
+            or run_policy.payload["limits_digest"] != run_limits.digest
+        ):
+            return False
+        fresh_limits = sequential_run_computer_limits_from_direct(
+            prepared.mounted_resource.descriptor.limits,
+            platform_family=prepared.binding.platform_family,
+        )
+    except Exception:
+        return False
+    return fresh_limits == run_limits
+
+
+def _delegation_matches_run_policy(
+    *,
+    delegation: SequentialRunDelegation,
+    policy: Any,
+) -> bool:
+    try:
+        scope = delegation.scope.payload
+        return (
+            scope["predicate_count"] == policy["predicate_count"]
+            and scope["allowance_total"] == policy["computer_allowance"]
+            and scope["command_origin"] in tuple(policy["allowed_origins"])
+            and _delegation_lifetime_seconds(scope) == policy["delegation_lifetime_seconds"]
+        )
+    except Exception:
+        return False
+
+
+def _delegation_lifetime_seconds(scope: Any) -> int:
+    from datetime import datetime
+
+    consumed_at = datetime.fromisoformat(scope["consumed_at"].replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(scope["expires_at"].replace("Z", "+00:00"))
+    return int((expires_at - consumed_at).total_seconds())
 
 
 def _canonical_source_roots(value: Any) -> tuple[Path, ...]:

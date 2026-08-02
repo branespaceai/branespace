@@ -31,7 +31,7 @@ from branespace.app.services.agent_runs.sequential.currentness_prelaunch import 
     SequentialAgentPrelaunchFailureCurrentnessCustody,
     capture_sequential_agent_prelaunch_failure_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
@@ -216,6 +216,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                     challenge_id="30000000-0000-4000-8000-000000000003",
                     invocation_id="30000000-0000-4000-8000-000000000004",
                 ),
+                computer_policy=harness.computer_resource.policy,
+                computer_limits=harness.computer_resource.limits,
             )
             self.assertIsNotNone(initialized.custody, initialized)
             assert initialized.custody is not None

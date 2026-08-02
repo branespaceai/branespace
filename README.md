@@ -128,9 +128,18 @@ plus optional per-operation approval selected per predicate. Every known
 validated computer response terminalizes its admitted Move; while the same
 callback and engine worker remain live and unfrozen and the delegation remains
 non-revoked, it returns automatically and may flow onward only through the
-exact bound model/egress or transient initiating-operator result. This is
-architecture authority, not yet a published ADR-117 package or
-production-ready provider.
+exact bound model/egress or transient initiating-operator result.
+
+The source package now exists, and the external Agentic Engine `0.3.0` source
+candidate has an exact current-Core computer -> model -> computer proof through
+its clean-exec worker. Core's production-shaped private path now performs real
+one-use initial controlling-terminal consent, optional exact per-operation
+controlling-terminal consent, atomic computer T1/T2 custody, shared physical
+locking and quarantine, cancellation races, one-shot result delivery, and
+metadata-only non-resuming restart inspection. These are private conformance
+and implementation facts, not a public product surface or release authority:
+there is no public sequential CLI command, HTTP route, Web Shell presenter
+proof flow, or production OS computer provider yet.
 
 ## Development Environment
 

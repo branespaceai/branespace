@@ -7,9 +7,16 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import branespace.app.runtime.computer_supervisor_proxy as computer_supervisor_proxy_module
+import branespace.app.services.agent_runs.sequential.computer_callback as computer_callback_module
+import branespace.app.services.agent_runs.sequential.live_cancellation as live_cancellation_module
 import branespace.app.services.agent_runs.sequential.model_callback_facts as model_facts
 from branespace.app.services.agent_runs.sequential.cancellation import (
     SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.computer_callback import (
+    SequentialAgentComputerCallback,
+    SequentialComputerDeferredResult,
 )
 from branespace.app.services.agent_runs.sequential.coordinator import (
     SequentialAgentRunCoordinator,
@@ -20,6 +27,12 @@ from branespace.app.services.agent_runs.sequential.host_session import (
 from branespace.app.services.agent_runs.sequential.live_cancellation import (
     _create_sequential_agent_live_cancellation_control_slot,
 )
+from branespace.app.services.plugin_runtime.computer_mounts import (
+    ComputerResourceOperationHandoff,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -28,9 +41,11 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
+    expire_sequential_run_delegation_at_access,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
@@ -101,7 +116,11 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
             self.assertFalse(canceller.is_alive())
             self.assertEqual(cancellation_failures, [])
             self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(cancellation_results[0].state, "revoked")
+            self.assertEqual(
+                cancellation_results[0].state,
+                "revoked",
+                cancellation_results[0],
+            )
             self.assertEqual(
                 (result.state, result.reason_code), ("cancelled", "operator_cancelled")
             )
@@ -164,7 +183,11 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
             self.assertFalse(canceller.is_alive())
             self.assertEqual(cancellation_failures, [])
             self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(cancellation_results[0].state, "revoked")
+            self.assertEqual(
+                cancellation_results[0].state,
+                "revoked",
+                cancellation_results[0],
+            )
             self.assertEqual(
                 (result.state, result.reason_code), ("cancelled", "operator_cancelled")
             )
@@ -178,6 +201,394 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 run_id=result.run_id,
                 expected_move_states=(MoveState.COMPLETED,),
             )
+
+    def test_computer_t1_and_cancellation_have_two_serialized_orders(self) -> None:
+        for cancellation_first in (True, False):
+            with self.subTest(cancellation_first=cancellation_first):
+                self._run_computer_cancellation_order(cancellation_first=cancellation_first)
+
+    @unittest.skipUnless(
+        computer_supervisor_proxy_module._OPERATION_CANCELLATION_SIGNAL is not None,
+        "provider cancellation requires POSIX SIGUSR1",
+    )
+    def test_expired_in_flight_computer_cancellation_signals_and_retains_t2(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.execute_bound_computer(request={"
+            "'schema_version': 1, 'executable': '/bin/printf', "
+            "'arguments': ['%s', 'expired-cancel'], 'cwd': '/tmp'})\n"
+            "    return {'schema_version': 1, 'output': []}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+                computer_allowance=2,
+                computer_cancel_response_on_signal=True,
+            ) as arranged,
+        ):
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                delegation_id = connection.execute(
+                    "SELECT delegation_id FROM agent_run_sequential_delegations"
+                ).fetchone()[0]
+            slot = _create_sequential_agent_live_cancellation_control_slot()
+            effect_entered = threading.Event()
+            expiry_committed = threading.Event()
+            cancellation_results: list[SequentialCancellationResult] = []
+            cancellation_failures: list[BaseException] = []
+            expired_observations: list[tuple[object, ...]] = []
+            cancellation_operation_ids: list[str] = []
+            cancellation_signal_results: list[bool] = []
+            materialized_results: list[SequentialComputerDeferredResult] = []
+            expires_at = arranged.computer_plan.payload["delegation_expires_at"]
+            if type(delegation_id) is not str or type(expires_at) is not str:
+                raise AssertionError("sequential cancellation fixture identity is invalid")
+            exact_invoke = ComputerResourceOperationHandoff.invoke
+            exact_request_cancellation = (
+                SequentialAgentComputerCallback.request_active_operation_cancellation
+            )
+            exact_materialize = SequentialComputerDeferredResult.materialize_for_callback_delivery
+            exact_computer_timestamp = computer_callback_module._utc_timestamp
+
+            def computer_timestamp() -> str:
+                return expires_at if expiry_committed.is_set() else exact_computer_timestamp()
+
+            def blocked_invoke(handoff, *args, **kwargs):
+                effect_entered.set()
+                return exact_invoke(handoff, *args, **kwargs)
+
+            def observed_request_cancellation(callback, *, operation_id):
+                cancellation_operation_ids.append(operation_id)
+                signalled = exact_request_cancellation(
+                    callback,
+                    operation_id=operation_id,
+                )
+                cancellation_signal_results.append(signalled)
+                return signalled
+
+            def observed_materialize(deferred):
+                materialized_results.append(deferred)
+                return exact_materialize(deferred)
+
+            def cancel() -> None:
+                try:
+                    control = slot.wait_for_control(timeout_seconds=2)
+                    if not effect_entered.wait(timeout=10):
+                        raise AssertionError("computer effect barrier was not reached")
+                    with closing(
+                        connect_existing_database(database_path(arranged.app_home))
+                    ) as connection:
+                        transactions = SQLiteUnitOfWork(connection)
+                        delegations = SQLiteSequentialRunDelegationStore(
+                            connection,
+                            transactions=transactions,
+                        )
+                        active = delegations.get(delegation_id)
+                        if (
+                            active is None
+                            or active.state is not SequentialRunDelegationState.ACTIVE
+                            or active.active_operation_id is None
+                        ):
+                            raise AssertionError("active computer T1 was not durable")
+                        expired = expire_sequential_run_delegation_at_access(
+                            active,
+                            expected_revision=active.revision,
+                            observed_at=expires_at,
+                        )
+                        with transactions.transaction() as scope:
+                            persisted = delegations.compare_and_set(
+                                scope=scope,
+                                expected_revision=active.revision,
+                                expected_state=active.state,
+                                replacement=expired,
+                            )
+                    expired_observations.append(
+                        (
+                            persisted.state,
+                            persisted.revision,
+                            persisted.active_operation_id,
+                        )
+                    )
+                    expiry_committed.set()
+                    cancellation_results.append(control.cancel(reason_code="operator_cancelled"))
+                except BaseException as exc:
+                    cancellation_failures.append(exc)
+
+            canceller = threading.Thread(target=cancel)
+            canceller.start()
+            with (
+                patch.object(
+                    computer_callback_module,
+                    "_utc_timestamp",
+                    new=computer_timestamp,
+                ),
+                patch.object(live_cancellation_module, "_now", return_value=expires_at),
+                patch.object(
+                    ComputerResourceOperationHandoff,
+                    "invoke",
+                    new=blocked_invoke,
+                ),
+                patch.object(
+                    SequentialAgentComputerCallback,
+                    "request_active_operation_cancellation",
+                    new=observed_request_cancellation,
+                ),
+                patch.object(
+                    SequentialComputerDeferredResult,
+                    "materialize_for_callback_delivery",
+                    new=observed_materialize,
+                ),
+            ):
+                result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                    arranged.custody
+                )
+            canceller.join(timeout=10)
+
+            self.assertFalse(canceller.is_alive())
+            self.assertEqual(cancellation_failures, [])
+            self.assertEqual(len(cancellation_results), 1)
+            self.assertEqual(cancellation_results[0].state, "revoked")
+            self.assertEqual(
+                (result.state, result.reason_code),
+                ("cancelled", "operator_cancelled"),
+            )
+            self.assertEqual(len(expired_observations), 1)
+            expired_state, expired_revision, expired_operation_id = expired_observations[0]
+            self.assertIs(expired_state, SequentialRunDelegationState.EXPIRED)
+            self.assertEqual(expired_revision, 3)
+            self.assertEqual(cancellation_operation_ids, [expired_operation_id])
+            self.assertEqual(cancellation_signal_results, [True])
+            self.assertEqual(materialized_results, [])
+
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                delegation = SQLiteSequentialRunDelegationStore(connection).get(delegation_id)
+                moves = SQLiteRuntimeStore(connection).list_moves_for_run(result.run_id)
+                operation = SQLiteSequentialRunComputerExecutionStore(connection).get_operation(
+                    expired_operation_id
+                )
+                reservations = connection.execute(
+                    "SELECT COUNT(*) FROM computer_execution_physical_resource_reservations"
+                ).fetchone()[0]
+            self.assertIsNotNone(delegation)
+            self.assertIsNotNone(operation)
+            assert delegation is not None and operation is not None
+            self.assertIs(delegation.state, SequentialRunDelegationState.CLOSED)
+            self.assertEqual(delegation.revision, 6)
+            self.assertIs(
+                delegation.terminal_reason,
+                SequentialRunDelegationTerminalReason.RUN_CANCELLED,
+            )
+            self.assertEqual(tuple(move.state for move in moves), (MoveState.COMPLETED,))
+            self.assertEqual(operation.state.value, "terminal_recorded")
+            self.assertEqual(operation.provider_outcome, "cancelled")
+            self.assertEqual(reservations, 0)
+
+    def _run_computer_cancellation_order(self, *, cancellation_first: bool) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.execute_bound_computer(request={"
+            "'schema_version': 1, 'executable': '/bin/printf', "
+            "'arguments': ['%s', 'cancel-race'], 'cwd': '/tmp'})\n"
+            "    return {'schema_version': 1, 'output': []}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+                computer_allowance=2,
+                computer_cancel_response_on_signal=not cancellation_first,
+            ) as arranged,
+        ):
+            slot = _create_sequential_agent_live_cancellation_control_slot()
+            callback_entered = threading.Event()
+            effect_entered = threading.Event()
+            release_owner = threading.Event()
+            cancellation_results: list[SequentialCancellationResult] = []
+            cancellation_failures: list[BaseException] = []
+            durable_observations: list[tuple[object, ...]] = []
+            cancellation_operation_ids: list[str] = []
+            provider_call_count = 0
+            exact_execute = SequentialAgentWorkerHostSession.execute_bound_computer
+            exact_invoke = ComputerResourceOperationHandoff.invoke
+            exact_request_cancellation = (
+                SequentialAgentComputerCallback.request_active_operation_cancellation
+            )
+
+            def blocked_execute(host, *, operation_ordinal, payload):
+                callback_entered.set()
+                if not release_owner.wait(timeout=10):
+                    raise AssertionError("computer pre-T1 barrier was not released")
+                return exact_execute(
+                    host,
+                    operation_ordinal=operation_ordinal,
+                    payload=payload,
+                )
+
+            def blocked_invoke(handoff, *args, **kwargs):
+                nonlocal provider_call_count
+                provider_call_count += 1
+                effect_entered.set()
+                return exact_invoke(handoff, *args, **kwargs)
+
+            def observed_request_cancellation(callback, *, operation_id):
+                cancellation_operation_ids.append(operation_id)
+                return exact_request_cancellation(
+                    callback,
+                    operation_id=operation_id,
+                )
+
+            def cancel() -> None:
+                try:
+                    control = slot.wait_for_control(timeout_seconds=2)
+                    barrier = callback_entered if cancellation_first else effect_entered
+                    if not barrier.wait(timeout=10):
+                        raise AssertionError("computer cancellation barrier was not reached")
+                    cancellation = control.cancel(reason_code="operator_cancelled")
+                    cancellation_results.append(cancellation)
+                    with closing(
+                        connect_existing_database(database_path(arranged.app_home))
+                    ) as connection:
+                        delegation = connection.execute(
+                            """
+                            SELECT state, revision, active_operation_id
+                            FROM agent_run_sequential_delegations
+                            """
+                        ).fetchone()
+                        moves = connection.execute(
+                            "SELECT state FROM moves ORDER BY sequence"
+                        ).fetchall()
+                        operations = connection.execute(
+                            """
+                            SELECT operation_id, state
+                            FROM agent_run_sequential_computer_operations
+                            ORDER BY move_sequence
+                            """
+                        ).fetchall()
+                        reservations = connection.execute(
+                            """
+                            SELECT COUNT(*)
+                            FROM computer_execution_physical_resource_reservations
+                            """
+                        ).fetchone()[0]
+                    durable_observations.append(
+                        (
+                            tuple(delegation),
+                            tuple(tuple(row) for row in moves),
+                            tuple(tuple(row) for row in operations),
+                            reservations,
+                        )
+                    )
+                except BaseException as exc:
+                    cancellation_failures.append(exc)
+                finally:
+                    if cancellation_first:
+                        release_owner.set()
+
+            canceller = threading.Thread(target=cancel)
+            canceller.start()
+            if cancellation_first:
+                with (
+                    patch.object(
+                        SequentialAgentWorkerHostSession,
+                        "execute_bound_computer",
+                        blocked_execute,
+                    ),
+                    patch.object(
+                        ComputerResourceOperationHandoff,
+                        "invoke",
+                        autospec=True,
+                    ) as provider_invoke,
+                    patch.object(
+                        SequentialAgentComputerCallback,
+                        "request_active_operation_cancellation",
+                        new=observed_request_cancellation,
+                    ),
+                ):
+                    result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                        arranged.custody
+                    )
+                provider_invoke.assert_not_called()
+            else:
+                with (
+                    patch.object(
+                        ComputerResourceOperationHandoff,
+                        "invoke",
+                        new=blocked_invoke,
+                    ),
+                    patch.object(
+                        SequentialAgentComputerCallback,
+                        "request_active_operation_cancellation",
+                        new=observed_request_cancellation,
+                    ),
+                ):
+                    result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                        arranged.custody
+                    )
+            canceller.join(timeout=10)
+
+            self.assertFalse(canceller.is_alive())
+            self.assertEqual(cancellation_failures, [])
+            self.assertEqual(len(cancellation_results), 1)
+            self.assertEqual(
+                cancellation_results[0].state,
+                "revoked",
+                cancellation_results[0],
+            )
+            self.assertEqual(
+                (result.state, result.reason_code),
+                ("cancelled", "operator_cancelled"),
+            )
+            self.assertEqual(len(durable_observations), 1)
+            delegation, moves, operations, reservations = durable_observations[0]
+            if cancellation_first:
+                self.assertEqual(delegation, ("revoked", 2, None))
+                self.assertEqual((moves, operations, reservations), ((), (), 0))
+                self.assertEqual(provider_call_count, 0)
+                self.assertEqual(cancellation_operation_ids, [])
+                expected_move_states = ()
+            else:
+                self.assertEqual(delegation[0], "revoked")
+                self.assertIn(delegation[1], (3, 4))
+                if delegation[2] is None:
+                    self.assertEqual(moves, ((MoveState.COMPLETED.value,),))
+                    self.assertEqual(len(operations), 1)
+                    self.assertEqual(operations[0][1], "terminal_recorded")
+                    self.assertEqual(reservations, 0)
+                else:
+                    self.assertEqual(delegation[1], 3)
+                    self.assertEqual(moves, ((MoveState.RUNNING.value,),))
+                    self.assertEqual(operations, ((delegation[2], "intent_recorded"),))
+                    self.assertEqual(reservations, 1)
+                self.assertEqual(provider_call_count, 1)
+                self.assertEqual(cancellation_operation_ids, [operations[0][0]])
+                expected_move_states = (MoveState.COMPLETED,)
+            self._assert_cancelled_aggregate(
+                arranged.app_home,
+                job_id=result.job_id,
+                run_id=result.run_id,
+                expected_move_states=expected_move_states,
+            )
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                final_operations = connection.execute(
+                    """
+                    SELECT state
+                    FROM agent_run_sequential_computer_operations
+                    ORDER BY move_sequence
+                    """
+                ).fetchall()
+                final_reservations = connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM computer_execution_physical_resource_reservations
+                    """
+                ).fetchone()[0]
+            self.assertEqual(
+                tuple(tuple(row) for row in final_operations),
+                () if cancellation_first else (("terminal_recorded",),),
+            )
+            self.assertEqual(final_reservations, 0)
 
     def _assert_cancelled_aggregate(
         self,

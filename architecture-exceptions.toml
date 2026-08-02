@@ -11,47 +11,55 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/agent_runs/sequential"
-ceiling = 41
+ceiling = 67
 owner = "ADR-123"
-reason = "Keep the internal sequential runtime split across lifecycle, currentness, Memory, model, cancellation, worker custody, terminalization, inspection, and composition owners."
+reason = "Keep the internal sequential runtime split across lifecycle, consumption authority, explicit fixture seams, currentness, Memory generation custody, model and computer callbacks, trusted approval, cancellation, terminal integrity, inspection, and composition owners."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
-ceiling = 17
+ceiling = 18
 owner = "ADR-123"
-reason = "Admit the profile-specific durable sequential run-delegation adapter as one isolated SQLite package."
+reason = "Admit the profile-specific durable sequential Run challenge and delegation adapters as isolated SQLite packages."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/kernel/domain/agents"
-ceiling = 20
+ceiling = 33
 owner = "ADR-123"
-reason = "Keep the closed sequential agent contracts, delegation state, inspection values, and session metadata as profile-specific domain modules."
+reason = "Keep the closed sequential agent, challenge, computer delegation, approval, inspection, and session contracts as focused profile-specific domain modules."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/kernel/ports"
-ceiling = 17
+ceiling = 20
 owner = "ADR-123"
-reason = "Admit the abstract sequential run-delegation persistence port without leaking SQLite into the kernel."
+reason = "Admit abstract sequential Run challenge, computer operation, approval, and delegation persistence ports without leaking SQLite into the kernel."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/runs"
-ceiling = 20
+ceiling = 37
 owner = "ADR-123"
-reason = "Keep ADR-123 lifecycle, currentness, Memory, model, cancellation, session, and terminalization conformance in focused integration modules."
+reason = "Keep ADR-123 lifecycle, transactional authority, currentness, Memory, model, challenge expiry, computer approval, cancellation, session, inspection, and terminalization conformance in focused integration modules."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/integration/computer"
+ceiling = 17
+owner = "ADR-123"
+reason = "Keep the delegated-computer shared-reservation persistence proof separate from direct challenge, execution, presentation, and supervision integration suites."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/system/agents/runs"
-ceiling = 20
+ceiling = 22
 owner = "ADR-123"
-reason = "Keep independently runnable ADR-123 worker execution, cancellation, Memory, restart-inspection, and dynamic-Move proofs with their focused harness modules."
+reason = "Keep independently runnable ADR-123 worker execution, cancellation, Memory, computer callback, cross-role, restart-inspection, and dynamic-Move proofs with focused harness modules."
 review_by = 2026-10-31

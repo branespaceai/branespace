@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from threading import get_ident
 from typing import Any
 
+from branespace.app.services.agent_runs.sequential.computer_callback import (
+    SequentialAgentComputerCallback as _ComputerCallback,
+)
+from branespace.app.services.agent_runs.sequential.computer_callback_contracts import (
+    SequentialComputerCallbackIdentity,
+)
 from branespace.app.services.agent_runs.sequential.currentness import (
     SequentialAgentExecutionCurrentnessCustody as _ExecutionCurrentness,
 )
@@ -210,6 +216,7 @@ def _require_host_collaborators(
     lifecycle: object,
     model_callback: object,
     memory_callback: object | None,
+    computer_callback: object,
 ) -> None:
     if type(run) is not Run or run.state is not RunState.RUNNING:
         raise TypeError("run must be one exact running Run.")
@@ -233,6 +240,8 @@ def _require_host_collaborators(
         raise TypeError("sequential Move lifecycle owner must be exact.")
     if type(model_callback) is not _ModelCallback:
         raise TypeError("bound model callback must be exact.")
+    if type(computer_callback) is not _ComputerCallback:
+        raise TypeError("bound computer callback must be exact.")
 
     try:
         predicate_job = object.__getattribute__(session_predicate, "_job")
@@ -250,6 +259,10 @@ def _require_host_collaborators(
         model_lifecycle = object.__getattribute__(model_callback, "_lifecycle")
         model_session = object.__getattribute__(model_callback, "_session")
         model_thread = object.__getattribute__(model_callback, "_owner_thread_id")
+        computer_identity = object.__getattribute__(computer_callback, "_identity")
+        computer_lifecycle = object.__getattribute__(computer_callback, "_lifecycle")
+        computer_currentness = object.__getattribute__(computer_callback, "_currentness")
+        computer_thread = object.__getattribute__(computer_callback, "_owner_thread_id")
         currentness_job = object.__getattribute__(currentness, "_job")
         currentness_run = object.__getattribute__(currentness, "_run")
         currentness_binding = object.__getattribute__(currentness, "_binding")
@@ -309,9 +322,21 @@ def _require_host_collaborators(
             or model_identity.authority_scope_digest != authority_scope_digest
             or model_identity.worker_generation_id != worker_generation_id
             or model_identity.memory_mode != memory_mode
+            or type(computer_identity) is not SequentialComputerCallbackIdentity
+            or computer_lifecycle is not lifecycle
+            or computer_currentness is not currentness
+            or computer_identity.invocation_id != delegation.scope.invocation_id
+            or computer_identity.job_id != predicate_job.id
+            or computer_identity.run_id != run.id
+            or computer_identity.delegation_id != delegation.delegation_id
+            or computer_identity.delegation_scope_digest != delegation.delegation_scope_digest
+            or computer_identity.binding_digest != binding_digest
+            or computer_identity.authority_scope_digest != authority_scope_digest
+            or computer_identity.worker_generation_id != worker_generation_id
             or predicate_thread != thread_id
             or lifecycle_thread != thread_id
             or model_thread != thread_id
+            or computer_thread != thread_id
         )
     except Exception:
         raise TypeError("worker-host authority affinity is unavailable.") from None
@@ -325,6 +350,11 @@ def _require_host_collaborators(
             memory_callback_mode = object.__getattribute__(memory_callback, "_memory_mode")
             memory_input = object.__getattribute__(memory_callback, "_original_input")
             memory_thread = object.__getattribute__(memory_callback, "_owner_thread_id")
+            memory_session = object.__getattribute__(memory_callback, "_session")
+            memory_worker_generation = object.__getattribute__(
+                memory_callback,
+                "_worker_generation_id",
+            )
             memory_facts = object.__getattribute__(memory_callback, "_facts")
             facts_identity = object.__getattribute__(memory_facts, "_identity")
         except Exception:
@@ -338,6 +368,8 @@ def _require_host_collaborators(
                 or memory_callback_mode != memory_mode
                 or memory_input != original_input
                 or memory_thread != thread_id
+                or memory_session is not currentness
+                or memory_worker_generation != worker_generation_id
                 or memory_identity.invocation_id != delegation.scope.invocation_id
                 or memory_identity.run_id != run.id
                 or memory_identity.delegation_id != delegation.delegation_id

@@ -9,10 +9,29 @@ from branespace.data_layer.sqlite.computer_executions.records import (
     _operation_from_row,
     _require_uuid,
 )
+from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
+    _reservation_row_matches_run_operation,
+    _run_intent_matches_operation,
+)
 from branespace.data_layer.sqlite.events.store import event_from_row
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
+    decode_json,
     encode_canonical_json,
+)
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    SequentialRunComputerExecutionIntent,
+    SequentialRunComputerExecutionTerminal,
+    SequentialRunComputerExecutionValidationError,
+    SequentialRunComputerOperationRecord,
+    SequentialRunComputerOperationState,
+    validate_sequential_run_computer_execution_terminal_intent,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentSessionMetadataValidationError,
+    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
@@ -49,6 +68,33 @@ from branespace.kernel.ports.computer_executions import (
 )
 
 _EVENT_COLUMNS_SQL = "sequence, id, event_type, actor_id, source, payload_json, created_at"
+_COMMON_RESERVATION_TABLE = "computer_execution_physical_resource_reservations"
+_RUN_OPERATION_COLUMNS = (
+    "schema_id",
+    "schema_version",
+    "operation_id",
+    "invocation_id",
+    "job_id",
+    "run_id",
+    "move_id",
+    "move_sequence",
+    "delegation_id",
+    "delegation_scope_digest",
+    "allowance_ordinal",
+    "physical_resource_lock_id",
+    "binding_digest",
+    "policy_digest",
+    "limits_digest",
+    "plan_commitment",
+    "operation_request_commitment",
+    "state",
+    "intent_event_id",
+    "terminal_event_id",
+    "provider_outcome",
+    "created_at",
+    "updated_at",
+)
+_RUN_OPERATION_COLUMNS_SQL = ", ".join(_RUN_OPERATION_COLUMNS)
 
 
 class _ComputerExecutionAdmissionRecordReader(Protocol):
@@ -61,6 +107,35 @@ class _ComputerExecutionAdmissionRecordReader(Protocol):
         self,
         authority_id: str,
     ) -> ComputerSupervisedAuthority | None: ...
+
+
+def list_shared_quarantining_physical_resource_lock_ids(
+    connection: sqlite3.Connection,
+) -> tuple[str, ...]:
+    """Compatibility bridge to the narrow shared-evidence module."""
+
+    from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
+        list_shared_quarantining_physical_resource_lock_ids as read_shared,
+    )
+
+    return read_shared(connection)
+
+
+def list_shared_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+    connection: sqlite3.Connection,
+    *,
+    operation: SequentialRunComputerOperationRecord,
+) -> tuple[str, ...]:
+    """Compatibility bridge to the narrow shared-evidence module."""
+
+    from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
+        list_shared_quarantining_physical_resource_lock_ids_excluding_exact_run_operation as read_shared_excluding,
+    )
+
+    return read_shared_excluding(
+        connection,
+        operation=operation,
+    )
 
 
 class _SQLiteComputerExecutionEvidence:
@@ -99,11 +174,43 @@ class _SQLiteComputerExecutionEvidence:
         return tuple(quarantining)
 
     def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]:
-        """Enumerate authoritative locks in first canonical intent-event order."""
+        """Enumerate canonical quarantine plus common operational locks."""
+
+        return self._list_quarantining_physical_resource_lock_ids(
+            excluded_run_operation=None,
+        )
+
+    def list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+        self,
+        *,
+        operation: SequentialRunComputerOperationRecord,
+    ) -> tuple[str, ...]:
+        """Enumerate quarantine after proving and excluding one exact run T1."""
+
+        exact = SequentialRunComputerOperationRecord(operation.payload)
+        if (
+            exact != operation
+            or exact.state is not SequentialRunComputerOperationState.INTENT_RECORDED
+        ):
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer operation is invalid."
+            )
+        self._require_exact_run_operation_exclusion_evidence(exact)
+        return self._list_quarantining_physical_resource_lock_ids(
+            excluded_run_operation=exact,
+        )
+
+    def _list_quarantining_physical_resource_lock_ids(
+        self,
+        *,
+        excluded_run_operation: SequentialRunComputerOperationRecord | None,
+    ) -> tuple[str, ...]:
+        """Enumerate canonical quarantine plus common operational locks."""
 
         self._raise_for_orphan_operation_projection()
         locks: list[str] = []
         seen: set[str] = set()
+        canonical_locks: list[tuple[int, str]] = []
         for event, fact in self._canonical_intent_evidence():
             operation: ComputerExecutionOperationRecord | None
             try:
@@ -116,7 +223,37 @@ class _SQLiteComputerExecutionEvidence:
                 intent_event_id=event.id,
             ):
                 continue
-            lock_id = fact.physical_resource_lock_id
+            canonical_locks.append((event.sequence, fact.physical_resource_lock_id))
+        canonical_locks.extend(
+            self._canonical_run_quarantining_locks(
+                excluded_operation=excluded_run_operation,
+            )
+        )
+        for _, lock_id in sorted(canonical_locks):
+            if lock_id not in seen:
+                seen.add(lock_id)
+                locks.append(lock_id)
+        for lock_id in self._run_intent_recorded_projection_locks(
+            excluded_operation=excluded_run_operation,
+        ):
+            if lock_id not in seen:
+                seen.add(lock_id)
+                locks.append(lock_id)
+        rows = self._connection.execute(
+            f"""
+            SELECT physical_resource_lock_id, operation_schema_id,
+                   operation_id, reserved_at
+            FROM {_COMMON_RESERVATION_TABLE}
+            ORDER BY reserved_at, operation_id
+            """
+        ).fetchall()
+        for row in rows:
+            lock_id = row["physical_resource_lock_id"]
+            if excluded_run_operation is not None and _reservation_row_matches_run_operation(
+                row,
+                operation=excluded_run_operation,
+            ):
+                continue
             if lock_id not in seen:
                 seen.add(lock_id)
                 locks.append(lock_id)
@@ -134,6 +271,10 @@ class _SQLiteComputerExecutionEvidence:
         """
 
         self._raise_for_orphan_operation_projection()
+        if self.physical_resource_has_operational_reservation(physical_resource_lock_id):
+            return True
+        if self.run_delegated_physical_resource_is_quarantined(physical_resource_lock_id):
+            return True
         for event in self._canonical_events_in_fixed_pages(
             event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
         ):
@@ -151,6 +292,38 @@ class _SQLiteComputerExecutionEvidence:
             ):
                 return True
         return False
+
+    def run_delegated_physical_resource_is_quarantined(
+        self,
+        physical_resource_lock_id: str,
+    ) -> bool:
+        """Fail closed over run ledger truth and intact intent projections."""
+
+        event_truth_quarantines = any(
+            lock_id == physical_resource_lock_id
+            for _, lock_id in self._canonical_run_quarantining_locks()
+        )
+        return event_truth_quarantines or physical_resource_lock_id in (
+            self._run_intent_recorded_projection_locks()
+        )
+
+    def physical_resource_has_operational_reservation(
+        self,
+        physical_resource_lock_id: str,
+        *,
+        excluded_operation_id: str | None = None,
+    ) -> bool:
+        """Read the authoritative cross-profile operational reservation."""
+
+        row = self._connection.execute(
+            f"""
+            SELECT operation_id
+            FROM {_COMMON_RESERVATION_TABLE}
+            WHERE physical_resource_lock_id = ?
+            """,
+            (physical_resource_lock_id,),
+        ).fetchone()
+        return row is not None and row["operation_id"] != excluded_operation_id
 
     def quarantining_operation_for_physical_resource_lock(
         self,
@@ -215,6 +388,268 @@ class _SQLiteComputerExecutionEvidence:
         ):
             evidence.append((event, self._intent_fact_from_event(event)))
         return tuple(evidence)
+
+    def _canonical_run_quarantining_locks(
+        self,
+        *,
+        excluded_operation: SequentialRunComputerOperationRecord | None = None,
+    ) -> tuple[tuple[int, str], ...]:
+        """Return unresolved run locks from the append-only event ledger.
+
+        A run-delegated intent is cleared only by exactly one later terminal
+        event from the same ledger actor whose complete domain value validates
+        against that exact intent. Operation and reservation tables are useful
+        projections, but neither is authority for releasing the resource.
+        """
+
+        terminals = tuple(
+            self._canonical_events_in_fixed_pages(
+                event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+            )
+        )
+        quarantining: list[tuple[int, str]] = []
+        for intent_event in self._canonical_events_in_fixed_pages(
+            event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+        ):
+            intent = self._run_intent_from_event(intent_event)
+            expected_actor_id = self._run_intent_actor_from_job(intent)
+            candidates = tuple(
+                terminal_event
+                for terminal_event in terminals
+                if terminal_event.payload.get("operation_id") == intent.operation_id
+            )
+            quarantines = (
+                expected_actor_id is None
+                or intent_event.actor_id != expected_actor_id
+                or len(candidates) != 1
+                or not self._run_terminal_clears_intent(
+                    candidates[0],
+                    intent_event=intent_event,
+                    intent=intent,
+                    expected_actor_id=expected_actor_id,
+                )
+            )
+            if quarantines:
+                if excluded_operation is not None and _run_intent_matches_operation(
+                    intent_event,
+                    intent=intent,
+                    operation=excluded_operation,
+                ):
+                    continue
+                quarantining.append(
+                    (
+                        intent_event.sequence,
+                        intent.payload["physical_resource_lock_id"],
+                    )
+                )
+        return tuple(quarantining)
+
+    def _run_intent_recorded_projection_locks(
+        self,
+        *,
+        excluded_operation: SequentialRunComputerOperationRecord | None = None,
+    ) -> tuple[str, ...]:
+        """Retain intact orphan T1 projections as fail-closed quarantine.
+
+        The event ledger remains canonical, but losing both an intent event and
+        its common reservation cannot turn a surviving intent-recorded T1
+        projection into permission to dispatch another effect.  A malformed
+        projection is not safe enough to identify a lock and therefore makes
+        the whole quarantine read unavailable.
+        """
+
+        try:
+            rows = self._connection.execute(
+                f"""
+                SELECT {_RUN_OPERATION_COLUMNS_SQL}
+                FROM agent_run_sequential_computer_operations
+                WHERE state = 'intent_recorded'
+                ORDER BY created_at, operation_id
+                """
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise ComputerExecutionPersistenceError(
+                "run-delegated computer intent projections could not be read."
+            ) from exc
+        locks: list[str] = []
+        for row in rows:
+            try:
+                operation = SequentialRunComputerOperationRecord(
+                    {column: row[column] for column in _RUN_OPERATION_COLUMNS}
+                )
+            except (
+                IndexError,
+                KeyError,
+                TypeError,
+                ValueError,
+                SequentialRunComputerExecutionValidationError,
+            ) as exc:
+                raise ComputerExecutionPersistenceError(
+                    "run-delegated computer intent projection is invalid."
+                ) from exc
+            if operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED:
+                raise ComputerExecutionPersistenceError(
+                    "run-delegated computer intent projection has invalid state."
+                )
+            if excluded_operation is not None and operation == excluded_operation:
+                continue
+            locks.append(operation.payload["physical_resource_lock_id"])
+        return tuple(locks)
+
+    def _require_exact_run_operation_exclusion_evidence(
+        self,
+        operation: SequentialRunComputerOperationRecord,
+    ) -> None:
+        """Prove the exact ledger/projection/reservation triple before exclusion."""
+
+        intent_matches: list[tuple[Event, SequentialRunComputerExecutionIntent]] = []
+        for event in self._canonical_events_in_fixed_pages(
+            event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+        ):
+            intent = self._run_intent_from_event(event)
+            if intent.operation_id == operation.operation_id:
+                intent_matches.append((event, intent))
+        if len(intent_matches) != 1 or not _run_intent_matches_operation(
+            intent_matches[0][0],
+            intent=intent_matches[0][1],
+            operation=operation,
+        ):
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer operation lacks exact canonical intent."
+            )
+        intent_event, intent = intent_matches[0]
+        expected_actor_id = self._run_intent_actor_from_job(intent)
+        terminal_matches = tuple(
+            event
+            for event in self._canonical_events_in_fixed_pages(
+                event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+            )
+            if event.payload.get("operation_id") == operation.operation_id
+        )
+        if (
+            expected_actor_id is None
+            or intent_event.actor_id != expected_actor_id
+            or terminal_matches
+        ):
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer intent lineage is not active and exact."
+            )
+
+        try:
+            rows = self._connection.execute(
+                f"""
+                SELECT {_RUN_OPERATION_COLUMNS_SQL}
+                FROM agent_run_sequential_computer_operations
+                WHERE operation_id = ?
+                """,
+                (operation.operation_id,),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer projection could not be read."
+            ) from exc
+        if len(rows) != 1:
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer projection is not unique."
+            )
+        try:
+            projected = SequentialRunComputerOperationRecord(
+                {column: rows[0][column] for column in _RUN_OPERATION_COLUMNS}
+            )
+        except (IndexError, KeyError, TypeError, ValueError) as exc:
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer projection is invalid."
+            ) from exc
+        if projected != operation:
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer projection does not match."
+            )
+
+        reservation_rows = self._connection.execute(
+            f"""
+            SELECT physical_resource_lock_id, operation_schema_id,
+                   operation_id, reserved_at
+            FROM {_COMMON_RESERVATION_TABLE}
+            WHERE physical_resource_lock_id = ?
+            """,
+            (operation.payload["physical_resource_lock_id"],),
+        ).fetchall()
+        if len(reservation_rows) != 1 or not _reservation_row_matches_run_operation(
+            reservation_rows[0],
+            operation=operation,
+        ):
+            raise ComputerExecutionPersistenceError(
+                "excluded run-delegated computer operation lacks its exact reservation."
+            )
+
+    def _run_intent_from_event(
+        self,
+        event: Event,
+    ) -> SequentialRunComputerExecutionIntent:
+        try:
+            return SequentialRunComputerExecutionIntent(event.payload)
+        except SequentialRunComputerExecutionValidationError as exc:
+            raise ComputerExecutionPersistenceError(
+                "canonical run-delegated computer intent is invalid."
+            ) from exc
+
+    def _run_intent_actor_from_job(
+        self,
+        intent: SequentialRunComputerExecutionIntent,
+    ) -> str | None:
+        """Resolve the selected provider-plugin actor from durable Job lineage."""
+
+        try:
+            row = self._connection.execute(
+                "SELECT job_type, payload_json FROM jobs WHERE id = ?",
+                (intent.payload["job_id"],),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise ComputerExecutionPersistenceError(
+                "run-delegated computer intent Job lineage could not be read."
+            ) from exc
+        if row is None or row["job_type"] != "agent.run.v1":
+            return None
+        try:
+            metadata = validate_sequential_agent_run_job_metadata(decode_json(row["payload_json"]))
+        except JsonCodecError, SequentialAgentSessionMetadataValidationError:
+            return None
+        actor_id = metadata.get("agent_provider_plugin_id")
+        expected_lineage = (
+            (metadata.get("invocation_id"), intent.payload["invocation_id"]),
+            (metadata.get("delegation_id"), intent.payload["delegation_id"]),
+            (
+                metadata.get("delegation_scope_digest"),
+                intent.payload["delegation_scope_digest"],
+            ),
+            (metadata.get("plan_commitment"), intent.payload["plan_commitment"]),
+            (metadata.get("binding_digest"), intent.payload["agent_binding_digest"]),
+        )
+        if any(actual != expected for actual, expected in expected_lineage):
+            return None
+        assert type(actor_id) is str
+        return actor_id
+
+    def _run_terminal_clears_intent(
+        self,
+        event: Event,
+        *,
+        intent_event: Event,
+        intent: SequentialRunComputerExecutionIntent,
+        expected_actor_id: str,
+    ) -> bool:
+        if event.sequence <= intent_event.sequence or event.actor_id != expected_actor_id:
+            return False
+        try:
+            terminal = SequentialRunComputerExecutionTerminal(event.payload)
+            validate_sequential_run_computer_execution_terminal_intent(
+                terminal,
+                intent=intent,
+                intent_event_id=intent_event.id,
+            )
+        except SequentialRunComputerExecutionValidationError:
+            return False
+        return True
 
     def _canonical_events_in_fixed_pages(
         self,

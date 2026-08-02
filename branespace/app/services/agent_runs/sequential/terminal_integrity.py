@@ -36,6 +36,7 @@ from branespace.app.services.agent_runs.sequential.session_initialization import
     InitializedSequentialAgentSessionClaim,
 )
 from branespace.app.services.agent_runs.sequential.terminal_fact_integrity import (
+    SequentialTerminalIntegrityComputerOperations,
     SequentialTerminalIntegrityError,
     SequentialTerminalIntegrityEvents,
     SequentialTerminalIntegrityRelations,
@@ -58,6 +59,9 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalStore,
+)
 from branespace.kernel.ports.transactions import TransactionScope
 
 _WORKER_TERMINATION_PROOF_SEAL = object()
@@ -339,6 +343,8 @@ class SequentialAgentRunTerminalIntegrityFence:
         transactions: SequentialTerminalTransactionVerifier,
         events: SequentialTerminalIntegrityEvents,
         relations: SequentialTerminalIntegrityRelations,
+        computer_operations: SequentialTerminalIntegrityComputerOperations,
+        computer_approvals: SequentialComputerOperationApprovalStore,
         currentness: (
             SequentialAgentExecutionCurrentnessCustody
             | SequentialAgentPrelaunchFailureCurrentnessCustody
@@ -355,6 +361,9 @@ class SequentialAgentRunTerminalIntegrityFence:
             (events, "list_events_by_type"),
             (relations, "get_relation"),
             (relations, "list_relations_for_target_by_types"),
+            (computer_operations, "get_operation"),
+            (computer_operations, "get_physical_resource_reservation"),
+            (computer_approvals, "get_nonterminal_for_run"),
             (currentness, currentness_method),
         )
         if type(currentness) not in {
@@ -365,6 +374,8 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._transactions = transactions
         self._events = events
         self._relations = relations
+        self._computer_operations = computer_operations
+        self._computer_approvals = computer_approvals
         self._currentness = currentness
 
     def require_terminalizable_in_current_transaction(
@@ -391,9 +402,11 @@ class SequentialAgentRunTerminalIntegrityFence:
             terminal_kind=terminal_kind,
             reason_code=reason_code,
         )
+        _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
         _require_lifecycle_facts(
             events=self._events,
             relations=self._relations,
+            computer_operations=self._computer_operations,
             metadata=metadata,
             delegation=delegation,
             moves=moves,
@@ -428,14 +441,29 @@ class SequentialAgentRunTerminalIntegrityFence:
             terminal_kind=terminal_kind,
             reason_code=reason_code,
         )
+        _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
         _require_lifecycle_facts(
             events=self._events,
             relations=self._relations,
+            computer_operations=self._computer_operations,
             metadata=metadata,
             delegation=delegation,
             moves=moves,
             lifecycle=lifecycle,
         )
+
+
+def _require_no_pending_computer_approval(
+    approvals: SequentialComputerOperationApprovalStore,
+    *,
+    run_id: str,
+) -> None:
+    try:
+        pending = approvals.get_nonterminal_for_run(run_id)
+    except Exception as exc:
+        raise SequentialTerminalIntegrityError("pending computer approval is unavailable.") from exc
+    if pending is not None:
+        raise SequentialTerminalIntegrityError("terminal Run retains a pending computer approval.")
 
 
 def _require_currentness(

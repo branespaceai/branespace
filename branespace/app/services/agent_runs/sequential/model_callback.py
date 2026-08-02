@@ -8,6 +8,7 @@ single presealed model effect to cohesive private modules.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
 
@@ -64,6 +65,8 @@ class SequentialAgentModelCallback:
             raise TypeError("identity must be exact sequential model callback identity.")
         if type(custody) is not SequentialBoundModelEffectCustody:
             raise TypeError("custody must be exact bound model custody.")
+        if not callable(getattr(session, "require_callback_delegation_revision", None)):
+            raise TypeError("bound model session revision custody is incomplete.")
         require_child_matches_identity(custody.child, identity)
         self._identity = identity
         self._custody = custody
@@ -95,16 +98,29 @@ class SequentialAgentModelCallback:
 
         self._begin_callback()
         try:
+            revision = self._session.require_callback_delegation_revision(
+                run_id=self._identity.run_id,
+                delegation_id=self._identity.delegation_id,
+                delegation_scope_digest=self._identity.delegation_scope_digest,
+                binding_digest=self._identity.binding_digest,
+                worker_generation_id=self._identity.worker_generation_id,
+            )
+            if type(revision) is not int or revision < 1:
+                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            identity = replace(
+                self._identity,
+                delegation_revision_at_admission=revision,
+            )
             facts = SequentialModelMoveFacts(
-                identity=self._identity,
+                identity=identity,
                 custody=self._custody,
                 session=self._session,
                 ledger=self._ledger,
-                layout=validate_layout_for_identity(layout, self._identity),
+                layout=validate_layout_for_identity(layout, identity),
                 generation=validate_generation(generation),
             )
             result = self._lifecycle.invoke_model_move(
-                move_metadata=model_move_metadata(self._identity),
+                move_metadata=model_move_metadata(identity),
                 facts=facts,
                 execute_effect=facts.execute_effect,
             )

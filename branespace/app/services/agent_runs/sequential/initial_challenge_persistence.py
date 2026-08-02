@@ -1,0 +1,348 @@
+"""Private application persistence for ADR-123 initial Run consent."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+    _transaction_utc_timestamp,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_challenges import (
+    SQLiteSequentialRunChallengeStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunApprovalDecision,
+    SequentialRunApprovalDecisionValue,
+    SequentialRunPrepareResult,
+    SequentialRunSupervisedChallenge,
+    SequentialRunSupervisedChallengeInvalidationCode,
+    SequentialRunSupervisedChallengeState,
+    decide_sequential_run_challenge_cli,
+    invalidate_sequential_run_challenge,
+    revalidate_sequential_run_supervised_challenge,
+    validate_sequential_run_challenge_prepare_result,
+)
+from branespace.kernel.ports.sequential_run_challenges import (
+    SequentialRunChallengePreparationResult,
+    SequentialRunChallengePreparationState,
+)
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+
+
+class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):
+    """The requested challenge operation was proven not to commit."""
+
+
+class SequentialRunInitialChallengePersistenceOutcomeUnknownError(RuntimeError):
+    """A challenge write or its strict readback may have committed."""
+
+
+def prepare_durable_sequential_run_challenge(
+    *,
+    app_home: Path,
+    challenge: SequentialRunSupervisedChallenge,
+    now: str,
+) -> SequentialRunChallengePreparationResult:
+    """Persist one content-free prepared challenge and strictly read it back."""
+
+    committed = False
+    try:
+        home = _app_home(app_home)
+        _require_canonical_timestamp(now)
+        exact = revalidate_sequential_run_supervised_challenge(challenge)
+        if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
+            raise ValueError("challenge preparation requires prepared state.")
+        with closing(connect_existing_database(database_path(home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                result = store.prepare(
+                    scope=scope,
+                    challenge=exact,
+                    now=_transaction_utc_timestamp(connection),
+                )
+                transactions.require_active_for_connection(
+                    scope,
+                    connection=connection,
+                )
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except Exception:
+        if committed:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+    try:
+        readback = read_durable_sequential_run_challenge(
+            app_home=home,
+            challenge_id=exact.challenge_id,
+        )
+        if result.state is SequentialRunChallengePreparationState.PREPARED:
+            if result.challenge != exact or readback != exact:
+                raise ValueError("prepared challenge readback is inexact.")
+            return SequentialRunChallengePreparationResult(
+                state=result.state,
+                challenge=readback,
+            )
+        if result.challenge is not None or readback is not None:
+            raise ValueError("refused challenge unexpectedly became durable.")
+        return result
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
+def read_durable_sequential_run_challenge(
+    *,
+    app_home: Path,
+    challenge_id: str,
+) -> SequentialRunSupervisedChallenge | None:
+    """Read and revalidate one content-free challenge from a fresh connection."""
+
+    try:
+        home = _app_home(app_home)
+        with closing(connect_existing_database(database_path(home))) as connection:
+            challenge = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=SQLiteUnitOfWork(connection),
+            ).get(challenge_id)
+        if challenge is not None:
+            revalidate_sequential_run_supervised_challenge(challenge)
+        return challenge
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+
+def access_durable_sequential_run_challenge(
+    *,
+    app_home: Path,
+    challenge_id: str,
+    now: str,
+) -> SequentialRunSupervisedChallenge | None:
+    """Apply exact expiry-on-access and strictly confirm the resulting row."""
+
+    committed = False
+    try:
+        home = _app_home(app_home)
+        _require_canonical_timestamp(now)
+        with closing(connect_existing_database(database_path(home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                accessed = store.access(
+                    scope=scope,
+                    challenge_id=challenge_id,
+                    now=_transaction_utc_timestamp(connection),
+                )
+                transactions.require_active_for_connection(
+                    scope,
+                    connection=connection,
+                )
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except Exception:
+        if committed:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+    try:
+        readback = read_durable_sequential_run_challenge(
+            app_home=home,
+            challenge_id=challenge_id,
+        )
+        if readback != accessed:
+            raise ValueError("challenge access readback is inexact.")
+        return readback
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
+def apply_cli_sequential_run_challenge_decision(
+    *,
+    app_home: Path,
+    expected: SequentialRunSupervisedChallenge,
+    prepare_result: SequentialRunPrepareResult,
+    approval_phrase: str | None,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge:
+    """Apply one verified CLI phrase result with CAS and strict readback."""
+
+    committed = False
+    try:
+        home = _app_home(app_home)
+        _require_canonical_timestamp(transitioned_at)
+        exact = revalidate_sequential_run_supervised_challenge(expected)
+        if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
+            raise ValueError("CLI decision requires prepared state.")
+        validate_sequential_run_challenge_prepare_result(
+            exact,
+            prepare_result=prepare_result,
+        )
+        decision = SequentialRunApprovalDecision(
+            challenge_packet=prepare_result.challenge_packet,
+            decision=SequentialRunApprovalDecisionValue.APPROVE,
+        )
+        with closing(connect_existing_database(database_path(home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                transaction_now = _transaction_utc_timestamp(connection)
+                accessed = store.access(
+                    scope=scope,
+                    challenge_id=exact.challenge_id,
+                    now=transaction_now,
+                )
+                if accessed is None:
+                    raise ValueError("initial Run challenge disappeared.")
+                if accessed == exact:
+                    replacement = decide_sequential_run_challenge_cli(
+                        exact,
+                        prepare_result=prepare_result,
+                        decision=decision,
+                        approval_phrase=approval_phrase,
+                        transitioned_at=transaction_now,
+                    )
+                    written = store.compare_and_set(
+                        scope=scope,
+                        expected=exact,
+                        replacement=replacement,
+                    )
+                    if written != replacement:
+                        raise ValueError("CLI challenge decision write is inexact.")
+                else:
+                    written = accessed
+                transactions.require_active_for_connection(
+                    scope,
+                    connection=connection,
+                )
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except Exception:
+        if committed:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+    try:
+        readback = read_durable_sequential_run_challenge(
+            app_home=home,
+            challenge_id=exact.challenge_id,
+        )
+        if readback != written:
+            raise ValueError("CLI challenge decision readback is inexact.")
+        return written
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
+def invalidate_durable_sequential_run_challenge(
+    *,
+    app_home: Path,
+    expected: SequentialRunSupervisedChallenge,
+    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge:
+    """CAS one proven pre-lifecycle drift code and strictly read it back."""
+
+    committed = False
+    try:
+        home = _app_home(app_home)
+        exact = revalidate_sequential_run_supervised_challenge(expected)
+        if exact.state not in {
+            SequentialRunSupervisedChallengeState.PREPARED,
+            SequentialRunSupervisedChallengeState.APPROVED,
+        }:
+            raise ValueError("challenge invalidation requires active state.")
+        if type(invalidation_code) is not SequentialRunSupervisedChallengeInvalidationCode:
+            raise ValueError("challenge invalidation code is inexact.")
+        replacement = invalidate_sequential_run_challenge(
+            exact,
+            invalidation_code=invalidation_code,
+            transitioned_at=transitioned_at,
+        )
+        with closing(connect_existing_database(database_path(home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                current = store.get(exact.challenge_id)
+                if current == exact:
+                    written = store.compare_and_set(
+                        scope=scope,
+                        expected=exact,
+                        replacement=replacement,
+                    )
+                elif current is None:
+                    raise ValueError("initial Run challenge disappeared.")
+                else:
+                    written = current
+                transactions.require_active_for_connection(
+                    scope,
+                    connection=connection,
+                )
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except Exception:
+        if committed:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+    try:
+        readback = read_durable_sequential_run_challenge(
+            app_home=home,
+            challenge_id=exact.challenge_id,
+        )
+        if readback != written:
+            raise ValueError("challenge invalidation readback is inexact.")
+        return written
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
+def _app_home(value: object) -> Path:
+    if not isinstance(value, Path):
+        raise TypeError("app_home must be a path.")
+    return resolve_home(value)
+
+
+def _require_canonical_timestamp(value: object) -> None:
+    if type(value) is not str:
+        raise ValueError("challenge transition time is invalid.")
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise ValueError("challenge transition time is invalid.") from None
+    if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
+        raise ValueError("challenge transition time is invalid.")
+
+
+__all__ = (
+    "SequentialRunInitialChallengePersistenceOutcomeUnknownError",
+    "SequentialRunInitialChallengePersistenceUnavailableError",
+    "access_durable_sequential_run_challenge",
+    "apply_cli_sequential_run_challenge_decision",
+    "invalidate_durable_sequential_run_challenge",
+    "prepare_durable_sequential_run_challenge",
+    "read_durable_sequential_run_challenge",
+)

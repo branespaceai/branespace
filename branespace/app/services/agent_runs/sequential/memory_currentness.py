@@ -437,6 +437,61 @@ def mint_sequential_adr121_memory_pair_currentness(
             recall=recall_prepared_owner,
             observe=observe_prepared_owner,
         )
+        return _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
+            app_home=app_home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            pair_seal=pair_seal,
+            recall_prepared_owner=recall_prepared_owner,
+            observe_prepared_owner=observe_prepared_owner,
+            execution_identity=execution_identity,
+            sequential_binding=sequential_binding,
+            sequential_authority_scope=sequential_authority_scope,
+            run_id=run_id,
+            host_generation_id=host_generation_id,
+        )
+    except Exception:
+        raise SequentialADR121MemoryPairCurrentnessUnavailable(
+            _MEMORY_PAIR_UNAVAILABLE_REASON
+        ) from None
+
+
+def _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    pair_seal: _MemoryProfileCoordinationPairCurrentnessSeal,
+    recall_prepared_owner: _PreparedMemoryRecallProfileCoordination,
+    observe_prepared_owner: _PreparedMemoryObserveProfileCoordination,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
+    sequential_binding: SequentialAgentRunBinding,
+    sequential_authority_scope: SequentialAgentRunAuthorityScope,
+    run_id: str,
+    host_generation_id: str,
+) -> SequentialADR121MemoryPairCurrentness:
+    """Transfer one prechallenge pair seal without resealing either lane.
+
+    ADR-123 challenge preparation seals this exact pair before the durable
+    challenge commit.  The consumed Run must retain that object identity; a
+    fresh pair seal here would be a forbidden second preparation path.
+    """
+
+    try:
+        if (
+            type(pair_seal) is not _MemoryProfileCoordinationPairCurrentnessSeal
+            or type(recall_prepared_owner) is not _PreparedMemoryRecallProfileCoordination
+            or type(observe_prepared_owner) is not _PreparedMemoryObserveProfileCoordination
+            or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+            or type(sequential_binding) is not SequentialAgentRunBinding
+            or type(sequential_authority_scope) is not SequentialAgentRunAuthorityScope
+            or type(mounted_runtime) is not MountedPluginRuntime
+            or type(plugin_source_roots) is not tuple
+            or not plugin_source_roots
+            or any(not isinstance(root, Path) for root in plugin_source_roots)
+        ):
+            raise ValueError
+        roots = tuple(root.resolve() for root in plugin_source_roots)
         captured_identity, recall_plan, observe_plan = (
             pair_seal._execution_identity_evidence_for_join()
         )
@@ -478,6 +533,8 @@ def mint_sequential_adr121_memory_pair_currentness(
             run_id=run_id,
             host_generation_id=host_generation_id,
         )
+    except SequentialADR121MemoryPairCurrentnessUnavailable:
+        raise
     except Exception:
         raise SequentialADR121MemoryPairCurrentnessUnavailable(
             _MEMORY_PAIR_UNAVAILABLE_REASON

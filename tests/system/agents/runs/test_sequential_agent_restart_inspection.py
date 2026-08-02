@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid5
 
 from branespace.app.services.agent_runs.sequential.inspection import (
@@ -18,6 +20,7 @@ from branespace.app.services.agent_runs.sequential.inspection import (
     SequentialMovePrefixSummary,
 )
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SequentialMoveLifecycleSnapshot,
 )
@@ -31,18 +34,32 @@ from branespace.app.services.agent_runs.sequential.terminalization import (
     _closure_payload,
     _success_trace_payload,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.agent_run_delegations.store import (
+    SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.computer_executions import (
+    SQLiteComputerExecutionStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
+    SequentialRunDelegationScope,
     SequentialRunDelegationTerminalReason,
     close_sequential_run_delegation,
     revoke_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+    sequential_computer_binding_digest,
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import (
@@ -54,10 +71,21 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.sequential_run_delegations import (
+    SequentialRunDelegationPersistenceError,
+)
 from tests.integration.agents.runs.test_sequential_agent_session_initialization import (
     _binding,
     _initialize,
     _initialized_home,
+)
+from tests.support.computer.execution_sqlite import (
+    ONE_MINUTE_LATER,
+    _ComputerExecutionSQLiteFixtureMixin,
+    _prepared_challenge,
+)
+from tests.support.computer.execution_sqlite import (
+    _uuid as _computer_uuid,
 )
 from tools.repository_paths import REPOSITORY_ROOT
 
@@ -149,6 +177,146 @@ class SequentialAgentRestartInspectionTests(unittest.TestCase):
                 self.assertEqual(reader.read_count, 1)
                 self.assertEqual(reader.effect_call_count, 0)
 
+    def test_live_owner_snapshot_exposes_exact_pending_computer_approval(self) -> None:
+        pending_id = _uuid("pending-computer-approval")
+        live = replace(
+            _snapshot(
+                job=self.job,
+                run=self.run,
+                delegation=self.delegation,
+                worker_custody_state="active_current",
+            ),
+            pending_computer_approval_id=pending_id,
+            pending_computer_approval_state="prepared",
+        )
+        result = SequentialAgentRunInspector(_FixedSnapshotReader(live)).inspect(
+            job_id=self.job.id,
+        )
+
+        self.assertEqual(result.classification, "running")
+        self.assertEqual(result.reason_code, "run_in_progress")
+        self.assertIsNotNone(result.record)
+        assert result.record is not None
+        self.assertEqual(result.record["pending_computer_approval_id"], pending_id)
+        self.assertEqual(result.record["pending_computer_approval_state"], "prepared")
+
+        malformed = replace(live, pending_computer_approval_state=None)
+        invalid = SequentialAgentRunInspector(_FixedSnapshotReader(malformed)).inspect(
+            job_id=self.job.id,
+        )
+        self.assertEqual(invalid.classification, "invalid")
+        self.assertEqual(invalid.reason_code, "structural_invalid")
+        self.assertIsNone(invalid.record)
+
+        non_live_pending_snapshots = (
+            replace(live, worker_custody_state="unproven"),
+            replace(live, worker_custody_state="not_started_current"),
+            replace(live, computer_effect_outcome_unknown=True),
+            replace(live, role_effect_outcome_unknown=True),
+            replace(live, commit_or_readback_unknown=True),
+        )
+        for snapshot in non_live_pending_snapshots:
+            with self.subTest(snapshot=snapshot):
+                invalid = SequentialAgentRunInspector(_FixedSnapshotReader(snapshot)).inspect(
+                    job_id=self.job.id
+                )
+                self.assertEqual(invalid.classification, "invalid")
+                self.assertEqual(invalid.reason_code, "structural_invalid")
+                self.assertIsNone(invalid.record)
+
+    def test_delegation_scope_drift_against_job_root_is_structurally_invalid(self) -> None:
+        base = _snapshot(
+            job=self.job,
+            run=self.run,
+            delegation=self.delegation,
+            worker_custody_state="active_current",
+        )
+        current_origin = self.delegation.scope.payload["command_origin"]
+        digest = "sha256:" + ("f" * 64)
+        drifts = (
+            (
+                "command_origin",
+                "local.http" if current_origin == "local.cli" else "local.cli",
+            ),
+            ("computer_binding_digest", digest),
+            ("principal_digest", digest),
+            ("policy_digest", digest),
+            ("limits_digest", digest),
+        )
+
+        for field_name, drifted_value in drifts:
+            with self.subTest(field_name=field_name):
+                scope_payload = dict(self.delegation.scope.payload)
+                self.assertNotEqual(scope_payload[field_name], drifted_value)
+                scope_payload[field_name] = drifted_value
+                scope = SequentialRunDelegationScope(scope_payload)
+                delegation = replace(
+                    self.delegation,
+                    scope=scope,
+                    delegation_scope_digest=scope.digest,
+                )
+                job = replace(
+                    self.job,
+                    payload={
+                        **self.job.payload,
+                        "delegation_scope_digest": scope.digest,
+                    },
+                )
+                result = SequentialAgentRunInspector(
+                    _FixedSnapshotReader(replace(base, job=job, delegation=delegation))
+                ).inspect(job_id=job.id)
+
+                self.assertEqual(result.classification, "invalid")
+                self.assertEqual(result.reason_code, "structural_invalid")
+                self.assertIsNone(result.record)
+
+    def test_aggregate_inspection_preserves_wrapped_read_error_provenance(self) -> None:
+        inspector = SequentialAgentRunInspector(
+            SQLiteSequentialInspectionSnapshotReader(app_home=self.app_home)
+        )
+
+        def unavailable_read(*_args: Any, **_kwargs: Any) -> None:
+            try:
+                raise sqlite3.OperationalError("simulated missing delegation table")
+            except sqlite3.Error as exc:
+                raise SequentialRunDelegationPersistenceError(
+                    "delegation could not be read"
+                ) from exc
+
+        with patch.object(
+            SQLiteSequentialRunDelegationStore,
+            "get",
+            side_effect=unavailable_read,
+        ):
+            unavailable = inspector.inspect(job_id=self.job.id)
+        self.assertEqual(
+            (
+                unavailable.classification,
+                unavailable.reason_code,
+                unavailable.record,
+            ),
+            ("unavailable", "inspection_unavailable", None),
+        )
+
+        def structurally_invalid_read(*_args: Any, **_kwargs: Any) -> None:
+            try:
+                raise ValueError("simulated readable delegation corruption")
+            except ValueError as exc:
+                raise SequentialRunDelegationPersistenceError(
+                    "delegation row is contradictory"
+                ) from exc
+
+        with patch.object(
+            SQLiteSequentialRunDelegationStore,
+            "get",
+            side_effect=structurally_invalid_read,
+        ):
+            invalid = inspector.inspect(job_id=self.job.id)
+        self.assertEqual(
+            (invalid.classification, invalid.reason_code, invalid.record),
+            ("invalid", "structural_invalid", None),
+        )
+
     def test_one_thousand_move_prefix_is_inspected_in_bounded_pages(self) -> None:
         completed = _terminal_snapshot(
             job=self.job,
@@ -183,6 +351,96 @@ class SequentialAgentRestartInspectionTests(unittest.TestCase):
         self.assertEqual(empty.record["move_page"]["items"], ())
         self.assertLessEqual(reader.maximum_materialized, 256)
         self.assertEqual(reader.effect_call_count, 0)
+
+    def test_intent_only_computer_move_uses_computer_unknown_precedence(self) -> None:
+        metadata = validate_sequential_agent_run_job_metadata(self.job.payload)
+        computer = metadata["binding"]["computer_binding"]
+        move = Move(
+            id=_uuid("active-computer-move"),
+            run_id=self.run.id,
+            sequence=1,
+            move_type=SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+            state=MoveState.RUNNING,
+            payload={
+                "schema_id": "agent.run.sequential.move_metadata.v1",
+                "schema_version": 1,
+                "invocation_id": metadata["invocation_id"],
+                "agent_provider_id": metadata["agent_provider_id"],
+                "agent_provider_plugin_id": metadata["agent_provider_plugin_id"],
+                "execution_profile": metadata["execution_profile"],
+                "binding_digest": metadata["binding_digest"],
+                "authority_scope_schema_id": metadata["authority_scope_schema_id"],
+                "authority_scope_digest": metadata["authority_scope_digest"],
+                "delegation_id": metadata["delegation_id"],
+                "delegation_scope_digest": metadata["delegation_scope_digest"],
+                "delegation_revision_at_admission": 2,
+                "move_role": "computer_execution",
+                "role_binding_digest": sequential_computer_binding_digest(computer),
+                "computer_provider_id": computer["provider_id"],
+                "computer_provider_plugin_id": computer["provider_plugin_id"],
+                "resource_reference": computer["resource_reference"],
+                "allowance_ordinal": 1,
+                "payload_persisted": False,
+                "response_data_persisted": False,
+            },
+            created_at=_TERMINAL_AT,
+            updated_at=_TERMINAL_AT,
+        )
+        evidence = SequentialMoveInspectionEvidence(
+            move=move,
+            selection_event_id=None,
+            intent_event_id=_uuid("active-computer-intent"),
+            started_event_id=None,
+            terminal_event_id=None,
+            trace_event_id=None,
+            relation_id=None,
+        )
+        summary = SequentialMovePrefixSummary(
+            observed_total=1,
+            completed_prefix_count=0,
+            failed_tail=None,
+            active_move=evidence,
+            items=(evidence,),
+            next_after_sequence=None,
+        )
+        snapshot = _snapshot(
+            job=self.job,
+            run=self.run,
+            delegation=self.delegation,
+            worker_custody_state="unproven",
+            moves=summary,
+        )
+        snapshot = replace(
+            snapshot,
+            resource_quarantined=True,
+            computer_effect_outcome_unknown=True,
+            role_effect_outcome_unknown=True,
+        )
+
+        result = SequentialAgentRunInspector(_FixedSnapshotReader(snapshot)).inspect(
+            job_id=self.job.id,
+            page_limit=1,
+        )
+
+        self.assertEqual(result.classification, "outcome_unknown")
+        self.assertEqual(result.reason_code, "computer_effect_outcome_unknown")
+        assert result.record is not None
+        self.assertEqual(result.record["active_move_id"], move.id)
+        self.assertTrue(result.record["resource_quarantined"])
+
+        unrelated_quarantine = replace(
+            _snapshot(
+                job=self.job,
+                run=self.run,
+                delegation=self.delegation,
+                worker_custody_state="active_current",
+            ),
+            resource_quarantined=True,
+        )
+        healthy = SequentialAgentRunInspector(_FixedSnapshotReader(unrelated_quarantine)).inspect(
+            job_id=self.job.id
+        )
+        self.assertEqual(healthy.classification, "running")
 
     def test_invalid_page_bounds_reject_before_the_reader(self) -> None:
         reader = _FixedSnapshotReader(
@@ -281,6 +539,108 @@ class SequentialAgentRestartInspectionTests(unittest.TestCase):
         self.assertTrue(payload["database_unchanged"])
 
 
+class SequentialAgentCanonicalQuarantineInspectionTests(
+    _ComputerExecutionSQLiteFixtureMixin,
+    unittest.TestCase,
+):
+    def setUp(self) -> None:
+        self._temporary_directory = tempfile.TemporaryDirectory()
+        challenge = _prepared_challenge(
+            980,
+            physical_resource_lock_id="restart-inspection-shared-resource",
+        )
+        self.lock_id = challenge.physical_resource_lock_id
+        self.app_home = _initialized_home(Path(self._temporary_directory.name))
+        initialized = _initialize(
+            self.app_home,
+            binding=_binding_with_physical_lock(self.lock_id),
+        )
+        self.assertEqual(initialized.state, "initialized")
+        assert initialized.custody is not None
+        self.job = initialized.custody.claim_for_worker_launch().job
+
+        self.connection = connect_existing_database(database_path(self.app_home))
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.store = SQLiteComputerExecutionStore(
+            self.connection,
+            transactions=self.transactions,
+        )
+        self.events = SQLiteEventStore(self.connection)
+        approved = self._approve(
+            self._prepare(challenge),
+            now=ONE_MINUTE_LATER,
+        )
+        _, _, self.operation, _ = self._record_intent(
+            approved,
+            authority_id=_computer_uuid(980_001),
+            operation_id=_computer_uuid(980_002),
+            recorded_at=ONE_MINUTE_LATER,
+        )
+
+    def tearDown(self) -> None:
+        self.connection.close()
+        self._temporary_directory.cleanup()
+
+    def test_aggregate_inspection_uses_canonical_intent_after_projection_loss(
+        self,
+    ) -> None:
+        self.connection.execute("PRAGMA foreign_keys = OFF")
+        self.connection.execute(
+            "DELETE FROM computer_execution_operations WHERE operation_id = ?",
+            (self.operation.operation_id,),
+        )
+        self.connection.execute(
+            """
+            DELETE FROM computer_execution_physical_resource_reservations
+            WHERE physical_resource_lock_id = ?
+            """,
+            (self.lock_id,),
+        )
+        self.connection.execute("PRAGMA foreign_keys = ON")
+
+        snapshot = self._read_snapshot()
+
+        self.assertTrue(snapshot.resource_quarantined)
+
+    def test_aggregate_inspection_uses_canonical_intent_after_projection_corruption(
+        self,
+    ) -> None:
+        moved_lock = "sha256:" + ("9" * 64)
+        self.assertNotEqual(moved_lock, self.lock_id)
+        self.connection.execute(
+            """
+            UPDATE computer_execution_operations
+            SET physical_resource_lock_id = ?
+            WHERE operation_id = ?
+            """,
+            (moved_lock, self.operation.operation_id),
+        )
+        self.connection.execute(
+            """
+            UPDATE computer_execution_physical_resource_reservations
+            SET physical_resource_lock_id = ?
+            WHERE physical_resource_lock_id = ?
+            """,
+            (moved_lock, self.lock_id),
+        )
+
+        snapshot = self._read_snapshot()
+
+        self.assertTrue(snapshot.resource_quarantined)
+
+    def _read_snapshot(self) -> SequentialInspectionSnapshot:
+        snapshot = SQLiteSequentialInspectionSnapshotReader(
+            app_home=self.app_home,
+        ).read_sequential_inspection_snapshot(
+            job_id=self.job.id,
+            after_sequence=0,
+            page_limit=256,
+        )
+        self.assertIsNotNone(snapshot)
+        assert snapshot is not None
+        return snapshot
+
+
 class _FixedSnapshotReader:
     def __init__(self, snapshot: SequentialInspectionSnapshot) -> None:
         self.snapshot = snapshot
@@ -351,6 +711,16 @@ class _ThousandMoveReader(_FixedSnapshotReader):
                 next_after_sequence=next_after,
             ),
         )
+
+
+def _binding_with_physical_lock(
+    physical_resource_lock_id: str,
+) -> SequentialAgentRunBinding:
+    payload = dict(_binding().payload)
+    computer_binding = dict(payload["computer_binding"])
+    computer_binding["physical_resource_lock_id"] = physical_resource_lock_id
+    payload["computer_binding"] = computer_binding
+    return SequentialAgentRunBinding(payload)
 
 
 def _snapshot(

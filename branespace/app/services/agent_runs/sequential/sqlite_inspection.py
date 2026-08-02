@@ -13,6 +13,7 @@ from branespace.app.services.agent_runs.sequential.inspection import (
     SequentialMovePrefixSummary,
 )
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
@@ -26,6 +27,9 @@ from branespace.app.services.agent_runs.sequential.memory_observation import (
 )
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+)
+from branespace.app.services.agent_runs.sequential.terminal_delegation_integrity import (
+    inspection_sequential_delegation_revision_is_consistent,
 )
 from branespace.app.services.agent_runs.sequential.terminal_fact_integrity import (
     SequentialTerminalIntegrityError,
@@ -52,6 +56,11 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+)
 from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_observation_claim_payload,
     validate_agent_run_sequential_observation_terminal_payload,
@@ -62,7 +71,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import Job, JobState, MoveState, RunState
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_EVENT_SOURCE,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
@@ -86,6 +95,7 @@ _VOCABULARY = SQLiteSequentialInspectionVocabulary(
     memory_move_type=SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     memory_recall_capability_name=MEMORY_RECALL_CAPABILITY_NAME,
     model_move_type=SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+    computer_move_type=SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     memory_intent_event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     memory_outcome_event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
     model_selection_event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -96,9 +106,12 @@ _VOCABULARY = SQLiteSequentialInspectionVocabulary(
         MODEL_INVOCATION_FAILED_EVENT_TYPE,
         MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     ),
+    computer_intent_event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    computer_terminal_event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     invocation_trace_event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     memory_relation_type=SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
     model_relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+    computer_relation_type=SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
     failure_closure_event_type=SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
     cancellation_closure_event_type=SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
     observation_claim_event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
@@ -132,6 +145,7 @@ class SQLiteSequentialInspectionSnapshotReader:
                 job_id=job_id,
                 after_sequence=after_sequence,
                 page_limit=page_limit,
+                move_chunk_validator=_validate_move_chunk,
             )
             if rows is None:
                 return None
@@ -167,6 +181,22 @@ def _snapshot_from_rows(rows: SQLiteSequentialInspectionRows) -> SequentialInspe
     )
     failed_tail = tail if tail is not None and tail.move.state is MoveState.FAILED else None
     active_move = tail if tail is not None and tail.move.state is MoveState.RUNNING else None
+    active_computer_operation_id = None
+    if (
+        active_move is not None
+        and active_move.move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+        and active_move.computer_operation is not None
+    ):
+        active_computer_operation_id = active_move.computer_operation.payload["operation_id"]
+    if not inspection_sequential_delegation_revision_is_consistent(
+        rows.delegation,
+        completed_computer_count=rows.completed_computer_count,
+        running_computer_count=rows.running_computer_count,
+        active_computer_operation_id=active_computer_operation_id,
+    ):
+        raise SequentialInspectionStructuralInvalid(
+            "delegation revision does not match the computer Move prefix."
+        )
     success = _sole(rows.success_events)
     closure = _sole(rows.closure_events)
     observation_lane, observation_count = _observation(
@@ -199,8 +229,39 @@ def _snapshot_from_rows(rows: SQLiteSequentialInspectionRows) -> SequentialInspe
         observation_lane_state=observation_lane,
         observation_fact_count=observation_count,
         resource_quarantined=rows.resource_quarantined,
+        # The SQLite reader validates any durable nonterminal approval against
+        # this exact lifecycle root.  A fresh process still has no live owner
+        # custody, so ADR-123 forbids projecting that approval as live packet
+        # metadata.  Only an owner-aware inspection path may expose it.
+        pending_computer_approval_id=None,
+        pending_computer_approval_state=None,
+        computer_effect_outcome_unknown=(
+            active_move is not None
+            and active_move.move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+        ),
         role_effect_outcome_unknown=active_move is not None,
     )
+
+
+def _validate_move_chunk(
+    *,
+    job: object,
+    delegation: object,
+    rows: object,
+) -> None:
+    """Validate one bounded full-prefix chunk inside the coherent SQLite read."""
+
+    if (
+        type(job) is not Job
+        or type(delegation) is not SequentialRunDelegation
+        or type(rows) is not tuple
+        or len(rows) > 256
+        or any(type(row) is not SQLiteSequentialMoveFactRows for row in rows)
+    ):
+        raise SequentialInspectionStructuralInvalid("sequential Move validation chunk is invalid.")
+    metadata = validate_sequential_agent_run_job_metadata(job.payload)
+    for bundle in rows:
+        _move_evidence(bundle, metadata=metadata, delegation=delegation)
 
 
 def _move_evidence(
@@ -254,8 +315,23 @@ def _move_evidence(
         terminal = None if not terminals else terminals[0]
         trace = None if not traces else traces[0]
         relation = _sole_relation(bundle.relations)
+    elif move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
+        intents = _events_of_type(
+            events,
+            (SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,),
+        )
+        terminals = _events_of_type(
+            events,
+            (SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
+        )
+        if len(intents) != 1 or len(terminals) > 1:
+            raise SequentialInspectionStructuralInvalid("computer Move fact count is invalid.")
+        selection = started = trace = None
+        intent = intents[0]
+        terminal = None if not terminals else terminals[0]
+        relation = _sole_relation(bundle.relations)
     else:
-        raise SequentialInspectionStructuralInvalid("computer Move is not admitted in Sub-goal 1.")
+        raise SequentialInspectionStructuralInvalid("Move type is not admitted by this profile.")
     evidence = SequentialMoveInspectionEvidence(
         move=move,
         selection_event_id=None if selection is None else selection.id,
@@ -264,6 +340,8 @@ def _move_evidence(
         terminal_event_id=None if terminal is None else terminal.id,
         trace_event_id=None if trace is None else trace.id,
         relation_id=None if relation is None else relation.id,
+        computer_operation=bundle.computer_operation,
+        computer_reservation_identity=bundle.computer_reservation_identity,
     )
     try:
         require_sequential_inspection_move_facts(
@@ -273,6 +351,7 @@ def _move_evidence(
             metadata=metadata,
             delegation=delegation,
             prior_recall_move=bundle.prior_recall_move,
+            prior_computer_move_count=bundle.prior_computer_move_count,
         )
     except SequentialTerminalIntegrityError as exc:
         raise SequentialInspectionStructuralInvalid("Move fact lineage is invalid.") from exc

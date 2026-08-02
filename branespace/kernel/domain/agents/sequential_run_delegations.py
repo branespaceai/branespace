@@ -145,6 +145,10 @@ class SequentialRunDelegationScope:
         return self.payload["consumed_at"]
 
     @property
+    def expires_at(self) -> str:
+        return self.payload["expires_at"]
+
+    @property
     def digest(self) -> str:
         return sequential_run_delegation_scope_digest(self)
 
@@ -245,6 +249,153 @@ def new_active_sequential_run_delegation(
         state_changed_at=scope.consumed_at,
         terminal_at=None,
         terminal_reason=None,
+    )
+
+
+def expire_sequential_run_delegation_at_access(
+    current: SequentialRunDelegation,
+    *,
+    expected_revision: int,
+    observed_at: str,
+) -> SequentialRunDelegation:
+    """Apply the admission-only expiry transition for one ordered host time."""
+
+    _require_transition_source(
+        current,
+        frozenset({SequentialRunDelegationState.ACTIVE}),
+        "expiry",
+    )
+    _require_expected_revision(current, expected_revision)
+    observed = _require_ordered_transition_time(current, observed_at)
+    expires = _require_timestamp("expires_at", current.scope.expires_at)
+    if observed < expires:
+        raise SequentialRunDelegationValidationError(
+            "delegation is not expired at the observed host time."
+        )
+    return replace(
+        current,
+        state=SequentialRunDelegationState.EXPIRED,
+        revision=current.revision + 1,
+        state_changed_at=observed_at,
+    )
+
+
+def reserve_sequential_run_delegation_operation(
+    current: SequentialRunDelegation,
+    *,
+    expected_revision: int,
+    operation_id: str,
+    transitioned_at: str,
+) -> SequentialRunDelegation:
+    """Permanently reserve the next allowance ordinal at computer T1."""
+
+    _require_transition_source(
+        current,
+        frozenset({SequentialRunDelegationState.ACTIVE}),
+        "operation reservation",
+    )
+    _require_expected_revision(current, expected_revision)
+    operation_id = _require_uuid("operation_id", operation_id)
+    if current.active_operation_id is not None:
+        raise SequentialRunDelegationValidationError("delegation already has an active operation.")
+    if current.allowance_reserved >= current.scope.allowance_total:
+        raise SequentialRunDelegationValidationError(
+            "delegation has no remaining operation allowance."
+        )
+    transitioned = _require_ordered_transition_time(current, transitioned_at)
+    expires = _require_timestamp("expires_at", current.scope.expires_at)
+    if transitioned >= expires:
+        raise SequentialRunDelegationValidationError(
+            "expired delegation cannot reserve an operation."
+        )
+    next_reserved = current.allowance_reserved + 1
+    next_state = (
+        SequentialRunDelegationState.EXHAUSTED
+        if next_reserved == current.scope.allowance_total
+        else SequentialRunDelegationState.ACTIVE
+    )
+    return replace(
+        current,
+        state=next_state,
+        revision=current.revision + 1,
+        allowance_reserved=next_reserved,
+        next_allowance_ordinal=current.next_allowance_ordinal + 1,
+        active_operation_id=operation_id,
+        state_changed_at=transitioned_at,
+    )
+
+
+def clear_sequential_run_delegation_active_operation(
+    current: SequentialRunDelegation,
+    *,
+    expected_revision: int,
+    operation_id: str,
+    transitioned_at: str,
+) -> SequentialRunDelegation:
+    """Clear one known-terminal T1 operation without changing delegation state."""
+
+    _require_transition_source(
+        current,
+        frozenset(
+            {
+                SequentialRunDelegationState.ACTIVE,
+                SequentialRunDelegationState.EXHAUSTED,
+                SequentialRunDelegationState.EXPIRED,
+                SequentialRunDelegationState.REVOKED,
+            }
+        ),
+        "active-operation clearance",
+    )
+    _require_expected_revision(current, expected_revision)
+    operation_id = _require_uuid("operation_id", operation_id)
+    if current.active_operation_id != operation_id:
+        raise SequentialRunDelegationValidationError(
+            "active operation does not match the terminalized operation."
+        )
+    _require_ordered_transition_time(current, transitioned_at)
+    return replace(
+        current,
+        revision=current.revision + 1,
+        active_operation_id=None,
+        state_changed_at=transitioned_at,
+    )
+
+
+def quarantine_sequential_run_delegation_outcome_unknown(
+    current: SequentialRunDelegation,
+    *,
+    expected_revision: int,
+    operation_id: str,
+    transitioned_at: str,
+) -> SequentialRunDelegation:
+    """Terminally quarantine one admitted operation whose outcome is unknown."""
+
+    _require_transition_source(
+        current,
+        frozenset(
+            {
+                SequentialRunDelegationState.ACTIVE,
+                SequentialRunDelegationState.EXHAUSTED,
+                SequentialRunDelegationState.EXPIRED,
+                SequentialRunDelegationState.REVOKED,
+            }
+        ),
+        "outcome-unknown quarantine",
+    )
+    _require_expected_revision(current, expected_revision)
+    operation_id = _require_uuid("operation_id", operation_id)
+    if current.active_operation_id != operation_id:
+        raise SequentialRunDelegationValidationError(
+            "quarantine must preserve the exact uncertain operation."
+        )
+    _require_ordered_transition_time(current, transitioned_at)
+    return replace(
+        current,
+        state=SequentialRunDelegationState.QUARANTINED,
+        revision=current.revision + 1,
+        state_changed_at=transitioned_at,
+        terminal_at=transitioned_at,
+        terminal_reason=SequentialRunDelegationTerminalReason.COMPUTER_OUTCOME_UNKNOWN,
     )
 
 
@@ -457,12 +608,24 @@ def _require_transition_source(
 def _require_ordered_transition_time(
     current: SequentialRunDelegation,
     transitioned_at: str,
-) -> None:
+) -> datetime:
     next_time = _require_timestamp("transitioned_at", transitioned_at)
     prior_time = _require_timestamp("state_changed_at", current.state_changed_at)
     if next_time < prior_time:
         raise SequentialRunDelegationValidationError(
             "delegation transition time cannot move backwards."
+        )
+    return next_time
+
+
+def _require_expected_revision(
+    current: SequentialRunDelegation,
+    expected_revision: int,
+) -> None:
+    _require_integer("expected_revision", expected_revision, minimum=1)
+    if expected_revision != current.revision:
+        raise SequentialRunDelegationValidationError(
+            "expected delegation revision does not match current state."
         )
 
 

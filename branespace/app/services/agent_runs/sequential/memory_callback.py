@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
 
@@ -29,6 +30,7 @@ from branespace.app.services.agent_runs.sequential.memory_callback_contracts imp
     SequentialMemoryRecallItem,
     SequentialMemoryRecallMoveLifecycle,
     SequentialMemoryRecallResult,
+    SequentialMemoryRecallSessionCustody,
     SequentialMemoryRecallUnavailable,
     SequentialMoveCallbackResult,
     _require_original_input,
@@ -231,6 +233,25 @@ class SequentialMemoryRecallFacts:
         if self._operation_id is None:
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
         return self._operation_id
+
+    def _bind_delegation_revision(
+        self,
+        revision: int,
+    ) -> SequentialMemoryRecallIdentity:
+        """Refresh the sole pre-T1 identity before this one-use callback."""
+
+        self._require_thread()
+        if type(revision) is not int or revision < 1:
+            raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+        with self._lock:
+            if self._draft is not None or self._intent_event is not None:
+                raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+            identity = replace(
+                self._identity,
+                delegation_revision_at_admission=revision,
+            )
+            self._identity = identity
+            return identity
 
     def append_memory_recall_intent_in_current_transaction(
         self,
@@ -484,12 +505,13 @@ class SequentialMemoryRecallCallback:
         "_lifecycle",
         "_lock",
         "_memory_mode",
-        "_move_metadata",
         "_original_input",
         "_owner",
         "_owner_thread_id",
         "_revalidate",
+        "_session",
         "_terminal_move",
+        "_worker_generation_id",
     )
 
     def __init__(
@@ -502,12 +524,25 @@ class SequentialMemoryRecallCallback:
         lifecycle: SequentialMemoryRecallMoveLifecycle | None,
         facts: SequentialMemoryRecallFacts | None,
         revalidate: Callable[[], str | None] | None,
+        session: SequentialMemoryRecallSessionCustody | None,
+        worker_generation_id: str | None,
     ) -> None:
         if memory_mode not in {"disabled", "bound"}:
             raise ValueError("memory_mode must be disabled or bound.")
         _require_original_input(original_input)
         if memory_mode == "disabled":
-            if any(value is not None for value in (identity, owner, lifecycle, facts, revalidate)):
+            if any(
+                value is not None
+                for value in (
+                    identity,
+                    owner,
+                    lifecycle,
+                    facts,
+                    revalidate,
+                    session,
+                    worker_generation_id,
+                )
+            ):
                 raise ValueError("disabled Memory cannot retain Recall coordination.")
         elif (
             type(identity) is not SequentialMemoryRecallIdentity
@@ -515,16 +550,20 @@ class SequentialMemoryRecallCallback:
             or lifecycle is None
             or type(facts) is not SequentialMemoryRecallFacts
             or not callable(revalidate)
+            or not callable(getattr(session, "require_callback_delegation_revision", None))
+            or type(worker_generation_id) is not str
+            or not worker_generation_id
         ):
             raise ValueError("bound Memory requires exact Recall coordination.")
         self._memory_mode = memory_mode
         self._identity = identity
-        self._move_metadata = None if identity is None else identity.move_metadata()
         self._original_input = original_input
         self._owner = owner
         self._lifecycle = lifecycle
         self._facts = facts
         self._revalidate = revalidate
+        self._session = session
+        self._worker_generation_id = worker_generation_id
         self._owner_thread_id = get_ident()
         self._completed_move: Move | None = None
         self._terminal_move: Move | None = None
@@ -573,7 +612,24 @@ class SequentialMemoryRecallCallback:
         self._claim_once()
         if self._memory_mode == "disabled":
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        owner, lifecycle, facts, revalidate = self._bound_parts()
+        owner, lifecycle, facts, revalidate, session = self._bound_parts()
+        identity = self._identity
+        worker_generation_id = self._worker_generation_id
+        if identity is None or worker_generation_id is None:
+            raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+        try:
+            revision = session.require_callback_delegation_revision(
+                run_id=identity.run_id,
+                delegation_id=identity.delegation_id,
+                delegation_scope_digest=identity.delegation_scope_digest,
+                binding_digest=identity.binding_digest,
+                worker_generation_id=worker_generation_id,
+            )
+            identity = facts._bind_delegation_revision(revision)
+            move_metadata = identity.move_metadata()
+        except Exception:
+            self._revoke_owner_no_raise()
+            raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON) from None
 
         def execute_effect(
             *,
@@ -604,7 +660,7 @@ class SequentialMemoryRecallCallback:
             self._effect_active = True
         try:
             callback = lifecycle.invoke_memory_recall(
-                move_metadata=self._move_metadata,
+                move_metadata=move_metadata,
                 facts=facts,
                 execute_effect=execute_effect,
             )
@@ -641,15 +697,23 @@ class SequentialMemoryRecallCallback:
         SequentialMemoryRecallMoveLifecycle,
         SequentialMemoryRecallFacts,
         Callable[[], str | None],
+        SequentialMemoryRecallSessionCustody,
     ]:
         if (
             self._owner is None
             or self._lifecycle is None
             or type(self._facts) is not SequentialMemoryRecallFacts
             or self._revalidate is None
+            or self._session is None
         ):
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        return self._owner, self._lifecycle, self._facts, self._revalidate
+        return (
+            self._owner,
+            self._lifecycle,
+            self._facts,
+            self._revalidate,
+            self._session,
+        )
 
     def _revoke_owner_no_raise(self) -> None:
         with self._lock:

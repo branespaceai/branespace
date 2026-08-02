@@ -1,0 +1,129 @@
+"""Cohesive computer callback composition for the ADR-123 coordinator."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+    SQLiteSequentialComputerOperationApprovalStore,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.store import (
+    SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+from .computer_callback import SequentialAgentComputerCallback
+from .computer_callback_contracts import (
+    SequentialComputerCallbackIdentity,
+    SequentialComputerCallbackPersistence,
+)
+from .computer_callback_ledger import SequentialComputerFactLedgerAdapter
+from .computer_operation_approval import (
+    SequentialComputerOperationApprovalCeremony,
+    SequentialComputerOperationApprovalOwnerIdentity,
+)
+from .coordinator_preparation import _SequentialPreparedExecution
+from .lifecycle import SequentialAgentMoveLifecycleOwner
+
+
+@dataclass(frozen=True, slots=True)
+class _SequentialComputerCoordinatorComposition:
+    callback: SequentialAgentComputerCallback
+    operations: SQLiteSequentialRunComputerExecutionStore
+    approvals: SQLiteSequentialComputerOperationApprovalStore
+
+
+def _compose_sequential_computer_callback(
+    *,
+    connection: Any,
+    prepared: _SequentialPreparedExecution,
+    metadata: Mapping[str, Any],
+    transactions: SQLiteUnitOfWork,
+    delegations: SQLiteSequentialRunDelegationStore,
+    lifecycle: SequentialAgentMoveLifecycleOwner,
+    events: SQLiteEventStore,
+    relations: SQLiteRelationStore,
+    branes: BraneRegistryService,
+) -> _SequentialComputerCoordinatorComposition:
+    """Build one exact callback plus the stores used by its terminal fence."""
+
+    operations = SQLiteSequentialRunComputerExecutionStore(
+        connection,
+        transactions=transactions,
+    )
+    approvals = SQLiteSequentialComputerOperationApprovalStore(
+        connection,
+        transactions=transactions,
+    )
+    identity = _computer_identity(prepared, metadata)
+    approval_ceremony = SequentialComputerOperationApprovalCeremony(
+        identity=SequentialComputerOperationApprovalOwnerIdentity(
+            invocation_id=identity.invocation_id,
+            job_id=identity.job_id,
+            run_id=identity.run_id,
+            delegation_id=identity.delegation_id,
+            worker_generation_id=identity.worker_generation_id,
+        ),
+        transactions=transactions,
+        delegations=delegations,
+        approvals=approvals,
+        process_gates=prepared.computer_process_gates,
+    )
+    callback = SequentialAgentComputerCallback(
+        identity=identity,
+        currentness=prepared.currentness,
+        persistence=SequentialComputerCallbackPersistence(
+            transactions=transactions,
+            delegations=delegations,
+            approvals=approvals,
+            operations=operations,
+            ledger=SequentialComputerFactLedgerAdapter(
+                transactions=transactions,
+                events=events,
+                relation_writer=branes,
+                relation_store=relations,
+            ),
+        ),
+        lifecycle=lifecycle,
+        process_gates=prepared.computer_process_gates,
+        approval_ceremony=approval_ceremony,
+    )
+    return _SequentialComputerCoordinatorComposition(
+        callback=callback,
+        operations=operations,
+        approvals=approvals,
+    )
+
+
+def _computer_identity(
+    prepared: _SequentialPreparedExecution,
+    metadata: Mapping[str, Any],
+) -> SequentialComputerCallbackIdentity:
+    claim = prepared.session
+    binding = claim.binding.payload
+    return SequentialComputerCallbackIdentity(
+        invocation_id=metadata["invocation_id"],
+        job_id=claim.job.id,
+        run_id=claim.run.id,
+        agent_provider_id=binding["agent_provider_id"],
+        agent_provider_plugin_id=binding["agent_provider_plugin_id"],
+        binding_digest=claim.binding.digest,
+        authority_scope_schema_id=claim.authority_scope.payload["schema_id"],
+        authority_scope_digest=claim.authority_scope.digest,
+        delegation_id=claim.delegation.delegation_id,
+        delegation_scope_digest=claim.delegation.delegation_scope_digest,
+        computer_binding_digest=claim.binding.computer_binding_digest,
+        worker_generation_id=prepared.worker.worker_generation_id,
+        computer_plan=prepared.computer_plan,
+    )
+
+
+__all__ = []

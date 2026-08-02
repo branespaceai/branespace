@@ -51,6 +51,7 @@ _AUTHORITY_DIGEST = "sha256:" + ("2" * 64)
 _DELEGATION_DIGEST = "sha256:" + ("3" * 64)
 _MODEL_AUTHORITY_DIGEST = "sha256:" + ("4" * 64)
 _MEMORY_AUTHORITY_DIGEST = "sha256:" + ("5" * 64)
+_RESOURCE_REFERENCE = "33333333-3333-4333-8333-333333333333"
 
 
 class _SessionPredicate:
@@ -155,6 +156,26 @@ class _RoleFacts:
             supporting_event_ids=(selection.id,),
         )
 
+    def append_computer_execution_intent_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        callback_ordinal: int,
+    ) -> SequentialMoveIntentEvidence:
+        intent = self._append_event(
+            scope=scope,
+            event_type="tests.sequential.computer.intent",
+            move=move,
+            callback_ordinal=callback_ordinal,
+        )
+        if self.fail_intent_body:
+            raise RuntimeError("fixture intent body failure")
+        return SequentialMoveIntentEvidence(
+            role=SequentialMoveRole.COMPUTER_EXECUTION,
+            intent_event_id=intent.id,
+        )
+
     def require_memory_recall_intent_readback(
         self,
         *,
@@ -164,6 +185,14 @@ class _RoleFacts:
         self._require_intent(move=move, evidence=evidence)
 
     def require_model_inference_intent_readback(
+        self,
+        *,
+        move: Move,
+        evidence: SequentialMoveIntentEvidence,
+    ) -> None:
+        self._require_intent(move=move, evidence=evidence)
+
+    def require_computer_execution_intent_readback(
         self,
         *,
         move: Move,
@@ -244,6 +273,35 @@ class _RoleFacts:
             relation_id=relation_id,
         )
 
+    def append_computer_execution_terminal_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+    ) -> SequentialMoveTerminalEvidence:
+        terminal = self._append_event(
+            scope=scope,
+            event_type="tests.sequential.computer.terminal",
+            move=move,
+            callback_ordinal=move.sequence,
+        )
+        relation_id = self._append_relation(
+            scope=scope,
+            role=SequentialMoveRole.COMPUTER_EXECUTION,
+            move=move,
+            intent=intent,
+            terminal_event_ids=(terminal.id,),
+        )
+        if self.fail_terminal_body:
+            raise RuntimeError("fixture terminal body failure")
+        return SequentialMoveTerminalEvidence(
+            role=SequentialMoveRole.COMPUTER_EXECUTION,
+            terminal_event_ids=(terminal.id,),
+            relation_id=relation_id,
+        )
+
     def require_memory_recall_terminal_readback(
         self,
         *,
@@ -255,6 +313,16 @@ class _RoleFacts:
         self._require_terminal(move=move, effect=effect, terminal=terminal)
 
     def require_model_inference_terminal_readback(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None:
+        self._require_terminal(move=move, effect=effect, terminal=terminal)
+
+    def require_computer_execution_terminal_readback(
         self,
         *,
         move: Move,
@@ -318,13 +386,14 @@ class _RoleFacts:
             )
             for position, event_id in enumerate(terminal_event_ids, start=3)
         )
+        relation_type = {
+            SequentialMoveRole.MEMORY_RECALL: "core.move.attempted_memory_recall",
+            SequentialMoveRole.MODEL_INFERENCE: "core.move.attempted_model_inference",
+            SequentialMoveRole.COMPUTER_EXECUTION: "core.move.attempted_computer_execution",
+        }[role]
         relation = self._branes.create_relation_in_current_transaction(
             scope=scope,
-            relation_type=(
-                "core.move.attempted_memory_recall"
-                if role is SequentialMoveRole.MEMORY_RECALL
-                else "core.move.attempted_model_inference"
-            ),
+            relation_type=relation_type,
             participants=participants,
             actor_id=_ACTOR_ID,
         )
@@ -486,13 +555,22 @@ def _move_metadata(role: SequentialMoveRole) -> dict[str, Any]:
                 "memory_authority_scope_digest": _MEMORY_AUTHORITY_DIGEST,
             }
         )
-    else:
+    elif role is SequentialMoveRole.MODEL_INFERENCE:
         payload.update(
             {
                 "model_provider_id": "ai.example.model.default",
                 "model_provider_plugin_id": "ai.example.model",
                 "model_id": "example-model",
                 "model_authority_scope_digest": _MODEL_AUTHORITY_DIGEST,
+            }
+        )
+    else:
+        payload.update(
+            {
+                "computer_provider_id": "ai.example.computer.default",
+                "computer_provider_plugin_id": "ai.example.computer",
+                "resource_reference": _RESOURCE_REFERENCE,
+                "allowance_ordinal": 1,
             }
         )
     return payload

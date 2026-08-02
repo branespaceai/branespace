@@ -28,7 +28,7 @@ from branespace.app.runtime.agent_run_worker_evidence import (
 )
 from branespace.app.runtime.agent_run_worker_host_protocol import (
     _admit_operation_request,
-    _AgentRunSequentialWorkerComputerCallbackInvalidError,
+    _AgentRunSequentialWorkerDeferredComputerResult,
     _AgentRunSequentialWorkerHostCallbacks,
     _AgentRunSequentialWorkerOperationState,
     _dispatch_host_operation,
@@ -279,22 +279,28 @@ class AgentRunSequentialWorkerBootstrapSession:
                         semantic_input=semantic_input,
                         state=operation_state,
                     )
-                    result = _dispatch_host_operation(host_callbacks, message)
-                    if result.state == "succeeded":
-                        result = _validate_and_record_operation_result(
+                    dispatched = _dispatch_host_operation(host_callbacks, message)
+                    if (
+                        type(dispatched) is _AgentRunSequentialWorkerOperationResult
+                        and dispatched.state == "succeeded"
+                    ):
+                        dispatched = _validate_and_record_operation_result(
                             message,
-                            result,
+                            dispatched,
+                            semantic_input=semantic_input,
                             state=operation_state,
                         )
-                    callback_failed = result.state == "failed"
-                    _send_callback_result_in_delivery_window(
+                    result = _send_callback_result_in_delivery_window(
                         control=self._control,
                         identity=self._identity,
                         affinity=semantic_input.affinity,
                         host_callbacks=host_callbacks,
                         request=message,
-                        result=result,
+                        dispatched=dispatched,
+                        semantic_input=semantic_input,
+                        state=operation_state,
                     )
+                    callback_failed = result.state == "failed"
                     expected_ordinal += 1
                     continue
                 if kind == _FINAL_RESULT_KIND:
@@ -322,9 +328,6 @@ class AgentRunSequentialWorkerBootstrapSession:
                 if failure_type is None:
                     raise AgentRunSequentialWorkerUnavailableError from None
                 raise failure_type from None
-        except _AgentRunSequentialWorkerComputerCallbackInvalidError:
-            self.terminate()
-            raise AgentRunSequentialWorkerCallbackInvalidError from None
         except (
             AgentRunSequentialWorkerAgentResultInvalidError,
             AgentRunSequentialWorkerCallbackFailedError,
@@ -460,15 +463,21 @@ def _send_callback_result_in_delivery_window(
     affinity: _AgentRunSequentialWorkerSemanticAffinity,
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
-    result: _AgentRunSequentialWorkerOperationResult,
-) -> None:
-    _send_host_callback_result(
+    dispatched: (
+        _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredComputerResult
+    ),
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
+    state: _AgentRunSequentialWorkerOperationState,
+) -> _AgentRunSequentialWorkerOperationResult:
+    return _send_host_callback_result(
         control=control,
         identity=identity,
         affinity=affinity,
         host_callbacks=host_callbacks,
         request=request,
-        result=result,
+        dispatched=dispatched,
+        semantic_input=semantic_input,
+        state=state,
         send_operation_result=_send_operation_result,
     )
 

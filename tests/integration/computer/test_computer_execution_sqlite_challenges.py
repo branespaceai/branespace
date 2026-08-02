@@ -38,6 +38,9 @@ from branespace.kernel.ports.computer_executions import (
     ComputerExecutionCompareAndSetError,
     ComputerExecutionPersistenceError,
 )
+from branespace.kernel.ports.sequential_computer_executions import (
+    ComputerExecutionPhysicalResourceReservation,
+)
 from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
 from tests.support.computer.execution_sqlite import (
     _PROVENANCE_BY_CHALLENGE_ID,
@@ -54,7 +57,7 @@ from tests.support.computer.execution_sqlite import (
 
 
 class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
-    def test_schema_has_exact_three_scalar_record_tables(self) -> None:
+    def test_schema_has_exact_four_scalar_record_tables(self) -> None:
         expected_columns = {
             "computer_supervised_challenges": {
                 field.name for field in fields(ComputerSupervisedChallenge)
@@ -64,6 +67,9 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             },
             "computer_execution_operations": {
                 field.name for field in fields(ComputerExecutionOperationRecord)
+            },
+            "computer_execution_physical_resource_reservations": {
+                field.name for field in fields(ComputerExecutionPhysicalResourceReservation)
             },
         }
         tables = {
@@ -110,6 +116,18 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
                 "exception",
             }.isdisjoint(all_columns)
         )
+        release_trigger = self.connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+            "AND name = 'computer_execution_direct_reservation_release'"
+        ).fetchone()
+        self.assertIsNotNone(release_trigger)
+        assert release_trigger is not None
+        self.assertIn(
+            "physical_resource_lock_id = OLD.physical_resource_lock_id", release_trigger["sql"]
+        )
+        self.assertIn("operation_schema_id = OLD.schema_id", release_trigger["sql"])
+        self.assertIn("operation_id = OLD.operation_id", release_trigger["sql"])
+        self.assertIn("reserved_at = OLD.created_at", release_trigger["sql"])
 
     def test_schema_has_both_required_partial_unique_indexes(self) -> None:
         challenge_indexes = {

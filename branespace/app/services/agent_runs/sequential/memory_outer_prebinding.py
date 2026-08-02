@@ -34,8 +34,11 @@ from branespace.app.services.agent_runs.sequential.host_custody import (
     _sequential_exact_host_loading_result,
     _sequential_runtime_has_ordinary_provider_handler,
 )
+from branespace.app.services.agent_runs.sequential.memory_generation_fence import (
+    _acquire_sequential_memory_generation_fence,
+    _revalidate_sequential_memory_generation_evidence,
+)
 from branespace.app.services.agent_runs.sequential.memory_outer_values import (
-    _validate_sequential_selection_pair,
     _worker_recipe_identity,
 )
 from branespace.app.services.memory.operation_authority.caller_evidence import (
@@ -75,6 +78,9 @@ from branespace.app.services.plugin_runtime.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+    SQLiteMemoryActiveGenerationFenceCustody,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
@@ -156,6 +162,7 @@ class _AgentRunSequentialMemoryOuterPrebinding:
         "__construction_pair_custody",
         "__evidence",
         "__lock",
+        "__memory_active_generation_fence",
         "__memory_activation",
         "__memory_activation_snapshot",
         "__memory_provider_ids",
@@ -170,6 +177,9 @@ class _AgentRunSequentialMemoryOuterPrebinding:
             _SequentialMemoryProfileCallerConstructionPairCustody | None
         ) = None
         self.__memory_provider_ids: tuple[str, str] | None = None
+        self.__memory_active_generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None = (
+            None
+        )
         self.__memory_activation: ActivatedPluginManifestDigest | None = None
         self.__memory_activation_snapshot: ActivatedPluginManifestDigest | None = None
         self.__lock = RLock()
@@ -243,11 +253,14 @@ class _AgentRunSequentialMemoryOuterPrebinding:
                 self.__state != "live"
                 or self.__construction_pair_custody is not None
                 or self.__memory_provider_ids is None
+                or type(self.__memory_active_generation_fence)
+                is not SQLiteMemoryActiveGenerationFenceCustody
                 or self.__memory_activation is None
                 or self.__memory_activation_snapshot is None
                 or type(custody) is not _SequentialMemoryProfileCallerConstructionPairCustody
             ):
                 raise _unavailable()
+            self.__memory_active_generation_fence._require_active()
             self.__construction_pair_custody = custody
 
     def _revalidate_construction_pair_custody(
@@ -266,55 +279,54 @@ class _AgentRunSequentialMemoryOuterPrebinding:
         observe_selections: tuple[_MemoryObservePrebindingSelection, ...],
     ) -> None:
         try:
-            _validate_sequential_selection_pair(
-                recall_selections=recall_selections,
-                observe_selections=observe_selections,
-            )
+            self._revalidate_currentness()
+            with self.__lock:
+                evidence = self.__live_evidence()
+                if (
+                    self.__memory_provider_ids is not None
+                    or self.__memory_activation is not None
+                    or self.__memory_activation_snapshot is not None
+                    or self.__memory_active_generation_fence is not None
+                ):
+                    raise _unavailable()
+                fenced = _acquire_sequential_memory_generation_fence(
+                    app_home=evidence.app_home,
+                    runtime=evidence.loading_result,
+                    recall_selections=recall_selections,
+                    observe_selections=observe_selections,
+                    forbidden_provider_plugin_ids=(
+                        evidence.agent.provider_snapshot.provider_plugin_id,
+                        evidence.model.provider_snapshot.provider_plugin_id,
+                    ),
+                )
+                self.__memory_provider_ids = fenced.provider_ids
+                self.__memory_activation = fenced.activation
+                self.__memory_activation_snapshot = fenced.activation_snapshot
+                self.__memory_active_generation_fence = fenced.custody
+            self._revalidate_currentness()
+            with self.__lock:
+                if self.__memory_active_generation_fence is not fenced.custody:
+                    raise _unavailable()
+                fenced.custody._require_active()
+        except _AgentRunSequentialMemoryOuterPrebindingUnavailable:
+            raise
         except Exception:
             raise _unavailable() from None
-        self._revalidate_currentness()
+
+    def _transfer_memory_active_generation_fence_for_initial_challenge(
+        self,
+    ) -> SQLiteMemoryActiveGenerationFenceCustody:
+        """Transfer the pre-preflight shared fence to the initial owner."""
+
         with self.__lock:
-            evidence = self.__live_evidence()
-            runtime = evidence.loading_result
-            recall_provider = _exact_provider(
-                runtime=runtime,
-                capability_name="memory.recall",
-                provider_id=recall_selections[0].provider_id,
-            )
-            observe_provider = _exact_provider(
-                runtime=runtime,
-                capability_name="memory.observe",
-                provider_id=observe_selections[0].provider_id,
-            )
-            if recall_provider.provider_plugin_id != observe_provider.provider_plugin_id:
+            if self.__state != "live":
                 raise _unavailable()
-            if recall_provider.provider_plugin_id in (
-                evidence.agent.provider_snapshot.provider_plugin_id,
-                evidence.model.provider_snapshot.provider_plugin_id,
-            ):
+            fence = self.__memory_active_generation_fence
+            if type(fence) is not SQLiteMemoryActiveGenerationFenceCustody:
                 raise _unavailable()
-            recall_activation = _exact_activation(
-                runtime,
-                plugin_id=recall_provider.provider_plugin_id,
-                require_artifact=True,
-            )
-            observe_activation = _exact_activation(
-                runtime,
-                plugin_id=observe_provider.provider_plugin_id,
-                require_artifact=True,
-            )
-            if recall_activation is not observe_activation:
-                raise _unavailable()
-            activation_snapshot = _snapshot_activation(recall_activation)
-            if self.__memory_provider_ids is not None or self.__memory_activation is not None:
-                raise _unavailable()
-            self.__memory_provider_ids = (
-                recall_provider.provider_id,
-                observe_provider.provider_id,
-            )
-            self.__memory_activation = recall_activation
-            self.__memory_activation_snapshot = activation_snapshot
-        self._revalidate_currentness()
+            fence._require_active()
+            self.__memory_active_generation_fence = None
+            return fence
 
     def _revalidate_execution_join_structure(
         self,
@@ -409,6 +421,10 @@ class _AgentRunSequentialMemoryOuterPrebinding:
     def _revoke(self) -> None:
         with self.__lock:
             self.__state = "revoked"
+            fence = self.__memory_active_generation_fence
+            self.__memory_active_generation_fence = None
+        if fence is not None:
+            fence.release()
 
     def __revalidate_memory_pair_currentness(
         self,
@@ -418,39 +434,28 @@ class _AgentRunSequentialMemoryOuterPrebinding:
         retained_activation = self.__memory_activation
         activation_snapshot = self.__memory_activation_snapshot
         if provider_ids is None:
-            if retained_activation is not None or activation_snapshot is not None:
+            if (
+                retained_activation is not None
+                or activation_snapshot is not None
+                or self.__memory_active_generation_fence is not None
+            ):
                 raise _unavailable()
             return
-        if retained_activation is None or activation_snapshot is None:
-            raise _unavailable()
-        recall_provider = _exact_provider(
-            runtime=runtime,
-            capability_name="memory.recall",
-            provider_id=provider_ids[0],
-        )
-        observe_provider = _exact_provider(
-            runtime=runtime,
-            capability_name="memory.observe",
-            provider_id=provider_ids[1],
-        )
-        if recall_provider.provider_plugin_id != observe_provider.provider_plugin_id:
-            raise _unavailable()
-        recall_activation = _exact_activation(
-            runtime,
-            plugin_id=recall_provider.provider_plugin_id,
-            require_artifact=True,
-        )
-        observe_activation = _exact_activation(
-            runtime,
-            plugin_id=observe_provider.provider_plugin_id,
-            require_artifact=True,
-        )
+        fence = self.__memory_active_generation_fence
         if (
-            recall_activation is not retained_activation
-            or observe_activation is not retained_activation
-            or _snapshot_activation(retained_activation) != activation_snapshot
+            retained_activation is None
+            or activation_snapshot is None
+            or (fence is not None and type(fence) is not SQLiteMemoryActiveGenerationFenceCustody)
         ):
             raise _unavailable()
+        if fence is not None:
+            fence._require_active()
+        _revalidate_sequential_memory_generation_evidence(
+            runtime=runtime,
+            provider_ids=provider_ids,
+            retained_activation=retained_activation,
+            activation_snapshot=activation_snapshot,
+        )
 
     def __live_evidence(self) -> _SequentialOuterEvidence:
         if self.__state != "live":

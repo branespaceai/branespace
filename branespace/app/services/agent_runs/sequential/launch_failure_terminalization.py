@@ -26,6 +26,12 @@ from branespace.app.services.agent_runs.sequential.terminalization import (
     SequentialTerminalizationResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+    SQLiteSequentialComputerOperationApprovalStore,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -99,6 +105,8 @@ def terminalize_sequential_agent_worker_launch_failure(
                     transactions=transactions,
                     events=events,
                     relations=SQLiteRelationStore(connection),
+                    computer_operations=SQLiteSequentialRunComputerExecutionStore(connection),
+                    computer_approvals=SQLiteSequentialComputerOperationApprovalStore(connection),
                     currentness=currentness,
                 ),
             )

@@ -20,6 +20,12 @@ from branespace.app.services.agent_runs.sequential.cancellation import (
     SequentialCancellationResult,
     SequentialCancellationRevocationCustody,
 )
+from branespace.app.services.agent_runs.sequential.computer_callback import (
+    SequentialAgentComputerCallback,
+)
+from branespace.app.services.agent_runs.sequential.computer_callback_contracts import (
+    SequentialComputerCallbackIdentity,
+)
 from branespace.app.services.agent_runs.sequential.currentness import (
     SequentialAgentExecutionCurrentnessCustody,
 )
@@ -200,6 +206,14 @@ class _FakeMemoryCallback:
         self.revoke_count += 1
 
 
+class _FakeComputerCallback:
+    def __init__(self) -> None:
+        self.frozen = False
+
+    def freeze(self) -> None:
+        self.frozen = True
+
+
 class _FakeWorkerSession:
     def __init__(
         self,
@@ -219,6 +233,7 @@ class _ConcreteCollaboratorHarness:
         self._lifecycles: dict[int, _FakeLifecycle] = {}
         self._models: dict[int, _FakeModelCallback] = {}
         self._memories: dict[int, _FakeMemoryCallback] = {}
+        self._computers: dict[int, _FakeComputerCallback] = {}
         self._workers: dict[int, _FakeWorkerSession] = {}
         self._binding_digests: dict[int, str] = {}
         self._authority_digests: dict[int, str] = {}
@@ -255,6 +270,9 @@ class _ConcreteCollaboratorHarness:
 
         def freeze_model(callback: SequentialAgentModelCallback) -> None:
             self._models[id(callback)].freeze()
+
+        def freeze_computer(callback: SequentialAgentComputerCallback) -> None:
+            self._computers[id(callback)].freeze()
 
         def recall_memory(
             callback: SequentialMemoryRecallCallback,
@@ -293,6 +311,7 @@ class _ConcreteCollaboratorHarness:
             ),
             mock.patch.object(SequentialAgentModelCallback, "invoke", invoke_model),
             mock.patch.object(SequentialAgentModelCallback, "freeze", freeze_model),
+            mock.patch.object(SequentialAgentComputerCallback, "freeze", freeze_computer),
             mock.patch.object(
                 SequentialAgentModelCallback,
                 "terminal_move",
@@ -441,6 +460,7 @@ class _ConcreteCollaboratorHarness:
         predicate_object = object.__new__(InitializedSequentialAgentSessionPredicate)
         lifecycle_object = object.__new__(SequentialAgentMoveLifecycleOwner)
         model_object = object.__new__(SequentialAgentModelCallback)
+        computer_object = object.__new__(SequentialAgentComputerCallback)
         memory_object = (
             object.__new__(SequentialMemoryRecallCallback) if memory_mode == "bound" else None
         )
@@ -458,6 +478,18 @@ class _ConcreteCollaboratorHarness:
             ("worker_generation_id", _WORKER_GENERATION_ID),
         ):
             object.__setattr__(model_identity, field_name, value)
+        computer_identity = object.__new__(SequentialComputerCallbackIdentity)
+        for field_name, value in (
+            ("invocation_id", _INVOCATION_ID),
+            ("job_id", _JOB_ID),
+            ("run_id", _RUN_ID),
+            ("binding_digest", _BINDING_DIGEST),
+            ("authority_scope_digest", _AUTHORITY_DIGEST),
+            ("delegation_id", _DELEGATION_ID),
+            ("delegation_scope_digest", _DELEGATION_DIGEST),
+            ("worker_generation_id", _WORKER_GENERATION_ID),
+        ):
+            object.__setattr__(computer_identity, field_name, value)
         thread_id = threading.get_ident()
         for target, values in (
             (
@@ -502,6 +534,15 @@ class _ConcreteCollaboratorHarness:
                     "_owner_thread_id": thread_id,
                 },
             ),
+            (
+                computer_object,
+                {
+                    "_identity": computer_identity,
+                    "_lifecycle": lifecycle_object,
+                    "_currentness": currentness,
+                    "_owner_thread_id": thread_id,
+                },
+            ),
         ):
             for field_name, value in values.items():
                 object.__setattr__(target, field_name, value)
@@ -526,6 +567,8 @@ class _ConcreteCollaboratorHarness:
                 ("_original_input", original_input),
                 ("_owner_thread_id", thread_id),
                 ("_facts", memory_facts),
+                ("_session", currentness),
+                ("_worker_generation_id", _WORKER_GENERATION_ID),
             ):
                 object.__setattr__(memory_object, field_name, value)
         self._binding_digests[id(binding)] = _BINDING_DIGEST
@@ -575,10 +618,12 @@ class _ConcreteCollaboratorHarness:
         predicate = _FakeSessionPredicate()
         lifecycle = _FakeLifecycle()
         model = _FakeModelCallback(next_sequence=2 if memory_mode == "bound" else 1)
+        computer = _FakeComputerCallback()
         memory = _FakeMemoryCallback() if memory_mode == "bound" else None
         self._predicates[id(predicate_object)] = predicate
         self._lifecycles[id(lifecycle_object)] = lifecycle
         self._models[id(model_object)] = model
+        self._computers[id(computer_object)] = computer
         if memory_object is not None and memory is not None:
             self._memories[id(memory_object)] = memory
         host = SequentialAgentWorkerHostSession(
@@ -603,6 +648,7 @@ class _ConcreteCollaboratorHarness:
             memory_callback=(
                 _FakeMemoryCallback() if substitution == "memory_type" else memory_object
             ),
+            computer_callback=(object() if substitution == "computer_type" else computer_object),
         )
         return host, predicate, lifecycle, model, memory
 

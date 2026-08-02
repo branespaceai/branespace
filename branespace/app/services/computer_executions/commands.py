@@ -68,6 +68,11 @@ from .execution_lifecycle import (
     _remaining_shutdown_seconds,
     _timestamp,
 )
+from .live_challenge_owners import (
+    live_computer_challenge_transition,
+    reconcile_live_computer_challenge_owner,
+    register_direct_live_computer_challenge_owner,
+)
 from .persistence import prepare_durable_challenge
 from .process_gates import (
     ComputerExecutionProcessGateError,
@@ -323,81 +328,116 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
             resource_reference=resource_reference,
             durable_quarantined_physical_resource_lock_ids=durable_quarantine_snapshot,
         )
-        prepared_snapshot = snapshot_prepared_computer_resource(preparation)
-        if prepared_snapshot.resource_reference != resource_reference:
-            raise RuntimeError("computer execution resource preparation is unavailable.")
-        if prepare_request.request.contract_id != prepared_snapshot.binding.contract_id:
-            return _prepare_command_result(
-                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
-            )
+        registered = False
         try:
-            request = revalidate_computer_execution_request_against_limits(
-                prepare_request.request,
-                limits=prepared_snapshot.limits,
+            prepared_snapshot = snapshot_prepared_computer_resource(preparation)
+            if prepared_snapshot.resource_reference != resource_reference:
+                raise RuntimeError("computer execution resource preparation is unavailable.")
+            if prepare_request.request.contract_id != prepared_snapshot.binding.contract_id:
+                return _prepare_command_result(
+                    state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+                )
+            try:
+                request = revalidate_computer_execution_request_against_limits(
+                    prepare_request.request,
+                    limits=prepared_snapshot.limits,
+                )
+            except ComputerResourceBindingValidationError:
+                return _prepare_command_result(
+                    state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+                )
+
+            issued_at = self._timestamp_now()
+            issued_at_value = datetime.strptime(issued_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+            expires_at = _timestamp(
+                issued_at_value
+                + timedelta(seconds=prepared_snapshot.policy.challenge_lifetime_seconds)
             )
-        except ComputerResourceBindingValidationError:
-            return _prepare_command_result(
-                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+            challenge_id = self._new_uuid()
+            plan = ComputerExecutionPlan(
+                schema_id=COMPUTER_EXECUTION_PLAN_SCHEMA_ID,
+                profile_id=prepared_snapshot.binding.profile_id,
+                challenge_id=challenge_id,
+                host_generation_id=prepared_snapshot.binding.host_generation_id,
+                command_name=COMPUTER_EXECUTION_COMMAND_NAME,
+                command_origin=command.command_origin,
+                actor_id=prepared_snapshot.policy.actor_id,
+                authority_scope=command.authority_scope,
+                presenter_id=prepared_snapshot.policy.presenter_id,
+                approval_method=prepared_snapshot.policy.approval_method,
+                resource_reference=prepared_snapshot.resource_reference,
+                binding_digest=prepared_snapshot.binding.binding_digest,
+                policy_digest=prepared_snapshot.policy.digest,
+                limits_digest=prepared_snapshot.limits.digest,
+                issued_at=issued_at,
+                expires_at=expires_at,
+                warning_id=COMPUTER_EXECUTION_WARNING_ID,
+                request_schema_id=COMPUTER_EXECUTE_REQUEST_SCHEMA_ID,
+                request=request,
+            )
+            token = self._new_challenge_token()
+            challenge = create_prepared_computer_supervised_challenge(
+                plan=plan,
+                physical_resource_lock_id=prepared_snapshot.physical_resource_lock_id,
+                token=token,
+            )
+            packet = ComputerExecutionChallengePacket(
+                schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
+                challenge_id=challenge_id,
+                challenge_token=token,
+                resource_reference=prepared_snapshot.resource_reference,
+                request=request,
+            )
+            prepare_result = ComputerExecutionPrepareResult(
+                schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
+                challenge_packet=packet,
+                plan=plan,
+                plan_commitment=challenge.plan_commitment,
+                fingerprint=challenge.fingerprint,
             )
 
-        issued_at = self._timestamp_now()
-        issued_at_value = datetime.strptime(issued_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-        expires_at = _timestamp(
-            issued_at_value + timedelta(seconds=prepared_snapshot.policy.challenge_lifetime_seconds)
-        )
-        challenge_id = self._new_uuid()
-        plan = ComputerExecutionPlan(
-            schema_id=COMPUTER_EXECUTION_PLAN_SCHEMA_ID,
-            profile_id=prepared_snapshot.binding.profile_id,
-            challenge_id=challenge_id,
-            host_generation_id=prepared_snapshot.binding.host_generation_id,
-            command_name=COMPUTER_EXECUTION_COMMAND_NAME,
-            command_origin=command.command_origin,
-            actor_id=prepared_snapshot.policy.actor_id,
-            authority_scope=command.authority_scope,
-            presenter_id=prepared_snapshot.policy.presenter_id,
-            approval_method=prepared_snapshot.policy.approval_method,
-            resource_reference=prepared_snapshot.resource_reference,
-            binding_digest=prepared_snapshot.binding.binding_digest,
-            policy_digest=prepared_snapshot.policy.digest,
-            limits_digest=prepared_snapshot.limits.digest,
-            issued_at=issued_at,
-            expires_at=expires_at,
-            warning_id=COMPUTER_EXECUTION_WARNING_ID,
-            request_schema_id=COMPUTER_EXECUTE_REQUEST_SCHEMA_ID,
-            request=request,
-        )
-        token = self._new_challenge_token()
-        challenge = create_prepared_computer_supervised_challenge(
-            plan=plan,
-            physical_resource_lock_id=prepared_snapshot.physical_resource_lock_id,
-            token=token,
-        )
-        packet = ComputerExecutionChallengePacket(
-            schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
-            challenge_id=challenge_id,
-            challenge_token=token,
-            resource_reference=prepared_snapshot.resource_reference,
-            request=request,
-        )
-        prepare_result = ComputerExecutionPrepareResult(
-            schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
-            challenge_packet=packet,
-            plan=plan,
-            plan_commitment=challenge.plan_commitment,
-            fingerprint=challenge.fingerprint,
-        )
-
-        persistence_result = prepare_durable_challenge(
-            app_home=self._app_home,
-            challenge=challenge,
-            now=issued_at,
-        )
-        return _result_from_challenge_preparation(
-            result=persistence_result,
-            expected_challenge=challenge,
-            prepare_result=prepare_result,
-        )
+            with live_computer_challenge_transition(
+                app_home=self._app_home,
+                authority_scope=challenge.authority_scope,
+                physical_resource_lock_id=challenge.physical_resource_lock_id,
+            ):
+                persistence_result = prepare_durable_challenge(
+                    app_home=self._app_home,
+                    challenge=challenge,
+                    now=issued_at,
+                )
+                reconcile_live_computer_challenge_owner(
+                    app_home=self._app_home,
+                    authority_scope=challenge.authority_scope,
+                    physical_resource_lock_id=challenge.physical_resource_lock_id,
+                )
+                result = _result_from_challenge_preparation(
+                    result=persistence_result,
+                    expected_challenge=challenge,
+                    prepare_result=prepare_result,
+                )
+                if result.state is not PrepareSupervisedComputerCommandState.PREPARED:
+                    return result
+                try:
+                    register_direct_live_computer_challenge_owner(
+                        app_home=self._app_home,
+                        authority_scope=challenge.authority_scope,
+                        physical_resource_lock_id=challenge.physical_resource_lock_id,
+                        challenge_id=challenge.challenge_id,
+                        expires_at=challenge.expires_at,
+                        utc_clock=self._utc_clock,
+                        catalog=self._catalog,
+                        preparation=preparation,
+                    )
+                except Exception:
+                    return _prepare_command_result(
+                        state=PrepareSupervisedComputerCommandState.UNAVAILABLE,
+                    )
+                registered = True
+                return result
+        finally:
+            if not registered:
+                self._catalog.revoke_prepared_resource_for_challenge(preparation)
 
     def _new_challenge_token(self) -> ComputerExecutionChallengeToken:
         value = self._challenge_token_entropy()

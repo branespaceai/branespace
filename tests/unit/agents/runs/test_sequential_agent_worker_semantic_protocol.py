@@ -5,8 +5,10 @@ import time
 import unittest
 from collections.abc import Sequence
 from types import MappingProxyType
+from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime import agent_run_worker_semantic_protocol as semantic_protocol
 from branespace.app.runtime.agent_run_worker_protocol import (
     _MAX_SEMANTIC_FRAME_BYTES,
     _AgentRunSequentialWorkerIdentity,
@@ -35,6 +37,48 @@ from tests.support.computer.resource_descriptors import _descriptor
 
 
 class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
+    def test_complete_start_preflight_accepts_exact_limit_and_rejects_one_byte_over(
+        self,
+    ) -> None:
+        semantic_input = _semantic_input()
+        identity = _identity()
+        frame_bytes = semantic_protocol._semantic_start_frame_size(
+            semantic_input,
+            launch_nonce=semantic_protocol._SEMANTIC_START_PLACEHOLDER_UUID,
+            worker_generation_id=(semantic_protocol._SEMANTIC_START_PLACEHOLDER_UUID),
+        )
+
+        with patch.object(
+            semantic_protocol,
+            "_MAX_SEMANTIC_FRAME_BYTES",
+            frame_bytes,
+        ):
+            admitted = semantic_protocol._preflight_agent_run_sequential_worker_semantic_start(
+                semantic_input
+            )
+            self.assertIs(
+                admitted._claim_for_launched_worker(
+                    launch_nonce=identity.launch_nonce,
+                    worker_generation_id=identity.worker_generation_id,
+                ),
+                semantic_input,
+            )
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                admitted._claim_for_launched_worker(
+                    launch_nonce=identity.launch_nonce,
+                    worker_generation_id=identity.worker_generation_id,
+                )
+
+        with (
+            patch.object(
+                semantic_protocol,
+                "_MAX_SEMANTIC_FRAME_BYTES",
+                frame_bytes - 1,
+            ),
+            self.assertRaisesRegex(ValueError, "frame is out of bounds"),
+        ):
+            semantic_protocol._preflight_agent_run_sequential_worker_semantic_start(semantic_input)
+
     def test_semantic_input_is_closed_frozen_and_affine(self) -> None:
         semantic_input = _semantic_input()
 

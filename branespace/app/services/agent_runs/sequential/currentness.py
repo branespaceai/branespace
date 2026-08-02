@@ -36,6 +36,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.extensions.runtime import Job, Run
 from branespace.kernel.ports.transactions import TransactionScope
 
+from .computer_resource_profile import SequentialComputerOperationPreparation
 from .currentness_computer import SequentialFixtureComputerCurrentnessProof
 from .currentness_contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
@@ -233,6 +234,66 @@ class SequentialAgentExecutionCurrentnessCustody:
             return "binding_changed"
         return "outcome_unknown"
 
+    def prepare_computer_operation(
+        self,
+        *,
+        delegation: SequentialRunDelegation,
+        run_id: str,
+        operation_id: str,
+    ) -> SequentialComputerOperationPreparation:
+        """Prepare one exact current mounted resource for a computer callback."""
+
+        if run_id != self._run.id:
+            raise RuntimeError("sequential computer operation preparation is unavailable.")
+        with self._lock:
+            return self._computer_currentness.prepare_computer_operation(
+                delegation=delegation,
+                run_id=run_id,
+                operation_id=operation_id,
+            )
+
+    def require_callback_delegation_revision(
+        self,
+        *,
+        run_id: str,
+        delegation_id: str,
+        delegation_scope_digest: str,
+        binding_digest: str,
+        worker_generation_id: str,
+    ) -> int:
+        """Read the exact post-terminal revision for non-computer Move metadata.
+
+        This read supplies only a candidate revision.  The lifecycle still
+        proves the same value transactionally at Move admission, so a
+        concurrent revocation or other durable change fails closed.
+        """
+
+        if (
+            run_id != self._run.id
+            or delegation_id != self._delegation.delegation_id
+            or delegation_scope_digest != self._delegation.delegation_scope_digest
+            or binding_digest != self._binding.digest
+            or worker_generation_id != self._worker_generation_id
+        ):
+            raise RuntimeError("sequential callback delegation currentness is unavailable.")
+        with self._lock:
+            current = self._current_delegation()
+            if (
+                type(current) is not SequentialRunDelegation
+                or current.scope != self._delegation.scope
+                or current.delegation_scope_digest != self._delegation.delegation_scope_digest
+                or current.revision < self._delegation.revision
+                or current.active_operation_id is not None
+                or current.state
+                not in {
+                    SequentialRunDelegationState.ACTIVE,
+                    SequentialRunDelegationState.EXHAUSTED,
+                    SequentialRunDelegationState.EXPIRED,
+                }
+            ):
+                raise RuntimeError("sequential callback delegation currentness is unavailable.")
+            return current.revision
+
     def inspect_lifecycle_currentness(
         self,
         *,
@@ -261,6 +322,12 @@ class SequentialAgentExecutionCurrentnessCustody:
                 job=job,
                 run=run,
                 delegation=delegation,
+                cancellation_active_computer_operation_id=(
+                    delegation.active_operation_id
+                    if phase
+                    is SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION
+                    else None
+                ),
             )
 
     def __copy__(self) -> NoReturn:
@@ -287,6 +354,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
+        cancellation_active_computer_operation_id: str | None = None,
     ) -> SequentialExecutionCurrentnessResult:
         if not _runtime_scope_belongs_to_mounted_runtime(
             runtime_scope=self._runtime_scope,
@@ -316,6 +384,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                 self._inspect_computer_currentness(
                     delegation=delegation,
                     run_id=run.id,
+                    cancellation_active_operation_id=(cancellation_active_computer_operation_id),
                 ),
             ]
             if any(type(result) is not SequentialExecutionCurrentnessResult for result in results):
@@ -372,6 +441,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         *,
         delegation: SequentialRunDelegation,
         run_id: str,
+        cancellation_active_operation_id: str | None = None,
     ) -> SequentialExecutionCurrentnessResult:
         try:
             result = self._computer_currentness.inspect_fixture_computer_currentness(
@@ -381,6 +451,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
                 output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+                cancellation_active_operation_id=cancellation_active_operation_id,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE

@@ -427,12 +427,27 @@ def _require_exact_replacement(
         SequentialRunDelegationState.QUARANTINED,
     }:
         raise SequentialRunDelegationPersistenceError("terminal delegation cannot be replaced.")
-    if replacement.state is SequentialRunDelegationState.REVOKED and current.state not in {
-        SequentialRunDelegationState.ACTIVE,
-        SequentialRunDelegationState.EXHAUSTED,
-        SequentialRunDelegationState.EXPIRED,
-    }:
-        raise SequentialRunDelegationPersistenceError("delegation revocation source is invalid.")
+    if replacement.state is SequentialRunDelegationState.REVOKED:
+        if current.state is SequentialRunDelegationState.REVOKED:
+            if (
+                current.active_operation_id is None
+                or replacement.active_operation_id is not None
+                or replacement.allowance_reserved != current.allowance_reserved
+                or replacement.next_allowance_ordinal != current.next_allowance_ordinal
+                or replacement.terminal_at != current.terminal_at
+                or replacement.terminal_reason is not current.terminal_reason
+            ):
+                raise SequentialRunDelegationPersistenceError(
+                    "revoked delegation replacement is not an exact active-operation clearance."
+                )
+        elif current.state not in {
+            SequentialRunDelegationState.ACTIVE,
+            SequentialRunDelegationState.EXHAUSTED,
+            SequentialRunDelegationState.EXPIRED,
+        }:
+            raise SequentialRunDelegationPersistenceError(
+                "delegation revocation source is invalid."
+            )
     if replacement.state is SequentialRunDelegationState.CLOSED and (
         (
             replacement.terminal_reason is SequentialRunDelegationTerminalReason.RUN_CANCELLED

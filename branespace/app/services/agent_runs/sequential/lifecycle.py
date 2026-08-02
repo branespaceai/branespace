@@ -1,4 +1,4 @@
-"""One-Run ADR-123 just-in-time Memory/model Move lifecycle custody."""
+"""One-Run ADR-123 just-in-time Memory/model/computer Move lifecycle custody."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from typing import Any, NoReturn, final
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON,
     SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON,
+    SequentialComputerExecutionExecutor,
+    SequentialComputerExecutionMoveFacts,
     SequentialMemoryRecallExecutor,
     SequentialMemoryRecallMoveFacts,
     SequentialModelInferenceExecutor,
@@ -54,7 +56,7 @@ class _SequentialMoveStructuralInvalid(RuntimeError):
 
 @final
 class SequentialAgentMoveLifecycleOwner:
-    """Own sequential Memory/model callback admission for one live Run.
+    """Own sequential Memory/model/computer callback admission for one live Run.
 
     The owner deliberately receives already-composed persistence participants.
     A coordinator must bind all of them to the same SQLite connection, and its
@@ -197,6 +199,40 @@ class SequentialAgentMoveLifecycleOwner:
             execute_effect=execute_effect,
         )
 
+    def invoke_computer_execution[ValueT](
+        self,
+        *,
+        move_metadata: Mapping[str, Any],
+        facts: SequentialComputerExecutionMoveFacts,
+        execute_effect: SequentialComputerExecutionExecutor[ValueT],
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        """Admit and terminalize one exact bound computer-execution Move."""
+        return self._invoke_role(
+            role=SequentialMoveRole.COMPUTER_EXECUTION,
+            move_metadata=move_metadata,
+            append_intent=getattr(
+                facts,
+                "append_computer_execution_intent_in_current_transaction",
+                None,
+            ),
+            read_intent=getattr(
+                facts,
+                "require_computer_execution_intent_readback",
+                None,
+            ),
+            append_terminal=getattr(
+                facts,
+                "append_computer_execution_terminal_in_current_transaction",
+                None,
+            ),
+            read_terminal=getattr(
+                facts,
+                "require_computer_execution_terminal_readback",
+                None,
+            ),
+            execute_effect=execute_effect,
+        )
+
     def freeze(self) -> SequentialMoveLifecycleSnapshot:
         """Revoke all callbacks and return one idempotent content-free snapshot."""
         with self._lock:
@@ -295,7 +331,10 @@ class SequentialAgentMoveLifecycleOwner:
                 if self._poisoned or (not self._active and not self._cancellation_revoked):
                     self._poison_locked(outcome_unknown=True)
                     raise _outcome_unknown()
-            if type(effect) is not SequentialMoveEffect:
+            if type(effect) is not SequentialMoveEffect or (
+                role is SequentialMoveRole.COMPUTER_EXECUTION
+                and effect.terminal_state is not MoveState.COMPLETED
+            ):
                 self._raise_outcome_unknown()
 
             terminal_move, terminal = self._commit_t2(
@@ -554,7 +593,12 @@ class SequentialAgentMoveLifecycleOwner:
     ) -> None:
         if type(terminal) is not SequentialMoveTerminalEvidence or terminal.role is not role:
             raise _SequentialMoveStructuralInvalid
-        expected_count = 1 if role is SequentialMoveRole.MEMORY_RECALL else 2
+        if (
+            role is SequentialMoveRole.COMPUTER_EXECUTION
+            and effect.terminal_state is not MoveState.COMPLETED
+        ):
+            raise _SequentialMoveStructuralInvalid
+        expected_count = 2 if role is SequentialMoveRole.MODEL_INFERENCE else 1
         if effect.terminal_state is MoveState.COMPLETED:
             if len(terminal.terminal_event_ids) != expected_count or terminal.relation_id is None:
                 raise _SequentialMoveStructuralInvalid

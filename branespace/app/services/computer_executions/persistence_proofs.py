@@ -7,6 +7,9 @@ from branespace.data_layer.sqlite.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.computer.executions.execution_operations import (
+    ComputerExecutionOperationRecord,
+)
 from branespace.kernel.domain.computer.executions.execution_results import (
     ComputerExecutionOperationInspection,
 )
@@ -269,6 +272,7 @@ def confirm_t1_readback(
     inspection: ComputerExecutionOperationInspection | None,
     intent_event: Event | None,
     idempotency_record: CommandIdempotencyRecord | None,
+    physical_reservation: tuple[str, str, str, str] | None,
 ) -> ComputerExecutionT1Confirmation:
     if (
         challenge != receipt.challenge
@@ -284,6 +288,7 @@ def confirm_t1_readback(
         or inspection.terminal_present
         or inspection.quarantine is None
         or idempotency_record != receipt.idempotency_reservation
+        or physical_reservation != _operation_reservation_identity(receipt.operation)
     ):
         raise ValueError("T1 fresh readback did not match.")
     return ComputerExecutionT1Confirmation(
@@ -298,6 +303,7 @@ def confirm_t2_readback(
     inspection: ComputerExecutionOperationInspection | None,
     terminal_event: Event | None,
     completed_idempotency: CommandIdempotencyRecord | None,
+    physical_reservation: tuple[str, str, str, str] | None,
 ) -> ComputerExecutionT2Confirmation:
     if (
         type(inspection) is not ComputerExecutionOperationInspection
@@ -311,9 +317,23 @@ def confirm_t2_readback(
         or terminal_event != receipt.terminal_event
         or receipt.terminal_event.payload != receipt.terminal_fact.payload
         or completed_idempotency != receipt.completed_idempotency
+        or physical_reservation == _operation_reservation_identity(receipt.t1.receipt.operation)
     ):
         raise ValueError("T2 fresh readback did not match.")
     return ComputerExecutionT2Confirmation(
         receipt=receipt,
         inspection=inspection,
+    )
+
+
+def _operation_reservation_identity(
+    operation: ComputerExecutionOperationRecord,
+) -> tuple[str, str, str, str]:
+    if type(operation) is not ComputerExecutionOperationRecord:
+        raise TypeError("computer operation reservation identity is invalid.")
+    return (
+        operation.physical_resource_lock_id,
+        operation.schema_id,
+        operation.operation_id,
+        operation.created_at,
     )

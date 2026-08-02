@@ -158,6 +158,7 @@ class PreparedComputerResource:
         "_identity",
         "_mounted_resource",
         "_policy",
+        "_purpose",
         "_proxy",
         "_resource",
         "_state",
@@ -676,8 +677,24 @@ class _ComputerMountCatalogState:
 
     def _replace_preparation_locked(self, preparation: PreparedComputerResource) -> None:
         resource = object.__getattribute__(preparation, "_resource")
-        self._invalidate_preparations_for_resource_locked(resource)
+        purpose = object.__getattribute__(preparation, "_purpose")
+        if purpose == "operation":
+            self._invalidate_operation_preparations_for_resource_locked(resource)
+        elif purpose != "challenge":
+            raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
         self._preparations[id(preparation)] = preparation
+
+    def _invalidate_operation_preparations_for_resource_locked(
+        self,
+        resource: _MountedComputerResource,
+    ) -> None:
+        for preparation_id, candidate in tuple(self._preparations.items()):
+            if (
+                object.__getattribute__(candidate, "_resource") is resource
+                and object.__getattribute__(candidate, "_purpose") == "operation"
+            ):
+                object.__setattr__(candidate, "_state", "invalidated")
+                self._preparations.pop(preparation_id, None)
 
     def _invalidate_preparations_for_resource_locked(
         self,

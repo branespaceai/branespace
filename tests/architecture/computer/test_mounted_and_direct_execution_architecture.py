@@ -448,7 +448,13 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
 
     def test_sqlite_adapter_has_no_content_runtime_or_binding_import(self) -> None:
         adapter_root = PACKAGE_ROOT / "data_layer" / "sqlite" / "computer_executions"
-        adapter_names = ("store.py", "records.py", "evidence.py")
+        adapter_names = (
+            "store.py",
+            "records.py",
+            "evidence.py",
+            "shared_quarantine_evidence.py",
+            "challenge_coordination.py",
+        )
         adapter_paths = tuple(adapter_root / name for name in adapter_names)
         trees = tuple(ast.parse(path.read_text(encoding="utf-8")) for path in adapter_paths)
         branespace_imports = {
@@ -458,11 +464,17 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             if reference.module_name.startswith("branespace.")
         }
         allowed_modules = {
+            "branespace.data_layer.sqlite.agent_run_challenges.records",
             "branespace.data_layer.sqlite.computer_executions.evidence",
             "branespace.data_layer.sqlite.computer_executions.records",
+            "branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence",
+            "branespace.data_layer.sqlite.computer_executions.challenge_coordination",
             "branespace.data_layer.sqlite.events.store",
             "branespace.data_layer.sqlite.serialization.json_codec",
             "branespace.data_layer.sqlite.transactions.unit_of_work",
+            "branespace.kernel.domain.agents.sequential_computer_executions",
+            "branespace.kernel.domain.agents.sequential_run_challenges",
+            "branespace.kernel.domain.agents.sequential_session_metadata",
             "branespace.kernel.domain.computer.executions.execution_fact_primitives",
             "branespace.kernel.domain.computer.executions.execution_intent_facts",
             "branespace.kernel.domain.computer.executions.execution_operations",

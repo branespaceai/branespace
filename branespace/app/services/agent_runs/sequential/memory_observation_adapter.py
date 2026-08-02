@@ -26,6 +26,7 @@ from branespace.app.services.memory.operation_contracts.execution_profiles impor
 )
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
+    _SealedMemoryObserveEnvelope,
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
@@ -107,6 +108,7 @@ class SequentialADR121MemoryObserveOwner:
         original_input: tuple[str, ...],
         identity: SequentialMemoryObservationIdentity,
         pair_currentness: SequentialADR121MemoryPairCurrentness | None = None,
+        presealed_envelope: _SealedMemoryObserveEnvelope | None = None,
     ) -> None:
         if (
             not isinstance(app_home, Path)
@@ -116,15 +118,27 @@ class SequentialADR121MemoryObserveOwner:
             or not callable(getattr(event_reader, "list_events_by_type", None))
             or type(identity) is not SequentialMemoryObservationIdentity
             or (
+                presealed_envelope is not None
+                and type(presealed_envelope) is not _SealedMemoryObserveEnvelope
+            )
+            or (
                 pair_currentness is not None
                 and type(pair_currentness) is not SequentialADR121MemoryPairCurrentness
             )
         ):
             raise TypeError(_OBSERVATION_UNAVAILABLE_REASON)
-        envelope = _seal_memory_observe_envelope(
-            text_inputs=original_input,
-            causal_exclusion_id=identity.invocation_id,
-        )
+        if presealed_envelope is None:
+            envelope = _seal_memory_observe_envelope(
+                text_inputs=original_input,
+                causal_exclusion_id=identity.invocation_id,
+            )
+        else:
+            envelope = presealed_envelope
+            if (
+                envelope.request.text_inputs != original_input
+                or envelope.causal_exclusion_id != identity.invocation_id
+            ):
+                raise TypeError(_OBSERVATION_UNAVAILABLE_REASON)
         self._app_home = app_home
         self._plugin_source_roots = plugin_source_roots
         self._mounted_runtime = mounted_runtime

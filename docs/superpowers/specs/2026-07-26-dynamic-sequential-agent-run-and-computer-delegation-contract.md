@@ -534,6 +534,28 @@ lifecycle transaction. The sole transaction/readback winner transfers that
 same owner to the exact Run session; a second preflight or equal-digest
 reconstruction is forbidden.
 
+The private live-challenge registry arms process-local deadline revocation for
+the exact registered owner from the challenge's sealed `expires_at`. Deadline
+revocation and consumption serialize through the same exact
+`(authority_scope, physical_resource_lock_id)` transition gate, then recheck
+the exact profile, challenge id, registration generation, and current
+timer-arm generation before changing custody. The deadline callback may run
+on its daemon timer thread only to perform destructive, non-consuming,
+non-disclosing revocation of the prepared
+computer owner and, in bound mode, both prepared Memory coordinations. It may
+not inspect, claim, consume, transfer, disclose, or reconstruct either Memory
+coordination. Preflight, currentness inspection, consumption claim, and
+post-readback transfer remain owner-thread-affine. Ordinary release,
+revocation, and replacement cancel and detach the old timer; a callback that
+lost the tuple gate to consumption or a successor is an exact no-op. Each
+wake-up rechecks validated host UTC against the sealed deadline. No wake-up is
+scheduled more than 30 seconds ahead; an early wake-up rearms with a fresh
+timer-arm generation, bounding stale custody after a forward UTC step or host
+suspend. An unavailable clock fails closed into destructive revocation. A
+revocation failure makes the owner
+nonclaimable and arms bounded-delay destructive retry; it never restores
+authority or waits again for the original deadline.
+
 In bound mode, missing, substituted, copied, wrong-thread, wrong-generation,
 already-claimed, or stale ownership invalidates the challenge before Job creation. Before
 lifecycle creation, preparation failure, expiry, replacement, approval denial,
@@ -1068,8 +1090,11 @@ wrapper, and complete future approval-decision DTO with the maximum valid proof
 for the selected presenter are size-validated against their distinct Section 3
 ceilings before that commit. Thus no returned challenge can be too large for
 its approval route. Oversize revokes any owner and creates no challenge. The
-application coordinator marshals every owner operation to its exact owning
-thread; an HTTP request thread never becomes that owner. If challenge
+application coordinator marshals every owner preflight, inspection, claim,
+consumption, and transfer operation to its exact owning thread; an HTTP
+request thread never becomes that owner. The destructive deadline-revocation
+callback defined in Section 4.2 is the sole cross-thread exception and cannot
+be used to inspect, consume, transfer, or disclose owner state. If challenge
 persistence or strict readback fails, any owner is revoked and no challenge is
 returned.
 
@@ -3299,6 +3324,10 @@ other state are metadata-only.
   settings defaults, or registry order.
 - Every package/reference/sidecar/artifact/grant/active-generation/resource
   intersection is exact and generation-coherent.
+- A prepared bound-Memory owner abandoned at a stalled approval prompt is
+  deadline-revoked without Job/Run/delegation creation. Deterministic
+  expiry-versus-consumption and stale-timer-versus-successor races prove that
+  exactly one tuple-gate winner acts and the loser is an exact no-op.
 - The fixed output-destination identity is reproduced across binding, plan,
   authority, policy, delegation, worker plan, and intent; possession of its
   literal alone authorizes nothing.
@@ -3531,21 +3560,24 @@ other state are metadata-only.
 ADR-123 acceptance makes this architecture and companion current authority; it
 does not make the profile production-eligible. The exact ADR-117 manifest
 package and four independently reproduced digests now exist. The external
-`ai.branespace.core.agentic_engine` `0.2.0` source candidate also declares the
-matching reference, ADR-118 sidecar, and worker-only handler identity. Core's
-private fixture-only executable spine now launches that exact clean-exec
-handler, sends semantic input, plugin settings, and provider-free computer
-plan, and mediates sealing, engine-ordered optional Recall, and repeatable
-bound-model callbacks through real SQLite just-in-time Moves. It strictly
-terminalizes and reads back known success, failure, and cancellation, attempts
-bound post-terminal Observe, and exposes metadata-only restart inspection
-without relaunch or resumption.
+`ai.branespace.core.agentic_engine` `0.3.0` source candidate declares the
+matching reference, ADR-118 sidecar, and worker-only handler identity and adds
+one closed private computer -> model -> computer strategy. Its exact staged
+source completes three ordered just-in-time Moves through current Core without
+importing Core or another plugin.
 
-The remaining gates are explicit. Initialization has no production one-use
-challenge consumption or trusted CLI/Web Shell presenter consent. Computer
-callbacks reject as `callback_invalid` before Move creation, allowance,
-intent, lock, provider execution, or result delivery; computer T0/T1/T2 and
-per-operation approval do not exist. No route, CLI, HTTP, or eligibility path
-exposes the profile. Until those paths, immutable cross-repository pins, the
-complete matrix, and external review exist, no migration or external release
-may claim or execute this profile.
+Core's production-shaped private `local.cli` path now owns a real one-use
+initial challenge, exact controlling-terminal consent, and atomic challenge,
+Job, Run, and finite-delegation consumption. Its computer callback implements
+both Run-delegated and exact per-operation consent, content-free T0 custody,
+atomic T1 allowance/Move/intent/operation/shared-lock admission, exactly one
+ADR-122 supervised attempt, atomic known-response T2, and serialized one-shot
+delivery. Cancellation, shared quarantine, and fresh-process inspection remain
+fail-closed and non-resuming as required above.
+
+The remaining public gates are unchanged. No public sequential CLI command,
+HTTP route, Web Shell presenter session/proof, or profile-eligibility path
+exposes this private coordinator, and the proof supplies no production OS
+computer provider. Source candidates, exact proofs, clean pins, and test
+matrices are conformance evidence only; the complete eligibility matrix and
+external review continue to govern any migration or release claim.

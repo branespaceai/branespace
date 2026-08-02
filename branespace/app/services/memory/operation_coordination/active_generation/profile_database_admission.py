@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,9 @@ from branespace.app.services.memory.provider_databases.queries import (
 )
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
+)
+from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+    acquire_memory_active_generation_exclusive_scope_fence,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -706,7 +710,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
             participant_seal=participant_seal,
             ordinal=ordinal,
         )
-        _require_memory_profile_database_lane_eligible(
+        participant = _require_memory_profile_database_lane_eligible(
             custody=custody,
             lane_custody=lane_custody,
             admitted_lane=admitted_lane,
@@ -731,24 +735,41 @@ class _MemoryProfileDatabaseAdmissionMixin:
             ):
                 raise _pin_unavailable()
             operation = database_custody.operation
-        self._require_current_profile_database_authority_for_claimed_effect(
-            _guard=_guard,
-            prepared_owner=prepared_owner,
-            lane_custody=lane_custody,
-            participant_seal=participant_seal,
-            ordinal=ordinal,
-        )
-        self._revalidate_active_profile_provider_database_for_claimed_effect(
-            _guard=_guard,
-            prepared_owner=prepared_owner,
-            lane_custody=lane_custody,
-            participant_seal=participant_seal,
-            ordinal=ordinal,
-            admitted_lane=admitted_lane,
-            admission=admission,
-            transaction_attempt=transaction_attempt,
-        )
-        result = operation.provider_context.with_transaction(work)
+            prepared = database_custody.prepared
+            app_home = self._VolatileMemoryProfilePlanCoordinationCapsule__app_home
+        generation_fence = None
+        try:
+            if type(participant) is PreparedMemoryObserveParticipant:
+                generation_fence = acquire_memory_active_generation_exclusive_scope_fence(
+                    app_home=app_home,
+                    provider_plugin_id=prepared.binding.provider_plugin_id,
+                    memory_scope_id=participant.selection.memory_scope.memory_scope_id,
+                )
+            # Fence acquisition can wait behind a preflight owner.  Recheck
+            # every mutable authority only after that wait and before the
+            # provider-private transaction begins.
+            self._require_current_profile_database_authority_for_claimed_effect(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            self._revalidate_active_profile_provider_database_for_claimed_effect(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                transaction_attempt=transaction_attempt,
+            )
+            result = operation.provider_context.with_transaction(work)
+        finally:
+            if generation_fence is not None:
+                with suppress(BaseException):
+                    generation_fence.release()
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             if (
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state != "prepared"

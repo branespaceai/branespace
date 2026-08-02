@@ -4,7 +4,6 @@ import hmac
 from contextlib import closing
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
 )
@@ -71,6 +70,13 @@ from branespace.kernel.ports.transactions import (
     TransactionScope,
 )
 
+from .challenge_access import (
+    _app_home,
+    access_durable_challenge_from_sqlite,
+    invalidate_approved_challenge_in_sqlite,
+    read_durable_challenge_from_sqlite,
+)
+from .live_challenge_owners import revoke_direct_live_computer_challenge_owner
 from .persistence_dtos import (
     PERSISTENCE_OUTCOME_UNKNOWN_REASON as PERSISTENCE_OUTCOME_UNKNOWN_REASON,
 )
@@ -364,6 +370,14 @@ def apply_presenter_decision(
             receipt = ComputerChallengePresenterDecisionReceipt(challenge=readback)
         else:
             receipt = None
+        if decision_state in {
+            ComputerChallengePresenterDecisionState.PRESENTER_DENIED,
+            ComputerChallengePresenterDecisionState.EXPIRED,
+        }:
+            revoke_direct_live_computer_challenge_owner(
+                app_home=home,
+                challenge=readback,
+            )
         return ComputerChallengePresenterDecisionResult(
             state=decision_state,
             receipt=receipt,
@@ -379,18 +393,12 @@ def read_durable_challenge(
     app_home: Path,
     challenge_id: str,
 ) -> ComputerSupervisedChallenge | None:
-    try:
-        home = _app_home(app_home)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            challenge = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            ).get_challenge(challenge_id)
-        if challenge is not None:
-            revalidate_computer_supervised_challenge(challenge)
-        return challenge
-    except Exception:
-        raise ComputerExecutionPersistenceUnavailableError from None
+    return read_durable_challenge_from_sqlite(
+        app_home=app_home,
+        challenge_id=challenge_id,
+        connect=connect_existing_database,
+        path_for_home=database_path,
+    )
 
 
 def access_durable_challenge(
@@ -399,40 +407,15 @@ def access_durable_challenge(
     challenge_id: str,
     now: str,
 ) -> ComputerSupervisedChallenge | None:
-    write_committed = False
-    try:
-        home = _app_home(app_home)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                transactions.require_active_for_connection(scope, connection=connection)
-                accessed = store.access_challenge(
-                    scope=scope,
-                    challenge_id=challenge_id,
-                    now=now,
-                )
-                transactions.require_active_for_connection(scope, connection=connection)
-            write_committed = True
-    except TransactionOutcomeUnknownError:
-        raise ComputerExecutionPersistenceOutcomeUnknownError(
-            quarantine_hint=None,
-        ) from None
-    except Exception:
-        if write_committed:
-            raise ComputerExecutionPersistenceOutcomeUnknownError(
-                quarantine_hint=None,
-            ) from None
-        raise ComputerExecutionPersistenceUnavailableError from None
-    try:
-        readback = read_durable_challenge(app_home=home, challenge_id=challenge_id)
-        if readback != accessed:
-            raise ValueError("challenge fresh readback did not match.")
-    except Exception:
-        raise ComputerExecutionPersistenceOutcomeUnknownError(
-            quarantine_hint=None,
-        ) from None
-    return readback
+    return access_durable_challenge_from_sqlite(
+        app_home=app_home,
+        challenge_id=challenge_id,
+        now=now,
+        connect=connect_existing_database,
+        path_for_home=database_path,
+        readback=read_durable_challenge,
+        revoke_expired=revoke_direct_live_computer_challenge_owner,
+    )
 
 
 def invalidate_approved_challenge(
@@ -442,54 +425,16 @@ def invalidate_approved_challenge(
     transitioned_at: str,
     invalidation_code: ComputerSupervisedChallengeInvalidationCode,
 ) -> ComputerSupervisedChallenge:
-    write_committed = False
-    try:
-        home = _app_home(app_home)
-        exact = revalidate_computer_supervised_challenge(expected)
-        if (
-            exact.state is not ComputerSupervisedChallengeState.APPROVED
-            or invalidation_code not in _DRIFT_INVALIDATION_CODES
-        ):
-            raise ValueError("approved challenge invalidation is not admitted.")
-        replacement = invalidate_computer_supervised_challenge(
-            exact,
-            transitioned_at=transitioned_at,
-            invalidation_code=invalidation_code,
-        )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                transactions.require_active_for_connection(scope, connection=connection)
-                written = store.compare_and_set_challenge(
-                    scope=scope,
-                    expected=exact,
-                    replacement=replacement,
-                )
-                transactions.require_active_for_connection(scope, connection=connection)
-            write_committed = True
-    except TransactionOutcomeUnknownError:
-        raise ComputerExecutionPersistenceOutcomeUnknownError(
-            quarantine_hint=None,
-        ) from None
-    except Exception:
-        if write_committed:
-            raise ComputerExecutionPersistenceOutcomeUnknownError(
-                quarantine_hint=None,
-            ) from None
-        raise ComputerExecutionPersistenceUnavailableError from None
-    try:
-        readback = read_durable_challenge(
-            app_home=home,
-            challenge_id=written.challenge_id,
-        )
-        if readback != written:
-            raise ValueError("challenge fresh readback did not match.")
-    except Exception:
-        raise ComputerExecutionPersistenceOutcomeUnknownError(
-            quarantine_hint=None,
-        ) from None
-    return written
+    return invalidate_approved_challenge_in_sqlite(
+        app_home=app_home,
+        expected=expected,
+        transitioned_at=transitioned_at,
+        invalidation_code=invalidation_code,
+        admitted_codes=_DRIFT_INVALIDATION_CODES,
+        connect=connect_existing_database,
+        path_for_home=database_path,
+        readback=read_durable_challenge,
+    )
 
 
 def classify_http_duplicate(
@@ -796,6 +741,9 @@ def confirm_t1(
                     connection=connection,
                     receipt=receipt,
                 )
+                physical_reservation = store.get_physical_resource_reservation(
+                    receipt.operation.physical_resource_lock_id
+                )
                 transactions.require_active_for_connection(scope, connection=connection)
         return confirm_t1_readback(
             receipt=receipt,
@@ -804,6 +752,7 @@ def confirm_t1(
             inspection=inspection,
             intent_event=intent_event,
             idempotency_record=idempotency_record,
+            physical_reservation=physical_reservation,
         )
     except Exception:
         raise ComputerExecutionPersistenceOutcomeUnknownError(
@@ -910,12 +859,16 @@ def confirm_t2(
                     connection=connection,
                     receipt=receipt,
                 )
+                physical_reservation = store.get_physical_resource_reservation(
+                    receipt.operation.physical_resource_lock_id
+                )
                 transactions.require_active_for_connection(scope, connection=connection)
         return confirm_t2_readback(
             receipt=receipt,
             inspection=inspection,
             terminal_event=terminal_event,
             completed_idempotency=completed_idempotency,
+            physical_reservation=physical_reservation,
         )
     except Exception:
         raise ComputerExecutionPersistenceOutcomeUnknownError(
@@ -976,9 +929,3 @@ def _complete_idempotency(
         trace_event_sequence=terminal_event.sequence,
         now=now,
     )
-
-
-def _app_home(value: object) -> Path:
-    if not isinstance(value, Path):
-        raise TypeError("app_home must be a path.")
-    return resolve_home(value)

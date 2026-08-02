@@ -15,8 +15,12 @@ from typing import Any, Protocol
 from uuid import RFC_4122, UUID
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+)
+from branespace.app.services.agent_runs.sequential.terminal_computer_scope_integrity import (
+    job_metadata_matches_immutable_delegation_scope,
 )
 from branespace.app.services.agent_runs.sequential.terminal_fact_integrity import (
     SequentialMoveFactEvidence as SequentialMoveInspectionEvidence,
@@ -115,6 +119,7 @@ class SequentialInspectionSnapshot:
     resource_quarantined: bool
     pending_computer_approval_id: str | None = None
     pending_computer_approval_state: str | None = None
+    computer_effect_outcome_unknown: bool = False
     role_effect_outcome_unknown: bool = False
     commit_or_readback_unknown: bool = False
 
@@ -243,16 +248,14 @@ def _classify_snapshot(
         metadata["delegation_id"] != delegation.delegation_id
         or metadata["delegation_scope_digest"] != delegation.delegation_scope_digest
         or metadata["invocation_id"] != delegation.scope.invocation_id
-        or metadata["binding_digest"] != delegation.scope.payload["agent_binding_digest"]
-        or metadata["plan_commitment"] != delegation.scope.payload["plan_commitment"]
         or metadata["execution_profile"] != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
-        or metadata["binding"]["computer_output_flow_id"]
-        != delegation.scope.payload["computer_output_flow_id"]
-        or metadata["binding"]["computer_binding"]["physical_resource_lock_id"]
-        != delegation.scope.payload["physical_resource_lock_id"]
+        or not job_metadata_matches_immutable_delegation_scope(
+            metadata=metadata,
+            delegation=delegation,
+        )
     ):
         raise _InspectionInvalid
-    _require_subgoal_one_computer_absent(snapshot)
+    _require_computer_metadata_shape(snapshot)
     page, active = _validate_move_summary(
         snapshot.moves,
         job=job,
@@ -314,8 +317,8 @@ def _classify_snapshot(
         "move_count": snapshot.moves.observed_total,
         "active_move_id": None if active is None else active.move.id,
         "active_move_sequence": None if active is None else active.move.sequence,
-        "pending_computer_approval_id": None,
-        "pending_computer_approval_state": None,
+        "pending_computer_approval_id": snapshot.pending_computer_approval_id,
+        "pending_computer_approval_state": snapshot.pending_computer_approval_state,
         "success_trace_event_id": None if success is None else success.id,
         "terminal_closure_event_id": None if closure is None else closure.id,
         "observation_lane_state": observation,
@@ -329,11 +332,28 @@ def _classify_snapshot(
     )
 
 
-def _require_subgoal_one_computer_absent(snapshot: SequentialInspectionSnapshot) -> None:
+def _require_computer_metadata_shape(snapshot: SequentialInspectionSnapshot) -> None:
+    pending = snapshot.pending_computer_approval_id is not None
     if (
-        snapshot.pending_computer_approval_id is not None
-        or snapshot.pending_computer_approval_state is not None
+        pending != (snapshot.pending_computer_approval_state is not None)
+        or snapshot.pending_computer_approval_state not in {None, "prepared", "approved"}
+        or type(snapshot.computer_effect_outcome_unknown) is not bool
+        or type(snapshot.role_effect_outcome_unknown) is not bool
+        or type(snapshot.commit_or_readback_unknown) is not bool
         or type(snapshot.resource_quarantined) is not bool
+        or (
+            pending
+            and (
+                snapshot.worker_custody_state != "active_current"
+                or snapshot.job.state is not JobState.RUNNING
+                or snapshot.run.state is not RunState.RUNNING
+                or snapshot.delegation.state is not SequentialRunDelegationState.ACTIVE
+                or snapshot.moves.active_move is not None
+                or snapshot.computer_effect_outcome_unknown
+                or snapshot.role_effect_outcome_unknown
+                or snapshot.commit_or_readback_unknown
+            )
+        )
     ):
         raise _InspectionInvalid
 
@@ -431,10 +451,14 @@ def _move_item(
         not in {
             SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
             SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+            SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
         }
     ):
         raise _InspectionInvalid
-    if move.move_type == SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE:
+    if move.move_type in {
+        SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
+        SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    }:
         _validate_memory_item(evidence, is_tail=is_tail)
     else:
         _validate_model_item(evidence, is_tail=is_tail)
@@ -475,7 +499,11 @@ def _validate_memory_item(item: SequentialMoveInspectionEvidence, *, is_tail: bo
         if not is_tail or item.terminal_event_id is not None or item.relation_id is not None:
             raise _InspectionInvalid
     elif move.state is MoveState.FAILED:
-        if not is_tail or item.relation_id is not None:
+        if (
+            move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+            or not is_tail
+            or item.relation_id is not None
+        ):
             raise _InspectionInvalid
     else:
         raise _InspectionInvalid
@@ -717,6 +745,8 @@ def _classification(
     ):
         raise _InspectionInvalid
     if delegation.state is SequentialRunDelegationState.QUARANTINED:
+        return "outcome_unknown", "computer_effect_outcome_unknown"
+    if snapshot.computer_effect_outcome_unknown:
         return "outcome_unknown", "computer_effect_outcome_unknown"
     if snapshot.role_effect_outcome_unknown or (
         active is not None and snapshot.worker_custody_state == "unproven"

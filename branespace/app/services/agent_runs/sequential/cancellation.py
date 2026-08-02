@@ -17,6 +17,9 @@ from branespace.app.services.agent_runs.sequential.cancellation_integrity import
 from branespace.app.services.agent_runs.sequential.host_session_contracts import (
     SequentialAgentHostCallbacksFreezeProof,
 )
+from branespace.app.services.agent_runs.sequential.terminal_computer_scope_integrity import (
+    job_metadata_matches_immutable_delegation_scope,
+)
 from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     _mint_known_sequential_worker_termination_proof,
 )
@@ -35,7 +38,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     validate_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.extensions.runtime import Job, JobState, Run, RunState
+from branespace.kernel.domain.extensions.runtime import Job, JobState, Move, Run, RunState
 from branespace.kernel.ports.runtime import RuntimeStore
 from branespace.kernel.ports.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
@@ -72,7 +75,10 @@ class SequentialCancellationFence(Protocol):
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
+        worker_generation_id: str,
+        next_callback_ordinal: int,
         reason: str,
+        transitioned_at: str,
     ) -> None: ...
 
 
@@ -87,7 +93,11 @@ class SequentialCancellationOwner(SequentialLifecycleFreezer, Protocol):
 
     def cancellation_delivery_window(self) -> AbstractContextManager[None]: ...
 
-    def revoke_callbacks_for_cancellation(self) -> None: ...
+    def revoke_callbacks_for_cancellation(
+        self,
+        *,
+        active_computer_operation_id: str | None = None,
+    ) -> None: ...
 
     def terminate_and_reap_worker(
         self,
@@ -96,6 +106,8 @@ class SequentialCancellationOwner(SequentialLifecycleFreezer, Protocol):
     ) -> object: ...
 
     def cancellation_freeze_proof(self) -> SequentialAgentHostCallbacksFreezeProof | None: ...
+
+    def prior_effect_or_commit_uncertainty_recorded(self) -> bool: ...
 
     def relevant_effect_outcomes_are_known(self) -> bool: ...
 
@@ -218,6 +230,7 @@ class SequentialAgentRunCancellationCoordinator:
         required = (
             getattr(runtime_store, "get_job", None),
             getattr(runtime_store, "get_run", None),
+            getattr(runtime_store, "list_moves_for_run", None),
             getattr(delegations, "get", None),
             getattr(delegations, "compare_and_set", None),
             getattr(fence, "require_cancellation_current_in_transaction", None),
@@ -293,7 +306,7 @@ class SequentialAgentRunCancellationCoordinator:
             with window:
                 with self._transactions.transaction() as active_scope:
                     scope = active_scope
-                    job, run, delegation = self._require_cancellable_root(
+                    job, run, delegation, next_callback_ordinal = self._require_cancellable_root(
                         job_id=job_id,
                         run_id=run_id,
                         delegation_id=delegation_id,
@@ -312,7 +325,10 @@ class SequentialAgentRunCancellationCoordinator:
                         job=job,
                         run=run,
                         delegation=delegation,
+                        worker_generation_id=worker_session.worker_generation_id,
+                        next_callback_ordinal=next_callback_ordinal,
                         reason="run_cancelled",
+                        transitioned_at=revoked_at,
                     )
                     revoked = revoke_sequential_run_delegation(
                         delegation,
@@ -327,7 +343,9 @@ class SequentialAgentRunCancellationCoordinator:
                 if revoked is None or self._delegations.get(delegation_id) != revoked:
                     return _outcome_unknown()
                 # Only the durable revocation winner reaches process-local calls.
-                owner.revoke_callbacks_for_cancellation()
+                owner.revoke_callbacks_for_cancellation(
+                    active_computer_operation_id=revoked.active_operation_id,
+                )
                 runtime_evidence = owner.terminate_and_reap_worker(reason_code=reason_code)
                 _require_agent_run_sequential_worker_termination_evidence(
                     worker_session,
@@ -444,10 +462,21 @@ class SequentialAgentRunCancellationCoordinator:
             delegation = self._delegations.get(delegation_id)
         except Exception:
             return _outcome_unknown(revision=revoked_revision)
-        if (
-            type(delegation) is not SequentialRunDelegation
-            or delegation.revision != revoked_revision
-            or delegation.state is not SequentialRunDelegationState.REVOKED
+        if type(delegation) is not SequentialRunDelegation:
+            return self._classify_without_signal(
+                job_id=job_id,
+                run_id=run_id,
+                delegation_id=delegation_id,
+                owner=owner,
+            )
+        exact_post_revocation_t2 = (
+            delegation.state is SequentialRunDelegationState.REVOKED
+            and delegation.revision == revoked_revision + 1
+            and delegation.active_operation_id is None
+        )
+        if not (
+            delegation.state is SequentialRunDelegationState.REVOKED
+            and (delegation.revision == revoked_revision or exact_post_revocation_t2)
         ):
             return self._classify_without_signal(
                 job_id=job_id,
@@ -455,22 +484,24 @@ class SequentialAgentRunCancellationCoordinator:
                 delegation_id=delegation_id,
                 owner=owner,
             )
+        terminal_revision = delegation.revision
+        terminal_recorded_at = max(closed_at, delegation.state_changed_at)
         if (
             claimed_worker_session is not worker_session
             or claimed_runtime_evidence is not runtime_evidence
             or not worker.known_termination_proven
         ):
-            return _outcome_unknown(revision=revoked_revision)
+            return _outcome_unknown(revision=terminal_revision)
 
         terminal = self._terminalizer.terminalize_cancellation(
             job_id=job_id,
             run_id=run_id,
             delegation_id=delegation_id,
-            expected_delegation_revision=revoked_revision,
+            expected_delegation_revision=terminal_revision,
             lifecycle_owner=owner,
             worker=worker,
             reason_code=reason_code,
-            recorded_at=closed_at,
+            recorded_at=terminal_recorded_at,
         )
         if terminal.state == "cancelled":
             return SequentialCancellationResult(
@@ -480,11 +511,11 @@ class SequentialAgentRunCancellationCoordinator:
                 terminalization=terminal,
             )
         if terminal.state == "outcome_unknown":
-            return _outcome_unknown(revision=revoked_revision, terminalization=terminal)
+            return _outcome_unknown(revision=terminal_revision, terminalization=terminal)
         return SequentialCancellationResult(
             state="cancellation_in_progress",
             reason_code=terminal.reason_code,
-            delegation_revision=revoked_revision,
+            delegation_revision=terminal_revision,
             terminalization=terminal,
         )
 
@@ -496,16 +527,19 @@ class SequentialAgentRunCancellationCoordinator:
         delegation_id: str,
         expected_revision: int,
         owner: SequentialCancellationOwner,
-    ) -> tuple[Job, Run, SequentialRunDelegation]:
+    ) -> tuple[Job, Run, SequentialRunDelegation, int]:
         job = self._runtime_store.get_job(job_id)
         run = self._runtime_store.get_run(run_id)
         delegation = self._delegations.get(delegation_id)
+        moves = self._runtime_store.list_moves_for_run(run_id)
         if (
             type(job) is not Job
             or type(run) is not Run
             or type(delegation) is not SequentialRunDelegation
+            or job.id != job_id
             or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE
             or job.state is not JobState.RUNNING
+            or run.id != run_id
             or run.job_id != job.id
             or run.state is not RunState.RUNNING
             or delegation.scope.job_id != job.id
@@ -518,16 +552,25 @@ class SequentialAgentRunCancellationCoordinator:
                 SequentialRunDelegationState.EXHAUSTED,
                 SequentialRunDelegationState.EXPIRED,
             }
+            or type(moves) is not tuple
+            or any(
+                type(move) is not Move
+                or move.run_id != run_id
+                or move.sequence != expected_sequence
+                for expected_sequence, move in enumerate(moves, start=1)
+            )
         ):
             raise _CancellationStructuralInvalid
         metadata = validate_sequential_agent_run_job_metadata(job.payload)
         if (
-            metadata["delegation_id"] != delegation_id
-            or metadata["delegation_scope_digest"] != delegation.delegation_scope_digest
+            not job_metadata_matches_immutable_delegation_scope(
+                metadata=metadata,
+                delegation=delegation,
+            )
             or metadata["binding"]["host_generation_id"] != owner.host_generation_id
         ):
             raise _CancellationStructuralInvalid
-        return job, run, delegation
+        return job, run, delegation, len(moves) + 1
 
     def _classify_without_signal(
         self,
@@ -542,18 +585,29 @@ class SequentialAgentRunCancellationCoordinator:
             run = self._runtime_store.get_run(run_id)
             delegation = self._delegations.get(delegation_id)
         except Exception:
-            return _outcome_unknown()
+            return _unavailable()
         if not all(
             (type(job) is Job, type(run) is Run, type(delegation) is SequentialRunDelegation)
         ):
             return _unavailable("structural_invalid")
         assert job is not None and run is not None and delegation is not None
         if (
-            job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE
+            job.id != job_id
+            or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE
+            or run.id != run_id
             or run.job_id != job.id
             or delegation.scope.job_id != job.id
             or delegation.scope.run_id != run.id
             or delegation.delegation_id != delegation_id
+        ):
+            return _unavailable("structural_invalid")
+        try:
+            metadata = validate_sequential_agent_run_job_metadata(job.payload)
+        except Exception:
+            return _unavailable("structural_invalid")
+        if not job_metadata_matches_immutable_delegation_scope(
+            metadata=metadata,
+            delegation=delegation,
         ):
             return _unavailable("structural_invalid")
         if _canonical_terminal_root(job=job, run=run, delegation=delegation):
@@ -562,14 +616,28 @@ class SequentialAgentRunCancellationCoordinator:
                 reason_code="already_terminal",
                 delegation_revision=delegation.revision,
             )
+        if job.state is not JobState.RUNNING or run.state is not RunState.RUNNING:
+            return _unavailable("structural_invalid")
         if delegation.state is SequentialRunDelegationState.QUARANTINED:
             return _outcome_unknown(revision=delegation.revision)
+        if delegation.state not in {
+            SequentialRunDelegationState.ACTIVE,
+            SequentialRunDelegationState.EXHAUSTED,
+            SequentialRunDelegationState.EXPIRED,
+            SequentialRunDelegationState.REVOKED,
+        }:
+            return _unavailable("structural_invalid")
         try:
-            metadata = validate_sequential_agent_run_job_metadata(job.payload)
             current_owner = metadata["binding"]["host_generation_id"] == owner.host_generation_id
         except Exception:
             return _unavailable("structural_invalid")
         if not current_owner:
+            return _outcome_unknown(revision=delegation.revision)
+        try:
+            prior_uncertainty = owner.prior_effect_or_commit_uncertainty_recorded()
+        except Exception:
+            return _outcome_unknown(revision=delegation.revision)
+        if type(prior_uncertainty) is not bool or prior_uncertainty:
             return _outcome_unknown(revision=delegation.revision)
         if delegation.state is SequentialRunDelegationState.REVOKED:
             return SequentialCancellationResult(
@@ -587,7 +655,7 @@ class SequentialAgentRunCancellationCoordinator:
                 reason_code="delegation_revision_changed",
                 delegation_revision=delegation.revision,
             )
-        return _outcome_unknown(revision=delegation.revision)
+        return _unavailable("structural_invalid")
 
 
 class _CancellationStructuralInvalid(RuntimeError):
@@ -612,6 +680,7 @@ def _owner_is_structurally_complete(owner: object) -> bool:
                 "revoke_callbacks_for_cancellation",
                 "terminate_and_reap_worker",
                 "cancellation_freeze_proof",
+                "prior_effect_or_commit_uncertainty_recorded",
                 "relevant_effect_outcomes_are_known",
             )
         )

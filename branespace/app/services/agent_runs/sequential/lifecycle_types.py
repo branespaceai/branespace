@@ -11,22 +11,26 @@ from branespace.kernel.ports.transactions import TransactionScope
 
 SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE = "agent.run.memory_recall.v1"
 SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE = "agent.run.model_inference.v1"
+SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE = "agent.run.computer_execution.v1"
 
 SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON = "sequential agent Move lifecycle is unavailable."
 SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON = "sequential agent Move outcome is unknown."
 
 
 class SequentialMoveRole(StrEnum):
-    """The two ADR-123 roles owned by this lifecycle slice."""
+    """The three ADR-123 roles owned by this lifecycle slice."""
 
     MEMORY_RECALL = "memory_recall"
     MODEL_INFERENCE = "model_inference"
+    COMPUTER_EXECUTION = "computer_execution"
 
     @property
     def move_type(self) -> str:
         if self is SequentialMoveRole.MEMORY_RECALL:
             return SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE
-        return SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
+        if self is SequentialMoveRole.MODEL_INFERENCE:
+            return SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
+        return SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
 
 
 class SequentialMoveLifecycleError(RuntimeError):
@@ -60,7 +64,7 @@ class SequentialMoveIntentEvidence:
             _require_non_empty("supporting_event_id", event_id)
             for event_id in self.supporting_event_ids
         )
-        expected_count = 0 if self.role is SequentialMoveRole.MEMORY_RECALL else 1
+        expected_count = 1 if self.role is SequentialMoveRole.MODEL_INFERENCE else 0
         if len(supporting) != expected_count:
             raise ValueError("sequential Move intent evidence has invalid cardinality.")
         if len({self.intent_event_id, *supporting}) != len(supporting) + 1:
@@ -102,7 +106,7 @@ class SequentialMoveTerminalEvidence:
             _require_non_empty("terminal_event_id", event_id)
             for event_id in self.terminal_event_ids
         )
-        maximum_count = 1 if self.role is SequentialMoveRole.MEMORY_RECALL else 2
+        maximum_count = 2 if self.role is SequentialMoveRole.MODEL_INFERENCE else 1
         if len(terminal_ids) > maximum_count or len(set(terminal_ids)) != len(terminal_ids):
             raise ValueError("sequential Move terminal evidence has invalid cardinality.")
         if self.relation_id is not None:
@@ -283,6 +287,43 @@ class SequentialModelInferenceMoveFacts(Protocol):
     ) -> None: ...
 
 
+class SequentialComputerExecutionMoveFacts(Protocol):
+    """Exact computer fact/relation adapter; it owns no resource execution."""
+
+    def append_computer_execution_intent_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        callback_ordinal: int,
+    ) -> SequentialMoveIntentEvidence: ...
+
+    def require_computer_execution_intent_readback(
+        self,
+        *,
+        move: Move,
+        evidence: SequentialMoveIntentEvidence,
+    ) -> None: ...
+
+    def append_computer_execution_terminal_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+    ) -> SequentialMoveTerminalEvidence: ...
+
+    def require_computer_execution_terminal_readback(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None: ...
+
+
 class SequentialMemoryRecallExecutor[ValueT](Protocol):
     def __call__(
         self,
@@ -293,6 +334,15 @@ class SequentialMemoryRecallExecutor[ValueT](Protocol):
 
 
 class SequentialModelInferenceExecutor[ValueT](Protocol):
+    def __call__(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+    ) -> SequentialMoveEffect[ValueT]: ...
+
+
+class SequentialComputerExecutionExecutor[ValueT](Protocol):
     def __call__(
         self,
         *,

@@ -10,6 +10,7 @@ from tests.support.architecture.import_references import (
 )
 from tests.support.architecture.paths import (
     PACKAGE_ROOT,
+    PROJECT_ROOT,
     python_source_files,
 )
 from tests.support.architecture.source_references import (
@@ -18,6 +19,90 @@ from tests.support.architecture.source_references import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_production_sources_do_not_import_repository_test_support(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, ("tests",)):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_sequential_execution_preparation_uses_exact_provenance_seams(
+        self,
+    ) -> None:
+        preparation_module = "branespace.app.services.agent_runs.sequential.coordinator_preparation"
+        production_seam = "_prepare_consumed_live_sequential_agent_run_execution"
+        fixture_seam = "_prepare_preconsent_sequential_agent_run_execution_for_repository_test"
+        shared_minter = "_mint_sequential_agent_run_execution_from_validated_composition"
+        production_guard = "_PRODUCTION_COMPOSITION_GUARD"
+        fixture_guard = "_FIXTURE_COMPOSITION_GUARD"
+        protected_symbols = (
+            production_seam,
+            fixture_seam,
+            shared_minter,
+            production_guard,
+            fixture_guard,
+        )
+        source_paths = (
+            *python_source_files(),
+            *tuple(
+                path
+                for path in (PROJECT_ROOT / "tests").rglob("*.py")
+                if "__pycache__" not in path.parts
+            ),
+        )
+        importers = {symbol: set() for symbol in protected_symbols}
+        callers = {symbol: set() for symbol in (production_seam, fixture_seam, shared_minter)}
+
+        for path in source_paths:
+            imported_names = set(imported_module_names(path))
+            relative_path = str(path.relative_to(PROJECT_ROOT))
+            for symbol in protected_symbols:
+                if f"{preparation_module}.{symbol}" in imported_names:
+                    importers[symbol].add(relative_path)
+
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                called_name = None
+                if isinstance(node.func, ast.Name):
+                    called_name = node.func.id
+                elif isinstance(node.func, ast.Attribute):
+                    called_name = node.func.attr
+                if called_name in callers:
+                    callers[called_name].add(relative_path)
+
+        production_bridge = {
+            "branespace/app/services/agent_runs/sequential/production_execution_preparation.py"
+        }
+        fixture_adapter = {"tests/support/agents/sequential_execution_preparation.py"}
+        preparation_owner = {
+            "branespace/app/services/agent_runs/sequential/coordinator_preparation.py"
+        }
+
+        self.assertEqual(importers[production_seam], production_bridge)
+        self.assertEqual(importers[fixture_seam], fixture_adapter)
+        self.assertEqual(importers[shared_minter], set())
+        self.assertEqual(importers[production_guard], set())
+        self.assertEqual(importers[fixture_guard], set())
+        self.assertEqual(callers[production_seam], production_bridge)
+        self.assertEqual(callers[fixture_seam], fixture_adapter)
+        self.assertEqual(callers[shared_minter], preparation_owner)
+
+        preparation_path = PACKAGE_ROOT / (
+            "app/services/agent_runs/sequential/coordinator_preparation.py"
+        )
+        preparation_tree = ast.parse(preparation_path.read_text(encoding="utf-8"))
+        defined_functions = {
+            node.name for node in ast.walk(preparation_tree) if isinstance(node, ast.FunctionDef)
+        }
+        self.assertNotIn(
+            "_prepare_sequential_agent_run_execution_for_test_fixture",
+            defined_functions,
+        )
+
     def test_app_services_use_explicit_package_layout(self) -> None:
         service_root = PACKAGE_ROOT / "app" / "services"
         root_modules = sorted(
@@ -28,11 +113,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py", "results.py"}
         allowed_modules_by_package = {
             Path("app/services/computer_executions"): {
+                "challenge_access.py",
                 *("challenge_packets.py", "execution_lifecycle.py"),
                 *("persistence.py", "persistence_dtos.py", "persistence_proofs.py"),
+                "live_challenge_owners.py",
                 "presenter.py",
                 *("process_gate_primitives.py", "process_gates.py"),
                 "resource_preparations.py",
+                "trusted_presenter_rendering.py",
             },
             Path("app/services/conversations"): {
                 "capability_result_messages.py",
@@ -207,6 +295,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "binding_evidence.py",
                 "commands.py",
                 "dtos.py",
+                "generation_fences.py",
                 "pin_reads.py",
                 "queries.py",
             },

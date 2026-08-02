@@ -3,6 +3,13 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
+from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
+    SQLiteSupervisedChallengeCoordinationError,
+    active_sequential_challenge_for_tuple,
+    expire_stale_sequential_challenges,
+    mixed_active_challenge_count,
+    replace_prepared_sequential_challenge,
+)
 from branespace.data_layer.sqlite.computer_executions.evidence import (
     _SQLiteComputerExecutionEvidence,
 )
@@ -50,6 +57,7 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 )
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
+    COMPUTER_EXECUTION_OPERATION_RECORD_SCHEMA_ID,
     ComputerExecutionOperationState,
     ComputerExecutionSupervisionValidationError,
     ComputerSupervisedChallengeInvalidationCode,
@@ -66,6 +74,13 @@ from branespace.kernel.ports.computer_executions import (
 from branespace.kernel.ports.transactions import TransactionScope
 
 _EVENT_EVIDENCE_PAGE_SIZE = 256
+_COMMON_RESERVATION_TABLE = "computer_execution_physical_resource_reservations"
+_COMMON_RESERVATION_SCHEMA_IDS = frozenset(
+    {
+        COMPUTER_EXECUTION_OPERATION_RECORD_SCHEMA_ID,
+        "computer.execute.operation_record.run_delegated.v1",
+    }
+)
 
 
 class SQLiteComputerExecutionStore:
@@ -104,7 +119,27 @@ class SQLiteComputerExecutionStore:
                 "new challenge is not active at the preparation instant."
             )
 
+        try:
+            mixed_active_challenge_count(
+                self._connection,
+                max_active_challenges=COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
+            )
+        except SQLiteSupervisedChallengeCoordinationError as exc:
+            raise ComputerExecutionPersistenceError(
+                "active challenge cardinality cannot be proven across profiles."
+            ) from exc
+
         self._expire_stale_active_challenges(now=now, now_value=now_value)
+        try:
+            expire_stale_sequential_challenges(
+                self._connection,
+                now=now,
+                max_active_challenges=COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
+            )
+        except SQLiteSupervisedChallengeCoordinationError as exc:
+            raise ComputerExecutionPersistenceError(
+                "stale sequential challenges cannot be expired safely."
+            ) from exc
         evidence = self._evidence_reader()
         if evidence.physical_resource_is_quarantined_for_preparation(
             exact.physical_resource_lock_id
@@ -117,6 +152,25 @@ class SQLiteComputerExecutionStore:
             authority_scope=exact.authority_scope,
             physical_resource_lock_id=exact.physical_resource_lock_id,
         )
+        try:
+            sequential_existing = active_sequential_challenge_for_tuple(
+                self._connection,
+                authority_scope=exact.authority_scope,
+                physical_resource_lock_id=exact.physical_resource_lock_id,
+            )
+        except SQLiteSupervisedChallengeCoordinationError as exc:
+            raise ComputerExecutionPersistenceError(
+                "active challenge tuple cannot be proven across profiles."
+            ) from exc
+        if existing is not None and sequential_existing is not None:
+            raise ComputerExecutionPersistenceError(
+                "active challenge tuple is ambiguous across profiles."
+            )
+        if sequential_existing is not None and sequential_existing.state.value == "approved":
+            return ComputerChallengePreparationResult(
+                state=ComputerChallengePreparationState.APPROVED_EXISTS,
+                challenge=None,
+            )
         if existing is not None:
             if existing.state is ComputerSupervisedChallengeState.APPROVED:
                 return ComputerChallengePreparationResult(
@@ -134,8 +188,27 @@ class SQLiteComputerExecutionStore:
                     "existing prepared challenge cannot be replaced safely."
                 ) from exc
             self._replace_challenge(expected=existing, replacement=replaced)
+        if sequential_existing is not None:
+            try:
+                replace_prepared_sequential_challenge(
+                    self._connection,
+                    challenge=sequential_existing,
+                    transitioned_at=now,
+                )
+            except SQLiteSupervisedChallengeCoordinationError as exc:
+                raise ComputerExecutionPersistenceError(
+                    "existing prepared sequential challenge cannot be replaced safely."
+                ) from exc
 
-        active_count = self._active_challenge_count()
+        try:
+            active_count = mixed_active_challenge_count(
+                self._connection,
+                max_active_challenges=COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
+            )
+        except SQLiteSupervisedChallengeCoordinationError as exc:
+            raise ComputerExecutionPersistenceError(
+                "active challenge cardinality cannot be proven across profiles."
+            ) from exc
         if active_count >= COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES:
             return ComputerChallengePreparationResult(
                 state=ComputerChallengePreparationState.ACTIVE_LIMIT_REACHED,
@@ -303,7 +376,16 @@ class SQLiteComputerExecutionStore:
             exact.physical_resource_lock_id,
             excluded_intent_event_id=exact.intent_event_id,
         )
-        if locked is not None:
+        if (
+            locked is not None
+            or evidence.run_delegated_physical_resource_is_quarantined(
+                exact.physical_resource_lock_id
+            )
+            or evidence.physical_resource_has_operational_reservation(
+                exact.physical_resource_lock_id,
+                excluded_operation_id=exact.operation_id,
+            )
+        ):
             raise ComputerExecutionResourceLockedError(
                 "physical computer resource already has an unresolved intent."
             )
@@ -325,7 +407,16 @@ class SQLiteComputerExecutionStore:
                 exact.physical_resource_lock_id,
                 excluded_intent_event_id=exact.intent_event_id,
             )
-            if locked is not None:
+            if (
+                locked is not None
+                or evidence.run_delegated_physical_resource_is_quarantined(
+                    exact.physical_resource_lock_id
+                )
+                or evidence.physical_resource_has_operational_reservation(
+                    exact.physical_resource_lock_id,
+                    excluded_operation_id=exact.operation_id,
+                )
+            ):
                 raise ComputerExecutionResourceLockedError(
                     "physical computer resource already has an unresolved intent."
                 ) from None
@@ -337,7 +428,13 @@ class SQLiteComputerExecutionStore:
             raise ComputerExecutionPersistenceError(
                 "intent operation readback did not match the write."
             )
-        return persisted
+        readback = self.get_operation(exact.operation_id)
+        reservation = self.get_physical_resource_reservation(exact.physical_resource_lock_id)
+        if readback != exact or reservation != _operation_reservation_identity(exact):
+            raise ComputerExecutionPersistenceError(
+                "direct computer T1 reservation readback did not match."
+            )
+        return readback
 
     def terminalize_operation(
         self,
@@ -387,6 +484,13 @@ class SQLiteComputerExecutionStore:
             operation=exact_replacement,
             intent=intent,
         )
+        reservation = self.get_physical_resource_reservation(
+            exact_expected.physical_resource_lock_id
+        )
+        if reservation != _operation_reservation_identity(exact_expected):
+            raise ComputerExecutionPersistenceError(
+                "direct computer operation lacks its exact physical reservation."
+            )
         row = self._connection.execute(
             f"""
             UPDATE computer_execution_operations
@@ -418,6 +522,14 @@ class SQLiteComputerExecutionStore:
             raise ComputerExecutionPersistenceError(
                 "terminal operation readback did not match the write."
             )
+        if (
+            self.get_physical_resource_reservation(exact_expected.physical_resource_lock_id)
+            is not None
+            or self.get_operation(exact_replacement.operation_id) != exact_replacement
+        ):
+            raise ComputerExecutionPersistenceError(
+                "direct computer T2 reservation release readback did not match."
+            )
         return persisted
 
     def get_operation(
@@ -434,6 +546,54 @@ class SQLiteComputerExecutionStore:
             (exact_id,),
         ).fetchone()
         return None if row is None else _operation_from_row(row)
+
+    def get_physical_resource_reservation(
+        self,
+        physical_resource_lock_id: str,
+    ) -> tuple[str, str, str, str] | None:
+        """Read one exact owner from the common cross-profile reservation table."""
+
+        exact_lock_id = _require_sha256(
+            "physical_resource_lock_id",
+            physical_resource_lock_id,
+        )
+        try:
+            row = self._connection.execute(
+                f"""
+                SELECT physical_resource_lock_id, operation_schema_id,
+                       operation_id, reserved_at
+                FROM {_COMMON_RESERVATION_TABLE}
+                WHERE physical_resource_lock_id = ?
+                """,
+                (exact_lock_id,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise ComputerExecutionPersistenceError(
+                "common computer physical reservation could not be read."
+            ) from exc
+        if row is None:
+            return None
+        try:
+            lock_id = _require_sha256(
+                "reservation physical_resource_lock_id",
+                row["physical_resource_lock_id"],
+            )
+            operation_schema_id = row["operation_schema_id"]
+            if operation_schema_id not in _COMMON_RESERVATION_SCHEMA_IDS:
+                raise ComputerExecutionPersistenceError(
+                    "common computer physical reservation schema is invalid."
+                )
+            operation_id = _require_uuid(
+                "reservation operation_id",
+                row["operation_id"],
+            )
+            reserved_at = row["reserved_at"]
+            _require_timestamp("reservation reserved_at", reserved_at)
+        except (IndexError, KeyError, TypeError, ValueError) as exc:
+            raise ComputerExecutionPersistenceError(
+                "common computer physical reservation is invalid."
+            ) from exc
+        return (lock_id, operation_schema_id, operation_id, reserved_at)
 
     def inspect_operation(
         self,
@@ -578,23 +738,6 @@ class SQLiteComputerExecutionStore:
             raise ComputerExecutionPersistenceError("active challenge tuple is ambiguous.")
         return None if not rows else _challenge_from_row(rows[0])
 
-    def _active_challenge_count(self) -> int:
-        row = self._connection.execute(
-            """
-            SELECT COUNT(*) AS active_count
-            FROM computer_supervised_challenges
-            WHERE state IN ('prepared', 'approved')
-            """
-        ).fetchone()
-        if row is None or type(row["active_count"]) is not int:
-            raise ComputerExecutionPersistenceError("active challenge cardinality is unavailable.")
-        count = row["active_count"]
-        if count < 0 or count > COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES:
-            raise ComputerExecutionPersistenceError(
-                "active challenge cardinality exceeds the durable limit."
-            )
-        return count
-
     def _insert_challenge(
         self,
         challenge: ComputerSupervisedChallenge,
@@ -671,6 +814,18 @@ class SQLiteComputerExecutionStore:
                 "supervised challenge readback did not match the transition."
             )
         return persisted
+
+
+def _operation_reservation_identity(
+    operation: ComputerExecutionOperationRecord,
+) -> tuple[str, str, str, str]:
+    exact = _revalidate_operation(operation)
+    return (
+        exact.physical_resource_lock_id,
+        exact.schema_id,
+        exact.operation_id,
+        exact.created_at,
+    )
 
 
 def _require_exact_challenge_transition(

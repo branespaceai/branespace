@@ -50,6 +50,9 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveRole,
     SequentialMoveTerminalEvidence,
 )
+from branespace.app.services.agent_runs.sequential.terminal_delegation_integrity import (
+    final_sequential_delegation_revision_is_consistent,
+)
 from branespace.app.services.agent_runs.sequential.terminal_fact_integrity import (
     SequentialTerminalIntegrityError,
     _require_model_child_identity,
@@ -61,6 +64,7 @@ from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     _mint_clean_sequential_worker_termination_proof,
     _mint_sequential_worker_launch_failure_proof,
     _require_currentness,
+    _require_no_pending_computer_approval,
 )
 from branespace.app.services.agent_runs.sequential.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
@@ -88,7 +92,10 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
+    clear_sequential_run_delegation_active_operation,
     close_sequential_run_delegation,
+    expire_sequential_run_delegation_at_access,
+    reserve_sequential_run_delegation_operation,
     revoke_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
@@ -186,6 +193,41 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
         _require_known_terminal_snapshot(cancelled, cancellation=True)
         _require_known_terminal_snapshot(failed_after_suppression, cancellation=False)
 
+        pre_t1_failure_after_completed_prefix = replace(
+            failed_after_suppression,
+            callback_attempt_count=2,
+            callback_return_count=1,
+        )
+        _require_known_terminal_snapshot(
+            pre_t1_failure_after_completed_prefix,
+            cancellation=False,
+        )
+
+        with self.assertRaises(_SequentialTerminalStructuralInvalid):
+            _require_known_terminal_snapshot(
+                replace(pre_t1_failure_after_completed_prefix, poisoned=False),
+                cancellation=False,
+            )
+
+        assert record.terminal is not None
+        failed_tail = replace(
+            record,
+            move=replace(record.move, state=MoveState.FAILED),
+            terminal=replace(record.terminal, relation_id=None),
+        )
+        with self.assertRaises(_SequentialTerminalStructuralInvalid):
+            _require_known_terminal_snapshot(
+                SequentialMoveLifecycleSnapshot(
+                    callback_attempt_count=2,
+                    callback_return_count=1,
+                    records=(failed_tail,),
+                    poisoned=True,
+                    outcome_unknown=False,
+                    cancellation_revoked=False,
+                ),
+                cancellation=False,
+            )
+
         with self.assertRaises(_SequentialTerminalStructuralInvalid):
             _require_known_terminal_snapshot(
                 replace(failed_after_suppression, poisoned=False),
@@ -202,6 +244,137 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                     cancellation_revoked=False,
                 ),
                 cancellation=False,
+            )
+
+    def test_computer_move_must_be_completed_and_relational_before_outer_terminalization(
+        self,
+    ) -> None:
+        completed = _completed_record(
+            sequence=1,
+            role=SequentialMoveRole.COMPUTER_EXECUTION,
+        )
+        _require_known_terminal_snapshot(
+            SequentialMoveLifecycleSnapshot(
+                callback_attempt_count=1,
+                callback_return_count=1,
+                records=(completed,),
+                poisoned=False,
+                outcome_unknown=False,
+                cancellation_revoked=False,
+            ),
+            cancellation=False,
+        )
+        assert completed.terminal is not None
+        failed = replace(
+            completed,
+            move=replace(completed.move, state=MoveState.FAILED),
+            terminal=replace(completed.terminal, relation_id=None),
+        )
+        with self.assertRaises(_SequentialTerminalStructuralInvalid):
+            _require_known_terminal_snapshot(
+                SequentialMoveLifecycleSnapshot(
+                    callback_attempt_count=1,
+                    callback_return_count=1,
+                    records=(failed,),
+                    poisoned=True,
+                    outcome_unknown=False,
+                    cancellation_revoked=False,
+                ),
+                cancellation=False,
+            )
+
+    def test_expiry_then_revocation_then_cancellation_has_one_legal_revision_history(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            _, _, claim = _arrange_initialized(Path(temporary))
+        expired = expire_sequential_run_delegation_at_access(
+            claim.delegation,
+            expected_revision=claim.delegation.revision,
+            observed_at=claim.delegation.scope.expires_at,
+        )
+        revoked = revoke_sequential_run_delegation(
+            expired,
+            transitioned_at="2026-08-02T12:00:00Z",
+        )
+        closed = close_sequential_run_delegation(
+            revoked,
+            terminal_reason=SequentialRunDelegationTerminalReason.RUN_CANCELLED,
+            transitioned_at="2026-08-02T12:00:01Z",
+        )
+
+        self.assertEqual((expired.revision, revoked.revision, closed.revision), (2, 3, 4))
+        self.assertTrue(
+            final_sequential_delegation_revision_is_consistent(
+                revoked,
+                completed_computer_count=0,
+            )
+        )
+        self.assertTrue(
+            final_sequential_delegation_revision_is_consistent(
+                closed,
+                completed_computer_count=0,
+            )
+        )
+
+    def test_exhausted_delegation_cannot_claim_an_extra_expiry_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            _, _, claim = _arrange_initialized(Path(temporary))
+        completed_count = claim.delegation.scope.allowance_total
+        cleared = claim.delegation
+        for ordinal in range(1, completed_count + 1):
+            operation_id = f"30000000-0000-4000-8000-{ordinal:012d}"
+            reserved = reserve_sequential_run_delegation_operation(
+                cleared,
+                expected_revision=cleared.revision,
+                operation_id=operation_id,
+                transitioned_at="2026-08-01T12:01:00Z",
+            )
+            cleared = clear_sequential_run_delegation_active_operation(
+                reserved,
+                expected_revision=reserved.revision,
+                operation_id=operation_id,
+                transitioned_at="2026-08-01T12:01:00Z",
+            )
+        closed = close_sequential_run_delegation(
+            cleared,
+            terminal_reason=SequentialRunDelegationTerminalReason.RUN_COMPLETED,
+            transitioned_at="2026-08-01T12:02:00Z",
+        )
+
+        expected_closed_revision = 2 + (2 * completed_count)
+        self.assertEqual(closed.revision, expected_closed_revision)
+        self.assertTrue(
+            final_sequential_delegation_revision_is_consistent(
+                closed,
+                completed_computer_count=completed_count,
+            )
+        )
+        self.assertFalse(
+            final_sequential_delegation_revision_is_consistent(
+                replace(closed, revision=expected_closed_revision + 1),
+                completed_computer_count=completed_count,
+            )
+        )
+        self.assertFalse(
+            final_sequential_delegation_revision_is_consistent(
+                replace(closed, allowance_reserved=0, next_allowance_ordinal=1),
+                completed_computer_count=completed_count,
+            )
+        )
+
+    def test_terminal_fence_requires_absence_of_nonterminal_computer_approval(
+        self,
+    ) -> None:
+        run_id = "30000000-0000-4000-8000-000000000001"
+        _require_no_pending_computer_approval(_ApprovalLookup(None), run_id=run_id)
+
+        with self.assertRaises(SequentialTerminalIntegrityError):
+            _require_no_pending_computer_approval(_ApprovalLookup(object()), run_id=run_id)
+        with self.assertRaises(SequentialTerminalIntegrityError):
+            _require_no_pending_computer_approval(
+                _ApprovalLookup(error=RuntimeError("read failed")),
+                run_id=run_id,
             )
 
     def test_launch_cleanup_is_recipe_bound_and_failure_closes_atomically(self) -> None:
@@ -513,8 +686,11 @@ class _DerivedProviderResult(AgentRunProviderResult):
     pass
 
 
-def _completed_record(*, sequence: int) -> SequentialMoveRecord:
-    role = SequentialMoveRole.MODEL_INFERENCE
+def _completed_record(
+    *,
+    sequence: int,
+    role: SequentialMoveRole = SequentialMoveRole.MODEL_INFERENCE,
+) -> SequentialMoveRecord:
     move = Move(
         id=str(uuid4()),
         run_id="00000000-0000-4000-8000-000000000091",
@@ -532,11 +708,17 @@ def _completed_record(*, sequence: int) -> SequentialMoveRecord:
         intent=SequentialMoveIntentEvidence(
             role=role,
             intent_event_id=str(uuid4()),
-            supporting_event_ids=(str(uuid4()),),
+            supporting_event_ids=(
+                (str(uuid4()),) if role is SequentialMoveRole.MODEL_INFERENCE else ()
+            ),
         ),
         terminal=SequentialMoveTerminalEvidence(
             role=role,
-            terminal_event_ids=(str(uuid4()), str(uuid4())),
+            terminal_event_ids=(
+                (str(uuid4()), str(uuid4()))
+                if role is SequentialMoveRole.MODEL_INFERENCE
+                else (str(uuid4()),)
+            ),
             relation_id=str(uuid4()),
         ),
     )
@@ -690,6 +872,18 @@ def _terminalizer(connection: Any, fence: Any) -> SequentialAgentRunTerminalizer
     )
 
 
+class _ApprovalLookup:
+    def __init__(self, value: object = None, *, error: Exception | None = None) -> None:
+        self._value = value
+        self._error = error
+
+    def get_nonterminal_for_run(self, run_id: str) -> object:
+        del run_id
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
 class _NoopTerminalFence:
     def require_terminalizable_in_current_transaction(self, **kwargs: Any) -> None:
         self.last_reason_code = kwargs["reason_code"]
@@ -753,7 +947,12 @@ class _CancellationOwner(_Lifecycle):
         with self._lock:
             yield None
 
-    def revoke_callbacks_for_cancellation(self) -> None:
+    def revoke_callbacks_for_cancellation(
+        self,
+        *,
+        active_computer_operation_id: str | None = None,
+    ) -> None:
+        del active_computer_operation_id
         self.revoke_count += 1
 
     def terminate_and_reap_worker(
@@ -767,6 +966,9 @@ class _CancellationOwner(_Lifecycle):
 
     def cancellation_freeze_proof(self):
         return self.callbacks
+
+    def prior_effect_or_commit_uncertainty_recorded(self) -> bool:
+        return False
 
     def relevant_effect_outcomes_are_known(self) -> bool:
         return self.effects_known

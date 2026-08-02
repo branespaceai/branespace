@@ -13,6 +13,13 @@ from threading import RLock, get_ident
 from typing import Any, final
 
 from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+from branespace.app.services.agent_runs.sequential.computer_callback import (
+    SequentialAgentComputerCallback,
+    SequentialComputerDeferredResult,
+)
+from branespace.app.services.agent_runs.sequential.computer_callback_contracts import (
+    SequentialComputerCallbackUnavailable,
+)
 from branespace.app.services.agent_runs.sequential.host_session_contracts import (
     SequentialAgentHostCallbacksFreezeProof,
     SequentialAgentHostSessionState,
@@ -59,7 +66,15 @@ from branespace.kernel.domain.agents.sequential_worker_contracts import (
 from branespace.kernel.domain.extensions.runtime import Move, MoveState, Run
 
 _UNAVAILABLE_MESSAGE = "sequential agent worker-host session is unavailable."
-_OPERATIONS = frozenset({"seal_base", "seal_transient", "memory_recall", "model_inference"})
+_OPERATIONS = frozenset(
+    {
+        "seal_base",
+        "seal_transient",
+        "memory_recall",
+        "model_inference",
+        "computer_execution",
+    }
+)
 
 
 @final
@@ -72,12 +87,14 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         "_binding_digest",
         "_cancellation_freeze_proof",
         "_cancellation_revoked",
+        "_computer_callback",
         "_delivered_frame_count",
         "_durable_callback_attempt_count",
         "_freeze_proof",
         "_frozen",
         "_host_generation_id",
         "_last_fatal_callback",
+        "_last_fatal_failure_code",
         "_lifecycle",
         "_lifecycle_snapshot",
         "_lock",
@@ -117,6 +134,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         lifecycle: _MoveLifecycleOwner,
         model_callback: _ModelCallback,
         memory_callback: _MemoryCallback | None,
+        computer_callback: SequentialAgentComputerCallback,
     ) -> None:
         _require_host_collaborators(
             run=run,
@@ -131,6 +149,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             lifecycle=lifecycle,
             model_callback=model_callback,
             memory_callback=memory_callback,
+            computer_callback=computer_callback,
         )
 
         self._run = run
@@ -145,6 +164,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._lifecycle = lifecycle
         self._model_callback = model_callback
         self._memory_callback = memory_callback
+        self._computer_callback = computer_callback
         self._owner_thread_id = get_ident()
         self._bind_worker_execution(
             job_id=run.job_id,
@@ -166,6 +186,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._operation_active: tuple[str, int] | None = None
         self._pending_frame: _PendingFrame | None = None
         self._last_fatal_callback: tuple[str, str] | None = None
+        self._last_fatal_failure_code: str | None = None
         self._frozen = False
         self._cancellation_revoked = False
         self._cancellation_freeze_proof: SequentialAgentHostCallbacksFreezeProof | None = None
@@ -194,6 +215,13 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
     def last_fatal_callback(self) -> tuple[str, str] | None:
         with self._lock:
             return self._last_fatal_callback
+
+    @property
+    def last_fatal_failure_code(self) -> str | None:
+        """Return the computer callback's exact known outer classification."""
+
+        with self._lock:
+            return self._last_fatal_failure_code
 
     def seal_base_blocks(
         self,
@@ -484,6 +512,99 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             result=result,
         )
 
+    def execute_bound_computer(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> SequentialComputerDeferredResult | Mapping[str, Any]:
+        """Admit one exact Run-delegated computer callback and retain its output."""
+
+        self._begin_operation("computer_execution", operation_ordinal)
+        try:
+            value = _json_object(payload)
+            if set(value) != {"request"} or type(value["request"]) is not dict:
+                raise ValueError
+        except Exception:
+            return self._finish_failure(
+                operation="computer_execution",
+                semantic_ordinal=operation_ordinal,
+                role="computer_execution",
+                reason="protocol_invalid",
+                failure_code="computer_admission_invalid",
+            )
+        with self._lock:
+            durable_ordinal = self._next_durable_ordinal_locked()
+        callback = self._computer_callback
+        try:
+            result = callback.invoke(
+                value["request"],
+                callback_ordinal=durable_ordinal,
+            )
+        except SequentialComputerCallbackUnavailable as exc:
+            return self._finish_failure(
+                operation="computer_execution",
+                semantic_ordinal=operation_ordinal,
+                role="computer_execution",
+                reason=exc.reason_code,
+                failure_code=exc.failure_code,
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        except SequentialMoveOutcomeUnknown:
+            return self._finish_failure(
+                operation="computer_execution",
+                semantic_ordinal=operation_ordinal,
+                role="computer_execution",
+                reason="outcome_unknown",
+                outcome_unknown=True,
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        except SequentialMoveLifecycleUnavailable:
+            return self._finish_failure(
+                operation="computer_execution",
+                semantic_ordinal=operation_ordinal,
+                role="computer_execution",
+                reason="unavailable",
+                failure_code="binding_or_authority_changed",
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        except Exception:
+            return self._finish_failure(
+                operation="computer_execution",
+                semantic_ordinal=operation_ordinal,
+                role="computer_execution",
+                reason="outcome_unknown",
+                outcome_unknown=True,
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        terminal_move = _callback_terminal_move(callback)
+        if (
+            type(result) is not SequentialComputerDeferredResult
+            or type(terminal_move) is not Move
+            or terminal_move.run_id != self._run.id
+            or terminal_move.sequence != durable_ordinal
+            or terminal_move.move_type != SequentialMoveRole.COMPUTER_EXECUTION.move_type
+            or terminal_move.state is not MoveState.COMPLETED
+        ):
+            return self._finish_failure(
+                operation="computer_execution",
+                semantic_ordinal=operation_ordinal,
+                role="computer_execution",
+                reason="outcome_unknown",
+                outcome_unknown=True,
+                durable_ordinal=durable_ordinal,
+                terminal_move=terminal_move,
+            )
+        return self._finish_computer_success(
+            semantic_ordinal=operation_ordinal,
+            durable_ordinal=durable_ordinal,
+            result=result,
+        )
+
     def callback_delivery_window(
         self,
         *,
@@ -547,23 +668,31 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
 
         return window()
 
-    def revoke_callbacks_for_cancellation(self) -> None:
+    def revoke_callbacks_for_cancellation(
+        self,
+        *,
+        active_computer_operation_id: str | None = None,
+    ) -> None:
         """Thread-safe local revocation after the durable delegation CAS wins."""
 
         with self._lock:
-            if self._cancellation_revoked:
-                return
-            self._cancellation_revoked = True
-            self._frozen = True
-            try:
-                self._lifecycle.revoke_for_cancellation()
-            except Exception:
-                self._outcome_unknown = True
-            callback = self._memory_callback
-            if callback is not None:
+            if not self._cancellation_revoked:
+                self._cancellation_revoked = True
+                self._frozen = True
+                try:
+                    self._lifecycle.revoke_for_cancellation()
+                except Exception:
+                    self._outcome_unknown = True
+                callback = self._memory_callback
+                if callback is not None:
+                    with suppress(BaseException):
+                        callback.retire_for_host_freeze()
+                self._clear_content_locked()
+            if active_computer_operation_id is not None:
                 with suppress(BaseException):
-                    callback.retire_for_host_freeze()
-            self._clear_content_locked()
+                    self._computer_callback.request_active_operation_cancellation(
+                        operation_id=active_computer_operation_id,
+                    )
 
     def cancellation_freeze_proof(self) -> SequentialAgentHostCallbacksFreezeProof | None:
         """Mint a thread-safe freeze proof once cancellation custody is quiescent."""
@@ -593,6 +722,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             try:
                 self._predicate.freeze()
                 self._model_callback.freeze()
+                self._computer_callback.freeze()
                 callback = self._memory_callback
                 if callback is not None:
                     callback.retire_for_host_freeze()
@@ -622,6 +752,12 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
     def relevant_effect_outcomes_are_known(self) -> bool:
         with self._lock:
             return self._operation_active is None and not self._outcome_unknown
+
+    def prior_effect_or_commit_uncertainty_recorded(self) -> bool:
+        """Report only already-recorded uncertainty, not a live owned effect."""
+
+        with self._lock:
+            return self._outcome_unknown
 
     def state_snapshot(self) -> SequentialAgentHostSessionState:
         with self._lock:
@@ -685,6 +821,26 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             )
             return result
 
+    def _finish_computer_success(
+        self,
+        *,
+        semantic_ordinal: int,
+        durable_ordinal: int,
+        result: SequentialComputerDeferredResult,
+    ) -> SequentialComputerDeferredResult:
+        with self._lock:
+            self._require_active_locked("computer_execution", semantic_ordinal)
+            self._operation_active = None
+            self._pending_frame = _PendingFrame(
+                operation="computer_execution",
+                semantic_ordinal=semantic_ordinal,
+                role=SequentialMoveRole.COMPUTER_EXECUTION,
+                durable_ordinal=durable_ordinal,
+                requires_durable_currentness=True,
+                fatal=False,
+            )
+            return result
+
     def _finish_failure(
         self,
         *,
@@ -693,6 +849,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         role: str,
         reason: str,
         outcome_unknown: bool = False,
+        failure_code: str | None = None,
         durable_ordinal: int | None = None,
         terminal_move: Move | None = None,
     ) -> Mapping[str, Any]:
@@ -703,6 +860,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                 role=role,
                 reason=reason,
                 outcome_unknown=outcome_unknown,
+                failure_code=failure_code,
                 durable_ordinal=durable_ordinal,
                 terminal_move=terminal_move,
             )
@@ -715,6 +873,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         role: str,
         reason: str,
         outcome_unknown: bool = False,
+        failure_code: str | None = None,
         durable_ordinal: int | None = None,
         terminal_move: Move | None = None,
     ) -> Mapping[str, Any]:
@@ -732,6 +891,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._outcome_unknown = self._outcome_unknown or outcome_unknown
         if self._last_fatal_callback is None:
             self._last_fatal_callback = (role, reason)
+            self._last_fatal_failure_code = failure_code
         callback_role = SequentialMoveRole(role)
         durable_terminal = _terminal_move_matches(
             terminal_move,

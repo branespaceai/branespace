@@ -41,6 +41,7 @@ from .challenge_packets import (
     verify_computer_execution_challenge_packet,
 )
 from .dtos import ExecuteSupervisedComputerCommand
+from .live_challenge_owners import release_live_computer_challenge_owner
 from .persistence import (
     ComputerExecutionHttpIdempotency,
     ComputerExecutionPersistenceUnavailableError,
@@ -419,6 +420,13 @@ class _DirectSupervisedComputerExecutionLifecycle:
                     reason_code=_RUNTIME_UNAVAILABLE_REASON,
                 ),
             )
+        release_live_computer_challenge_owner(
+            app_home=self._app_home,
+            authority_scope=challenge.authority_scope,
+            physical_resource_lock_id=challenge.physical_resource_lock_id,
+            challenge_id=challenge.challenge_id,
+            profile="direct",
+        )
 
         recorded_at = self._timestamp_now()
         if command.command_origin == "local.http":

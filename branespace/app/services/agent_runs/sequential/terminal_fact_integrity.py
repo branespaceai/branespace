@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SequentialMoveLifecycleSnapshot,
@@ -18,6 +19,13 @@ from branespace.app.services.agent_runs.sequential.memory_callback_contracts imp
 )
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+)
+from branespace.app.services.agent_runs.sequential.terminal_computer_scope_integrity import (
+    computer_intent_matches_immutable_delegation_scope,
+    computer_reservation_identity,
+)
+from branespace.app.services.agent_runs.sequential.terminal_delegation_integrity import (
+    final_sequential_delegation_revision_is_consistent,
 )
 from branespace.kernel.domain.agents.agent_run_facts import (
     agent_run_model_inference_relation_participants,
@@ -32,6 +40,21 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     parse_capability_invocation_trace_payload_union,
 )
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
+    SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    SequentialRunComputerExecutionIntent,
+    SequentialRunComputerExecutionTerminal,
+    SequentialRunComputerOperationRecord,
+    SequentialRunComputerOperationState,
+    create_intent_sequential_run_computer_operation,
+    sequential_run_computer_execution_relation_participants,
+    terminalize_sequential_run_computer_operation,
+    validate_sequential_run_computer_execution_terminal_intent,
+    validate_sequential_run_computer_terminal_operation,
+)
 from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_model_inference_intent_payload,
     validate_agent_run_sequential_model_input_selection_payload,
@@ -41,6 +64,9 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    sequential_computer_binding_digest,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.memory.memory_operation_invocations import (
@@ -81,6 +107,8 @@ _FACT_EVENT_TYPES = (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
     *_MODEL_TERMINAL_EVENT_TYPES,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
 )
 
 
@@ -107,6 +135,15 @@ class SequentialTerminalIntegrityRelations(Protocol):
     ) -> tuple[Relation, ...]: ...
 
 
+class SequentialTerminalIntegrityComputerOperations(Protocol):
+    def get_operation(
+        self,
+        operation_id: str,
+    ) -> SequentialRunComputerOperationRecord | None: ...
+
+    def get_physical_resource_reservation(self, physical_resource_lock_id: str) -> Any | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SequentialMoveFactEvidence:
     move: Move
@@ -116,6 +153,8 @@ class SequentialMoveFactEvidence:
     terminal_event_id: str | None
     trace_event_id: str | None
     relation_id: str | None
+    computer_operation: SequentialRunComputerOperationRecord | None = None
+    computer_reservation_identity: tuple[str, str] | None = None
 
 
 def require_sequential_inspection_move_facts(
@@ -126,6 +165,7 @@ def require_sequential_inspection_move_facts(
     metadata: Mapping[str, Any],
     delegation: SequentialRunDelegation,
     prior_recall_move: Move | None,
+    prior_computer_move_count: int = 0,
 ) -> None:
     """Validate one bounded inspection item's exact durable fact rows."""
 
@@ -147,7 +187,12 @@ def require_sequential_inspection_move_facts(
     }
     if len(by_id) != len(events) or set(by_id) != expected_ids:
         raise SequentialTerminalIntegrityError("inspection Move fact cardinality is invalid.")
-    move_metadata = _require_move_metadata(evidence.move, metadata, delegation)
+    move_metadata = _require_move_metadata(
+        evidence.move,
+        metadata,
+        delegation,
+        prior_computer_move_count=prior_computer_move_count,
+    )
     if evidence.move.move_type == SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE:
         if prior_recall_move is not None:
             raise SequentialTerminalIntegrityError("Memory Move has a prior Recall reference.")
@@ -158,16 +203,27 @@ def require_sequential_inspection_move_facts(
             metadata=metadata,
         )
         return
-    earlier = () if prior_recall_move is None else (prior_recall_move,)
-    _require_model_facts(
+    if evidence.move.move_type == SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE:
+        earlier = () if prior_recall_move is None else (prior_recall_move,)
+        _require_model_facts(
+            evidence,
+            by_id=by_id,
+            all_events=events,
+            relations=relations,
+            metadata=metadata,
+            move_metadata=move_metadata,
+            earlier_moves=earlier,
+            expected_job_id=delegation.scope.job_id,
+        )
+        return
+    _require_computer_facts(
         evidence,
         by_id=by_id,
-        all_events=events,
         relations=relations,
         metadata=metadata,
         move_metadata=move_metadata,
-        earlier_moves=earlier,
-        expected_job_id=delegation.scope.job_id,
+        delegation=delegation,
+        operations=None,
     )
 
 
@@ -175,6 +231,7 @@ def _require_lifecycle_facts(
     *,
     events: SequentialTerminalIntegrityEvents,
     relations: SequentialTerminalIntegrityRelations,
+    computer_operations: SequentialTerminalIntegrityComputerOperations,
     metadata: Mapping[str, Any],
     delegation: SequentialRunDelegation,
     moves: tuple[Move, ...],
@@ -196,13 +253,19 @@ def _require_lifecycle_facts(
     )
     seen_ids: set[str] = set()
     memory_count = 0
+    computer_count = 0
     for expected_sequence, (move, record, facts) in enumerate(
         zip(moves, lifecycle.records, evidence, strict=True),
         start=1,
     ):
         if move != record.move or move.sequence != expected_sequence:
             raise SequentialTerminalIntegrityError("Move prefix is not canonical.")
-        move_metadata = _require_move_metadata(move, metadata, delegation)
+        move_metadata = _require_move_metadata(
+            move,
+            metadata,
+            delegation,
+            prior_computer_move_count=computer_count,
+        )
         ids = tuple(
             item
             for item in (
@@ -221,7 +284,7 @@ def _require_lifecycle_facts(
         if record.role is SequentialMoveRole.MEMORY_RECALL:
             memory_count += 1
             _require_memory_facts(facts, by_id=by_id, relations=relations, metadata=metadata)
-        else:
+        elif record.role is SequentialMoveRole.MODEL_INFERENCE:
             _require_model_facts(
                 facts,
                 by_id=by_id,
@@ -232,8 +295,20 @@ def _require_lifecycle_facts(
                 earlier_moves=moves[: expected_sequence - 1],
                 expected_job_id=delegation.scope.job_id,
             )
+        else:
+            _require_computer_facts(
+                facts,
+                by_id=by_id,
+                relations=relations,
+                metadata=metadata,
+                move_metadata=move_metadata,
+                delegation=delegation,
+                operations=computer_operations,
+            )
+            computer_count += 1
     if memory_count > 1 or (metadata["binding"]["memory_mode"] == "disabled" and memory_count):
         raise SequentialTerminalIntegrityError("Memory Recall Move cardinality is invalid.")
+    _require_final_delegation_revision(delegation, completed_computer_count=computer_count)
 
 
 def _evidence_from_record(
@@ -275,13 +350,21 @@ def _require_move_metadata(
     move: Move,
     metadata: Mapping[str, Any],
     delegation: SequentialRunDelegation,
+    *,
+    prior_computer_move_count: int | None = None,
 ) -> Mapping[str, Any]:
     try:
         value = validate_agent_run_sequential_move_metadata_payload(move.payload)
     except Exception as exc:
         raise SequentialTerminalIntegrityError("Move metadata is invalid.") from exc
     binding = metadata["binding"]
-    if delegation.state is SequentialRunDelegationState.REVOKED:
+    if prior_computer_move_count is not None:
+        if type(prior_computer_move_count) is not int or prior_computer_move_count < 0:
+            raise SequentialTerminalIntegrityError("prior computer Move count is invalid.")
+        expected_revision = 1 + (2 * prior_computer_move_count)
+        if move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
+            expected_revision += 1
+    elif delegation.state is SequentialRunDelegationState.REVOKED:
         expected_revision = delegation.revision - 1
     elif delegation.state is SequentialRunDelegationState.CLOSED:
         expected_revision = delegation.revision - (
@@ -321,8 +404,18 @@ def _require_move_metadata(
             and value["model_id"] == binding["model_id"]
             and value["model_authority_scope_digest"] == binding["model_authority_scope_digest"]
         )
+    elif move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
+        computer = binding["computer_binding"]
+        exact_role = (
+            value["move_role"] == "computer_execution"
+            and value["role_binding_digest"] == sequential_computer_binding_digest(computer)
+            and value["computer_provider_id"] == computer["provider_id"]
+            and value["computer_provider_plugin_id"] == computer["provider_plugin_id"]
+            and value["resource_reference"] == computer["resource_reference"]
+            and value["allowance_ordinal"] == (prior_computer_move_count or 0) + 1
+        )
     else:
-        raise SequentialTerminalIntegrityError("computer Moves are not admitted in Sub-goal 1.")
+        raise SequentialTerminalIntegrityError("Move type is not admitted by this profile.")
     if not common or not exact_role:
         raise SequentialTerminalIntegrityError("Move lineage does not match the Run.")
     return value
@@ -388,6 +481,152 @@ def _require_memory_facts(
         _require_no_relation(relations, facts, SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE)
     else:
         raise SequentialTerminalIntegrityError("terminal Memory Move state is invalid.")
+
+
+def _require_computer_facts(
+    facts: SequentialMoveFactEvidence,
+    *,
+    by_id: Mapping[str, Event],
+    relations: SequentialTerminalIntegrityRelations,
+    metadata: Mapping[str, Any],
+    move_metadata: Mapping[str, Any],
+    delegation: SequentialRunDelegation,
+    operations: SequentialTerminalIntegrityComputerOperations | None,
+) -> None:
+    if any(
+        value is not None
+        for value in (facts.selection_event_id, facts.started_event_id, facts.trace_event_id)
+    ):
+        raise SequentialTerminalIntegrityError("computer fact shape is invalid.")
+    intent_event = by_id.get(facts.intent_event_id)
+    try:
+        intent = SequentialRunComputerExecutionIntent(intent_event.payload)  # type: ignore[union-attr]
+    except Exception as exc:
+        raise SequentialTerminalIntegrityError("computer intent is invalid.") from exc
+    intent_payload = intent.payload
+    binding = metadata["binding"]
+    computer_binding = binding["computer_binding"]
+    if (
+        type(intent_event) is not Event
+        or intent_event.event_type != SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
+        or intent_event.source != SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE
+        or intent_event.actor_id != metadata["agent_provider_plugin_id"]
+        or intent_payload["invocation_id"] != metadata["invocation_id"]
+        or intent_payload["job_id"] != delegation.scope.job_id
+        or intent_payload["run_id"] != facts.move.run_id
+        or intent_payload["move_id"] != facts.move.id
+        or intent_payload["move_sequence"] != facts.move.sequence
+        or intent_payload["delegation_id"] != delegation.delegation_id
+        or intent_payload["delegation_scope_digest"] != delegation.delegation_scope_digest
+        or intent_payload["allowance_ordinal"] != move_metadata["allowance_ordinal"]
+        or intent_payload["agent_binding_digest"] != metadata["binding_digest"]
+        or intent_payload["binding"] != computer_binding
+        or intent_payload["physical_resource_lock_id"]
+        != computer_binding["physical_resource_lock_id"]
+        or intent_payload["plan_commitment"] != metadata["plan_commitment"]
+        or intent_payload["computer_output_flow_id"] != binding["computer_output_flow_id"]
+        or not computer_intent_matches_immutable_delegation_scope(
+            intent_payload=intent_payload,
+            metadata=metadata,
+            delegation=delegation,
+        )
+        or intent_payload["allowance_ordinal"] > delegation.allowance_reserved
+    ):
+        raise SequentialTerminalIntegrityError("computer intent lineage is invalid.")
+
+    operation = facts.computer_operation
+    reservation_identity = facts.computer_reservation_identity
+    if operations is not None:
+        try:
+            operation = operations.get_operation(intent_payload["operation_id"])
+            reservation_identity = computer_reservation_identity(
+                operations.get_physical_resource_reservation(
+                    intent_payload["physical_resource_lock_id"]
+                )
+            )
+        except Exception as exc:
+            raise SequentialTerminalIntegrityError(
+                "computer operation projection is unavailable."
+            ) from exc
+    if type(operation) is not SequentialRunComputerOperationRecord:
+        raise SequentialTerminalIntegrityError("computer operation projection is missing.")
+    try:
+        intent_operation = create_intent_sequential_run_computer_operation(
+            intent=intent,
+            intent_event_id=intent_event.id,
+        )
+    except Exception as exc:
+        raise SequentialTerminalIntegrityError(
+            "computer intent operation projection is invalid."
+        ) from exc
+
+    terminal_event = None if facts.terminal_event_id is None else by_id.get(facts.terminal_event_id)
+    if facts.move.state is MoveState.COMPLETED:
+        if terminal_event is None or facts.relation_id is None:
+            raise SequentialTerminalIntegrityError("completed computer Move lacks facts.")
+        try:
+            terminal = SequentialRunComputerExecutionTerminal(terminal_event.payload)
+            validate_sequential_run_computer_execution_terminal_intent(
+                terminal,
+                intent=intent,
+                intent_event_id=intent_event.id,
+            )
+            expected_operation = terminalize_sequential_run_computer_operation(
+                intent_operation,
+                terminal=terminal,
+                terminal_event_id=terminal_event.id,
+            )
+            validate_sequential_run_computer_terminal_operation(
+                terminal,
+                operation=operation,
+                terminal_event_id=terminal_event.id,
+            )
+        except Exception as exc:
+            raise SequentialTerminalIntegrityError(
+                "computer terminal or operation lineage is invalid."
+            ) from exc
+        if (
+            terminal_event.event_type != SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE
+            or terminal_event.source != SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE
+            or terminal_event.actor_id != metadata["agent_provider_plugin_id"]
+            or not intent_event.sequence < terminal_event.sequence
+            or operation != expected_operation
+            or reservation_identity
+            == (operation.payload["schema_id"], operation.payload["operation_id"])
+        ):
+            raise SequentialTerminalIntegrityError(
+                "computer terminal projection or reservation is invalid."
+            )
+        participants = sequential_run_computer_execution_relation_participants(
+            move_id=facts.move.id,
+            intent_event_id=intent_event.id,
+            terminal_event_id=terminal_event.id,
+        )
+        _require_relation(
+            relations,
+            facts,
+            SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+            participants,
+        )
+        return
+    if facts.move.state is not MoveState.RUNNING:
+        raise SequentialTerminalIntegrityError("computer Move cannot be a failed tail.")
+    if (
+        terminal_event is not None
+        or facts.relation_id is not None
+        or operation != intent_operation
+        or operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED
+        or reservation_identity
+        != (operation.payload["schema_id"], operation.payload["operation_id"])
+    ):
+        raise SequentialTerminalIntegrityError(
+            "running computer Move projection or reservation is invalid."
+        )
+    _require_no_relation(
+        relations,
+        facts,
+        SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+    )
 
 
 def _require_model_facts(
@@ -657,8 +896,41 @@ def _require_outer_fact_cardinality(
         }
         and item.payload.get("invocation_id") == invocation_id
     }
-    if actual_memory != expected_memory or actual_model != expected_model:
+    expected_computer = {
+        fact_id
+        for item in evidence
+        if item.move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+        for fact_id in (item.intent_event_id, item.terminal_event_id)
+        if fact_id is not None
+    }
+    actual_computer = {
+        item.id
+        for item in events
+        if item.event_type
+        in {
+            SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+            SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+        }
+        and item.payload.get("invocation_id") == invocation_id
+    }
+    if (
+        actual_memory != expected_memory
+        or actual_model != expected_model
+        or actual_computer != expected_computer
+    ):
         raise SequentialTerminalIntegrityError("outer Move fact cardinality is invalid.")
+
+
+def _require_final_delegation_revision(
+    delegation: SequentialRunDelegation,
+    *,
+    completed_computer_count: int,
+) -> None:
+    if not final_sequential_delegation_revision_is_consistent(
+        delegation,
+        completed_computer_count=completed_computer_count,
+    ):
+        raise SequentialTerminalIntegrityError("delegation revision history is inconsistent.")
 
 
 def _memory_participants(

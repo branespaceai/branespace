@@ -1,0 +1,504 @@
+"""SQLite adapter for content-free ADR-123 initial Run challenges."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+
+from branespace.data_layer.sqlite.agent_run_challenges.records import (
+    CHALLENGE_COLUMNS,
+    CHALLENGE_COLUMNS_SQL,
+    challenge_from_required_row,
+    challenge_from_row,
+    payload_values,
+    placeholders,
+    require_timestamp,
+    require_uuid,
+    revalidate_challenge,
+)
+from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
+    SQLiteSupervisedChallengeCoordinationError,
+    mixed_active_challenge_count,
+)
+from branespace.data_layer.sqlite.computer_executions.store import (
+    SQLiteComputerExecutionStore,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunChallengeValidationError,
+    SequentialRunSupervisedChallenge,
+    SequentialRunSupervisedChallengeInvalidationCode,
+    SequentialRunSupervisedChallengeState,
+    expire_sequential_run_challenge,
+    invalidate_sequential_run_challenge,
+)
+from branespace.kernel.domain.computer.executions.supervised_challenges import (
+    ComputerSupervisedChallenge,
+    invalidate_computer_supervised_challenge,
+)
+from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    ComputerSupervisedChallengeInvalidationCode,
+)
+from branespace.kernel.ports.sequential_run_challenges import (
+    SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES,
+    SequentialRunChallengeCompareAndSetError,
+    SequentialRunChallengePersistenceError,
+    SequentialRunChallengePreparationResult,
+    SequentialRunChallengePreparationState,
+)
+from branespace.kernel.ports.transactions import TransactionScope
+
+_ACTIVE_STATES = frozenset(
+    {
+        SequentialRunSupervisedChallengeState.PREPARED,
+        SequentialRunSupervisedChallengeState.APPROVED,
+    }
+)
+_MUTABLE_COLUMNS = (
+    "state",
+    "state_changed_at",
+    "approved_at",
+    "consumed_at",
+    "job_id",
+    "run_id",
+    "delegation_id",
+    "invalidation_code",
+)
+_IMMUTABLE_COLUMNS = tuple(column for column in CHALLENGE_COLUMNS if column not in _MUTABLE_COLUMNS)
+
+
+class SQLiteSequentialRunChallengeStore:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        transactions: SQLiteUnitOfWork,
+    ) -> None:
+        self._connection = connection
+        self._transactions = transactions
+
+    def prepare(
+        self,
+        *,
+        scope: TransactionScope,
+        challenge: SequentialRunSupervisedChallenge,
+        now: str,
+    ) -> SequentialRunChallengePreparationResult:
+        self._require_write_scope(scope)
+        exact = revalidate_challenge(challenge)
+        if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
+            raise SequentialRunChallengePersistenceError(
+                "only a prepared initial Run challenge can be inserted."
+            )
+        now_value = require_timestamp("now", now)
+        if not (
+            require_timestamp("issued_at", exact.payload["issued_at"])
+            <= now_value
+            < require_timestamp("expires_at", exact.payload["expires_at"])
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "new initial Run challenge is not active at preparation."
+            )
+
+        try:
+            mixed_active_challenge_count(
+                self._connection,
+                max_active_challenges=SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES,
+            )
+        except SQLiteSupervisedChallengeCoordinationError as exc:
+            raise SequentialRunChallengePersistenceError(
+                "active supervised challenge cardinality is unprovable."
+            ) from exc
+
+        self._expire_stale_challenges(
+            scope=scope,
+            now=now,
+            now_value=now_value,
+        )
+        direct = SQLiteComputerExecutionStore(
+            self._connection,
+            transactions=self._transactions,
+        )
+        try:
+            if (
+                exact.payload["physical_resource_lock_id"]
+                in direct.list_quarantining_physical_resource_lock_ids()
+            ):
+                return SequentialRunChallengePreparationResult(
+                    state=(SequentialRunChallengePreparationState.RESOURCE_QUARANTINED),
+                    challenge=None,
+                )
+        except Exception as exc:
+            raise SequentialRunChallengePersistenceError(
+                "computer resource quarantine could not be proven."
+            ) from exc
+
+        sequential_existing = self._active_for_tuple(
+            authority_scope=exact.payload["authority_scope"],
+            physical_resource_lock_id=exact.payload["physical_resource_lock_id"],
+        )
+        direct_existing = self._active_direct_for_tuple(
+            authority_scope=exact.payload["authority_scope"],
+            physical_resource_lock_id=exact.payload["physical_resource_lock_id"],
+            direct=direct,
+        )
+        existing_states = tuple(
+            candidate.state
+            for candidate in (sequential_existing, direct_existing)
+            if candidate is not None
+        )
+        if len(existing_states) > 1:
+            raise SequentialRunChallengePersistenceError(
+                "active challenge tuple is ambiguous across profiles."
+            )
+        if existing_states and existing_states[0].value == "approved":
+            return SequentialRunChallengePreparationResult(
+                state=SequentialRunChallengePreparationState.APPROVED_EXISTS,
+                challenge=None,
+            )
+        if sequential_existing is not None:
+            try:
+                replacement = invalidate_sequential_run_challenge(
+                    sequential_existing,
+                    invalidation_code=(SequentialRunSupervisedChallengeInvalidationCode.REPLACED),
+                    transitioned_at=now,
+                )
+                self._replace(expected=sequential_existing, replacement=replacement)
+            except SequentialRunChallengeValidationError as exc:
+                raise SequentialRunChallengePersistenceError(
+                    "prepared initial Run challenge cannot be replaced safely."
+                ) from exc
+        if direct_existing is not None:
+            try:
+                direct_replacement = invalidate_computer_supervised_challenge(
+                    direct_existing,
+                    transitioned_at=now,
+                    invalidation_code=(ComputerSupervisedChallengeInvalidationCode.REPLACED),
+                )
+                direct.compare_and_set_challenge(
+                    scope=scope,
+                    expected=direct_existing,
+                    replacement=direct_replacement,
+                )
+            except Exception as exc:
+                raise SequentialRunChallengePersistenceError(
+                    "prepared direct challenge cannot be replaced safely."
+                ) from exc
+
+        if self._active_count() >= SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+            return SequentialRunChallengePreparationResult(
+                state=SequentialRunChallengePreparationState.ACTIVE_LIMIT_REACHED,
+                challenge=None,
+            )
+        persisted = self._insert(exact)
+        return SequentialRunChallengePreparationResult(
+            state=SequentialRunChallengePreparationState.PREPARED,
+            challenge=persisted,
+        )
+
+    def get(
+        self,
+        challenge_id: str,
+    ) -> SequentialRunSupervisedChallenge | None:
+        exact_id = require_uuid("challenge_id", challenge_id)
+        row = self._connection.execute(
+            f"""
+            SELECT {CHALLENGE_COLUMNS_SQL}
+            FROM agent_run_sequential_supervised_challenges
+            WHERE challenge_id = ?
+            """,
+            (exact_id,),
+        ).fetchone()
+        return None if row is None else challenge_from_row(row)
+
+    def access(
+        self,
+        *,
+        scope: TransactionScope,
+        challenge_id: str,
+        now: str,
+    ) -> SequentialRunSupervisedChallenge | None:
+        self._require_write_scope(scope)
+        now_value = require_timestamp("now", now)
+        current = self.get(challenge_id)
+        if current is None or current.state not in _ACTIVE_STATES:
+            return current
+        if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
+            return current
+        try:
+            expired = expire_sequential_run_challenge(
+                current,
+                transitioned_at=now,
+            )
+        except SequentialRunChallengeValidationError as exc:
+            raise SequentialRunChallengePersistenceError(
+                "active initial Run challenge cannot expire safely."
+            ) from exc
+        return self._replace(expected=current, replacement=expired)
+
+    def compare_and_set(
+        self,
+        *,
+        scope: TransactionScope,
+        expected: SequentialRunSupervisedChallenge,
+        replacement: SequentialRunSupervisedChallenge,
+    ) -> SequentialRunSupervisedChallenge:
+        self._require_write_scope(scope)
+        exact_expected = revalidate_challenge(expected)
+        exact_replacement = revalidate_challenge(replacement)
+        self._require_exact_transition(exact_expected, exact_replacement)
+        return self._replace(
+            expected=exact_expected,
+            replacement=exact_replacement,
+        )
+
+    def _expire_stale_challenges(
+        self,
+        *,
+        scope: TransactionScope,
+        now: str,
+        now_value: datetime,
+    ) -> None:
+        rows = self._connection.execute(
+            """
+            SELECT challenge_id
+            FROM agent_run_sequential_supervised_challenges
+            WHERE state IN ('prepared', 'approved')
+              AND expires_at <= ?
+            ORDER BY expires_at, challenge_id
+            LIMIT ?
+            """,
+            (now, SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES + 1),
+        ).fetchall()
+        if len(rows) > SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+            raise SequentialRunChallengePersistenceError(
+                "active initial Run challenge cardinality exceeds its limit."
+            )
+        for row in rows:
+            current = self.get(row["challenge_id"])
+            if current is None or now_value < require_timestamp(
+                "expires_at", current.payload["expires_at"]
+            ):
+                raise SequentialRunChallengePersistenceError(
+                    "stale initial Run challenge selection is inconsistent."
+                )
+            self._replace(
+                expected=current,
+                replacement=expire_sequential_run_challenge(
+                    current,
+                    transitioned_at=now,
+                ),
+            )
+
+        direct = SQLiteComputerExecutionStore(
+            self._connection,
+            transactions=self._transactions,
+        )
+        direct_rows = self._connection.execute(
+            """
+            SELECT challenge_id
+            FROM computer_supervised_challenges
+            WHERE state IN ('prepared', 'approved')
+              AND expires_at <= ?
+            ORDER BY expires_at, challenge_id
+            LIMIT ?
+            """,
+            (now, SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES + 1),
+        ).fetchall()
+        if len(direct_rows) > SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+            raise SequentialRunChallengePersistenceError(
+                "active direct challenge cardinality exceeds its limit."
+            )
+        for row in direct_rows:
+            try:
+                direct.access_challenge(
+                    scope=scope,
+                    challenge_id=row["challenge_id"],
+                    now=now,
+                )
+            except Exception as exc:
+                raise SequentialRunChallengePersistenceError(
+                    "stale direct challenge cannot expire safely."
+                ) from exc
+
+    def _active_for_tuple(
+        self,
+        *,
+        authority_scope: str,
+        physical_resource_lock_id: str,
+    ) -> SequentialRunSupervisedChallenge | None:
+        rows = self._connection.execute(
+            f"""
+            SELECT {CHALLENGE_COLUMNS_SQL}
+            FROM agent_run_sequential_supervised_challenges
+            WHERE authority_scope = ?
+              AND physical_resource_lock_id = ?
+              AND state IN ('prepared', 'approved')
+            LIMIT 2
+            """,
+            (authority_scope, physical_resource_lock_id),
+        ).fetchall()
+        if len(rows) > 1:
+            raise SequentialRunChallengePersistenceError(
+                "active initial Run challenge tuple is ambiguous."
+            )
+        return None if not rows else challenge_from_row(rows[0])
+
+    def _active_direct_for_tuple(
+        self,
+        *,
+        authority_scope: str,
+        physical_resource_lock_id: str,
+        direct: SQLiteComputerExecutionStore,
+    ) -> ComputerSupervisedChallenge | None:
+        rows = self._connection.execute(
+            """
+            SELECT challenge_id
+            FROM computer_supervised_challenges
+            WHERE authority_scope = ?
+              AND physical_resource_lock_id = ?
+              AND state IN ('prepared', 'approved')
+            LIMIT 2
+            """,
+            (authority_scope, physical_resource_lock_id),
+        ).fetchall()
+        if len(rows) > 1:
+            raise SequentialRunChallengePersistenceError(
+                "active direct challenge tuple is ambiguous."
+            )
+        return None if not rows else direct.get_challenge(rows[0]["challenge_id"])
+
+    def _active_count(self) -> int:
+        row = self._connection.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM computer_supervised_challenges
+                    WHERE state IN ('prepared', 'approved'))
+                + (SELECT COUNT(*) FROM agent_run_sequential_supervised_challenges
+                    WHERE state IN ('prepared', 'approved')) AS active_count
+            """
+        ).fetchone()
+        if row is None or type(row["active_count"]) is not int:
+            raise SequentialRunChallengePersistenceError(
+                "active supervised challenge cardinality is unavailable."
+            )
+        count = row["active_count"]
+        if not 0 <= count <= SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+            raise SequentialRunChallengePersistenceError(
+                "active supervised challenge cardinality exceeds its limit."
+            )
+        return count
+
+    def _insert(
+        self,
+        challenge: SequentialRunSupervisedChallenge,
+    ) -> SequentialRunSupervisedChallenge:
+        try:
+            row = self._connection.execute(
+                f"""
+                INSERT INTO agent_run_sequential_supervised_challenges (
+                    {CHALLENGE_COLUMNS_SQL}
+                ) VALUES ({placeholders()})
+                RETURNING {CHALLENGE_COLUMNS_SQL}
+                """,
+                payload_values(challenge.payload),
+            ).fetchone()
+        except sqlite3.IntegrityError:
+            raise SequentialRunChallengePersistenceError(
+                "prepared initial Run challenge could not be persisted exactly."
+            ) from None
+        persisted = challenge_from_required_row(row)
+        if persisted != challenge:
+            raise SequentialRunChallengePersistenceError(
+                "prepared initial Run challenge readback differs from its write."
+            )
+        return persisted
+
+    def _replace(
+        self,
+        *,
+        expected: SequentialRunSupervisedChallenge,
+        replacement: SequentialRunSupervisedChallenge,
+    ) -> SequentialRunSupervisedChallenge:
+        current = self.get(expected.challenge_id)
+        if current != expected:
+            raise SequentialRunChallengeCompareAndSetError(
+                "initial Run challenge is no longer current."
+            )
+        assignments = ",\n                ".join(f"{column} = ?" for column in _MUTABLE_COLUMNS)
+        values = tuple(replacement.payload[column] for column in _MUTABLE_COLUMNS)
+        try:
+            row = self._connection.execute(
+                f"""
+                UPDATE agent_run_sequential_supervised_challenges
+                SET {assignments}
+                WHERE challenge_id = ?
+                  AND state = ?
+                  AND state_changed_at = ?
+                RETURNING {CHALLENGE_COLUMNS_SQL}
+                """,
+                (
+                    *values,
+                    expected.challenge_id,
+                    expected.state.value,
+                    expected.payload["state_changed_at"],
+                ),
+            ).fetchone()
+        except sqlite3.IntegrityError as exc:
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge transition violated durable invariants."
+            ) from exc
+        if row is None:
+            raise SequentialRunChallengeCompareAndSetError(
+                "initial Run challenge is no longer current."
+            )
+        persisted = challenge_from_row(row)
+        if persisted != replacement:
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge transition readback is inexact."
+            )
+        return persisted
+
+    def _require_exact_transition(
+        self,
+        expected: SequentialRunSupervisedChallenge,
+        replacement: SequentialRunSupervisedChallenge,
+    ) -> None:
+        if any(
+            expected.payload[column] != replacement.payload[column] for column in _IMMUTABLE_COLUMNS
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge transition changed immutable fields."
+            )
+        allowed = {
+            SequentialRunSupervisedChallengeState.PREPARED: {
+                SequentialRunSupervisedChallengeState.APPROVED,
+                SequentialRunSupervisedChallengeState.EXPIRED,
+                SequentialRunSupervisedChallengeState.INVALIDATED,
+            },
+            SequentialRunSupervisedChallengeState.APPROVED: {
+                SequentialRunSupervisedChallengeState.CONSUMED,
+                SequentialRunSupervisedChallengeState.EXPIRED,
+                SequentialRunSupervisedChallengeState.INVALIDATED,
+            },
+        }
+        if replacement.state not in allowed.get(expected.state, set()):
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge transition is not admitted."
+            )
+        if require_timestamp(
+            "replacement.state_changed_at",
+            replacement.payload["state_changed_at"],
+        ) < require_timestamp(
+            "expected.state_changed_at",
+            expected.payload["state_changed_at"],
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge transition time regressed."
+            )
+
+    def _require_write_scope(self, scope: TransactionScope) -> None:
+        self._transactions.require_active_for_connection(
+            scope,
+            connection=self._connection,
+        )

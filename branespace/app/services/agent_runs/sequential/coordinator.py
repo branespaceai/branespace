@@ -7,7 +7,6 @@ real SQLite-backed lifecycle around the already-bound plugin/model resources.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from contextlib import closing, suppress
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +21,12 @@ from branespace.app.runtime.agent_run_worker import (
 )
 from branespace.app.services.agent_runs.sequential.cancellation import (
     SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.coordinator_computer import (
+    _compose_sequential_computer_callback,
+)
+from branespace.app.services.agent_runs.sequential.coordinator_model import (
+    _compose_sequential_model_callback,
 )
 from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
     _SequentialAgentRunExecutionCustody,
@@ -63,15 +68,6 @@ from branespace.app.services.agent_runs.sequential.memory_observation import (
 from branespace.app.services.agent_runs.sequential.memory_observation_adapter import (
     SequentialSQLiteMemoryObservationLedger,
 )
-from branespace.app.services.agent_runs.sequential.model_callback import (
-    SequentialAgentModelCallback,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
-    SequentialAgentModelCallbackIdentity,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_ledger import (
-    SequentialAgentModelFactLedgerAdapter,
-)
 from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     SequentialAgentRunTerminalIntegrityFence,
     SequentialWorkerTerminationEvidence,
@@ -96,6 +92,9 @@ from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunProviderResult
+from branespace.kernel.domain.agents.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
@@ -179,17 +178,13 @@ class SequentialAgentRunCoordinator:
                 transactions=transactions,
                 session=predicate,
             )
-            model_identity = _model_identity(prepared, metadata)
-            model_callback = SequentialAgentModelCallback(
-                identity=model_identity,
-                custody=prepared.model,
-                session=prepared.currentness,
-                ledger=SequentialAgentModelFactLedgerAdapter(
-                    transactions=transactions,
-                    events=events,
-                    relation_writer=branes,
-                    relation_store=relations,
-                ),
+            model_callback = _compose_sequential_model_callback(
+                prepared=prepared,
+                metadata=metadata,
+                transactions=transactions,
+                events=events,
+                relations=relations,
+                branes=branes,
                 lifecycle=lifecycle,
             )
             memory_callback = _memory_callback(
@@ -197,6 +192,17 @@ class SequentialAgentRunCoordinator:
                 metadata=metadata,
                 lifecycle=lifecycle,
                 transactions=transactions,
+                events=events,
+                relations=relations,
+                branes=branes,
+            )
+            computer = _compose_sequential_computer_callback(
+                connection=connection,
+                prepared=prepared,
+                metadata=metadata,
+                transactions=transactions,
+                delegations=delegations,
+                lifecycle=lifecycle,
                 events=events,
                 relations=relations,
                 branes=branes,
@@ -215,6 +221,7 @@ class SequentialAgentRunCoordinator:
                 lifecycle=lifecycle,
                 model_callback=model_callback,
                 memory_callback=memory_callback,
+                computer_callback=computer.callback,
             )
             observation = _observation(
                 prepared=prepared,
@@ -233,6 +240,8 @@ class SequentialAgentRunCoordinator:
                     transactions=transactions,
                     events=events,
                     relations=relations,
+                    computer_operations=computer.operations,
+                    computer_approvals=computer.approvals,
                     currentness=prepared.currentness,
                 ),
             )
@@ -280,6 +289,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
+                    delegations=delegations,
                     observation=observation,
                     reason_code="callback_invalid",
                 )
@@ -291,6 +301,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
+                    delegations=delegations,
                     observation=observation,
                     reason_code=callback_reason,
                 )
@@ -299,6 +310,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
+                    delegations=delegations,
                     observation=observation,
                     reason_code="worker_protocol_invalid",
                 )
@@ -307,6 +319,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
+                    delegations=delegations,
                     observation=observation,
                     reason_code="worker_failed",
                 )
@@ -315,11 +328,15 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
+                    delegations=delegations,
                     observation=observation,
                     reason_code="agent_result_invalid",
                 )
             except AgentRunSequentialWorkerUnavailableError:
-                currentness_reason = _currentness_precedence(prepared)
+                currentness_reason = _currentness_precedence(
+                    prepared,
+                    delegations=delegations,
+                )
                 if currentness_reason == "outcome_unknown":
                     return _unknown(
                         prepared,
@@ -338,6 +355,7 @@ class SequentialAgentRunCoordinator:
                         prepared=prepared,
                         host=host,
                         terminalizer=terminalizer,
+                        delegations=delegations,
                         observation=observation,
                         reason_code=currentness_reason or callback_reason,
                     )
@@ -351,6 +369,7 @@ class SequentialAgentRunCoordinator:
                         prepared=prepared,
                         host=host,
                         terminalizer=terminalizer,
+                        delegations=delegations,
                         observation=observation,
                         reason_code=currentness_reason,
                     )
@@ -364,6 +383,7 @@ class SequentialAgentRunCoordinator:
                         prepared=prepared,
                         host=host,
                         terminalizer=terminalizer,
+                        delegations=delegations,
                         observation=observation,
                         reason_code="worker_failed",
                     )
@@ -383,16 +403,27 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
+                    delegations=delegations,
                     observation=observation,
                     reason_code=close_reason,
                 )
             if proof is None:
                 return _unknown(prepared, observation, reason="worker_custody_unproven")
+            latest_delegation = _latest_delegation(
+                delegations,
+                initialized=delegation,
+            )
+            if latest_delegation is None:
+                return _unknown(
+                    prepared,
+                    observation,
+                    reason="delegation_readback_unknown",
+                )
             terminal = terminalizer.terminalize_success(
                 job_id=job.id,
                 run_id=run.id,
                 delegation_id=delegation.delegation_id,
-                expected_delegation_revision=delegation.revision,
+                expected_delegation_revision=latest_delegation.revision,
                 lifecycle_owner=host,
                 worker=proof,
                 provider_result=provider_result,
@@ -509,36 +540,6 @@ def _finish_requested_cancellation(
         host.finish_execution_ownership()
 
 
-def _model_identity(
-    prepared: _SequentialPreparedExecution,
-    metadata: Mapping[str, Any],
-) -> SequentialAgentModelCallbackIdentity:
-    claim = prepared.session
-    binding = claim.binding.payload
-    child = prepared.model.child
-    return SequentialAgentModelCallbackIdentity(
-        invocation_id=metadata["invocation_id"],
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        initiator=metadata["initiator"],
-        agent_provider_id=binding["agent_provider_id"],
-        agent_provider_plugin_id=binding["agent_provider_plugin_id"],
-        binding_digest=claim.binding.digest,
-        authority_scope_schema_id=claim.authority_scope.payload["schema_id"],
-        authority_scope_digest=claim.authority_scope.digest,
-        delegation_id=claim.delegation.delegation_id,
-        delegation_scope_digest=claim.delegation.delegation_scope_digest,
-        delegation_revision_at_admission=claim.delegation.revision,
-        model_provider_id=binding["model_provider_id"],
-        model_provider_plugin_id=binding["model_provider_plugin_id"],
-        model_id=binding["model_id"],
-        model_authority_scope_schema_id=child.authority_scope.schema_id,
-        model_authority_scope_digest=child.authority_scope.digest,
-        memory_mode=binding["memory_mode"],
-        worker_generation_id=prepared.worker.worker_generation_id,
-    )
-
-
 def _memory_callback(
     *,
     prepared: _SequentialPreparedExecution,
@@ -588,6 +589,8 @@ def _memory_callback(
         lifecycle=lifecycle,
         facts=facts,
         revalidate=revalidate,
+        session=prepared.currentness,
+        worker_generation_id=prepared.worker.worker_generation_id,
     )
 
 
@@ -719,6 +722,7 @@ def _finish_known_failure(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     terminalizer: SequentialAgentRunTerminalizer,
+    delegations: SQLiteSequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
 ) -> SequentialAgentRunExecutionResult:
@@ -726,11 +730,17 @@ def _finish_known_failure(
     if proof is None:
         return _unknown(prepared, observation, reason=_unknown_reason(host))
     claim = prepared.session
+    latest_delegation = _latest_delegation(
+        delegations,
+        initialized=claim.delegation,
+    )
+    if latest_delegation is None:
+        return _unknown(prepared, observation, reason="delegation_readback_unknown")
     terminal = terminalizer.terminalize_failure(
         job_id=claim.job.id,
         run_id=claim.run.id,
         delegation_id=claim.delegation.delegation_id,
-        expected_delegation_revision=claim.delegation.revision,
+        expected_delegation_revision=latest_delegation.revision,
         lifecycle_owner=host,
         worker=proof,
         reason_code=reason_code,
@@ -748,10 +758,14 @@ def _finish_failure_with_currentness_precedence(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     terminalizer: SequentialAgentRunTerminalizer,
+    delegations: SQLiteSequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
 ) -> SequentialAgentRunExecutionResult:
-    currentness_reason = _currentness_precedence(prepared)
+    currentness_reason = _currentness_precedence(
+        prepared,
+        delegations=delegations,
+    )
     if currentness_reason == "outcome_unknown":
         return _unknown(
             prepared,
@@ -762,19 +776,30 @@ def _finish_failure_with_currentness_precedence(
         prepared=prepared,
         host=host,
         terminalizer=terminalizer,
+        delegations=delegations,
         observation=observation,
         reason_code=currentness_reason or reason_code,
     )
 
 
-def _currentness_precedence(prepared: _SequentialPreparedExecution) -> str | None:
+def _currentness_precedence(
+    prepared: _SequentialPreparedExecution,
+    *,
+    delegations: SQLiteSequentialRunDelegationStore,
+) -> str | None:
     claim = prepared.session
+    latest_delegation = _latest_delegation(
+        delegations,
+        initialized=claim.delegation,
+    )
+    if latest_delegation is None:
+        return "outcome_unknown"
     try:
         result = prepared.currentness.inspect_lifecycle_currentness(
             phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
             job=claim.job,
             run=claim.run,
-            delegation=claim.delegation,
+            delegation=latest_delegation,
         )
     except Exception:
         return "outcome_unknown"
@@ -785,6 +810,26 @@ def _currentness_precedence(prepared: _SequentialPreparedExecution) -> str | Non
     if result.state is SequentialExecutionCurrentnessState.DENIED:
         return "binding_or_authority_changed"
     return "outcome_unknown"
+
+
+def _latest_delegation(
+    delegations: SQLiteSequentialRunDelegationStore,
+    *,
+    initialized: SequentialRunDelegation,
+) -> SequentialRunDelegation | None:
+    """Strictly read the current mutable state while preserving immutable scope."""
+
+    try:
+        latest = delegations.get(initialized.delegation_id)
+    except Exception:
+        return None
+    if (
+        type(latest) is not SequentialRunDelegation
+        or latest.scope != initialized.scope
+        or latest.delegation_scope_digest != initialized.delegation_scope_digest
+    ):
+        return None
+    return latest
 
 
 def _result_after_terminalization(
@@ -896,6 +941,8 @@ def _classify_callback_failure(
     role, reason = fatal
     if reason == "outcome_unknown":
         return None
+    if role == "computer_execution":
+        return host.last_fatal_failure_code or "callback_invalid"
     if reason in {"authority_denied", "binding_changed", "cancelled"}:
         return "binding_or_authority_changed"
     if reason == "protocol_invalid" and role not in {

@@ -15,6 +15,7 @@ from branespace.app.runtime.agent_run_worker import (
 from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
     RUN_ID,
     SESSION_ID,
+    RecordingHostCallbacks,
     _semantic_input,
 )
 from tests.support.agents.sequential_worker import stage_sequential_worker_recipe
@@ -178,6 +179,89 @@ def handle(request, context):
 
             self.assertEqual(result.text_outputs, ("first final",))
             self.assertTrue(duplicate_sent.exists())
+            self.assertIsNone(session.clean_termination_evidence)
+            with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
+                session.close()
+
+            self._assert_reaped_without_clean_success(session)
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            operation_trigger = root / "trailing-operation.trigger"
+            operation_sent = root / "trailing-operation.sent"
+            source = f"""import os
+import threading
+import time
+
+_OPERATION_TRIGGER = {str(operation_trigger)!r}
+_OPERATION_SENT = {str(operation_sent)!r}
+
+
+def _send_trailing_operation(context):
+    while not os.path.exists(_OPERATION_TRIGGER):
+        time.sleep(0.01)
+    exchange = object.__getattribute__(context, "_exchange")
+    closure = dict(zip(
+        object.__getattribute__(exchange, "__code__").co_freevars,
+        (cell.cell_contents for cell in object.__getattribute__(exchange, "__closure__")),
+    ))
+    implementation = object.__getattribute__(exchange, "__globals__")
+    request = implementation["_AgentRunSequentialWorkerOperationRequest"](
+        operation="computer_execution",
+        operation_ordinal=1,
+        payload={{
+            "request": {{
+                "schema_version": 1,
+                "executable": "/bin/printf",
+                "arguments": ["%s", "trailing"],
+                "cwd": "/tmp",
+            }},
+        }},
+    )
+    implementation["_send_operation_request"](
+        closure["control"],
+        closure["identity"],
+        closure["affinity"],
+        request,
+        deadline_monotonic_ns=None,
+    )
+    with open(_OPERATION_SENT, "w", encoding="utf-8") as stream:
+        stream.write("sent")
+
+
+def handle(request, context):
+    del request
+    threading.Thread(
+        target=_send_trailing_operation,
+        args=(context,),
+        daemon=True,
+    ).start()
+    return {{
+        "schema_version": 1,
+        "output": [{{"type": "text", "text": "final before trailing operation"}}],
+    }}
+"""
+            app_home, recipe = stage_sequential_worker_recipe(
+                root,
+                {"sequential.py": source},
+            )
+            host = RecordingHostCallbacks()
+            session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
+
+            result = session.execute(
+                semantic_input=_semantic_input(),
+                host_callbacks=host,
+            )
+            operation_trigger.write_text("send", encoding="utf-8")
+            deadline = time.monotonic() + 2.0
+            while not operation_sent.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+            self.assertEqual(result.text_outputs, ("final before trailing operation",))
+            self.assertTrue(operation_sent.exists())
+            self.assertEqual(host.operations, [])
+            self.assertEqual(host.computer_materializations, 0)
+            self.assertEqual(host.delivery_windows, [])
             self.assertIsNone(session.clean_termination_evidence)
             with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
                 session.close()

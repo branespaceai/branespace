@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from branespace.app.runtime.agent_run_worker import (
@@ -17,15 +18,18 @@ from branespace.app.runtime.agent_run_worker import (
 from branespace.app.runtime.agent_run_worker_recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
-    _prepare_sequential_agent_run_execution_for_test_fixture,
-    _SequentialAgentRunExecutionCustody,
+from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+    SequentialRunComputerResourcePreparation,
+    prepare_sequential_run_computer_resource,
 )
 from branespace.app.services.agent_runs.sequential.session_contracts import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
+)
+from branespace.app.services.computer_executions.process_gates import (
+    ComputerExecutionProcessGates,
 )
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
@@ -49,6 +53,10 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
 )
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
 )
@@ -64,12 +72,17 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    ComputerExecutionResponse,
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
+)
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.support.agents.sequential_execution_preparation import (
+    prepare_preconsent_sequential_agent_run_execution_fixture,
 )
 from tests.support.agents.sequential_memory_runtime import (
     SequentialBoundMemoryAdmission,
@@ -78,6 +91,7 @@ from tests.support.agents.sequential_memory_runtime import (
     build_sequential_bound_memory_runtime_owners,
     finalize_sequential_bound_memory_coordination,
     prepare_sequential_bound_memory_admission,
+    release_sequential_bound_memory_initial_generation_fence_for_test_fixture,
     sequential_bound_memory_binding_fields,
 )
 from tests.support.memory.operation_plan_dependencies import (
@@ -92,6 +106,11 @@ from tests.support.memory.operation_plan_dependencies import (
 from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.support.models.inference_provider import grant_scoped_model_infer
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+
+if TYPE_CHECKING:
+    from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+        _SequentialAgentRunExecutionCustody,
+    )
 
 AGENT_PLUGIN_ID = "ai.branespace.fixture.sequential_agent"
 AGENT_PROVIDER_ID = f"{AGENT_PLUGIN_ID}.local"
@@ -128,6 +147,14 @@ class SequentialRuntimeFixture:
     memory_owners: SequentialBoundMemoryRuntimeOwners | None
     worker_recipe: AgentRunSequentialWorkerLaunchRecipe
     consumed_challenge_token: str
+    computer_resource: SequentialRunComputerResourcePreparation
+    computer_process_gates: ComputerExecutionProcessGates
+    runtime_scope: object
+    binding: SequentialAgentRunBinding
+    request: AgentRunRequest
+    worker_settings: AgentRunSequentialWorkerSettings
+    computer_plan: AgentRunSequentialComputerPlan
+    model_child: _PresealedModelInferenceChild
 
 
 @contextmanager
@@ -139,8 +166,14 @@ def sequential_runtime_fixture(
     memory_mode: str = "disabled",
     memory_recall_items: tuple[str, ...] = (),
     model_echo_last_input: bool = False,
+    model_output_text: str | None = None,
+    computer_allowance: int = 1,
+    computer_approval_requirement: str = "run_delegated",
+    delegation_lifetime_seconds: int = 300,
+    computer_response_payload: Mapping[str, object] | None = None,
+    computer_cancel_response_on_signal: bool = False,
     handler_name: str = "handle",
-    consumed_challenge_token: str = "fixture-consumed-challenge-token",
+    consumed_challenge_token: str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
 ) -> Iterator[SequentialRuntimeFixture]:
     if type(goal_text) is not str or not goal_text:
         raise ValueError("sequential runtime fixture goal must be non-empty text")
@@ -154,6 +187,35 @@ def sequential_runtime_fixture(
         raise ValueError("disabled sequential Memory cannot supply Recall items")
     if type(model_echo_last_input) is not bool:
         raise TypeError("sequential runtime fixture model echo flag is invalid")
+    if model_output_text is not None and (
+        type(model_output_text) is not str or not model_output_text
+    ):
+        raise ValueError("sequential runtime fixture model output text is invalid")
+    if model_echo_last_input and model_output_text is not None:
+        raise ValueError("sequential runtime fixture model behavior is ambiguous")
+    if type(computer_allowance) is not int or not 1 <= computer_allowance <= 16:
+        raise ValueError("sequential runtime fixture computer allowance is invalid")
+    if computer_approval_requirement not in {"run_delegated", "per_operation"}:
+        raise ValueError("sequential runtime fixture approval requirement is invalid")
+    if (
+        type(delegation_lifetime_seconds) is not int
+        or not 1 <= delegation_lifetime_seconds <= 3_600
+    ):
+        raise ValueError("sequential runtime fixture delegation lifetime is invalid")
+    if type(computer_cancel_response_on_signal) is not bool:
+        raise TypeError("sequential runtime fixture computer cancellation flag is invalid")
+    raw_computer_response = (
+        {"schema_version": 1, "outcome": "launch_failed"}
+        if computer_response_payload is None
+        else computer_response_payload
+    )
+    computer_response = ComputerExecutionResponse.from_payload(
+        raw_computer_response,
+        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    )
+    normalized_computer_response = to_json_compatible(computer_response.payload)
+    if type(normalized_computer_response) is not dict:
+        raise ValueError("sequential runtime fixture computer response is invalid")
     if type(handler_name) is not str or not handler_name.isidentifier():
         raise ValueError("sequential runtime fixture handler name is invalid")
     if type(consumed_challenge_token) is not str or not consumed_challenge_token:
@@ -163,6 +225,7 @@ def sequential_runtime_fixture(
         root,
         memory_recall_items=memory_recall_items,
         model_behavior="echo_last_input" if model_echo_last_input else "fixed",
+        model_output_text=model_output_text,
         with_memory_provider_database=memory_mode == "bound",
         synchronous_memory_handlers=memory_mode == "bound",
     )
@@ -172,7 +235,17 @@ def sequential_runtime_fixture(
         handler_source=handler_source,
         handler_name=handler_name,
     )
-    _write_computer_plugin(base.source_root)
+    if computer_cancel_response_on_signal:
+        _write_computer_plugin(
+            base.source_root,
+            response_payload=normalized_computer_response,
+            cancel_response_on_signal=True,
+        )
+    else:
+        _write_computer_plugin(
+            base.source_root,
+            response_payload=normalized_computer_response,
+        )
     for plugin_id in (
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.computer_resources",
@@ -213,6 +286,7 @@ def sequential_runtime_fixture(
     memory_admission: SequentialBoundMemoryAdmission | None = None
     memory_coordination: SequentialBoundMemoryCoordination | None = None
     memory_owners: SequentialBoundMemoryRuntimeOwners | None = None
+    computer_process_gates = ComputerExecutionProcessGates()
     try:
         records = mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=(),
@@ -227,6 +301,18 @@ def sequential_runtime_fixture(
         prepared_computer = mounted.computer_resources.prepare_resource_for_challenge(
             resource_reference=matches[0].descriptor.resource_reference,
             durable_quarantined_physical_resource_lock_ids=(),
+        )
+        times = _delegation_times(delegation_lifetime_seconds)
+        computer_resource = prepare_sequential_run_computer_resource(
+            app_home=fixture.app_home,
+            catalog=mounted.computer_resources,
+            prepared_resource=prepared_computer,
+            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            predicate_count=1,
+            computer_allowance=computer_allowance,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+            challenge_token=consumed_challenge_token,
         )
         facet = next(
             item
@@ -244,12 +330,11 @@ def sequential_runtime_fixture(
         binding = _binding(
             runtime=runtime,
             child=child,
-            direct_computer=prepared_computer.binding,
+            computer_binding=computer_resource.binding,
             requirement_digest=facet.runtime_requirement.digest,
             recipe=recipe,
             memory_admission=memory_admission,
         )
-        times = _delegation_times()
         commitment = "hmac-sha256:" + ("a" * 64)
         initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
         authority = sequential_agent_run_authority_scope(
@@ -283,16 +368,28 @@ def sequential_runtime_fixture(
                 limits_digest=binding.computer_binding["limits_digest"],
                 predicate_count=1,
                 plan_commitment=commitment,
-                allowance_total=1,
+                allowance_total=computer_allowance,
                 issued_at=times[0],
                 approved_at=times[1],
                 consumed_at=times[2],
                 expires_at=times[3],
             ),
+            computer_policy=computer_resource.policy,
+            computer_limits=computer_resource.limits,
         )
         if initialized.custody is None:
             raise AssertionError("sequential session fixture did not initialize")
         claim = initialized.custody.claim_for_worker_launch()
+        if memory_admission is not None:
+            if memory_coordination is None:
+                raise AssertionError("sequential Memory fixture lost exact coordination")
+            # The fixture bypasses the production initial-challenge ceremony.
+            # Mirror its strict-readback fence transfer only after the
+            # synthetic session commit has returned exact launch custody.
+            release_sequential_bound_memory_initial_generation_fence_for_test_fixture(
+                admission=memory_admission,
+                coordination=memory_coordination,
+            )
         request = AgentRunRequest(
             {"schema_version": 1, "goal": [{"type": "text", "text": goal_text}]}
         )
@@ -319,12 +416,12 @@ def sequential_runtime_fixture(
                         "schema_id": "computer.execute.predicate.run_delegated.v1",
                         "schema_version": 1,
                         "predicate_ordinal": 1,
-                        "approval_requirement": "run_delegated",
+                        "approval_requirement": computer_approval_requirement,
                         "predicate_kind": "exact_executable",
                         "executable": "/bin/printf",
                     }
                 ],
-                "allowance_total": 1,
+                "allowance_total": computer_allowance,
                 "delegation_expires_at": times[3],
                 "principal_class": "current_user",
                 "computer_output_flow_id": (
@@ -348,7 +445,7 @@ def sequential_runtime_fixture(
                 claim=claim,
                 request=request,
             )
-        custody = _prepare_sequential_agent_run_execution_for_test_fixture(
+        custody = prepare_preconsent_sequential_agent_run_execution_fixture(
             app_home=fixture.app_home,
             plugin_source_roots=(fixture.source_root,),
             mounted_runtime=mounted,
@@ -360,7 +457,8 @@ def sequential_runtime_fixture(
             worker_settings=settings,
             computer_plan=computer_plan,
             worker_recipe=recipe,
-            prepared_computer_resource=prepared_computer,
+            computer=computer_resource,
+            computer_process_gates=computer_process_gates,
             model=_bound_model(fixture, child),
             memory_currentness=None if memory_owners is None else memory_owners.currentness,
             memory_recall_owner=None if memory_owners is None else memory_owners.recall_owner,
@@ -380,6 +478,14 @@ def sequential_runtime_fixture(
             memory_owners=memory_owners,
             worker_recipe=recipe,
             consumed_challenge_token=consumed_challenge_token,
+            computer_resource=computer_resource,
+            computer_process_gates=computer_process_gates,
+            runtime_scope=runtime_scope,
+            binding=binding,
+            request=request,
+            worker_settings=settings,
+            computer_plan=computer_plan,
+            model_child=child,
         )
     finally:
         if worker is not None and not worker.is_closed:
@@ -393,6 +499,7 @@ def sequential_runtime_fixture(
             memory_coordination.revoke()
         elif memory_admission is not None:
             memory_admission.revoke()
+        computer_process_gates.finish_shutdown(timeout_seconds=0.0)
         asyncio.run(mounted.stop())
 
 
@@ -472,7 +579,7 @@ def _binding(
     *,
     runtime,
     child,
-    direct_computer,
+    computer_binding,
     requirement_digest,
     recipe,
     memory_admission=None,
@@ -480,40 +587,7 @@ def _binding(
     agent_sidecar = next(
         item for item in runtime.provider_contract_sidecars if item.provider_id == AGENT_PROVIDER_ID
     )
-    computer = {
-        "schema_id": "computer.execute.binding.trusted_host.run_delegated.v1",
-        "schema_version": 1,
-        "profile_id": "computer.execute.run_delegated.agent_sequential.v1",
-        **{
-            field_name: getattr(direct_computer, field_name)
-            for field_name in (
-                "capability_name",
-                "host_generation_id",
-                "provider_id",
-                "provider_plugin_id",
-                "activated_manifest_digest",
-                "runtime_artifact_revision",
-                "contract_steward_plugin_id",
-                "contract_id",
-                "contract_digest",
-                "runtime_sidecar_steward_plugin_id",
-                "runtime_sidecar_contract_id",
-                "runtime_sidecar_contract_digest",
-                "resource_reference",
-                "provider_resource_id",
-                "resource_descriptor_revision",
-                "resource_descriptor_digest",
-                "physical_resource_lock_id",
-                "principal_class",
-                "principal_digest",
-                "trust_class",
-                "containment",
-                "policy_digest",
-                "limits_digest",
-            )
-        },
-        "platform_family": "posix",
-    }
+    computer = dict(computer_binding)
     model = child.provider_activation
     return SequentialAgentRunBinding(
         {
@@ -521,7 +595,7 @@ def _binding(
             "schema_version": 1,
             "execution_profile": "agent.run.sequential.trusted_host.v1",
             "capability_name": "agent.run",
-            "host_generation_id": direct_computer.host_generation_id,
+            "host_generation_id": computer["host_generation_id"],
             "agent_provider_id": AGENT_PROVIDER_ID,
             "agent_provider_plugin_id": AGENT_PLUGIN_ID,
             "agent_manifest_digest": recipe.activated_manifest_digest,
@@ -557,7 +631,7 @@ def _binding(
     )
 
 
-def _delegation_times() -> tuple[str, str, str, str]:
+def _delegation_times(lifetime_seconds: int = 300) -> tuple[str, str, str, str]:
     now = datetime.now(UTC).replace(microsecond=0)
     return tuple(
         value.isoformat().replace("+00:00", "Z")
@@ -565,7 +639,7 @@ def _delegation_times() -> tuple[str, str, str, str]:
             now - timedelta(seconds=3),
             now - timedelta(seconds=2),
             now - timedelta(seconds=1),
-            now + timedelta(minutes=5),
+            now + timedelta(seconds=lifetime_seconds - 1),
         )
     )  # type: ignore[return-value]
 
@@ -647,7 +721,12 @@ def _write_agent_plugin(
     (plugin / "sequential.py").write_text(handler_source, encoding="utf-8")
 
 
-def _write_computer_plugin(source_root: Path) -> None:
+def _write_computer_plugin(
+    source_root: Path,
+    *,
+    response_payload: Mapping[str, object],
+    cancel_response_on_signal: bool = False,
+) -> None:
     plugin = source_root / "sequential_computer"
     plugin.mkdir()
     manifest = {
@@ -679,8 +758,29 @@ def _write_computer_plugin(source_root: Path) -> None:
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    execute_body = (
+        """    while not context.cancellation_requested():
+        time.sleep(0.002)
+    return ComputerExecutionResponse.from_payload(
+        {"schema_version": 1, "outcome": "cancelled"},
+        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    )
+"""
+        if cancel_response_on_signal
+        else f"""    return ComputerExecutionResponse.from_payload(
+        {response_payload!r},
+        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    )
+"""
+    )
     (plugin / "runtime.py").write_text(
         f"""from branespace.app.runtime.computer_host import resolve_local_macos_computer_host_facts
+import time
+
+from branespace.kernel.domain.computer.resources.computer_resources import (
+    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    ComputerExecutionResponse,
+)
 from branespace.kernel.domain.computer.resources.execution_limits_policies import ComputerExecutionLimits
 from branespace.kernel.domain.computer.resources.resource_declarations import (
     ComputerResourceAffordances,
@@ -731,7 +831,7 @@ def resource():
 
 
 def execute(request, context):
-    return {{"schema_version": 1, "outcome": "launch_failed"}}
+{execute_body}
 
 
 def register(context):

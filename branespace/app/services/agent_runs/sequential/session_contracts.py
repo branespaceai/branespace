@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
 
@@ -11,6 +12,9 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunSupervisedChallenge,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
@@ -110,3 +114,39 @@ class SequentialRunDelegationScopeSeed:
                 "expires_at": self.expires_at,
             }
         )
+
+
+def _delegation_scope_seed_for_consumed_challenge(
+    *,
+    challenge: SequentialRunSupervisedChallenge,
+    binding: SequentialAgentRunBinding,
+    consumed_at: str,
+    lifetime_seconds: int,
+) -> SequentialRunDelegationScopeSeed:
+    consumed = datetime.strptime(consumed_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    if consumed.strftime("%Y-%m-%dT%H:%M:%SZ") != consumed_at:
+        raise ValueError("consumption timestamp is not canonical UTC.")
+    payload = challenge.payload
+    approved_at = payload["approved_at"]
+    if type(approved_at) is not str:
+        raise ValueError("approved challenge lacks approved_at.")
+    computer = binding.computer_binding
+    return SequentialRunDelegationScopeSeed(
+        challenge_id=challenge.challenge_id,
+        invocation_id=payload["invocation_id"],
+        command_origin=payload["command_origin"],
+        authority_scope=payload["authority_scope"],
+        agent_binding_digest=payload["agent_binding_digest"],
+        computer_binding_digest=payload["computer_binding_digest"],
+        physical_resource_lock_id=payload["physical_resource_lock_id"],
+        principal_digest=computer["principal_digest"],
+        policy_digest=payload["policy_digest"],
+        limits_digest=payload["limits_digest"],
+        predicate_count=payload["predicate_count"],
+        plan_commitment=payload["plan_commitment"],
+        allowance_total=payload["computer_allowance"],
+        issued_at=payload["issued_at"],
+        approved_at=approved_at,
+        consumed_at=consumed_at,
+        expires_at=(consumed + timedelta(seconds=lifetime_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )

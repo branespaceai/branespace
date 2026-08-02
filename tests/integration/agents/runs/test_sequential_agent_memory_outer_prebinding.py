@@ -8,7 +8,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agent_runs.sequential import (
+    memory_generation_fence as generation_fence_module,
+)
+from branespace.app.services.agent_runs.sequential import (
     memory_outer_prebinding as outer_module,
+)
+from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+    prepare_sequential_run_computer_resource,
+)
+from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+    _capture_sequential_memory_prebinding_admission_for_initial_challenge,
 )
 from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
     _AgentRunSequentialMemoryOuterPrebindingUnavailable,
@@ -57,6 +66,10 @@ from branespace.app.services.plugin_runtime.requirement_normalization import (
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
@@ -108,7 +121,10 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             handler_source=_HANDLER_SOURCE,
             handler_name="handle",
         )
-        _write_computer_plugin(base.source_root)
+        _write_computer_plugin(
+            base.source_root,
+            response_payload={"schema_version": 1, "outcome": "launch_failed"},
+        )
         for plugin_id in (
             "ai.branespace.core.agent_runtime",
             "ai.branespace.core.computer_resources",
@@ -136,9 +152,20 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             for item in records
             if item.descriptor.display_label == "Sequential fixture computer"
         )
-        cls.prepared_computer = cls.mounted.computer_resources.prepare_resource_for_challenge(
+        prepared_computer = cls.mounted.computer_resources.prepare_resource_for_challenge(
             resource_reference=record.descriptor.resource_reference,
             durable_quarantined_physical_resource_lock_ids=(),
+        )
+        cls.computer_resource = prepare_sequential_run_computer_resource(
+            app_home=cls.fixture.app_home,
+            catalog=cls.mounted.computer_resources,
+            prepared_resource=prepared_computer,
+            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            predicate_count=1,
+            computer_allowance=1,
+            delegation_lifetime_seconds=300,
+            challenge_token="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
         )
         cls.facet = next(
             item
@@ -186,7 +213,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
     def test_pair_rejects_equal_but_distinct_memory_activation_artifacts(self) -> None:
         outer = self._outer()
         recall, observe = self._selections()
-        original = outer_module._exact_activation
+        original = generation_fence_module._exact_activation
         memory_activation_calls = 0
 
         def substituted_activation(runtime, *, plugin_id: str, require_artifact: bool):
@@ -208,7 +235,11 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             )
 
         with (
-            patch.object(outer_module, "_exact_activation", substituted_activation),
+            patch.object(
+                generation_fence_module,
+                "_exact_activation",
+                substituted_activation,
+            ),
             patch.object(
                 outer_module,
                 "_build_sequential_caller_evidence",
@@ -609,13 +640,20 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             observe_claim=observe_claim,
             recall_admitted=recall_admitted,
             observe_admitted=observe_admitted,
+            initial_challenge_prebinding=(
+                _capture_sequential_memory_prebinding_admission_for_initial_challenge(
+                    outer_prebinding=outer,
+                    recall_admitted=recall_admitted,
+                    observe_admitted=observe_admitted,
+                )
+            ),
         )
 
     def _bound_identity(self, admission):
         binding = _binding(
             runtime=self.fixture.runtime,
             child=self.child,
-            direct_computer=self.prepared_computer.binding,
+            computer_binding=self.computer_resource.binding,
             requirement_digest=self.facet.runtime_requirement.digest,
             recipe=self.facet.worker_launch_recipe,
             memory_admission=admission,

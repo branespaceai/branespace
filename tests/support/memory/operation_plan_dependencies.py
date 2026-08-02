@@ -72,11 +72,18 @@ def _build_dependency_fixture(
     *,
     memory_recall_items: tuple[str, ...] = (),
     model_behavior: str = "fixed",
+    model_output_text: str | None = None,
     with_memory_provider_database: bool = False,
     synchronous_memory_handlers: bool = False,
 ) -> tuple[_Fixture, Path]:
     if model_behavior not in {"fixed", "echo_last_input"}:
         raise ValueError("fixture model behavior is invalid")
+    if model_output_text is not None and (
+        type(model_output_text) is not str or not model_output_text
+    ):
+        raise ValueError("fixture model output text is invalid")
+    if model_behavior == "echo_last_input" and model_output_text is not None:
+        raise ValueError("fixture model behavior is ambiguous")
     if type(with_memory_provider_database) is not bool:
         raise TypeError("fixture Memory-provider database flag is invalid")
     if type(synchronous_memory_handlers) is not bool:
@@ -101,6 +108,7 @@ def _build_dependency_fixture(
         fixture.source_root,
         model_call_log=model_call_log,
         behavior=model_behavior,
+        fixed_output_text=model_output_text,
     )
 
     install_enable_activate_plugin(
@@ -239,6 +247,7 @@ def _write_model_provider(
     *,
     model_call_log: Path,
     behavior: str = "fixed",
+    fixed_output_text: str | None = None,
 ) -> None:
     plugin_dir = source_root / "memory_dependency_models"
     plugin_dir.mkdir(parents=True)
@@ -271,13 +280,26 @@ def _write_model_provider(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    (plugin_dir / "runtime.py").write_text(
-        _model_runtime_source(model_call_log, behavior=behavior),
-        encoding="utf-8",
+    runtime_source = (
+        _model_runtime_source(model_call_log, behavior=behavior)
+        if fixed_output_text is None
+        else _model_runtime_source(
+            model_call_log,
+            behavior=behavior,
+            fixed_output_text=fixed_output_text,
+        )
     )
+    (plugin_dir / "runtime.py").write_text(runtime_source, encoding="utf-8")
 
 
-def _model_runtime_source(model_call_log: Path, *, behavior: str = "fixed") -> str:
+def _model_runtime_source(
+    model_call_log: Path,
+    *,
+    behavior: str = "fixed",
+    fixed_output_text: str | None = None,
+) -> str:
+    output_text = "retain" if fixed_output_text is None else fixed_output_text
+    output_literal = json.dumps(output_text, ensure_ascii=True)
     return f"""from __future__ import annotations
 
 CALL_LOG = {str(model_call_log)!r}
@@ -287,7 +309,7 @@ BEHAVIOR = {behavior!r}
 def handle_model_infer(request):
     with open(CALL_LOG, "a", encoding="utf-8") as stream:
         stream.write("model.infer called\\n")
-    output_text = "retain"
+    output_text = {output_literal}
     if BEHAVIOR == "echo_last_input":
         output_text = request.payload["input"][-1]["text"]
     return {{"schema_version": 1, "output": [{{"type": "text", "text": output_text}}]}}

@@ -256,6 +256,7 @@ class _Catalog:
         self.prepare_snapshots: list[tuple[str, ...]] = []
         self.challenge_prepare_snapshots: list[tuple[str, ...]] = []
         self.freeze_snapshots: list[tuple[str, ...]] = []
+        self.revoked_challenge_preparations: list[object] = []
 
     def prepare_resource(self, **kwargs: object) -> object:
         self.events.append("catalog.prepare")
@@ -285,6 +286,9 @@ class _Catalog:
             raise self.freeze_error
         handoff = kwargs["handoff"]
         handoff.published = True
+
+    def revoke_prepared_resource_for_challenge(self, preparation: object) -> None:
+        self.revoked_challenge_preparations.append(preparation)
 
     def retain_process_local_quarantine(self, preparation: object) -> None:
         del preparation
@@ -581,6 +585,8 @@ class _PreparationHarness:
             "parse_computer_execution_prepare_request": parse,
             "revalidate_computer_execution_request_against_limits": validate,
             "prepare_durable_challenge": persist,
+            "reconcile_live_computer_challenge_owner": lambda **_kwargs: None,
+            "register_direct_live_computer_challenge_owner": lambda **_kwargs: None,
         }
         with ExitStack() as stack:
             for name, replacement in replacements.items():

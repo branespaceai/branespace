@@ -19,6 +19,9 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.memory_revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
+from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+    acquire_memory_active_generation_exclusive_scope_fence,
+)
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
@@ -165,9 +168,17 @@ def _run_memory_revectorization_job_once(
         return _result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
 
     attempt: _MemoryRevectorizationReacquiredProviderAttempt | None = None
+    generation_fence = None
     operation: MemoryProviderDatabaseOperation | None = None
     controller: _MemoryRevectorizationProviderContextController | None = None
     try:
+        generation_fence = acquire_memory_active_generation_exclusive_scope_fence(
+            app_home=exact_home,
+            provider_plugin_id=acquisition.authorization_record.provider_plugin_id,
+            memory_scope_id=acquisition.authorization_record.memory_scope_id,
+        )
+        # Reacquisition resolves every mutable provider, grant, setting, and
+        # active-generation fact after any wait behind a preflight owner.
         attempt = _reacquire_memory_revectorization_provider_attempt(
             app_home=exact_home,
             plugin_source_roots=source_roots,
@@ -268,6 +279,10 @@ def _run_memory_revectorization_job_once(
     except BaseException:
         _interrupt_no_raise(controller, operation, attempt)
         raise
+    finally:
+        if generation_fence is not None:
+            with suppress(BaseException):
+                generation_fence.release()
 
 
 def _provider_context_controller(

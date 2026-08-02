@@ -25,6 +25,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
             "predicate_type",
             "lifecycle_type",
             "model_type",
+            "computer_type",
             "memory_type",
             "worker_type",
             "predicate_run",
@@ -220,6 +221,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         state = host.state_snapshot()
         self.assertTrue(state.cancellation_revoked)
         self.assertEqual(state.delivered_frame_count, 0)
+        self.assertFalse(host.prior_effect_or_commit_uncertainty_recorded())
 
     def test_delivery_first_holds_same_lock_through_fake_enqueue(self) -> None:
         host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
@@ -260,6 +262,28 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         self.assertFalse(canceller.is_alive())
         self.assertTrue(cancellation_entered.is_set())
         self.assertEqual(host.state_snapshot().delivered_frame_count, 1)
+
+        failed_host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
+        failed_host.seal_base_blocks(
+            operation_ordinal=1,
+            payload=fixtures._seal_payload(("goal",), start=0),
+        )
+        with (
+            self.assertRaises(RuntimeError),
+            failed_host.callback_delivery_window(
+                operation="seal_base",
+                operation_ordinal=1,
+            ) as current,
+        ):
+            self.assertTrue(current)
+            raise RuntimeError("fixture enqueue or materialization failed")
+        failed_state = failed_host.state_snapshot()
+        self.assertEqual(failed_state.delivered_frame_count, 0)
+        self.assertFalse(failed_state.frame_pending)
+        self.assertTrue(failed_state.poisoned)
+        self.assertTrue(failed_state.outcome_unknown)
+        self.assertTrue(failed_host.prior_effect_or_commit_uncertainty_recorded())
+        self.assertFalse(failed_host.relevant_effect_outcomes_are_known())
 
     def test_freeze_proof_is_guarded_content_free_and_nonserializable(self) -> None:
         host, predicate, lifecycle, model, _ = self.collaborators.host(

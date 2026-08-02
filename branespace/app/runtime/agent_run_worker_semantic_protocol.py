@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from threading import Lock, get_ident
+from typing import Any, NoReturn
 
 from branespace.app.runtime.agent_run_worker_protocol import (
     _MAX_SEMANTIC_FRAME_BYTES,
+    _PROTOCOL,
     _AgentRunSequentialWorkerIdentity,
     _close_body,
     _receive_any_frame,
@@ -58,6 +60,8 @@ _MAX_MEMORY_RESULT_CANONICAL_BYTES = 2_097_152
 _MAX_MODEL_RESULT_CANONICAL_BYTES = 2_097_152
 _MAX_COMPUTER_RESULT_CANONICAL_BYTES = 3_145_728
 _SEMANTIC_ENQUEUE_MAX_WAIT_NS = 2_000_000_000
+_SEMANTIC_START_PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
+_SEMANTIC_START_PREFLIGHT_GUARD = object()
 
 _START_FIELDS = frozenset(
     (
@@ -200,6 +204,96 @@ class AgentRunSequentialWorkerSemanticInput:
         return "<sequential agent worker semantic input>"
 
 
+class _AgentRunSequentialWorkerSemanticStartPreflight:
+    """One-use process-local proof that the complete start frame was admitted."""
+
+    __slots__ = (
+        "_claimed",
+        "_frame_bytes",
+        "_lock",
+        "_owner_thread_id",
+        "_semantic_input",
+    )
+
+    def __init__(
+        self,
+        *,
+        semantic_input: AgentRunSequentialWorkerSemanticInput,
+        frame_bytes: int,
+        _guard: object,
+    ) -> None:
+        if (
+            _guard is not _SEMANTIC_START_PREFLIGHT_GUARD
+            or type(semantic_input) is not AgentRunSequentialWorkerSemanticInput
+            or type(frame_bytes) is not int
+            or not 0 < frame_bytes <= _MAX_SEMANTIC_FRAME_BYTES
+        ):
+            raise TypeError("sequential agent worker semantic start preflight is invalid.")
+        self._semantic_input = semantic_input
+        self._frame_bytes = frame_bytes
+        self._owner_thread_id = get_ident()
+        self._lock = Lock()
+        self._claimed = False
+
+    def _claim_for_launched_worker(
+        self,
+        *,
+        launch_nonce: str,
+        worker_generation_id: str,
+    ) -> AgentRunSequentialWorkerSemanticInput:
+        """Correlate the admitted frame with the exact post-handshake UUIDs."""
+
+        with self._lock:
+            if get_ident() != self._owner_thread_id or self._claimed:
+                raise RuntimeError(
+                    "sequential agent worker semantic start preflight is unavailable."
+                )
+            self._claimed = True
+            semantic_input = self._semantic_input
+            actual_bytes = _semantic_start_frame_size(
+                semantic_input,
+                launch_nonce=_require_canonical_uuid(launch_nonce),
+                worker_generation_id=_require_canonical_uuid(worker_generation_id),
+            )
+            if actual_bytes != self._frame_bytes:
+                raise RuntimeError("sequential agent worker semantic start preflight drifted.")
+            return semantic_input
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("sequential agent worker semantic start preflight is process-local.")
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError("sequential agent worker semantic start preflight is process-local.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("sequential agent worker semantic start preflight is process-local.")
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError("sequential agent worker semantic start preflight is process-local.")
+
+    def __repr__(self) -> str:
+        return "<sequential agent worker semantic start preflight>"
+
+
+def _preflight_agent_run_sequential_worker_semantic_start(
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
+) -> _AgentRunSequentialWorkerSemanticStartPreflight:
+    """Admit the complete immutable start frame before a child is launched."""
+
+    if type(semantic_input) is not AgentRunSequentialWorkerSemanticInput:
+        raise TypeError("sequential agent worker semantic input is invalid.")
+    frame_bytes = _semantic_start_frame_size(
+        semantic_input,
+        launch_nonce=_SEMANTIC_START_PLACEHOLDER_UUID,
+        worker_generation_id=_SEMANTIC_START_PLACEHOLDER_UUID,
+    )
+    return _AgentRunSequentialWorkerSemanticStartPreflight(
+        semantic_input=semantic_input,
+        frame_bytes=frame_bytes,
+        _guard=_SEMANTIC_START_PREFLIGHT_GUARD,
+    )
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _AgentRunSequentialWorkerSemanticAffinity:
     run_id: str
@@ -263,11 +357,11 @@ def _send_semantic_start(
     _send_frame(
         stream,
         kind=_START_KIND,
-        body={
-            **_semantic_identity_body(identity, semantic_input.affinity),
-            "provider_context": to_json_compatible(semantic_input.provider_context),
-            "request": to_json_compatible(semantic_input.request),
-        },
+        body=_semantic_start_body(
+            semantic_input,
+            launch_nonce=identity.launch_nonce,
+            worker_generation_id=identity.worker_generation_id,
+        ),
         deadline_monotonic_ns=deadline_monotonic_ns,
         max_frame_bytes=_MAX_SEMANTIC_FRAME_BYTES,
     )
@@ -510,6 +604,46 @@ def _semantic_identity_body(
         "run_id": affinity.run_id,
         "session_id": affinity.session_id,
     }
+
+
+def _semantic_start_body(
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
+    *,
+    launch_nonce: str,
+    worker_generation_id: str,
+) -> dict[str, Any]:
+    if type(semantic_input) is not AgentRunSequentialWorkerSemanticInput:
+        raise TypeError("sequential agent worker semantic input is invalid.")
+    return {
+        "launch_nonce": _require_canonical_uuid(launch_nonce),
+        "provider_context": to_json_compatible(semantic_input.provider_context),
+        "request": to_json_compatible(semantic_input.request),
+        "run_id": semantic_input.run_id,
+        "session_id": semantic_input.session_id,
+        "worker_generation_id": _require_canonical_uuid(worker_generation_id),
+    }
+
+
+def _semantic_start_frame_size(
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
+    *,
+    launch_nonce: str,
+    worker_generation_id: str,
+) -> int:
+    payload = canonical_json_bytes(
+        {
+            "body": _semantic_start_body(
+                semantic_input,
+                launch_nonce=launch_nonce,
+                worker_generation_id=worker_generation_id,
+            ),
+            "kind": _START_KIND,
+            "protocol": _PROTOCOL,
+        }
+    )
+    if not payload or len(payload) > _MAX_SEMANTIC_FRAME_BYTES:
+        raise ValueError("sequential agent worker semantic start frame is out of bounds.")
+    return len(payload)
 
 
 def _validate_provider_context(value: Any) -> Mapping[str, Any]:

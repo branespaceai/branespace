@@ -129,6 +129,30 @@ class ComputerResourceOperationHandoff:
 
     __call__ = invoke
 
+    def request_cancellation(self, operation_id: str) -> bool:
+        """Best-effort cancellation for this handoff's exact operation only."""
+
+        try:
+            exact_operation_id = _canonical_uuid(operation_id)
+        except TypeError, ValueError:
+            return False
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            return False
+        with self._lock:
+            lease = self._lease
+            if (
+                exact_operation_id != self._operation_id
+                or self._state not in {"published", "claimed", "consumed"}
+                or lease is None
+            ):
+                return False
+            try:
+                result = lease.request_cancellation(exact_operation_id)
+            except BaseException:
+                return False
+            return result is True
+
     def close_proven_pre_t1(self) -> None:
         """Close only while the caller proves no durable T1 intent can exist."""
         if not self._is_creator_process():
@@ -374,6 +398,27 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                 ) from None
             raise
 
+    def revoke_prepared_resource_for_challenge(
+        self,
+        preparation: PreparedComputerResource,
+    ) -> None:
+        """Prove one exact challenge preparation is no longer live.
+
+        This is the process-local counterpart of durable challenge replacement
+        and expiry. It never invalidates a newer preparation for the same
+        mounted resource.
+        """
+
+        self._revoke_prepared_resource(preparation, required_purpose="challenge")
+
+    def revoke_prepared_resource(
+        self,
+        preparation: PreparedComputerResource,
+    ) -> None:
+        """Release one exact unconsumed inspection or operation preparation."""
+
+        self._revoke_prepared_resource(preparation, required_purpose=None)
+
     def freeze_prepared_resource(
         self,
         *,
@@ -535,6 +580,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                 declaration=declaration,
                 identity=identity,
                 proxy=proxy,
+                purpose="operation",
             )
             self._replace_preparation_locked(preparation)
             return preparation
@@ -578,10 +624,44 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                 declaration=declaration,
                 identity=identity,
                 proxy=proxy,
+                purpose="challenge",
             )
             publication.mark_crossed()
             self._replace_preparation_locked(preparation)
             return preparation
+
+    def _revoke_prepared_resource(
+        self,
+        preparation: PreparedComputerResource,
+        *,
+        required_purpose: str | None,
+    ) -> None:
+        try:
+            if (
+                type(preparation) is not PreparedComputerResource
+                or object.__getattribute__(preparation, "_catalog_token") is not self._catalog_token
+                or (
+                    required_purpose is not None
+                    and object.__getattribute__(preparation, "_purpose") != required_purpose
+                )
+            ):
+                raise ValueError
+            with self._lock:
+                state = object.__getattribute__(preparation, "_state")
+                current = self._preparations.get(id(preparation))
+                if state == "ready":
+                    if current is not preparation:
+                        raise ValueError
+                    object.__setattr__(preparation, "_state", "invalidated")
+                    self._preparations.pop(id(preparation), None)
+                    return
+                if state in {"consumed", "invalidated"} and current is None:
+                    return
+                raise ValueError
+        except Exception:
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
 
     def _freeze_prepared_resource(
         self,
@@ -774,7 +854,10 @@ def _new_prepared_computer_resource(
     declaration: ComputerResourceDescriptorDeclaration,
     identity: ComputerResourcePreparationIdentity,
     proxy: ComputerProviderSupervisorProxy,
+    purpose: str,
 ) -> PreparedComputerResource:
+    if purpose not in {"challenge", "operation"}:
+        raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
     preparation = object.__new__(PreparedComputerResource)
     object.__setattr__(preparation, "_catalog_token", catalog_token)
     object.__setattr__(preparation, "_resource", resource)
@@ -783,6 +866,7 @@ def _new_prepared_computer_resource(
     object.__setattr__(preparation, "_identity", identity)
     object.__setattr__(preparation, "_policy", resource.policy)
     object.__setattr__(preparation, "_binding", resource.binding)
+    object.__setattr__(preparation, "_purpose", purpose)
     object.__setattr__(preparation, "_proxy", proxy)
     object.__setattr__(preparation, "_state", "ready")
     return preparation

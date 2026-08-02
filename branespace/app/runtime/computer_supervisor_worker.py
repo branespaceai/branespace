@@ -60,6 +60,9 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 _PARENT_LOSS_EXIT_SECONDS = 31.0
 _PARENT_LIVENESS_POLL_SECONDS = 0.05
 _THREAD_START_SECONDS = 1.0
+_OPERATION_CANCELLATION_SIGNAL = (
+    int(signal.SIGUSR1) if os.name == "posix" and hasattr(signal, "SIGUSR1") else None
+)
 
 _MISSING = object()
 _FORBIDDEN_CALLBACK_CODE_FLAGS = (
@@ -87,6 +90,7 @@ _PROCESS_EXIT = os._exit
 _READ_DESCRIPTOR = os.read
 _REGISTER_AT_FORK = os.register_at_fork
 _SELECT_READABLE = select.select
+_SET_SIGNAL = signal.signal
 _SLEEP = time.sleep
 _ARTIFACT_FINDER_PROVENANCE = RuntimeArtifactModuleFinder.provenance
 
@@ -439,6 +443,8 @@ class _ParentLivenessMonitor:
         "_control",
         "_expected_parent_pid",
         "_liveness_reader",
+        "_operation_cancellation_handler",
+        "_operation_cancellation_requested",
         "_parent_lost",
         "_started",
         "_thread",
@@ -456,6 +462,8 @@ class _ParentLivenessMonitor:
         self._expected_parent_pid = expected_parent_pid
         self._callback_control: Any = None
         self._callback_lock = threading.Lock()
+        self._operation_cancellation_handler: Any = None
+        self._operation_cancellation_requested = threading.Event()
         self._parent_lost = threading.Event()
         self._started = threading.Event()
         self._thread = threading.Thread(
@@ -463,6 +471,27 @@ class _ParentLivenessMonitor:
             name="branespace-computer-parent-liveness",
             daemon=True,
         )
+
+    def install_operation_cancellation_handler(self) -> None:
+        signal_number = _OPERATION_CANCELLATION_SIGNAL
+        if type(signal_number) is not int:
+            return
+        if self._operation_cancellation_handler is not None:
+            raise RuntimeError("computer supervisor cancellation handler is already installed.")
+        requested = self._operation_cancellation_requested
+
+        def request_operation_cancellation(
+            received_signal_number: int,
+            frame: Any,
+        ) -> None:
+            del frame
+            if received_signal_number == signal_number:
+                requested.set()
+
+        self._operation_cancellation_handler = request_operation_cancellation
+        _SET_SIGNAL(signal_number, request_operation_cancellation)
+        if _GET_SIGNAL(signal_number) is not request_operation_cancellation:
+            raise RuntimeError("computer supervisor cancellation handler is unavailable.")
 
     def start(self) -> None:
         self._thread.start()
@@ -472,7 +501,7 @@ class _ParentLivenessMonitor:
     def attach_callback_control(self, control: Any) -> None:
         with self._callback_lock:
             self._callback_control = control
-        if self._parent_lost.is_set():
+        if self._parent_lost.is_set() or self._operation_cancellation_requested.is_set():
             self._request_callback_cancellation()
 
     def detach_callback_control(self) -> None:
@@ -482,11 +511,20 @@ class _ParentLivenessMonitor:
     def is_monitor_thread(self, thread: threading.Thread) -> bool:
         return thread is self._thread
 
+    def has_exact_operation_cancellation_handler(self) -> bool:
+        signal_number = _OPERATION_CANCELLATION_SIGNAL
+        if type(signal_number) is not int:
+            return self._operation_cancellation_handler is None
+        handler = self._operation_cancellation_handler
+        return handler is not None and _GET_SIGNAL(signal_number) is handler
+
     def _monitor(self) -> None:
         self._started.set()
         parent_lost = False
         try:
             while True:
+                if self._operation_cancellation_requested.is_set():
+                    self._request_callback_cancellation()
                 if _GETPPID() != self._expected_parent_pid:
                     parent_lost = True
                     break
@@ -549,6 +587,7 @@ def _worker_main(
         control=control,
         expected_parent_pid=expected_parent_pid,
     )
+    monitor.install_operation_cancellation_handler()
     _REGISTER_AT_FORK(
         after_in_child=lambda: _invalidate_worker_fork_child(control, monitor),
     )
@@ -696,6 +735,8 @@ def _worker_main(
 
 
 def _require_worker_invariants(monitor: _ParentLivenessMonitor) -> None:
+    if not monitor.has_exact_operation_cancellation_handler():
+        raise RuntimeError("dedicated computer provider cancellation handler drifted.")
     if hasattr(signal, "SIGCHLD") and _GET_SIGNAL(signal.SIGCHLD) is not signal.SIG_DFL:
         raise RuntimeError("dedicated computer provider has a competing child reaper.")
     active_threads = tuple(thread for thread in _ENUMERATE_THREADS() if thread.is_alive())

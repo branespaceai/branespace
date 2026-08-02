@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -28,6 +29,9 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
     MemoryProviderDatabaseSessionSnapshot,
+)
+from branespace.app.services.memory.provider_databases.generation_fences import (
+    _acquire_memory_active_generation_scope_writer_fence,
 )
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
@@ -322,26 +326,27 @@ class _MemoryOperationDatabaseFacetOperation:
         task_7_context: Any,
         work: Callable[[Any], Any],
     ) -> Any:
+        generation_fence = None
         with self._lock:
             if not self._entered or self._closed or context is not self._provider_context:
                 raise _database_facet_unavailable() from None
+            sealed = self._prepared._participant
         try:
+            if type(sealed) is PreparedMemoryObserveParticipant:
+                generation_fence = _acquire_memory_active_generation_scope_writer_fence(
+                    app_home=self._prepared._app_home,
+                    provider_plugin_id=sealed.provider.provider_plugin_id,
+                    memory_scope_id=sealed.selection.memory_scope.memory_scope_id,
+                )
             current = _revalidate_database_facet_participant(self._prepared)
             _require_current_database_facet_authority(
                 prepared=self._prepared,
                 participant=current,
             )
-        except Exception:
-            self._interrupt_no_raise()
-            raise _database_facet_unavailable() from None
-        except BaseException:
-            self._interrupt_no_raise()
-            raise
-        with self._lock:
-            if self._closed:
-                raise _database_facet_unavailable() from None
-            self._participant = current
-        try:
+            with self._lock:
+                if self._closed:
+                    raise _database_facet_unavailable() from None
+                self._participant = current
             return task_7_context.with_transaction(work)
         except Exception:
             self._interrupt_no_raise()
@@ -349,6 +354,10 @@ class _MemoryOperationDatabaseFacetOperation:
         except BaseException:
             self._interrupt_no_raise()
             raise
+        finally:
+            if generation_fence is not None:
+                with suppress(BaseException):
+                    generation_fence.release()
 
     def _interrupt_no_raise(self) -> None:
         try:

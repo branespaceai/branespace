@@ -37,37 +37,48 @@ Its byte-exact semantic document preserves engine-owned callback ordering and
 permits at most one Recall over the original input; it adds no pre-strategy
 ordering constraint.
 This satisfies only the source-package and independently reproduced digest
-gate. The external `ai.branespace.core.agentic_engine` `0.2.0` source candidate
-now declares one exact provided-capability reference and matching provider
-sidecar for
-`ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host`; its
-worker-only handler implements optional one-shot Recall followed by one or more
-bound-model callbacks under the plugin's private `max_moves` policy, without
-importing Core or another plugin. This remains mutable source-candidate
-evidence, not an immutable cross-repository release pin or complete conformance
-proof.
+gate. The external `ai.branespace.core.agentic_engine` `0.3.0` source candidate
+declares the exact provided-capability reference and matching provider sidecar
+for `ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host`.
+Its worker-only handler retains optional one-shot Recall and repeatable bound
+model inference under the plugin's private `max_moves` policy and adds one
+closed private computer -> model -> computer strategy without importing Core
+or another plugin. The current-Core exact-source proof records three ordered
+just-in-time Moves, two known-terminal Run-delegated computer operations,
+released shared reservations, and deferred one-shot callback delivery while
+keeping raw command markers out of Core-managed SQLite and marking response
+content non-persisted. This is
+source and conformance evidence, not release or execution authority by itself.
 
-Executable-spine implementation evidence recorded on 2026-08-01: Core's
-private fixture-only coordinator initializes and starts the durable Job and Run
-after fixture-supplied binding and currentness evidence, launches the exact
-clean-exec child, completes the identity handshake, and sends the semantic
-request, plugin settings, and provider-free computer plan. The child invokes
-the exact worker handler through bounded typed IPC. Core mediates content
-sealing, at most one bound Recall over the original input at the engine's
-chosen callback position, repeatable bound-model callbacks, and real SQLite
-just-in-time Moves; it closes each admitted Move before returning a callback
-result. Known success, failure, cancellation, and post-terminal bound Observe
-are terminalized and strictly read back, and restart inspection remains
-metadata-only without relaunch or resumption.
+Trusted-host implementation evidence recorded on 2026-08-01: Core now has a
+production-shaped but private `local.cli` application path that prepares and
+persists a real one-use, content-free initial challenge, performs the exact
+controlling-terminal `run <fingerprint>` ceremony, and atomically consumes the
+same live challenge custody with Job, Run, and finite delegation creation.
+There is no lifecycle or worker launch before consumption, and restart cannot
+reconstruct the token or launch owner. The clean-exec child still receives only
+the sealed semantic request, settings, provider-free computer plan, and bounded
+typed callbacks.
 
-This is still not a public or production-eligible path. Initialization remains
-an explicitly private test-fixture seam rather than real one-use challenge
-consumption or trusted CLI/Web Shell presenter consent. Computer callbacks
-reject as `callback_invalid` before Move creation, allowance reservation,
-intent, lock, provider execution, or result delivery; computer T0/T1/T2 and
-per-operation approval are unimplemented. No route, CLI, HTTP, or eligibility
-path exposes the profile. Immutable cross-repository pins, the complete
-conformance matrix, and external review also remain outstanding.
+The private computer callback now implements both `run_delegated` predicates
+and exact controlling-terminal `per_operation` approval. Per-operation T0
+persists only content-free approval metadata and creates no Move, allowance,
+intent, lock, or effect. Computer T1 atomically consumes that approval when
+required, reserves one permanent allowance ordinal, creates and starts the
+Move, records intent and the operation, and acquires the shared physical lock
+before exactly one ADR-122 supervised provider attempt. Known valid responses
+use atomic T2 terminal provenance, relation and Move completion, lock release,
+active-operation clearing, strict readback, and the revocation-serialized
+one-shot delivery gate. Cancellation invalidates pending approval and shares
+the delegation revision fence; uncertainty and fresh-process inspection remain
+fail-closed, quarantined where required, metadata-only, and non-resuming.
+
+This remains intentionally private and not production-eligible. No public
+`agent-runs sequential-*` CLI command, HTTP route, Web Shell presenter session
+or proof, or profile-eligibility path exposes it, and the proof does not supply
+a production OS computer provider. Any clean cross-repository pin and test
+matrix are conformance evidence only; the complete eligibility matrix and
+external review continue to govern release.
 
 Architecture review deliberately accepts this ADR above 400 lines because one
 security boundary must reconcile the agent, optional Memory, computer,

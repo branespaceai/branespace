@@ -1,9 +1,4 @@
-"""Private ADR-123 lifecycle/delegation initialization seam.
-
-This module deliberately does not prepare, approve, or consume a human-consent
-challenge.  Its initializer is fixture-only until the exact challenge ceremony
-owns and supplies this transaction in the production coordinator.
-"""
+"""Private ADR-123 lifecycle/delegation initialization and launch fence."""
 
 from __future__ import annotations
 
@@ -17,6 +12,16 @@ from uuid import uuid4
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveRole,
 )
+from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+    _consume_approved_challenge_and_initialize_sequential_agent_session,  # noqa: F401
+    _invalidate_if_consumption_seal_changed_in_current_transaction,
+    _scope_seed_matches_approved_challenge,
+    _scope_seed_matches_computer_profile,
+    _sealed_authorities_match_binding,
+    _seed_at_authoritative_consumption,
+    _strict_sequential_run_challenge_readback,
+    _transaction_utc_timestamp,
+)
 from branespace.app.services.agent_runs.sequential.session_contracts import (
     SequentialAgentSessionCurrentness,
     SequentialAgentSessionCurrentnessPhase,
@@ -24,6 +29,9 @@ from branespace.app.services.agent_runs.sequential.session_contracts import (
 )
 from branespace.app.services.agent_runs.sequential.session_readback import (
     _strict_session_initialization_readback,
+)
+from branespace.data_layer.sqlite.agent_run_challenges import (
+    SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialInitializationRuntimeStore,
@@ -37,6 +45,18 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunPrepareResult,
+    SequentialRunSupervisedChallenge,
+    SequentialRunSupervisedChallengeState,
+    consume_sequential_run_challenge,
+    revalidate_sequential_run_supervised_challenge,
+    validate_sequential_run_challenge_prepare_result,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegation,
@@ -48,6 +68,9 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
     sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialWorkerSettings,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -71,6 +94,7 @@ SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON = (
 _SESSION_CLAIM_GUARD = object()
 _SESSION_PREDICATE_GUARD = object()
 _SESSION_CUSTODY_GUARD = object()
+_FIXTURE_CHALLENGE_CONSUMPTION_GUARD = object()
 
 
 class InitializedSequentialAgentSessionClaim:
@@ -298,7 +322,11 @@ class InitializedSequentialAgentSessionPredicate:
         )
         self._delegation = delegation
         self._active_callback = (role, callback_ordinal)
-        return delegation.revision
+        return (
+            delegation.revision + 1
+            if role is SequentialMoveRole.COMPUTER_EXECUTION
+            else delegation.revision
+        )
 
     def callback_delivery_is_current(
         self,
@@ -572,6 +600,44 @@ class InitializedSequentialAgentSessionCustody:
             authority_scope=self._authority_scope,
         )
 
+    def _require_exact_consumed_challenge(
+        self,
+        *,
+        challenge: SequentialRunSupervisedChallenge,
+        binding: SequentialAgentRunBinding,
+        authority_scope: SequentialAgentRunAuthorityScope,
+    ) -> None:
+        """Authenticate the exact strict-readback lifecycle before private transfer."""
+
+        self._require_thread()
+        if (
+            self._claimed
+            or type(challenge) is not SequentialRunSupervisedChallenge
+            or challenge.state is not SequentialRunSupervisedChallengeState.CONSUMED
+            or binding is not self._binding
+            or authority_scope is not self._authority_scope
+            or challenge.payload["job_id"] != self._job.id
+            or challenge.payload["run_id"] != self._run.id
+            or challenge.payload["delegation_id"] != self._delegation.delegation_id
+            or challenge.payload["agent_binding_digest"] != self._binding.digest
+            or challenge.payload["computer_binding_digest"] != self._binding.computer_binding_digest
+            or challenge.payload["plan_commitment"]
+            != self._authority_scope.payload["plan_commitment"]
+            or self._delegation.scope.payload["challenge_id"] != challenge.challenge_id
+            or self._delegation.scope.payload["invocation_id"] != challenge.payload["invocation_id"]
+        ):
+            raise RuntimeError(
+                "initialized sequential agent session does not match consumed challenge."
+            )
+
+    def _delegation_expires_at_for_worker_plan(self) -> str:
+        """Expose only the strict-readback expiry to the private live transfer."""
+
+        self._require_thread()
+        if self._claimed:
+            raise RuntimeError("initialized sequential agent session was already claimed.")
+        return self._delegation.scope.expires_at
+
     def __copy__(self) -> Any:
         raise TypeError("initialized sequential agent session custody is noncopyable.")
 
@@ -598,22 +664,43 @@ class SequentialAgentSessionInitializationResult:
     state: str
     reason: str
     custody: InitializedSequentialAgentSessionCustody | None
+    consumed_challenge: SequentialRunSupervisedChallenge | None
+    invalidated_challenge: SequentialRunSupervisedChallenge | None = None
 
 
-def _initialize_sequential_agent_session_for_test_fixture(
+def _initialize_sequential_agent_session(
     *,
     app_home: Path,
     initiator: AgentRunInitiator,
     binding: SequentialAgentRunBinding,
     authority_scope: SequentialAgentRunAuthorityScope,
     delegation_scope_seed: SequentialRunDelegationScopeSeed,
+    computer_policy: SequentialRunComputerPolicy,
+    computer_limits: SequentialRunComputerLimits,
+    approved_challenge: SequentialRunSupervisedChallenge | None,
+    prepare_result: SequentialRunPrepareResult | None,
+    sealed_worker_settings: AgentRunSequentialWorkerSettings | None,
+    sealed_authority: object | None,
+    fixture_challenge_consumption_guard: object | None,
 ) -> SequentialAgentSessionInitializationResult:
-    """Create the post-consumption atomic prefix without claiming consent proof."""
+    """Initialize either the explicit fixture seam or the production launch fence."""
 
     job: Job | None = None
     run: Run | None = None
     delegation: SequentialRunDelegation | None = None
+    consumed_challenge: SequentialRunSupervisedChallenge | None = None
+    invalidated_challenge: SequentialRunSupervisedChallenge | None = None
+    committed = False
     try:
+        fixture_challenge_consumption = (
+            fixture_challenge_consumption_guard is _FIXTURE_CHALLENGE_CONSUMPTION_GUARD
+            and approved_challenge is not None
+            and prepare_result is not None
+            and sealed_worker_settings is None
+            and sealed_authority is None
+        )
+        if fixture_challenge_consumption_guard is not None and not fixture_challenge_consumption:
+            raise ValueError("fixture challenge consumption guard is invalid.")
         if not isinstance(initiator, AgentRunInitiator):
             raise ValueError("initiator is not exact.")
         if not isinstance(binding, SequentialAgentRunBinding):
@@ -623,6 +710,40 @@ def _initialize_sequential_agent_session_for_test_fixture(
         if not isinstance(delegation_scope_seed, SequentialRunDelegationScopeSeed):
             raise ValueError("delegation scope seed is not exact.")
         if (
+            type(computer_policy) is not SequentialRunComputerPolicy
+            or type(computer_limits) is not SequentialRunComputerLimits
+        ):
+            raise ValueError("sequential computer policy or limits are not exact.")
+        if (approved_challenge is None) != (prepare_result is None):
+            raise ValueError("challenge launch proof is incomplete.")
+        if (
+            approved_challenge is not None
+            and not fixture_challenge_consumption
+            and (sealed_worker_settings is None or sealed_authority is None)
+        ):
+            raise ValueError("production challenge consumption authority is incomplete.")
+        if not fixture_challenge_consumption and not _sealed_authorities_match_binding(
+            binding,
+            sealed_worker_settings,
+            sealed_authority,
+        ):
+            raise ValueError("sealed consumption authorities do not match the binding.")
+        if approved_challenge is not None:
+            approved_challenge = revalidate_sequential_run_supervised_challenge(approved_challenge)
+            if (
+                approved_challenge.state is not SequentialRunSupervisedChallengeState.APPROVED
+                or prepare_result is None
+                or not _scope_seed_matches_approved_challenge(
+                    seed=delegation_scope_seed,
+                    challenge=approved_challenge,
+                )
+            ):
+                raise ValueError("approved challenge launch proof is inconsistent.")
+            validate_sequential_run_challenge_prepare_result(
+                approved_challenge,
+                prepare_result=prepare_result,
+            )
+        if (
             initiator.actor_id != SEQUENTIAL_RUN_ACTOR_ID
             or initiator.command_origin != delegation_scope_seed.command_origin
             or delegation_scope_seed.agent_binding_digest != binding.digest
@@ -630,6 +751,13 @@ def _initialize_sequential_agent_session_for_test_fixture(
             or authority_scope.payload["initiator"] != initiator.payload
             or authority_scope.payload["binding_digest"] != binding.digest
             or authority_scope.payload["plan_commitment"] != delegation_scope_seed.plan_commitment
+            or authority_scope.payload["computer_output_flow_id"]
+            != binding.payload["computer_output_flow_id"]
+            or not _scope_seed_matches_computer_profile(
+                seed=delegation_scope_seed,
+                policy=computer_policy,
+                limits=computer_limits,
+            )
         ):
             raise ValueError("session initialization lineage is inconsistent.")
         computer_binding = binding.computer_binding
@@ -648,21 +776,7 @@ def _initialize_sequential_agent_session_for_test_fixture(
         delegation_id = str(uuid4())
         job_id = str(uuid4())
         run_id = str(uuid4())
-        scope = delegation_scope_seed.materialize(
-            delegation_id=delegation_id,
-            job_id=job_id,
-            run_id=run_id,
-        )
-        delegation = new_active_sequential_run_delegation(scope)
-        job_payload = sequential_agent_run_job_metadata(
-            invocation_id=scope.invocation_id,
-            initiator=initiator,
-            binding=binding,
-            authority_scope=authority_scope,
-            delegation_id=delegation_id,
-            delegation_scope_digest=scope.digest,
-            plan_commitment=scope.payload["plan_commitment"],
-        )
+        expired_after_lock = False
 
         with closing(connect_existing_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
@@ -680,53 +794,162 @@ def _initialize_sequential_agent_session_for_test_fixture(
                 connection,
                 transactions=transactions,
             )
+            challenge_store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
             with transactions.transaction() as transaction_scope:
-                job = runtime.create_job_in_current_transaction(
-                    scope=transaction_scope,
-                    job_type=SEQUENTIAL_AGENT_RUN_JOB_TYPE,
-                    payload=job_payload,
-                    actor_id=initiator.actor_id,
-                )
-                job = runtime.transition_job_in_current_transaction(
-                    scope=transaction_scope,
-                    job_id=job.id,
-                    state=JobState.RUNNING,
-                    actor_id=initiator.actor_id,
-                )
-                run = runtime.create_run_in_current_transaction(
-                    scope=transaction_scope,
-                    job_id=job.id,
-                    actor_id=binding.payload["agent_provider_plugin_id"],
-                )
-                run = runtime.transition_run_in_current_transaction(
-                    scope=transaction_scope,
-                    run_id=run.id,
-                    state=RunState.RUNNING,
-                    actor_id=binding.payload["agent_provider_plugin_id"],
-                )
-                delegation = delegation_store.create(
-                    scope=transaction_scope,
-                    delegation=delegation,
-                )
+                effective_seed = delegation_scope_seed
+                durable_challenge = None
+                if approved_challenge is not None:
+                    if prepare_result is None:
+                        raise ValueError("challenge launch material disappeared.")
+                    transaction_now = _transaction_utc_timestamp(connection)
+                    durable_challenge = challenge_store.access(
+                        scope=transaction_scope,
+                        challenge_id=approved_challenge.challenge_id,
+                        now=transaction_now,
+                    )
+                    if (
+                        durable_challenge is not None
+                        and durable_challenge.state is SequentialRunSupervisedChallengeState.EXPIRED
+                    ):
+                        expired_after_lock = True
+                    elif durable_challenge != approved_challenge:
+                        raise ValueError("approved challenge launch claim was lost.")
+                    effective_seed = _seed_at_authoritative_consumption(
+                        delegation_scope_seed,
+                        consumed_at=transaction_now,
+                        lifetime_seconds=computer_policy.payload["delegation_lifetime_seconds"],
+                    )
+                    if not expired_after_lock and not fixture_challenge_consumption:
+                        invalidated_challenge = (
+                            _invalidate_if_consumption_seal_changed_in_current_transaction(
+                                connection=connection,
+                                transactions=transactions,
+                                scope=transaction_scope,
+                                challenge_store=challenge_store,
+                                challenge=durable_challenge,
+                                settings=sealed_worker_settings,
+                                authority=sealed_authority,
+                                transitioned_at=transaction_now,
+                            )
+                        )
+                if expired_after_lock:
+                    transactions.require_active_for_connection(
+                        transaction_scope,
+                        connection=connection,
+                    )
+                elif invalidated_challenge is None:
+                    scope = effective_seed.materialize(
+                        delegation_id=delegation_id,
+                        job_id=job_id,
+                        run_id=run_id,
+                    )
+                    delegation = new_active_sequential_run_delegation(scope)
+                    job_payload = sequential_agent_run_job_metadata(
+                        invocation_id=scope.invocation_id,
+                        initiator=initiator,
+                        binding=binding,
+                        authority_scope=authority_scope,
+                        delegation_id=delegation_id,
+                        delegation_scope_digest=scope.digest,
+                        plan_commitment=scope.payload["plan_commitment"],
+                    )
+                    job = runtime.create_job_in_current_transaction(
+                        scope=transaction_scope,
+                        job_type=SEQUENTIAL_AGENT_RUN_JOB_TYPE,
+                        payload=job_payload,
+                        actor_id=initiator.actor_id,
+                    )
+                    job = runtime.transition_job_in_current_transaction(
+                        scope=transaction_scope,
+                        job_id=job.id,
+                        state=JobState.RUNNING,
+                        actor_id=initiator.actor_id,
+                    )
+                    run = runtime.create_run_in_current_transaction(
+                        scope=transaction_scope,
+                        job_id=job.id,
+                        actor_id=binding.payload["agent_provider_plugin_id"],
+                    )
+                    run = runtime.transition_run_in_current_transaction(
+                        scope=transaction_scope,
+                        run_id=run.id,
+                        state=RunState.RUNNING,
+                        actor_id=binding.payload["agent_provider_plugin_id"],
+                    )
+                    delegation = delegation_store.create(
+                        scope=transaction_scope,
+                        delegation=delegation,
+                    )
+                    if approved_challenge is not None:
+                        assert prepare_result is not None
+                        assert durable_challenge is not None
+                        consumed_challenge = consume_sequential_run_challenge(
+                            durable_challenge,
+                            prepare_result=prepare_result,
+                            job_id=job.id,
+                            run_id=run.id,
+                            delegation_id=delegation.delegation_id,
+                            transitioned_at=effective_seed.consumed_at,
+                        )
+                        persisted_challenge = challenge_store.compare_and_set(
+                            scope=transaction_scope,
+                            expected=durable_challenge,
+                            replacement=consumed_challenge,
+                        )
+                        if persisted_challenge != consumed_challenge:
+                            raise ValueError("consumed challenge write is inexact.")
+            committed = True
     except TransactionOutcomeUnknownError:
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown",
             reason=SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON,
             custody=None,
+            consumed_challenge=None,
         )
     except Exception:
         return SequentialAgentSessionInitializationResult(
-            state="unavailable",
-            reason=SEQUENTIAL_SESSION_INITIALIZATION_UNAVAILABLE_REASON,
+            state="outcome_unknown" if committed else "unavailable",
+            reason=(
+                SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON
+                if committed
+                else SEQUENTIAL_SESSION_INITIALIZATION_UNAVAILABLE_REASON
+            ),
             custody=None,
+            consumed_challenge=None,
         )
 
-    if job is None or run is None or delegation is None:
+    if invalidated_challenge is not None:
+        try:
+            durable_invalidated = _strict_sequential_run_challenge_readback(
+                app_home=app_home,
+                expected=invalidated_challenge,
+            )
+        except Exception:
+            return SequentialAgentSessionInitializationResult(
+                state="outcome_unknown",
+                reason=SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON,
+                custody=None,
+                consumed_challenge=None,
+            )
+        return SequentialAgentSessionInitializationResult(
+            state="invalidated",
+            reason="sequential authority changed before challenge consumption.",
+            custody=None,
+            consumed_challenge=None,
+            invalidated_challenge=durable_invalidated,
+        )
+
+    if expired_after_lock or job is None or run is None or delegation is None:
         return SequentialAgentSessionInitializationResult(
             state="unavailable",
             reason=SEQUENTIAL_SESSION_INITIALIZATION_UNAVAILABLE_REASON,
             custody=None,
+            consumed_challenge=None,
         )
+    durable_consumed: SequentialRunSupervisedChallenge | None = None
     try:
         readback = _strict_session_initialization_readback(
             app_home=app_home,
@@ -738,11 +961,17 @@ def _initialize_sequential_agent_session_for_test_fixture(
             binding=binding,
             authority_scope=authority_scope,
         )
+        if consumed_challenge is not None:
+            durable_consumed = _strict_sequential_run_challenge_readback(
+                app_home=app_home,
+                expected=consumed_challenge,
+            )
     except Exception:
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown",
             reason=SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON,
             custody=None,
+            consumed_challenge=None,
         )
     return SequentialAgentSessionInitializationResult(
         state="initialized",
@@ -755,4 +984,5 @@ def _initialize_sequential_agent_session_for_test_fixture(
             binding=binding,
             authority_scope=authority_scope,
         ),
+        consumed_challenge=durable_consumed,
     )

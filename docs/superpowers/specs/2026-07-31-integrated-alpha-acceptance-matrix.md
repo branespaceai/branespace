@@ -1,11 +1,14 @@
 # Integrated-Alpha Acceptance Matrix
 
-Date: 2026-07-31
+Date: 2026-07-31; Sub-goal 2 evidence updated 2026-08-01
 
-Status: Completed point-in-time acceptance audit; non-authoritative
+Status: Point-in-time acceptance audit with a later implementation delta;
+non-authoritative
 
 Purpose: Record the integrated-alpha conformance snapshot at the exact
-worktree evidence coordinate below.
+worktree evidence coordinate below and narrowly track the later private
+ADR-123 computer-delegation implementation delta without turning it into a
+release coordinate.
 
 Authority: This matrix is non-authoritative acceptance and release evidence.
 It does not accept, amend, supersede, or reject architecture; authorize
@@ -37,31 +40,41 @@ No. The repository substrate is extensively verified and the real Ollama
 model-provider slice works through the CLI, but the complete four-plugin alpha
 does not yet exist.
 
-The current worktree proves:
+The combined baseline and Sub-goal 2 worktree evidence proves:
 
 - a 4,557-test behavior-preserving refactor baseline;
 - explicit fast, extended, and opt-in live test lanes;
 - real OpenAI and Ollama `model.infer` and `model.embed` provider runtimes;
 - a live local Ollama embedding invocation;
 - a live local Ollama inference through the trusted CLI path;
-- one-time Web Shell authority handoff over HTTP; and
-- live Ollama model discovery through authenticated HTTP.
+- one-time Web Shell authority handoff over HTTP;
+- live Ollama model discovery through authenticated HTTP;
+- a real private one-use ADR-123 initial challenge and exact
+  controlling-terminal consent path;
+- private Run-delegated and per-operation computer approval with atomic T1/T2,
+  shared locking/quarantine, cancellation, and non-resuming inspection; and
+- an external Agentic Engine `0.3.0` source-candidate proof of three ordered
+  computer -> model -> computer Moves through the exact clean-exec handler.
 
 The current worktree does not ship:
 
-- a production ADR-123 sequential agent provider;
+- a publicly eligible ADR-123 sequential agent provider or initiation surface;
 - a production Memory strategy/provider with its own private vector database;
 - a production local-computer resource provider;
-- an integrated agent-to-computer execution loop;
+- a public sequential CLI, HTTP, or trusted Web Shell approval workflow;
 - HTTP plugin install, enable, disable, or activate commands; or
 - the Web Shell approval composition needed for high-risk computer execution.
 
 Contract packages, host orchestration, state machines, test fixtures, and
-test-only proofs are not counted as shipped provider plugins.
+private conformance proofs are not counted as publicly eligible, shipped
+provider workflows.
 
 ## Evidence Coordinate
 
-This record describes the current dirty refactor worktree, not a release pin.
+The exact table below remains the original 2026-07-31 dirty-refactor evidence
+coordinate, not a release pin. The Sub-goal 2 statements are a later Core plus
+external-candidate worktree delta; this matrix deliberately does not convert
+that mutable evidence into release authority.
 
 | Coordinate | Value |
 | --- | --- |
@@ -144,6 +157,12 @@ substrate diagnostics and test fixtures, not alpha product providers.
 The distinction matters: installing a contract steward does not install an
 implementation of the capability.
 
+The separately maintained external `ai.branespace.core.agentic_engine` `0.3.0`
+source candidate now implements the exact worker-only sequential identity and
+has a current-Core private computer -> model -> computer proof. It remains
+outside this Core runtime inventory, and neither that source proof nor this
+matrix grants public-route, provider-eligibility, or release authority.
+
 ## Alpha Acceptance Matrix
 
 States:
@@ -174,14 +193,14 @@ States:
 | Direct generic HTTP `model.infer` | CLI direct command works | Deliberately denied | **Intentional boundary** | `POST /api/v1/capability-invocations` returned `command_denied`: model inference is not available through the generic local HTTP capability surface. No dedicated `model.infer` HTTP route is wired; architecture coverage proves the generic denial. |
 | Single-move model-only agent host | CLI command exists | `POST /api/v1/agent-runs` exists | **Host-only** | Core can bind and supervise this profile in tests, but no production `agent.run` provider ships in the repository. |
 | Memory-aware single-move agent host | CLI command exists | `POST /api/v1/agent-runs/memory-aware` exists | **Host-only** | Host composition is tested; no production agent provider and no production Memory provider complete it. |
-| ADR-123 sequential agent engine | No production provider | No production provider | **Missing** | `agent.run.sequential.trusted_host.v1` is governed design and test evidence, not a shipped runtime plugin. |
-| Optional Memory use per engine/profile | No production engine setting | No production engine setting | **Missing** | The intended optional binding cannot be exercised until the engine and Memory providers exist. |
+| ADR-123 sequential agent engine | Private application path; no public command | Not exposed | **Partial** | The external `0.3.0` source candidate and exact clean-exec Core proof exercise the worker-only profile, including a three-Move computer -> model -> computer strategy. They are not a publicly eligible or shipped workflow. |
+| Optional Memory use per engine/profile | Private profile proof only | Not exposed | **Partial** | The engine candidate retains the explicit optional Memory mode and one-shot Recall behavior, but no production Memory provider completes the product composition. |
 | Memory recall and observation | Host contracts and agent composition exist | No standalone recall/observe product routes | **Host-only** | The memory-aware agent route composes the host path in tests, but there is no provider-owned retention strategy, vector search implementation, or private Memory database runtime. |
 | Memory embedding-model selection | No production Memory setting | No production Memory setting | **Missing** | Model-provider option discovery exists, but no Memory plugin consumes it as its configurable embedding binding. |
 | Memory revectorization | CLI host command exists | HTTP host operations exist | **Host-only** | Revectorization custody and host orchestration are tested; there is no production Memory corpus/provider to migrate. |
 | Direct computer execution | CLI host flow exists | Challenge/execution/read routes exist | **Host-only** | The trusted-host contract and supervisor machinery exist, but no concrete local-computer resource provider ships. |
-| Agent-to-computer delegation | Test-only contract proof | Route cannot reach a real engine/provider pair | **Missing** | No production engine loop can plan, execute, inspect output, and verify a delegated computer action. |
-| High-risk computer approval | Controlling-terminal approval exists | No browser approval command | **Missing for Web Shell alpha** | HTTP can prepare and inspect the flow, but current acceptance authority is local CLI controlling-terminal custody. |
+| Agent-to-computer delegation | Private exact application proof | Not exposed | **Partial** | The exact external handler now completes computer -> model -> computer through Core-owned predicate admission, two permanent allowances, T1/T2 provenance, and deferred one-shot result delivery. The proof uses controlled provider evidence and is not a public production flow. |
+| High-risk computer approval | Private initial and per-operation controlling-terminal ceremonies | No browser approval command | **Partial; missing for Web Shell alpha** | The private application path proves exact `run <fingerprint>` and `execute <fingerprint>` consent with no lifecycle/effect before consumption. Public sequential CLI composition and the host-owned Web presenter session/proof remain absent. |
 | Full four-plugin CLI smoke | Not executable | N/A | **Missing** | Model inference is the only real product-provider slice among the required four roles. |
 | Full four-plugin HTTP smoke | N/A | Not executable | **Missing** | The agent, Memory, computer provider, lifecycle mutation, and browser approval gaps prevent the intended Web Shell path. |
 | Frontend integration | N/A | No frontend baseline pinned or run in this audit | **Externally gated** | This backend worktree proves the handoff and HTTP boundary only; the separate Web Shell integration needs its own exact commit and build/interaction evidence. |
@@ -304,9 +323,9 @@ No handoff code or authority token is retained in this record.
 
 The remaining product work should be closed in this order:
 
-1. Ship a production agentic-engine plugin implementing the accepted ADR-123
-   sequential profile, including optional Memory binding, model selection,
-   delegated computer execution, and engine-owned verification.
+1. Graduate the external Agentic Engine `0.3.0` source candidate from private
+   exact-source proof to publicly eligible release evidence under the complete
+   ADR-123 matrix; do not treat its source, sidecar, or test proof as authority.
 2. Ship a production Memory plugin implementing `memory.recall` and
    `memory.observe`, provider-owned vector storage, configurable embedding
    binding, vector-space invariants, and revectorization.
@@ -315,8 +334,10 @@ The remaining product work should be closed in this order:
    v1 scope.
 4. Add HTTP plugin lifecycle commands with the same lifecycle and authority
    semantics as the CLI.
-5. Add a Web Shell-compatible high-risk approval path without allowing HTTP
-   request fields to self-approve computer execution.
+5. Expose the already-private trusted sequential coordinator through its
+   accepted public CLI workflow and add the Web Shell-compatible high-risk
+   presenter session/proof path without allowing HTTP request fields to
+   self-approve computer execution.
 6. Make the contract-only lifecycle explicit and coherent in CLI/HTTP/GUI:
    inert source stewards must not look like runnable plugins that merely failed
    activation.
@@ -350,5 +371,6 @@ That release-baseline step was not performed because no commit was requested.
 
 The accurate statement is now:
 
-> The behavior-preserving repository refactor and real model-provider slice
-> are green; the integrated four-plugin alpha remains unfinished.
+> The private ADR-123 computer-capable host/engine proof and real
+> model-provider slice now exist; the publicly eligible integrated four-plugin
+> alpha remains unfinished.

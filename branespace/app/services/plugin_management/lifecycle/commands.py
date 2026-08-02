@@ -17,6 +17,10 @@ from branespace.app.runtime.plugin_sources import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+    MemoryActiveGenerationFenceUnavailable,
+    acquire_memory_active_generation_exclusive_provider_fence,
+)
 from branespace.data_layer.sqlite.plugins.migrations import (
     PluginMigrationError,
     connect_plugin_database,
@@ -481,20 +485,40 @@ def activation_migration_phase_result(
         return None
 
     try:
-        migrations = load_plugin_migrations(
-            plugin_root=Path(plan.manifest_path).parent,
-            migration_paths=plan.migration_paths,
+        generation_fence = acquire_memory_active_generation_exclusive_provider_fence(
+            app_home=app_home,
+            provider_plugin_id=plan.plugin_id,
         )
-        plugin_db_path = plugin_database_path(app_home, plugin_id=plan.plugin_id)
-        with closing(connect_plugin_database(plugin_db_path)) as plugin_connection:
-            applied_count = run_plugin_migrations(
-                plugin_connection,
-                plugin_id=plan.plugin_id,
-                plugin_version=plan.version,
-                manifest_digest=plan.manifest_digest,
-                migrations=migrations,
+        try:
+            # Provider-wide acquisition can wait behind any scoped preflight.
+            # Re-resolve the lifecycle/source plan only after that wait, before
+            # migration SQL is read or the provider-private database is opened.
+            current_plan = activation_migration_plan(
+                db_path=db_path,
+                plugin_id=plugin_id,
+                activation_candidates=activation_candidates,
+                source_conflicts=source_conflicts,
             )
-    except PluginMigrationError as exc:
+            if current_plan != plan:
+                raise PluginMigrationError(
+                    "plugin activation migration plan changed before execution"
+                )
+            migrations = load_plugin_migrations(
+                plugin_root=Path(plan.manifest_path).parent,
+                migration_paths=plan.migration_paths,
+            )
+            plugin_db_path = plugin_database_path(app_home, plugin_id=plan.plugin_id)
+            with closing(connect_plugin_database(plugin_db_path)) as plugin_connection:
+                applied_count = run_plugin_migrations(
+                    plugin_connection,
+                    plugin_id=plan.plugin_id,
+                    plugin_version=plan.version,
+                    manifest_digest=plan.manifest_digest,
+                    migrations=migrations,
+                )
+        finally:
+            generation_fence.release()
+    except (MemoryActiveGenerationFenceUnavailable, PluginMigrationError) as exc:
         failure_detail = str(exc)
         append_plugin_migration_event(
             db_path=db_path,

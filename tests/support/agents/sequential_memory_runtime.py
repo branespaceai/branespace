@@ -4,6 +4,9 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
+from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+    _capture_sequential_memory_prebinding_admission_for_initial_challenge,
+)
 from branespace.app.services.agent_runs.sequential.memory_authority import (
     _grant_sequential_memory_profile_pair_authority,
 )
@@ -85,6 +88,7 @@ class SequentialBoundMemoryAdmission:
     observe_claim: object
     recall_admitted: object
     observe_admitted: object
+    initial_challenge_prebinding: object
 
     def revoke(self) -> None:
         for value in (
@@ -195,6 +199,13 @@ def prepare_sequential_bound_memory_admission(
             observe_claim=observe_claim,
             recall_admitted=recall_admitted,
             observe_admitted=observe_admitted,
+            initial_challenge_prebinding=(
+                _capture_sequential_memory_prebinding_admission_for_initial_challenge(
+                    outer_prebinding=outer,
+                    recall_admitted=recall_admitted,
+                    observe_admitted=observe_admitted,
+                )
+            ),
         )
     except BaseException:
         with suppress(BaseException):
@@ -302,6 +313,21 @@ def finalize_sequential_bound_memory_coordination(
     )
 
 
+def release_sequential_bound_memory_initial_generation_fence_for_test_fixture(
+    *,
+    admission: SequentialBoundMemoryAdmission,
+    coordination: SequentialBoundMemoryCoordination,
+) -> None:
+    """Mirror production's post-commit initial-fence transfer for the fixture."""
+
+    generation_fence = admission.initial_challenge_prebinding._claim_finalized_pair(
+        execution_identity=coordination.execution_identity,
+        recall_owner=coordination.recall_prepared_owner,
+        observe_owner=coordination.observe_prepared_owner,
+    )
+    generation_fence.release()
+
+
 def build_sequential_bound_memory_runtime_owners(
     *,
     fixture: object,
@@ -397,5 +423,6 @@ __all__ = [
     "build_sequential_bound_memory_runtime_owners",
     "finalize_sequential_bound_memory_coordination",
     "prepare_sequential_bound_memory_admission",
+    "release_sequential_bound_memory_initial_generation_fence_for_test_fixture",
     "sequential_bound_memory_binding_fields",
 ]

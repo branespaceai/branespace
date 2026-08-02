@@ -31,6 +31,12 @@ from branespace.app.services.agent_runs.sequential.terminalization import (
     SequentialAgentRunTerminalizer,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+    SQLiteSequentialComputerOperationApprovalStore,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -217,6 +223,15 @@ class _SequentialAgentRunLiveCancellationControl:
         begin_dispatched = False
         try:
             with closing(connect_existing_database(database_path(self._app_home))) as connection:
+                latest = SQLiteSequentialRunDelegationStore(connection).get(
+                    self._delegation.delegation_id
+                )
+                if (
+                    type(latest) is not SequentialRunDelegation
+                    or latest.scope != self._delegation.scope
+                    or latest.delegation_scope_digest != self._delegation.delegation_scope_digest
+                ):
+                    raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
                 cancellation = _compose_sequential_agent_run_cancellation(
                     connection=connection,
                     currentness=self._currentness,
@@ -227,7 +242,7 @@ class _SequentialAgentRunLiveCancellationControl:
                     job_id=self._delegation.scope.job_id,
                     run_id=self._delegation.scope.run_id,
                     delegation_id=self._delegation.delegation_id,
-                    expected_delegation_revision=self._delegation.revision,
+                    expected_delegation_revision=latest.revision,
                     owner=self._host_session,
                     reason_code=reason_code,
                     revoked_at=timestamp,
@@ -301,6 +316,10 @@ def _compose_sequential_agent_run_cancellation(
         connection,
         transactions=transactions,
     )
+    approvals = SQLiteSequentialComputerOperationApprovalStore(
+        connection,
+        transactions=transactions,
+    )
     runtime = RuntimeService(
         runtime=runtime_store,
         events=events,
@@ -316,6 +335,8 @@ def _compose_sequential_agent_run_cancellation(
             transactions=transactions,
             events=events,
             relations=relations,
+            computer_operations=SQLiteSequentialRunComputerExecutionStore(connection),
+            computer_approvals=approvals,
             currentness=currentness,
         ),
     )
@@ -326,6 +347,7 @@ def _compose_sequential_agent_run_cancellation(
         fence=SequentialAgentRunCancellationIntegrityFence(
             transactions=transactions,
             currentness=currentness,
+            approvals=approvals,
         ),
         terminalizer=terminalizer,
     )

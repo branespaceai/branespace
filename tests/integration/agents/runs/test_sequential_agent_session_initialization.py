@@ -12,12 +12,14 @@ from pathlib import Path
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveRole,
 )
+from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
+    _initialize_sequential_agent_session_for_test_fixture,
+)
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionClaim,
     InitializedSequentialAgentSessionCustody,
     InitializedSequentialAgentSessionPredicate,
     SequentialRunDelegationScopeSeed,
-    _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
@@ -32,6 +34,14 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+    seal_sequential_run_computer_policy,
+    sequential_run_computer_limits_from_direct,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     COMPUTER_POSIX_CONTRACT_DIGEST,
@@ -47,6 +57,12 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
+)
+from branespace.kernel.domain.computer.resources.execution_limits_policies import (
+    ComputerExecutionLimits,
+)
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -204,6 +220,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 computer_binding_digest=_DIGEST_8,
             )
             initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+            computer_policy, computer_limits = _computer_profile()
 
             result = _initialize_sequential_agent_session_for_test_fixture(
                 app_home=app_home,
@@ -215,6 +232,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                     plan_commitment=_PLAN_COMMITMENT,
                 ),
                 delegation_scope_seed=invalid,
+                computer_policy=computer_policy,
+                computer_limits=computer_limits,
             )
 
             self.assertEqual(result.state, "unavailable")
@@ -425,6 +444,29 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                     )
                 )
 
+    def test_computer_admission_returns_the_exact_post_reservation_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = _initialized_home(Path(tmpdir))
+            initialized = _initialize(app_home, binding=_binding())
+            assert initialized.custody is not None
+            claim = initialized.custody.claim_for_worker_launch()
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                transactions = SQLiteUnitOfWork(connection)
+                predicate = claim.bind_move_session_predicate(
+                    connection=connection,
+                    transactions=transactions,
+                    currentness=_ExactCurrentness(claim),
+                )
+                with transactions.transaction() as scope:
+                    revision = predicate.require_callback_admission_in_current_transaction(
+                        scope=scope,
+                        role=SequentialMoveRole.COMPUTER_EXECUTION,
+                        callback_ordinal=1,
+                    )
+
+            self.assertEqual(claim.delegation.revision, 1)
+            self.assertEqual(revision, 2)
+
     def test_profile_limits_and_foreign_contract_identity_reject_before_job_creation(
         self,
     ) -> None:
@@ -437,6 +479,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 replace(_scope_seed(binding), expires_at="2026-08-01T13:00:03Z"),
             ):
                 initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+                computer_policy, computer_limits = _computer_profile()
                 result = _initialize_sequential_agent_session_for_test_fixture(
                     app_home=app_home,
                     initiator=initiator,
@@ -447,6 +490,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                         plan_commitment=_PLAN_COMMITMENT,
                     ),
                     delegation_scope_seed=invalid_seed,
+                    computer_policy=computer_policy,
+                    computer_limits=computer_limits,
                 )
                 self.assertEqual(result.state, "unavailable")
             with closing(connect_existing_database(database_path(app_home))) as connection:
@@ -499,6 +544,7 @@ def _initialize(
     binding: SequentialAgentRunBinding,
 ):
     initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+    computer_policy, computer_limits = _computer_profile()
     return _initialize_sequential_agent_session_for_test_fixture(
         app_home=app_home,
         initiator=initiator,
@@ -509,6 +555,8 @@ def _initialize(
             plan_commitment=_PLAN_COMMITMENT,
         ),
         delegation_scope_seed=_scope_seed(binding),
+        computer_policy=computer_policy,
+        computer_limits=computer_limits,
     )
 
 
@@ -540,6 +588,7 @@ def _binding() -> SequentialAgentRunBinding:
         provider_id="agent.example",
         provider_plugin_id="plugin.agent.example",
     )
+    computer_policy, computer_limits = _computer_profile()
     return SequentialAgentRunBinding(
         {
             "schema_id": "agent.run.sequential.binding.v1",
@@ -614,8 +663,8 @@ def _binding() -> SequentialAgentRunBinding:
                 "principal_digest": _DIGEST_6,
                 "trust_class": "trusted_host",
                 "containment": "none",
-                "policy_digest": _DIGEST_7,
-                "limits_digest": _DIGEST_8,
+                "policy_digest": computer_policy.digest,
+                "limits_digest": computer_limits.digest,
             },
             "computer_output_flow_id": (
                 "computer.output_to_agent_bound_model_and_local_operator.v1"
@@ -623,6 +672,33 @@ def _binding() -> SequentialAgentRunBinding:
             "runtime_requirement_digest": requirement.digest,
         }
     )
+
+
+def _computer_profile() -> tuple[SequentialRunComputerPolicy, SequentialRunComputerLimits]:
+    limits = sequential_run_computer_limits_from_direct(
+        ComputerExecutionLimits(
+            schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
+            deadline_milliseconds=30_000,
+            stdout_bytes=65_536,
+            stderr_bytes=65_536,
+            argument_count=64,
+            argument_bytes=8_192,
+            aggregate_argument_bytes=65_536,
+            command_line_limit=None,
+            command_line_unit="none",
+            concurrency=1,
+        ),
+        platform_family="posix",
+    )
+    policy = seal_sequential_run_computer_policy(
+        presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+        approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+        limits=limits,
+        predicate_count=1,
+        computer_allowance=2,
+        delegation_lifetime_seconds=600,
+    )
+    return policy, limits
 
 
 class _ExactCurrentness:

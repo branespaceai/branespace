@@ -379,6 +379,143 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         finally:
             fixture.close()
 
+    @unittest.skipUnless(
+        _proxy._OPERATION_CANCELLATION_SIGNAL is not None,
+        "operation cancellation signaling requires POSIX SIGUSR1",
+    )
+    def test_exact_operation_cancellation_signals_once_and_returns_known_response(
+        self,
+    ) -> None:
+        fixture = _SupervisorFixture(cancellation_loop=True)
+        manager = None
+        invocation_thread = None
+        responses = []
+        errors: list[BaseException] = []
+        signalled: list[int] = []
+        other_operation_id = "00000000-0000-4000-8000-000000000014"
+        try:
+            manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
+            proxy = manager.launch(
+                recipe=fixture.recipe,
+                mounted_resource=fixture.mounted,
+                binding=fixture.binding,
+                declaration=fixture.declaration,
+            )
+            lease = proxy.freeze_for_operation(_OPERATION_ID)
+            custody = _exact_custody(proxy)
+            exact_signal = type(custody).signal_exact
+
+            def invoke() -> None:
+                try:
+                    responses.append(
+                        lease.invoke(
+                            request=_request(),
+                            deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+                            limits=fixture.declaration.limits,
+                        )
+                    )
+                except BaseException as exception:
+                    errors.append(exception)
+
+            def signal_exact(exact_custody, signal_number: int):
+                self.assertIs(exact_custody, custody)
+                signalled.append(signal_number)
+                return exact_signal(exact_custody, signal_number)
+
+            invocation_thread = threading.Thread(target=invoke)
+            invocation_thread.start()
+            deadline = time.monotonic() + 1
+            while object.__getattribute__(proxy, "_state") != "dispatched":
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.002)
+
+            with patch.object(type(custody), "signal_exact", new=signal_exact):
+                self.assertFalse(lease.request_cancellation(other_operation_id))
+                self.assertEqual(signalled, [])
+                self.assertTrue(lease.request_cancellation(_OPERATION_ID))
+                self.assertTrue(lease.request_cancellation(_OPERATION_ID))
+
+            invocation_thread.join(3)
+            self.assertFalse(invocation_thread.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual([response.outcome for response in responses], ["cancelled"])
+            self.assertEqual(signalled, [int(signal.SIGUSR1)])
+        finally:
+            if manager is not None:
+                manager.close()
+            if invocation_thread is not None:
+                invocation_thread.join(3)
+            fixture.close()
+
+    def test_unsupported_operation_cancellation_is_false_without_losing_response(
+        self,
+    ) -> None:
+        fixture = _SupervisorFixture()
+        manager = None
+        try:
+            manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
+            proxy = manager.launch(
+                recipe=fixture.recipe,
+                mounted_resource=fixture.mounted,
+                binding=fixture.binding,
+                declaration=fixture.declaration,
+            )
+            lease = proxy.freeze_for_operation(_OPERATION_ID)
+            custody = _exact_custody(proxy)
+
+            with patch.object(_proxy, "_OPERATION_CANCELLATION_SIGNAL", None):
+                self.assertFalse(lease.request_cancellation(_OPERATION_ID))
+                self.assertFalse(lease.request_cancellation(_OPERATION_ID))
+
+            self.assertEqual(object.__getattribute__(proxy, "_state"), "frozen")
+            self.assertTrue(custody.observe_nohang().is_observed_alive)
+            response = lease.invoke(
+                request=_request(),
+                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+                limits=fixture.declaration.limits,
+            )
+            self.assertEqual(response.outcome, "completed")
+        finally:
+            if manager is not None:
+                manager.close()
+            fixture.close()
+
+    def test_operation_cancellation_signal_failure_retains_known_response_path(
+        self,
+    ) -> None:
+        fixture = _SupervisorFixture()
+        manager = None
+        try:
+            manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
+            proxy = manager.launch(
+                recipe=fixture.recipe,
+                mounted_resource=fixture.mounted,
+                binding=fixture.binding,
+                declaration=fixture.declaration,
+            )
+            lease = proxy.freeze_for_operation(_OPERATION_ID)
+            custody = _exact_custody(proxy)
+
+            with patch.object(
+                type(custody),
+                "signal_exact",
+                side_effect=OSError("injected operation cancellation signal failure"),
+            ):
+                self.assertFalse(lease.request_cancellation(_OPERATION_ID))
+
+            self.assertEqual(object.__getattribute__(proxy, "_state"), "frozen")
+            self.assertTrue(custody.observe_nohang().is_observed_alive)
+            response = lease.invoke(
+                request=_request(),
+                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+                limits=fixture.declaration.limits,
+            )
+            self.assertEqual(response.outcome, "completed")
+        finally:
+            if manager is not None:
+                manager.close()
+            fixture.close()
+
     def test_post_freeze_validation_failure_consumes_and_scrubs_transient_request(self) -> None:
         fixture = _SupervisorFixture()
         sentinel = "private-transient-command-sentinel"

@@ -16,7 +16,6 @@ import branespace.app.runtime.agent_run_worker as worker_module
 from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerAgentResultInvalidError,
     AgentRunSequentialWorkerCallbackFailedError,
-    AgentRunSequentialWorkerCallbackInvalidError,
     AgentRunSequentialWorkerHandlerFailedError,
     AgentRunSequentialWorkerLaunchFailedError,
     AgentRunSequentialWorkerProtocolInvalidError,
@@ -458,37 +457,6 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             assert termination is not None
             self.assertTrue(termination.normal_exit)
 
-    def test_computer_callback_is_slice_unsupported_and_never_dispatched(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'hello'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': "
-            "[{'type': 'text', 'text': 'must be ignored'}]}\n"
-        )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
-            host = RecordingHostCallbacks()
-            session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
-
-            with self.assertRaises(AgentRunSequentialWorkerCallbackInvalidError) as raised:
-                session.execute(
-                    semantic_input=_semantic_input(),
-                    host_callbacks=host,
-                )
-
-            self.assertEqual(raised.exception.classification, "callback_invalid")
-            self.assertEqual(host.operations, [])
-            self.assertTrue(session.is_closed)
-            self.assertIsNone(session.clean_termination_evidence)
-            termination = session.termination_evidence
-            self.assertIsNotNone(termination)
-            assert termination is not None
-            self.assertFalse(termination.normal_exit)
-
     def test_wrong_operation_ordinal_aborts_and_reaps_without_host_effect(self) -> None:
         source = (
             "def handle(request, context):\n"
@@ -749,12 +717,17 @@ class RecordingHostCallbacks:
         *,
         memory_items: tuple[str, ...] = (),
         callback_seen: threading.Event | None = None,
+        computer_result: Any = None,
     ) -> None:
         self.operations: list[tuple[str, int, dict[str, Any]]] = []
         self.memory_items = memory_items
         self.callback_seen = callback_seen
         self.model_count = 0
         self.delivery_windows: list[tuple[str, int]] = []
+        self.computer_result = (
+            _computer_callback_result() if computer_result is None else computer_result
+        )
+        self.computer_materializations = 0
 
     def seal_base_blocks(
         self,
@@ -812,6 +785,15 @@ class RecordingHostCallbacks:
             "stop_reason": None,
         }
 
+    def execute_bound_computer(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> DeferredComputerResult:
+        self._record("computer_execution", operation_ordinal, payload)
+        return DeferredComputerResult(self)
+
     @contextmanager
     def callback_delivery_window(
         self,
@@ -847,6 +829,27 @@ class FailingModelHostCallbacks(RecordingHostCallbacks):
             "role": "model_inference",
             "reason": "provider_failed",
         }
+
+
+class DeferredComputerResult:
+    def __init__(self, owner: RecordingHostCallbacks) -> None:
+        self._owner = owner
+
+    def materialize_for_callback_delivery(self) -> Any:
+        self._owner.computer_materializations += 1
+        return self._owner.computer_result
+
+
+class RevokedComputerHostCallbacks(RecordingHostCallbacks):
+    @contextmanager
+    def callback_delivery_window(
+        self,
+        *,
+        operation: str,
+        operation_ordinal: int,
+    ) -> Iterator[bool]:
+        self.delivery_windows.append((operation, operation_ordinal))
+        yield operation != "computer_execution"
 
 
 class LinearizedModelHostCallbacks(RecordingHostCallbacks):
@@ -891,6 +894,31 @@ class LinearizedModelHostCallbacks(RecordingHostCallbacks):
         with self._delivery_lock:
             self._cancelled = True
         self.cancel_complete.set()
+
+
+def _computer_callback_result() -> dict[str, Any]:
+    return {
+        "schema_id": "agent.run.sequential.computer_callback_result.v1",
+        "schema_version": 1,
+        "allowance_ordinal": 1,
+        "allowance_remaining": 0,
+        "delegation_state": "exhausted",
+        "response": {
+            "schema_version": 1,
+            "outcome": "completed",
+            "termination": {"kind": "exit_code", "code": 0},
+            "stdout": {
+                "data_base64": "aGVsbG8=",
+                "byte_count": 5,
+                "complete": True,
+            },
+            "stderr": {
+                "data_base64": "",
+                "byte_count": 0,
+                "complete": True,
+            },
+        },
+    }
 
 
 def _semantic_input(*, memory_mode: str = "disabled") -> AgentRunSequentialWorkerSemanticInput:

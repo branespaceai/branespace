@@ -277,6 +277,20 @@ class SequentialMemoryRecallFactLedger(Protocol):
     def get_relation(self, relation_id: str) -> Relation | None: ...
 
 
+class SequentialMemoryRecallSessionCustody(Protocol):
+    """Durable revision read whose value is rechecked by Move admission."""
+
+    def require_callback_delegation_revision(
+        self,
+        *,
+        run_id: str,
+        delegation_id: str,
+        delegation_scope_digest: str,
+        binding_digest: str,
+        worker_generation_id: str,
+    ) -> int: ...
+
+
 class SequentialMemoryRecallMoveLifecycle(Protocol):
     """The role-specific entry on the ADR-123 JIT Move lifecycle owner."""
 

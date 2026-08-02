@@ -17,13 +17,21 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
     _AgentRunSequentialWorkerSemanticAffinity,
 )
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialCallbackError,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
+    validate_computer_execution_response_payload,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 __all__: tuple[str, ...] = ()
 
 
-class _AgentRunSequentialWorkerComputerCallbackInvalidError(RuntimeError):
-    """Internal marker for one admitted but unsupported computer operation."""
+class _AgentRunSequentialWorkerDeferredComputerResult(Protocol):
+    """Process-local custody whose JSON result exists only at delivery."""
+
+    def materialize_for_callback_delivery(self) -> Mapping[str, Any]: ...
 
 
 class _AgentRunSequentialWorkerCallbackDeliveryWindow(Protocol):
@@ -68,6 +76,13 @@ class _AgentRunSequentialWorkerHostCallbacks(Protocol):
         payload: Mapping[str, Any],
     ) -> Mapping[str, Any]: ...
 
+    def execute_bound_computer(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any] | _AgentRunSequentialWorkerDeferredComputerResult: ...
+
     def callback_delivery_window(
         self,
         *,
@@ -81,6 +96,7 @@ class _AgentRunSequentialWorkerHostCallbacks(Protocol):
 class _AgentRunSequentialWorkerOperationState:
     __slots__ = (
         "base_count",
+        "computer_count",
         "memory_count",
         "memory_recalled",
         "transient_count",
@@ -88,6 +104,7 @@ class _AgentRunSequentialWorkerOperationState:
 
     def __init__(self) -> None:
         self.base_count: int | None = None
+        self.computer_count = 0
         self.memory_count: int | None = None
         self.memory_recalled = False
         self.transient_count = 0
@@ -96,11 +113,39 @@ class _AgentRunSequentialWorkerOperationState:
 def _dispatch_host_operation(
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
-) -> _AgentRunSequentialWorkerOperationResult:
+) -> _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredComputerResult:
     if type(request) is not _AgentRunSequentialWorkerOperationRequest:
         raise ValueError("sequential agent worker operation is invalid.")
     if request.operation == "computer_execution":
-        raise _AgentRunSequentialWorkerComputerCallbackInvalidError from None
+        callback = getattr(host_callbacks, "execute_bound_computer", None)
+        if not callable(callback):
+            return _failed_operation_result(request, reason="unavailable")
+        try:
+            returned = callback(
+                operation_ordinal=request.operation_ordinal,
+                payload=request.payload,
+            )
+        except Exception:
+            return _failed_operation_result(request, reason="unavailable")
+        if type(returned) is _AgentRunSequentialWorkerOperationResult:
+            raise ValueError("sequential agent worker computer callback bypassed custody.")
+        if isinstance(returned, Mapping):
+            compatible = to_json_compatible(returned)
+            try:
+                failure = AgentRunSequentialCallbackError(compatible).payload
+            except TypeError, ValueError:
+                raise ValueError(
+                    "sequential agent worker computer callback result is invalid."
+                ) from None
+            if failure["role"] != "computer_execution":
+                raise ValueError("sequential agent worker computer callback role drifted.")
+            return _AgentRunSequentialWorkerOperationResult(
+                operation=request.operation,
+                operation_ordinal=request.operation_ordinal,
+                state="failed",
+                result=failure,
+            )
+        return returned
     callback_name = {
         "memory_recall": "recall_bound_memory",
         "model_inference": "invoke_bound_model_inference",
@@ -145,9 +190,13 @@ def _send_callback_result_in_delivery_window(
     affinity: _AgentRunSequentialWorkerSemanticAffinity,
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
-    result: _AgentRunSequentialWorkerOperationResult,
+    dispatched: (
+        _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredComputerResult
+    ),
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
+    state: _AgentRunSequentialWorkerOperationState,
     send_operation_result: Callable[..., None],
-) -> None:
+) -> _AgentRunSequentialWorkerOperationResult:
     """Linearize final callback currentness with its exact IPC enqueue."""
 
     callback = getattr(host_callbacks, "callback_delivery_window", None)
@@ -164,6 +213,24 @@ def _send_callback_result_in_delivery_window(
     with window as delivery_current:
         if type(delivery_current) is not bool or not delivery_current:
             raise ValueError("sequential agent worker callback delivery was revoked.")
+        result = dispatched
+        if (
+            request.operation == "computer_execution"
+            and type(result) is _AgentRunSequentialWorkerOperationResult
+            and result.state != "failed"
+        ):
+            raise ValueError("sequential agent worker computer callback bypassed custody.")
+        if type(result) is not _AgentRunSequentialWorkerOperationResult:
+            if request.operation != "computer_execution":
+                raise ValueError("sequential agent worker callback result is invalid.")
+            result = _materialize_computer_result(dispatched, request=request)
+            if result.state == "succeeded":
+                result = _validate_and_record_operation_result(
+                    request,
+                    result,
+                    semantic_input=semantic_input,
+                    state=state,
+                )
         send_operation_result(
             control,
             identity,
@@ -171,6 +238,7 @@ def _send_callback_result_in_delivery_window(
             result,
             deadline_monotonic_ns=(time.monotonic_ns() + _SEMANTIC_ENQUEUE_MAX_WAIT_NS),
         )
+        return result
 
 
 def _admit_operation_request(
@@ -228,6 +296,7 @@ def _validate_and_record_operation_result(
     request: _AgentRunSequentialWorkerOperationRequest,
     result: _AgentRunSequentialWorkerOperationResult,
     *,
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
     state: _AgentRunSequentialWorkerOperationState,
 ) -> _AgentRunSequentialWorkerOperationResult:
     payload = to_json_compatible(result.result)
@@ -239,11 +308,42 @@ def _validate_and_record_operation_result(
             state.memory_count = _memory_result_count(payload)
         elif request.operation == "model_inference":
             _require_model_result(payload)
+        elif request.operation == "computer_execution":
+            _require_computer_result(
+                payload,
+                semantic_input=semantic_input,
+                expected_allowance_ordinal=state.computer_count + 1,
+            )
+            state.computer_count += 1
         else:
             raise ValueError("sequential agent worker operation response is invalid.")
     except TypeError, ValueError:
         return _failed_operation_result(request, reason="response_invalid")
     return result
+
+
+def _materialize_computer_result(
+    custody: _AgentRunSequentialWorkerDeferredComputerResult,
+    *,
+    request: _AgentRunSequentialWorkerOperationRequest,
+) -> _AgentRunSequentialWorkerOperationResult:
+    materialize = getattr(custody, "materialize_for_callback_delivery", None)
+    if not callable(materialize):
+        raise TypeError("computer result custody is invalid.")
+    compatible = to_json_compatible(materialize())
+    if type(compatible) is not dict:
+        raise TypeError("computer result materialization is invalid.")
+    state = (
+        "failed"
+        if compatible.get("schema_id") == "agent.run.sequential.callback_error.v1"
+        else "succeeded"
+    )
+    return _AgentRunSequentialWorkerOperationResult(
+        operation=request.operation,
+        operation_ordinal=request.operation_ordinal,
+        state=state,
+        result=compatible,
+    )
 
 
 def _text_blocks(
@@ -353,6 +453,49 @@ def _require_model_result(value: Any) -> None:
     ):
         raise ValueError("sequential agent worker model result is invalid.")
     _text_blocks(value["output"], allow_empty_text=True)
+
+
+def _require_computer_result(
+    value: Any,
+    *,
+    semantic_input: AgentRunSequentialWorkerSemanticInput,
+    expected_allowance_ordinal: int,
+) -> None:
+    if (
+        type(value) is not dict
+        or set(value)
+        != {
+            "allowance_ordinal",
+            "allowance_remaining",
+            "delegation_state",
+            "response",
+            "schema_id",
+            "schema_version",
+        }
+        or value["schema_id"] != "agent.run.sequential.computer_callback_result.v1"
+        or value["schema_version"] != 1
+    ):
+        raise ValueError("sequential agent worker computer result is invalid.")
+    ordinal = value["allowance_ordinal"]
+    remaining = value["allowance_remaining"]
+    delegation_state = value["delegation_state"]
+    plan = semantic_input.provider_context["computer_plan"]
+    allowance_total = plan["allowance_total"]
+    if (
+        type(ordinal) is not int
+        or ordinal != expected_allowance_ordinal
+        or type(remaining) is not int
+        or remaining != allowance_total - ordinal
+        or remaining < 0
+        or delegation_state not in ("active", "exhausted", "expired")
+        or (delegation_state == "exhausted") != (remaining == 0)
+    ):
+        raise ValueError("sequential agent worker computer allowance is invalid.")
+    descriptor = plan["safe_resource_descriptor"]
+    validate_computer_execution_response_payload(
+        value["response"],
+        contract_id=descriptor["contract_id"],
+    )
 
 
 def _failed_operation_result(

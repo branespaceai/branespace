@@ -245,16 +245,17 @@ role, but the semantic document, closed schemas, four independently reproduced
 digests, references, sidecars, pins, and conformance evidence remain required
 before any provider can claim or execute the profile. The source package,
 semantic document, schemas, and four digests now exist. The external Agentic
-Engine `0.2.0` source candidate carries the exact reference, sidecar, and
-worker-only handler identity. Core's private fixture-only executable spine now
-clean-execs that handler, sends semantic input/settings/plan, mediates sealing,
-bound Recall and repeatable bound-model callbacks through real SQLite
-just-in-time Moves, terminalizes known outcomes and cancellation, attempts
-bound post-terminal Observe, and supports metadata-only restart inspection.
-It remains unexposed: real challenge/presenter consent, computer T0/T1/T2 and
-operation approval/provider delivery, route/CLI/HTTP eligibility, immutable
-cross-repository pins, the complete matrix, and external review remain
-outstanding.
+Engine `0.3.0` source candidate carries the exact reference, sidecar, and
+worker-only handler identity and has a current-Core exact-source proof of three
+ordered computer -> model -> computer Moves. Core's production-shaped private
+`local.cli` application path now performs real one-use initial consent,
+optional per-operation consent, atomic computer T1/T2 custody, shared physical
+locking and quarantine, cancellation races, one-shot result delivery, and
+metadata-only non-resuming restart inspection. It remains publicly unexposed:
+there is no sequential CLI command, HTTP route, Web Shell presenter proof, or
+profile-eligibility path, and the proof supplies no production OS computer
+provider. Source candidates, pins, and matrices remain conformance evidence,
+not release authority.
 
 ## Proposed Decisions
 

@@ -1,4 +1,4 @@
-"""Exact cancellation-currentness fence for the ADR-123 Sub-goal-1 slice."""
+"""Exact cancellation-currentness fence for the ADR-123 sequential profile."""
 
 from __future__ import annotations
 
@@ -12,6 +12,11 @@ from branespace.app.services.agent_runs.sequential.currentness_contracts import 
     SequentialExecutionCurrentnessState,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
+from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApproval,
+    SequentialComputerOperationApprovalInvalidationCode,
+    SequentialComputerOperationApprovalState,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
@@ -22,6 +27,9 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import Job, JobState, Run, RunState
+from branespace.kernel.ports.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalStore,
+)
 from branespace.kernel.ports.transactions import TransactionScope
 
 _CANCELLATION_REASONS = frozenset(
@@ -37,7 +45,7 @@ _LIVE_DELEGATION_STATES = frozenset(
 
 
 class SequentialCancellationIntegrityError(RuntimeError):
-    """Cancellation cannot safely mutate the exact Sub-goal-1 aggregate."""
+    """Cancellation cannot safely mutate the exact sequential aggregate."""
 
 
 class SequentialCancellationCurrentnessUnavailable(RuntimeError):
@@ -53,26 +61,41 @@ class SequentialCancellationTransactionVerifier(Protocol):
 class SequentialAgentRunCancellationIntegrityFence:
     """Fail-closed cancellation fence over one exact execution custody.
 
-    Sub-goal 1 has no computer callback or approval implementation.  Its
-    invalidation hook is consequently a verified no-op: both cancellation
-    barriers prove that no allowance was reserved and no operation is active.
+    Computer allowance reservations and a currently admitted operation are
+    valid members of the aggregate.  Cancellation serializes against their
+    current delegation revision; an admitted operation may subsequently reach
+    its one known T2 while preserving ``revoked``.
+
+    A prepared or approved per-operation request is invalidated in the same
+    transaction, before the delegation revocation CAS.  A consumed approval
+    is already terminal and belongs to the active-operation path instead.
     """
 
-    __slots__ = ("_currentness", "_transactions")
+    __slots__ = ("_approvals", "_currentness", "_transactions")
 
     def __init__(
         self,
         *,
         transactions: SequentialCancellationTransactionVerifier,
         currentness: SequentialAgentExecutionCurrentnessCustody,
+        approvals: SequentialComputerOperationApprovalStore,
     ) -> None:
         if (
             not callable(getattr(transactions, "require_active", None))
             or type(currentness) is not SequentialAgentExecutionCurrentnessCustody
+            or not callable(getattr(approvals, "get_nonterminal_for_run", None))
+            or not callable(
+                getattr(
+                    approvals,
+                    "invalidate_for_cancellation_in_current_transaction",
+                    None,
+                )
+            )
         ):
             raise TypeError("sequential cancellation integrity collaborators are incomplete.")
         self._transactions = transactions
         self._currentness = currentness
+        self._approvals = approvals
 
     def require_cancellation_current_in_transaction(
         self,
@@ -86,7 +109,7 @@ class SequentialAgentRunCancellationIntegrityFence:
         """Admit only the exact currentness state implied by the reason."""
 
         self._transactions.require_active(scope)
-        _require_subgoal1_root_without_computer_operation(job, run, delegation)
+        _require_live_sequential_root(job, run, delegation)
         try:
             result = self._currentness.inspect_lifecycle_currentness(
                 phase=SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
@@ -99,7 +122,7 @@ class SequentialAgentRunCancellationIntegrityFence:
                 "sequential cancellation currentness is unavailable."
             ) from None
         _require_cancellation_currentness_result(result, reason_code=reason_code)
-        _require_subgoal1_root_without_computer_operation(job, run, delegation)
+        _require_live_sequential_root(job, run, delegation)
 
     def invalidate_pending_computer_approval_in_transaction(
         self,
@@ -108,16 +131,65 @@ class SequentialAgentRunCancellationIntegrityFence:
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
+        worker_generation_id: str,
+        next_callback_ordinal: int,
         reason: str,
+        transitioned_at: str,
     ) -> None:
-        """Verify the closed Sub-goal-1 absence invariant without mutating it."""
+        """Invalidate one exact nonterminal T0 approval before revocation."""
 
         self._transactions.require_active(scope)
         if reason != "run_cancelled":
             raise SequentialCancellationIntegrityError(
                 "computer approval invalidation reason is invalid."
             )
-        _require_subgoal1_root_without_computer_operation(job, run, delegation)
+        if (
+            type(worker_generation_id) is not str
+            or not worker_generation_id
+            or type(next_callback_ordinal) is not int
+            or next_callback_ordinal < 1
+        ):
+            raise SequentialCancellationIntegrityError(
+                "computer approval cancellation lineage is invalid."
+            )
+        _require_live_sequential_root(job, run, delegation)
+        pending = self._approvals.get_nonterminal_for_run(run.id)
+        if pending is not None and not _pending_approval_matches_root(
+            pending,
+            job=job,
+            run=run,
+            delegation=delegation,
+            worker_generation_id=worker_generation_id,
+            next_callback_ordinal=next_callback_ordinal,
+        ):
+            raise SequentialCancellationIntegrityError(
+                "pending computer approval lineage is invalid."
+            )
+        invalidated = self._approvals.invalidate_for_cancellation_in_current_transaction(
+            scope=scope,
+            run_id=run.id,
+            transitioned_at=transitioned_at,
+        )
+        if pending is None:
+            if invalidated is not None:
+                raise SequentialCancellationIntegrityError(
+                    "computer approval invalidation created a record."
+                )
+        elif (
+            type(invalidated) is not SequentialComputerOperationApproval
+            or invalidated.approval_id != pending.approval_id
+            or invalidated.state is not SequentialComputerOperationApprovalState.INVALIDATED
+            or invalidated.invalidation_code
+            is not SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
+            or invalidated.payload["state_changed_at"] != transitioned_at
+        ):
+            raise SequentialCancellationIntegrityError(
+                "computer approval cancellation invalidation is unproven."
+            )
+        if self._approvals.get_nonterminal_for_run(run.id) is not None:
+            raise SequentialCancellationIntegrityError(
+                "pending computer approval survived cancellation invalidation."
+            )
 
 
 def _require_cancellation_currentness_result(
@@ -144,7 +216,7 @@ def _require_cancellation_currentness_result(
         )
 
 
-def _require_subgoal1_root_without_computer_operation(
+def _require_live_sequential_root(
     job: Job,
     run: Run,
     delegation: SequentialRunDelegation,
@@ -160,12 +232,9 @@ def _require_subgoal1_root_without_computer_operation(
         or delegation.scope.job_id != job.id
         or delegation.scope.run_id != run.id
         or delegation.state not in _LIVE_DELEGATION_STATES
-        or delegation.allowance_reserved != 0
-        or delegation.next_allowance_ordinal != 1
-        or delegation.active_operation_id is not None
     ):
         raise SequentialCancellationIntegrityError(
-            "Sub-goal-1 cancellation root or computer absence invariant changed."
+            "sequential cancellation root is no longer live."
         )
     try:
         metadata = validate_sequential_agent_run_job_metadata(job.payload)
@@ -183,5 +252,35 @@ def _require_subgoal1_root_without_computer_operation(
             raise ValueError
     except Exception:
         raise SequentialCancellationIntegrityError(
-            "Sub-goal-1 cancellation lineage changed."
+            "sequential cancellation lineage changed."
         ) from None
+
+
+def _pending_approval_matches_root(
+    approval: SequentialComputerOperationApproval,
+    *,
+    job: Job,
+    run: Run,
+    delegation: SequentialRunDelegation,
+    worker_generation_id: str,
+    next_callback_ordinal: int,
+) -> bool:
+    if type(approval) is not SequentialComputerOperationApproval or approval.state not in {
+        SequentialComputerOperationApprovalState.PREPARED,
+        SequentialComputerOperationApprovalState.APPROVED,
+    }:
+        return False
+    payload = approval.payload
+    scope = delegation.scope.payload
+    return (
+        delegation.state is SequentialRunDelegationState.ACTIVE
+        and payload["invocation_id"] == scope["invocation_id"]
+        and payload["job_id"] == job.id
+        and payload["run_id"] == run.id
+        and payload["delegation_id"] == delegation.delegation_id
+        and payload["expected_delegation_revision"] == delegation.revision
+        and payload["prospective_allowance_ordinal"] == delegation.next_allowance_ordinal
+        and payload["worker_generation_id"] == worker_generation_id
+        and payload["callback_ordinal"] == next_callback_ordinal
+        and delegation.active_operation_id is None
+    )

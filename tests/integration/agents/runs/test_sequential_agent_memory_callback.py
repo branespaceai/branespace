@@ -79,12 +79,31 @@ _OUTCOME_ID = "00000000-0000-4000-8000-000000000006"
 _RELATION_ID = "00000000-0000-4000-8000-000000000007"
 _RELATION_SOURCE_ID = "00000000-0000-4000-8000-000000000008"
 _DELEGATION_ID = "00000000-0000-4000-8000-000000000009"
+_WORKER_GENERATION_ID = "00000000-0000-4000-8000-00000000000a"
 _DIGEST = "sha256:" + ("a" * 64)
 _RUNTIME_REVISION = "sha256:" + ("b" * 64)
 _NOW = "2026-08-01T12:00:00Z"
 
 
 class SequentialAgentMemoryCallbackTests(unittest.TestCase):
+    def test_recall_refreshes_delegation_revision_before_move_admission(self) -> None:
+        ledger = _Ledger()
+        owner = _Owner(state="empty", items=())
+        lifecycle = _Lifecycle()
+        callback = _bound_callback(
+            owner=owner,
+            ledger=ledger,
+            lifecycle=lifecycle,
+            delegation_revision=3,
+        )
+
+        callback.recall()
+
+        self.assertEqual(
+            lifecycle.move_metadata["delegation_revision_at_admission"],
+            3,
+        )
+
     def test_real_adr121_custody_uses_one_sqlite_t1_and_t2_fact_pair(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             joined = _build_profile_fixture(
@@ -153,6 +172,7 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                 def revalidate() -> None:
                     return None
 
+                session = _SQLiteSession(transactions)
                 lifecycle = SequentialAgentMoveLifecycleOwner(
                     job=job,
                     run=run,
@@ -160,7 +180,7 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     runtime_store=runtime_store,
                     runtime=runtime,
                     transactions=transactions,
-                    session=_SQLiteSession(transactions),
+                    session=session,
                 )
                 identity = SequentialMemoryRecallIdentity(
                     invocation_id=_INVOCATION_ID,
@@ -206,6 +226,8 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     lifecycle=lifecycle,
                     facts=facts,
                     revalidate=revalidate,
+                    session=session,
+                    worker_generation_id=_WORKER_GENERATION_ID,
                 )
 
                 result = callback.recall()
@@ -332,6 +354,8 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
             lifecycle=None,
             facts=None,
             revalidate=None,
+            session=None,
+            worker_generation_id=None,
         )
 
         with self.assertRaisesRegex(
@@ -463,6 +487,9 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
 
 
 class _Lifecycle:
+    def __init__(self) -> None:
+        self.move_metadata: Mapping[str, Any] = {}
+
     def invoke_memory_recall(
         self,
         *,
@@ -470,6 +497,7 @@ class _Lifecycle:
         facts: Any,
         execute_effect: Callable[..., SequentialMoveEffect[Any]],
     ) -> SequentialMoveCallbackResult[Any]:
+        self.move_metadata = move_metadata
         running = _move(MoveState.RUNNING, payload=move_metadata)
         scope = TransactionScope()
         intent = facts.append_memory_recall_intent_in_current_transaction(
@@ -502,6 +530,30 @@ class _Lifecycle:
         )
 
 
+class _RevisionSession:
+    def __init__(self, revision: int = 1) -> None:
+        self._revision = revision
+
+    def require_callback_delegation_revision(
+        self,
+        *,
+        run_id: str,
+        delegation_id: str,
+        delegation_scope_digest: str,
+        binding_digest: str,
+        worker_generation_id: str,
+    ) -> int:
+        if (
+            run_id != _RUN_ID
+            or delegation_id != _DELEGATION_ID
+            or delegation_scope_digest != _DIGEST
+            or binding_digest != _DIGEST
+            or worker_generation_id != _WORKER_GENERATION_ID
+        ):
+            raise RuntimeError("fixture callback delegation changed")
+        return self._revision
+
+
 class _SQLiteSession:
     def __init__(self, transactions: SQLiteUnitOfWork) -> None:
         self._transactions = transactions
@@ -516,6 +568,25 @@ class _SQLiteSession:
         self._transactions.require_active(scope)
         if role is not SequentialMoveRole.MEMORY_RECALL or callback_ordinal != 1:
             raise RuntimeError("fixture callback admission mismatch")
+        return 1
+
+    def require_callback_delegation_revision(
+        self,
+        *,
+        run_id: str,
+        delegation_id: str,
+        delegation_scope_digest: str,
+        binding_digest: str,
+        worker_generation_id: str,
+    ) -> int:
+        if (
+            not run_id
+            or delegation_id != _DELEGATION_ID
+            or delegation_scope_digest != _DIGEST
+            or binding_digest != _DIGEST
+            or worker_generation_id != _WORKER_GENERATION_ID
+        ):
+            raise RuntimeError("fixture callback delegation changed")
         return 1
 
     def callback_delivery_is_current(
@@ -736,6 +807,7 @@ def _bound_callback(
     owner: _Owner,
     ledger: _Ledger,
     lifecycle: _Lifecycle,
+    delegation_revision: int = 1,
 ) -> SequentialMemoryRecallCallback:
     identity = SequentialMemoryRecallIdentity(
         invocation_id=_INVOCATION_ID,
@@ -771,6 +843,8 @@ def _bound_callback(
         lifecycle=lifecycle,
         facts=facts,
         revalidate=lambda: None,
+        session=_RevisionSession(delegation_revision),
+        worker_generation_id=_WORKER_GENERATION_ID,
     )
 
 

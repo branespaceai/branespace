@@ -140,11 +140,12 @@ class ComputerExecutionStore(Protocol):
         ...
 
     def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]:
-        """Return deduplicated locks derived from canonical intent facts.
+        """Return deduplicated canonical and common operational locks.
 
         A missing, corrupt, mismatched, or unterminated operation projection is
-        conservatively quarantining. The result is ordered by first canonical
-        intent-event sequence.
+        conservatively quarantining. Run-delegated reservations share this
+        admission namespace even though their operation records use another
+        closed schema.
         """
         ...
 

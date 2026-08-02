@@ -48,6 +48,11 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+)
 from branespace.kernel.domain.agents.sequential_contracts import (
     AgentRunSequentialContractValidationError,
     AgentRunSequentialWorkerSettings,
@@ -73,7 +78,7 @@ _PRIVATE_MODEL_OUTPUT = "sequential-private-model-output-52240977"
 _PRIVATE_PROVIDER_RESULT = "sequential-private-provider-result-704b1bb2"
 _PRIVATE_HANDLE_TEXT = "sequential-private-handle-text-c5108f70"
 _PRIVATE_PLUGIN_SETTINGS = "sequential-private-plugin-settings-c4c5de02"
-_PRIVATE_CHALLENGE_TOKEN = "sequential-private-challenge-token-24abc82f"
+_PRIVATE_CHALLENGE_TOKEN = "sequential-private-challenge-token-24abc82c"
 _PRIVATE_PROVIDER_EXCEPTION = "sequential-private-provider-exception-4ea5e349"
 _PRIVATE_MEMORY_TEXT = "sequential-private-memory-text-638c4e63"
 _PRIVATE_MEMORY_SCORE = "sequential-private-memory-score-d9d1b27e"
@@ -213,8 +218,19 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
         exact_model_runtime_source = dependency_fixtures._model_runtime_source
         exact_memory_runtime_source = memory_provider_fixtures._runtime_source
 
-        def sentinel_model_runtime_source(model_call_log: Path, *, behavior: str = "fixed") -> str:
-            source = exact_model_runtime_source(model_call_log, behavior=behavior)
+        def sentinel_model_runtime_source(
+            model_call_log: Path,
+            *,
+            behavior: str = "fixed",
+            fixed_output_text: str | None = None,
+        ) -> str:
+            source = exact_model_runtime_source(
+                model_call_log,
+                behavior=behavior,
+                fixed_output_text=(
+                    _PRIVATE_MODEL_OUTPUT if fixed_output_text is None else fixed_output_text
+                ),
+            )
             handler_marker = "def handle_model_infer(request):\n"
             if source.count(handler_marker) != 1:
                 raise AssertionError("model provider fixture handler changed")
@@ -226,14 +242,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 + "        raise AssertionError('model provider input mismatch')\n",
                 1,
             )
-            output_marker = 'output_text = "retain"'
-            if source.count(output_marker) != 1:
-                raise AssertionError("model provider fixture output changed")
-            return source.replace(
-                output_marker,
-                f"output_text = {_PRIVATE_MODEL_OUTPUT!r}",
-                1,
-            )
+            return source
 
         def sentinel_memory_runtime_source(
             *, provider_number: int, log_path: Path, recall_items: tuple[str, ...] = ()
@@ -537,13 +546,14 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                     _PRIVATE_FAILURE,
                 )
 
-    def test_computer_callback_is_rejected_before_any_computer_move_or_dispatch(self) -> None:
+    def test_computer_callback_completes_known_launch_failed_observation(self) -> None:
         source = (
             "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
+            "    observed = context.execute_bound_computer(request={"
             "'schema_version': 1, 'executable': '/bin/printf', "
             "'arguments': ['%s', 'must-not-dispatch'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
+            "    return {'schema_version': 1, 'output': "
+            "[{'type': 'text', 'text': observed['response']['outcome']}]}\n"
         )
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -554,15 +564,41 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
         ):
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
-            self.assertEqual((result.state, result.reason_code), ("failed", "callback_invalid"))
+            self.assertEqual(result.state, "succeeded")
+            self.assertEqual(result.response["move_count"], 1)
+            self.assertEqual(
+                result.response["output"],
+                [{"type": "text", "text": "launch_failed"}],
+            )
             self._assert_runtime_terminal(
                 arranged.app_home,
                 job_id=result.job_id,
                 run_id=result.run_id,
-                job_state=JobState.FAILED,
-                run_state=RunState.FAILED,
-                move_states=(),
+                job_state=JobState.COMPLETED,
+                run_state=RunState.COMPLETED,
+                move_states=(MoveState.COMPLETED,),
             )
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                operation = connection.execute(
+                    "SELECT state, provider_outcome FROM agent_run_sequential_computer_operations"
+                ).fetchone()
+                event_types = tuple(
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT event_type FROM events ORDER BY sequence"
+                    ).fetchall()
+                )
+                relation_types = tuple(
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT relation_type FROM relations ORDER BY created_at, id"
+                    ).fetchall()
+                )
+            self.assertEqual(tuple(operation), ("terminal_recorded", "launch_failed"))
+            self.assertIn(SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE, event_types)
+            self.assertIn(SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE, event_types)
+            self.assertIn(SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE, relation_types)
+            self._assert_database_family_absent(arranged.app_home, "must-not-dispatch")
 
     def test_full_composition_drift_precedes_the_worker_failure_code(self) -> None:
         source = f"def handle(request, context):\n    raise RuntimeError({_PRIVATE_FAILURE!r})\n"

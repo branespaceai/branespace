@@ -98,6 +98,16 @@ _MODEL_FACT_EVENT_TYPES = (
 
 
 class SequentialAgentModelCallbackTests(unittest.TestCase):
+    def test_callback_refreshes_delegation_revision_before_move_admission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
+            harness.session.delegation_revision = 3
+
+            harness.callback.invoke(layout=_layout(), generation={})
+
+            moves = harness.runtime_store.list_moves_for_run(harness.run_id)
+            self.assertEqual(len(moves), 1)
+            self.assertEqual(moves[0].payload["delegation_revision_at_admission"], 3)
+
     def test_success_invokes_one_exact_leaf_and_persists_only_content_free_facts(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
             captured_requests: list[Any] = []
@@ -448,6 +458,26 @@ class _SessionCustody:
         self._transactions = transactions
         self.currentness_checks: list[tuple[str, str, int, str, str]] = []
         self.effect_state: str | None = None
+        self.delegation_revision = 1
+
+    def require_callback_delegation_revision(
+        self,
+        *,
+        run_id: str,
+        delegation_id: str,
+        delegation_scope_digest: str,
+        binding_digest: str,
+        worker_generation_id: str,
+    ) -> int:
+        if (
+            not run_id
+            or delegation_id != _DELEGATION_ID
+            or delegation_scope_digest != _DELEGATION_DIGEST
+            or binding_digest != _BINDING_DIGEST
+            or worker_generation_id != _WORKER_GENERATION_ID
+        ):
+            raise RuntimeError("fixture callback delegation currentness changed")
+        return self.delegation_revision
 
     def require_callback_admission_in_current_transaction(
         self,
@@ -459,7 +489,7 @@ class _SessionCustody:
         self._transactions.require_active(scope)
         if role is not SequentialMoveRole.MODEL_INFERENCE or callback_ordinal < 1:
             raise RuntimeError("fixture callback admission is invalid")
-        return 1
+        return self.delegation_revision
 
     def callback_delivery_is_current(
         self,
