@@ -114,6 +114,7 @@ class _Behavior:
         abandon_always_fails: bool = False,
         close_always_fails: bool = False,
         ignore_host_shutdown: bool = False,
+        start_error: SequentialHttpChallengeStartError | None = None,
     ) -> None:
         self.preparation = preparation
         self.block_start = block_start
@@ -121,6 +122,7 @@ class _Behavior:
         self.abandon_always_fails = abandon_always_fails
         self.close_always_fails = close_always_fails
         self.ignore_host_shutdown = ignore_host_shutdown
+        self.start_error = start_error
         self.lock = threading.Lock()
         self.owner_calls: list[tuple[str, int]] = []
         self.abandon_reasons: list[SequentialHttpChallengeAbandonReason] = []
@@ -214,6 +216,8 @@ class _FakeOwner:
         self._record("start")
         with self._behavior.lock:
             self._behavior.start_count += 1
+        if self._behavior.start_error is not None:
+            raise self._behavior.start_error
         live_control.publish(_FakeLiveControl(self._behavior))
         self._behavior.start_entered.set()
         if self._behavior.block_start and not self._behavior.finish_start.wait(2.0):
@@ -722,6 +726,40 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertEqual(behavior.decide_count, 0)
         self.assertEqual(behavior.start_count, 1)
         self.assertTrue(manager.close().complete)
+
+    def test_owner_start_dispositions_survive_the_challenge_lane(self) -> None:
+        for disposition in SequentialHttpChallengeStartDisposition:
+            with self.subTest(disposition=disposition.value):
+                preparation = _preparation(web=True)
+                behavior = _Behavior(
+                    preparation,
+                    start_error=SequentialHttpChallengeStartError(disposition),
+                )
+                manager = _manager(behavior)
+                self.addCleanup(_safe_close, manager)
+                result = preparation.prepare_result
+                assert result is not None
+                manager.prepare(result.challenge_packet.prepare_request)
+                manager.decide_initial_approval(
+                    challenge_id=result.challenge_packet.challenge_id,
+                    command=_initial_command(result),
+                )
+                preflight, reservation = _start_preflight_and_reservation(
+                    manager,
+                    result,
+                    idempotency_key=f"typed-start-{disposition.value}",
+                )
+
+                with self.assertRaises(SequentialHttpChallengeStartError) as raised:
+                    manager.start_run(preflight=preflight, reservation=reservation)
+
+                self.assertIs(raised.exception.disposition, disposition)
+                self.assertEqual(behavior.start_count, 1)
+                self.assertEqual(
+                    behavior.abandon_reasons,
+                    [SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN],
+                )
+                self.assertTrue(manager.close().complete)
 
     def test_expiry_retries_destructive_abandon_then_closes_and_forgets(self) -> None:
         clock = _UtcClock(datetime(2026, 8, 2, 10, 0, 1, tzinfo=UTC))

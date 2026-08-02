@@ -19,6 +19,8 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpChallengePreparationResult,
+    SequentialHttpChallengeStartDisposition,
+    SequentialHttpChallengeStartError,
     SequentialHttpInitialApprovalCommand,
     SequentialHttpInitialApprovalOutcome,
     SequentialHttpLiveRunControl,
@@ -708,6 +710,19 @@ class _SequentialHttpChallengeLane:
             if not self._close_owner(owner):
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
             envelope.reply.set_result(result)
+        except SequentialHttpChallengeStartError as exc:
+            if (
+                type(exc) is SequentialHttpChallengeStartError
+                and type(exc.disposition) is SequentialHttpChallengeStartDisposition
+            ):
+                error: BaseException = SequentialHttpChallengeStartError(exc.disposition)
+            else:
+                error = SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            envelope.reply.set_exception(error)
+            self._abandon_and_close(
+                owner,
+                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
+            )
         except BaseException:
             envelope.reply.set_exception(
                 SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
