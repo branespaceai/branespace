@@ -11,9 +11,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/agent_runs/sequential"
-ceiling = 69
+ceiling = 71
 owner = "ADR-123"
-reason = "Keep the internal sequential runtime split across lifecycle, consumption authority, explicit fixture seams, currentness, Memory generation custody, model and computer callbacks, trusted approval, cancellation, terminal integrity, inspection, composition owners, and the public preparation/custody boundary."
+reason = "Keep the internal sequential runtime split across lifecycle, consumption authority, explicit fixture seams, currentness, Memory generation custody and preparation, model and computer callbacks, trusted approval, cancellation, terminal integrity, inspection, composition owners, and the public preparation/foreground-execution custody boundaries."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -43,9 +43,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/runs"
-ceiling = 38
+ceiling = 39
 owner = "ADR-123"
-reason = "Keep ADR-123 lifecycle, transactional authority, currentness, Memory, model, challenge expiry, computer approval, cancellation, session, inspection, terminalization, and public preparation conformance in focused integration modules."
+reason = "Keep ADR-123 lifecycle, transactional authority, currentness, Memory, model, challenge expiry, computer approval, cancellation, session, inspection, terminalization, and disabled/bound public preparation conformance in focused integration modules."
 review_by = 2026-10-31
 
 [[exceptions]]

@@ -102,6 +102,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/shell/authority-handoff",
                 "post",
             ): 1,
+            (
+                "features/local_access/presenter_routes.py",
+                "/api/v1/shell/presenter-sessions",
+                "post",
+            ): 1,
         }
         optional_allowed_routes = {
             (
@@ -155,7 +160,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            48,
+            49,
         )
         self.assertEqual(
             tuple(
