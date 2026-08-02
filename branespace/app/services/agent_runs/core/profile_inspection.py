@@ -1,10 +1,10 @@
 """Profile-aware, metadata-only inspection dispatch for durable agent Runs.
 
 The discriminator performs one fresh read of the requested Job before choosing
-an inspector.  It validates the complete profile-specific Job metadata rather
-than trusting one payload field.  Selection therefore cannot mount a plugin,
-resolve a provider, acquire a live owner, or turn corrupt metadata into a
-partially populated inspection result.
+an inspector.  An exact sequential Job/profile pair routes to the sequential
+inspector, which owns complete structural validation and its exact null-record
+invalid envelope.  Legacy profiles retain their complete metadata validation.
+Selection cannot mount a plugin, resolve a provider, or acquire a live owner.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from branespace.kernel.domain.agents.agent_run_facts import (
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_JOB_TYPE,
+    AGENT_RUN_LIFECYCLE_INVALID_REASON,
 )
 from branespace.kernel.domain.agents.memory_aware_facts import (
     parse_agent_run_memory_aware_job_metadata_payload,
@@ -48,9 +49,6 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
-    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.substrate.events import require_non_empty
 
@@ -62,6 +60,7 @@ __all__ = (
 )
 
 _SIGNED_64_MAX = (1 << 63) - 1
+_MISSING_JOB_LEGACY_ERRORS = ("job row count must be exactly 1; found 0.",)
 _LEGACY_EXECUTION_PROFILES = frozenset(
     {
         AGENT_RUN_EXECUTION_PROFILE,
@@ -110,8 +109,12 @@ class ProfileAwareAgentRunInspectionResult:
             raise TypeError("profile_kind is invalid.")
 
         if self.profile_kind is AgentRunInspectionProfileKind.LEGACY:
+            legacy_profile_selected = self.execution_profile in _LEGACY_EXECUTION_PROFILES or (
+                self.execution_profile is None
+                and _is_exact_missing_job_legacy_inspection(self.legacy_inspection)
+            )
             valid = (
-                self.execution_profile in _LEGACY_EXECUTION_PROFILES
+                legacy_profile_selected
                 and type(self.legacy_inspection) is AgentRunInspectionResult
                 and self.sequential_inspection is None
                 and self.reason_code is None
@@ -163,7 +166,7 @@ def inspect_agent_run_by_profile(
     after_sequence: int = 0,
     page_limit: int = SEQUENTIAL_INSPECTION_DEFAULT_PAGE_LIMIT,
 ) -> ProfileAwareAgentRunInspectionResult:
-    """Select one metadata-only inspector from one freshly validated Job root."""
+    """Select one metadata-only inspector from one fresh Job discriminator."""
 
     normalized_job_id = require_non_empty("job_id", job_id)
     _require_paging_bounds(
@@ -175,6 +178,26 @@ def inspect_agent_run_by_profile(
         app_home=app_home,
         job_id=normalized_job_id,
     )
+    if unavailable_reason is AgentRunInspectionDispatchReason.JOB_NOT_FOUND:
+        legacy = inspect_agent_run(app_home, normalized_job_id)
+        if not _is_exact_missing_job_legacy_inspection(legacy):
+            # A second-read mismatch means the missing-Job premise changed or
+            # became unreadable.  Never expose a newly appeared sequential root
+            # through the legacy projection chosen from the earlier snapshot.
+            return _dispatch_failure(
+                app_home=app_home,
+                job_id=normalized_job_id,
+                reason=AgentRunInspectionDispatchReason.PROFILE_INVALID,
+            )
+        return ProfileAwareAgentRunInspectionResult(
+            app_home=app_home,
+            job_id=normalized_job_id,
+            profile_kind=AgentRunInspectionProfileKind.LEGACY,
+            execution_profile=None,
+            legacy_inspection=legacy,
+            sequential_inspection=None,
+            reason_code=None,
+        )
     if unavailable_reason is not None:
         return _dispatch_failure(
             app_home=app_home,
@@ -249,11 +272,15 @@ def _read_validated_execution_profile(
     if job.job_type != AGENT_RUN_JOB_TYPE:
         return None, None
 
+    profile = job.payload.get("execution_profile")
+    if profile == AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
+        # The exact Job/profile pair is the routing discriminator.  The
+        # sequential inspector owns validation of every remaining root fact so
+        # corruption becomes its exact invalid/structural_invalid null record.
+        return profile, None
+
     try:
-        profile = job.payload.get("execution_profile")
-        if profile == AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
-            validate_sequential_agent_run_job_metadata(job.payload)
-        elif profile == AGENT_RUN_EXECUTION_PROFILE:
+        if profile == AGENT_RUN_EXECUTION_PROFILE:
             parse_agent_run_job_metadata_payload(job.payload)
         elif profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
             parse_agent_run_memory_aware_job_metadata_payload(job.payload)
@@ -281,6 +308,29 @@ def _is_canonical_uuid(value: str) -> bool:
     except AttributeError, ValueError:
         return False
     return str(parsed) == value and parsed.variant == RFC_4122
+
+
+def _is_exact_missing_job_legacy_inspection(value: object) -> bool:
+    if type(value) is not AgentRunInspectionResult:
+        return False
+    nullable_fields = (
+        value.agent_run_invocation_id,
+        value.run_id,
+        value.move_id,
+        value.child_model_invocation_id,
+        value.job_state,
+        value.run_state,
+        value.move_state,
+        value.relation_id,
+        value.outer_trace_event_id,
+        value.failure_closure_event_id,
+    )
+    return (
+        value.inspection_state == "invalid"
+        and value.inspection_reason == AGENT_RUN_LIFECYCLE_INVALID_REASON
+        and value.errors == _MISSING_JOB_LEGACY_ERRORS
+        and all(item is None for item in nullable_fields)
+    )
 
 
 def _dispatch_failure(

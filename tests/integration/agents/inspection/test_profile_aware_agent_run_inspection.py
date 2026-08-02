@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agent_runs.core import profile_inspection as profile_dispatch
 from branespace.app.services.agent_runs.core.lifecycle import (
     initialize_memory_aware_agent_run_lifecycle,
 )
@@ -195,7 +196,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
         self.assertEqual(dispatched.sequential_inspection.reason_code, "worker_launch_failed")
         self.assertEqual(before, after)
 
-    def test_corrupt_or_unknown_profile_returns_no_partial_data(self) -> None:
+    def test_corrupt_sequential_metadata_routes_to_exact_invalid_envelope(self) -> None:
         private_value = "PRIVATE-PROFILE-SENTINEL"
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_home(Path(tmpdir))
@@ -207,29 +208,31 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                         "private_value": private_value,
                     },
                 )
+            path = database_path(home)
+            before = _sha256(path)
 
-            with (
-                patch(
-                    "branespace.app.services.agent_runs.core.profile_inspection.inspect_agent_run"
-                ) as legacy_inspector,
-                patch(
-                    "branespace.app.services.agent_runs.core.profile_inspection."
-                    "SequentialAgentRunInspector.inspect"
-                ) as sequential_inspector,
-            ):
+            with patch(
+                "branespace.app.services.agent_runs.core.profile_inspection.inspect_agent_run"
+            ) as legacy_inspector:
                 dispatched = inspect_agent_run_by_profile(home, job.id)
+            after = _sha256(path)
 
-        self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.INVALID)
-        self.assertIs(
-            dispatched.reason_code,
-            AgentRunInspectionDispatchReason.PROFILE_INVALID,
+        self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.SEQUENTIAL)
+        self.assertEqual(
+            dispatched.execution_profile,
+            AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
         )
-        self.assertIsNone(dispatched.execution_profile)
+        self.assertIsNone(dispatched.reason_code)
         self.assertIsNone(dispatched.legacy_inspection)
-        self.assertIsNone(dispatched.sequential_inspection)
+        self.assertIsInstance(dispatched.sequential_inspection, SequentialAgentRunInspection)
+        assert dispatched.sequential_inspection is not None
+        self.assertEqual(dispatched.sequential_inspection.classification, "invalid")
+        self.assertEqual(dispatched.sequential_inspection.reason_code, "structural_invalid")
+        self.assertIsNone(dispatched.sequential_inspection.record)
         self.assertNotIn(private_value, repr(dispatched))
+        self.assertNotIn(private_value, repr(dispatched.sequential_inspection.to_payload()))
+        self.assertEqual(before, after)
         legacy_inspector.assert_not_called()
-        sequential_inspector.assert_not_called()
 
     def test_discriminator_reads_job_once_before_selecting_sequential_inspector(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -326,16 +329,87 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                     inspect_agent_run_by_profile(home, "job-id", **bounds)
                 inspect_db.assert_not_called()
 
-    def test_missing_job_is_sanitized_unavailable(self) -> None:
+    def test_missing_job_in_existing_database_preserves_legacy_inspection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_home(Path(tmpdir))
-            dispatched = inspect_agent_run_by_profile(home, "missing-job")
+            missing_job_id = str(uuid4())
+            path = database_path(home)
+            self.assertTrue(path.is_file())
+            before = _sha256(path)
+            dispatched = inspect_agent_run_by_profile(home, missing_job_id)
+            after = _sha256(path)
 
-        self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.UNAVAILABLE)
-        self.assertIs(dispatched.reason_code, AgentRunInspectionDispatchReason.JOB_NOT_FOUND)
+        self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.LEGACY)
+        self.assertIsNone(dispatched.reason_code)
+        self.assertEqual(dispatched.job_id, missing_job_id)
+        self.assertIsNone(dispatched.execution_profile)
+        self.assertIsNotNone(dispatched.legacy_inspection)
+        assert dispatched.legacy_inspection is not None
+        self.assertEqual(dispatched.legacy_inspection.inspection_state, "invalid")
+        self.assertEqual(
+            dispatched.legacy_inspection.inspection_reason,
+            "agent_lifecycle_invalid",
+        )
+        self.assertIsNone(dispatched.legacy_inspection.agent_run_invocation_id)
+        self.assertIsNone(dispatched.legacy_inspection.run_id)
+        self.assertIsNone(dispatched.legacy_inspection.move_id)
+        self.assertIsNone(dispatched.sequential_inspection)
+        self.assertEqual(before, after)
+
+    def test_job_appearance_during_legacy_missing_fallback_is_closed_invalid(self) -> None:
+        private_value = "PRIVATE-RACED-SEQUENTIAL-JOB"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_home(Path(tmpdir))
+            job_id = str(uuid4())
+            production_legacy_inspector = profile_dispatch.inspect_agent_run
+
+            def insert_sequential_job_then_inspect(
+                requested_home: Path,
+                requested_job_id: str,
+            ):
+                with closing(
+                    connect_existing_database(database_path(requested_home))
+                ) as connection:
+                    connection.execute(
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, 'queued', ?)
+                        """,
+                        (
+                            requested_job_id,
+                            AGENT_RUN_JOB_TYPE,
+                            json.dumps(
+                                {
+                                    "execution_profile": (
+                                        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+                                    ),
+                                    "private_value": private_value,
+                                },
+                                ensure_ascii=True,
+                                allow_nan=False,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            ),
+                        ),
+                    )
+                return production_legacy_inspector(requested_home, requested_job_id)
+
+            with patch.object(
+                profile_dispatch,
+                "inspect_agent_run",
+                side_effect=insert_sequential_job_then_inspect,
+            ):
+                dispatched = inspect_agent_run_by_profile(home, job_id)
+
+        self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.INVALID)
+        self.assertIs(
+            dispatched.reason_code,
+            AgentRunInspectionDispatchReason.PROFILE_INVALID,
+        )
         self.assertIsNone(dispatched.execution_profile)
         self.assertIsNone(dispatched.legacy_inspection)
         self.assertIsNone(dispatched.sequential_inspection)
+        self.assertNotIn(private_value, repr(dispatched))
 
 
 def _sha256(path: Path) -> str:
