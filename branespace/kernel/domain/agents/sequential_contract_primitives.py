@@ -42,6 +42,7 @@ AGENT_RUN_SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID = "agent.run.sequential.terminal
 AGENT_RUN_SEQUENTIAL_OBSERVATION_CLAIM_SCHEMA_ID = "agent.run.sequential.observation_claim.v1"
 AGENT_RUN_SEQUENTIAL_OBSERVATION_TERMINAL_SCHEMA_ID = "agent.run.sequential.observation_terminal.v1"
 AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID = "agent.run.sequential.response.v1"
+AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID = "agent.run.sequential.command_result.v1"
 AGENT_RUN_SEQUENTIAL_INSPECTION_SCHEMA_ID = "agent.run.sequential.inspection.v1"
 AGENT_RUN_SEQUENTIAL_MOVE_PAGE_SCHEMA_ID = "agent.run.sequential.move_page.v1"
 AGENT_RUN_SEQUENTIAL_MOVE_INSPECTION_ITEM_SCHEMA_ID = "agent.run.sequential.move_inspection_item.v1"
