@@ -143,6 +143,7 @@ class _SequentialAgentRoleEvidence:
         compare=False,
     )
     handler_registration_snapshot: AgentRunSequentialWorkerHandlerRegistration
+    plugin_version: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -822,7 +823,7 @@ def _resolve_sequential_agent_role(
     if len(facets) != 1 or facets[0] is not worker_facet:
         raise _unavailable()
     activation = _exact_activation(runtime, plugin_id=plugin_id, require_artifact=True)
-    _require_source_activation(source=source, activation=activation)
+    source_record = _require_source_activation(source=source, activation=activation)
     requirement = worker_facet.runtime_requirement
     exact_requirement = AgentRunSequentialRuntimeRequirementDescriptor(
         provider_id=provider.provider_id,
@@ -876,6 +877,7 @@ def _resolve_sequential_agent_role(
             provider_id=registration.provider_id,
             provider_plugin_id=registration.provider_plugin_id,
         ),
+        plugin_version=source_record.manifest.version,
     )
 
 
@@ -971,6 +973,7 @@ def _require_same_evidence(
         or current.agent.handler_registration is not expected.agent.handler_registration
         or current.agent.handler_registration_snapshot
         != expected.agent.handler_registration_snapshot
+        or current.agent.plugin_version != expected.agent.plugin_version
         or current.model.provider is not expected.model.provider
         or current.model.provider_snapshot != expected.model.provider_snapshot
         or current.model.handler is not expected.model.handler

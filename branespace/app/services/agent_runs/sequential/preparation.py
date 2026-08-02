@@ -1,0 +1,630 @@
+"""Production composition and preparation for the local CLI sequential profile.
+
+The service fixes ``command_origin=local.cli`` and ``memory_mode=disabled``.
+It resolves explicit provider and resource selections from one already-mounted
+runtime, then feeds only exact live objects into the existing ADR-123 custody
+chain.  It does not mount, start, stop, present, launch, or execute providers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+    SequentialRunComputerResourcePreparation,
+    prepare_sequential_run_computer_resource,
+)
+from branespace.app.services.agent_runs.sequential.currentness import (
+    _runtime_scope_belongs_to_mounted_runtime,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge import (
+    SequentialRunInitialChallengePreparationState,
+    SequentialRunInitialChallengeResult,
+    _prepare_local_cli_sequential_run_initial_challenge,
+    _present_and_initialize_local_cli_sequential_run,
+)
+from branespace.app.services.agent_runs.sequential.initial_currentness import (
+    SequentialRunInitialCurrentnessCustody,
+    _capture_sequential_run_initial_currentness_custody,
+)
+from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+    _resolve_sequential_outer_evidence,
+    _SequentialOuterEvidence,
+)
+from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+    SequentialBoundModelEffectCustody,
+)
+from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalCliSequentialRunPreparationResult,
+    PreparedLocalCliSequentialRun,
+    _mint_prepared_local_cli_sequential_run,
+    _preparation_reason,
+)
+from branespace.app.services.computer_executions.queries import (
+    durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.models.inference.bindings import (
+    model_inference_provider_binding_context_from_plan,
+    plan_model_inference_provider_bindings,
+)
+from branespace.app.services.models.inference.bound_invocations import (
+    _PresealedModelInferenceChild,
+)
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    PluginRuntimeOperationScope,
+    handler_ready_active_capabilities,
+)
+from branespace.app.services.plugin_runtime.computer_mounts import (
+    MountedComputerResourceCatalog,
+    PreparedComputerResource,
+)
+from branespace.app.services.plugin_runtime.requirement_normalization import (
+    AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.plugin_settings.store import read_plugin_settings
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunInitiator,
+    AgentRunRequest,
+)
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_REQUEST_SCHEMA_ID,
+)
+from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+)
+from branespace.kernel.domain.agents.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_COMPUTER_PLAN_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_WORKER_SETTINGS_SCHEMA_ID,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_ACTOR_ID,
+    SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
+    SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
+    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
+    SEQUENTIAL_RUN_COMMAND_NAME,
+    SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
+    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SequentialRunChallengeToken,
+    SequentialRunDisplayedPlan,
+    SequentialRunPrepareRequest,
+    SequentialRunPrepareResult,
+    build_sequential_run_prepare_result,
+    generate_sequential_run_presenter_nonce,
+    new_sequential_run_challenge_packet,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
+    SequentialAgentRunBinding,
+    sequential_agent_run_authority_scope,
+)
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialComputerPlan,
+    AgentRunSequentialWorkerSettings,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.models.model_inference_authority import (
+    ModelInferenceAuthorityScope,
+)
+
+__all__ = (
+    "prepare_memory_disabled_local_cli_sequential_run",
+    "present_and_initialize_memory_disabled_local_cli_sequential_run",
+)
+
+_MEMORY_DISABLED_FIELDS = (
+    "memory_plugin_id",
+    "memory_scope_id",
+    "memory_scope_digest",
+    "memory_recall_provider_id",
+    "memory_recall_binding_digest",
+    "memory_recall_authority_scope_digest",
+    "memory_observe_provider_id",
+    "memory_observe_binding_digest",
+    "memory_observe_authority_scope_digest",
+    "memory_recipient_id",
+    "memory_downstream_flow_id",
+    "memory_policy_id",
+    "memory_limits_id",
+    "memory_recall_dependency_id",
+    "memory_observe_dependency_id",
+)
+
+
+def prepare_memory_disabled_local_cli_sequential_run(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    runtime_scope: PluginRuntimeOperationScope,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    resource_reference: str,
+    computer_cwd: str,
+    computer_predicates: Sequence[Mapping[str, Any]],
+    computer_allowance: int,
+    delegation_lifetime_seconds: int,
+    request_payload: Any,
+) -> LocalCliSequentialRunPreparationResult:
+    """Prepare one exact Memory-disabled local CLI challenge.
+
+    Every failure is collapsed to a closed result reason. Provider exceptions,
+    request content, and challenge-token material never enter the result.
+    """
+
+    computer: SequentialRunComputerResourcePreparation | None = None
+    computer_catalog: MountedComputerResourceCatalog | None = None
+    currentness: SequentialRunInitialCurrentnessCustody | None = None
+    raw_computer: PreparedComputerResource | None = None
+    transferred = False
+    try:
+        app_home = resolve_home(home)
+        source_roots = _canonical_source_roots(plugin_source_roots)
+        request = AgentRunRequest.from_payload(request_payload)
+        if (
+            type(mounted_runtime) is not MountedPluginRuntime
+            or type(runtime_scope) is not PluginRuntimeOperationScope
+            or not _runtime_scope_belongs_to_mounted_runtime(
+                runtime_scope=runtime_scope,
+                mounted_runtime=mounted_runtime,
+            )
+        ):
+            raise ValueError
+        runtime = mounted_runtime.loading_result
+        if type(runtime) is not PluginRuntimeLoadingResult:
+            raise ValueError
+        worker_facet = _exact_worker_facet(
+            runtime=runtime,
+            agent_provider_id=agent_provider_id,
+        )
+        evidence = _resolve_sequential_outer_evidence(
+            app_home=app_home,
+            source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            worker_facet=worker_facet,
+            model_provider_id=model_provider_id,
+            model_id=model_id,
+        )
+        model_child = _model_child(evidence)
+        worker_settings = _worker_settings(app_home=app_home, evidence=evidence)
+
+        issued = _current_utc_second()
+        challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
+        provisional_delegation_expires = issued + timedelta(seconds=delegation_lifetime_seconds)
+        challenge_token = SequentialRunChallengeToken.generate()
+        computer_catalog = mounted_runtime.computer_resources
+        raw_computer = computer_catalog.prepare_resource_for_challenge(
+            resource_reference=resource_reference,
+            durable_quarantined_physical_resource_lock_ids=(
+                durable_quarantined_computer_resource_lock_ids(home=app_home)
+            ),
+        )
+        computer = prepare_sequential_run_computer_resource(
+            app_home=app_home,
+            catalog=computer_catalog,
+            prepared_resource=raw_computer,
+            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            predicate_count=len(computer_predicates),
+            computer_allowance=computer_allowance,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+            challenge_token=challenge_token.to_transport_value(),
+        )
+        raw_computer = None
+        binding = _binding(
+            evidence=evidence,
+            model_child=model_child,
+            computer=computer,
+            worker_settings=worker_settings,
+        )
+        prepare_result, computer_plan = _prepare_result_and_computer_plan(
+            binding=binding,
+            evidence=evidence,
+            computer=computer,
+            request=request,
+            computer_cwd=computer_cwd,
+            computer_predicates=computer_predicates,
+            computer_allowance=computer_allowance,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+            challenge_token=challenge_token,
+            issued=issued,
+            challenge_expires=challenge_expires,
+            provisional_delegation_expires=provisional_delegation_expires,
+            app_home=app_home,
+        )
+        initiator = AgentRunInitiator.for_local_operator(command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+        authority_scope = sequential_agent_run_authority_scope(
+            initiator=initiator,
+            binding=binding,
+            plan_commitment=prepare_result.plan_commitment,
+        )
+        model = SequentialBoundModelEffectCustody(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            child=model_child,
+        )
+        currentness = _capture_sequential_run_initial_currentness_custody(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            runtime_scope=runtime_scope,
+            initiator=initiator,
+            binding=binding,
+            authority_scope=authority_scope,
+            prepare_result=prepare_result,
+            request=request,
+            worker_settings=worker_settings,
+            computer_plan=computer_plan,
+            worker_recipe=worker_facet.worker_launch_recipe,
+            computer=computer,
+            model=model,
+            memory_owner=None,
+        )
+        authority_scope_name = f"app_home:{app_home}"
+        prepared_challenge = _prepare_local_cli_sequential_run_initial_challenge(
+            app_home=app_home,
+            authority_scope=authority_scope_name,
+            prepare_result=prepare_result,
+            binding=binding,
+            computer_policy=computer.policy,
+            computer_limits=computer.limits,
+            live_currentness=currentness,
+            now=_format_utc_second(issued),
+        )
+        if prepared_challenge.state is not SequentialRunInitialChallengePreparationState.PREPARED:
+            return _result(prepared_challenge.state)
+        prepared = _mint_prepared_local_cli_sequential_run(
+            app_home=app_home,
+            prepare_result=prepare_result,
+            prepared_challenge=prepared_challenge,
+            binding=binding,
+            computer_policy=computer.policy,
+            computer_limits=computer.limits,
+        )
+        transferred = True
+        return _result(
+            SequentialRunInitialChallengePreparationState.PREPARED,
+            prepared=prepared,
+        )
+    except Exception:
+        return _result(SequentialRunInitialChallengePreparationState.UNAVAILABLE)
+    finally:
+        if not transferred:
+            _revoke_untransferred(
+                currentness=currentness,
+                computer=computer,
+                computer_catalog=computer_catalog,
+                raw_computer=raw_computer,
+            )
+
+
+def present_and_initialize_memory_disabled_local_cli_sequential_run(
+    *,
+    prepared: PreparedLocalCliSequentialRun,
+) -> SequentialRunInitialChallengeResult:
+    """Consume one exact prepared owner through the existing CLI ceremony."""
+
+    if type(prepared) is not PreparedLocalCliSequentialRun:
+        raise TypeError("prepared local CLI sequential Run is unavailable.")
+    app_home, challenge, binding, policy, limits = prepared._claim_for_presentation()
+    return _present_and_initialize_local_cli_sequential_run(
+        app_home=app_home,
+        prepared=challenge,
+        binding=binding,
+        computer_policy=policy,
+        computer_limits=limits,
+    )
+
+
+def _exact_worker_facet(
+    *,
+    runtime: PluginRuntimeLoadingResult,
+    agent_provider_id: str,
+) -> AgentRunSequentialWorkerRuntimeFacet:
+    matches = tuple(
+        facet
+        for facet in runtime.agent_run_sequential_worker_facets
+        if facet.provider_id == agent_provider_id
+    )
+    if len(matches) != 1 or type(matches[0]) is not AgentRunSequentialWorkerRuntimeFacet:
+        raise ValueError
+    return matches[0]
+
+
+def _model_child(evidence: _SequentialOuterEvidence) -> _PresealedModelInferenceChild:
+    model = evidence.model
+    authority_scope = ModelInferenceAuthorityScope.from_parts(
+        provider_id=model.provider_snapshot.provider_id,
+        provider_plugin_id=model.provider_snapshot.provider_plugin_id,
+        provider_class=model.authority_snapshot.provider_class,
+        model_id=model.model_id,
+        data_egress_class=model.authority_snapshot.data_egress_class,
+        connection_type_id=model.authority_snapshot.connection_type_id,
+    )
+    plan = plan_model_inference_provider_bindings(
+        active_capabilities=handler_ready_active_capabilities(
+            evidence.loading_result,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+        ),
+        primary_provider_id=model.provider_snapshot.provider_id,
+        downstream_provider_id=None,
+        downstream_requirements=evidence.loading_result.model_inference_downstream_requirements,
+    )
+    binding_context = model_inference_provider_binding_context_from_plan(plan)
+    if binding_context is None:
+        raise ValueError
+    return _PresealedModelInferenceChild(
+        caller_activation=evidence.agent.activation,
+        provider=model.provider,
+        provider_activation=model.activation,
+        provider_contract=model.contract_sidecar,
+        authority_scope=authority_scope,
+        binding_context=binding_context,
+    )
+
+
+def _worker_settings(
+    *,
+    app_home: Path,
+    evidence: _SequentialOuterEvidence,
+) -> AgentRunSequentialWorkerSettings:
+    agent = evidence.agent
+    plugin_id = agent.provider_snapshot.provider_plugin_id
+    manifest_digest = agent.activation_snapshot.manifest_digest
+    snapshot = read_plugin_settings(database_path(app_home), plugin_id=plugin_id)
+    if snapshot is None:
+        revision = None
+        settings: Mapping[str, Any] = {}
+    else:
+        if (
+            snapshot.plugin_id != plugin_id
+            or snapshot.plugin_version != agent.plugin_version
+            or snapshot.manifest_digest != manifest_digest
+        ):
+            raise ValueError
+        revision = snapshot.revision
+        settings = snapshot.settings
+    return AgentRunSequentialWorkerSettings(
+        {
+            "schema_id": AGENT_RUN_SEQUENTIAL_WORKER_SETTINGS_SCHEMA_ID,
+            "schema_version": 1,
+            "plugin_id": plugin_id,
+            "plugin_version": agent.plugin_version,
+            "manifest_digest": manifest_digest,
+            "revision": revision,
+            "settings": settings,
+        }
+    )
+
+
+def _binding(
+    *,
+    evidence: _SequentialOuterEvidence,
+    model_child: _PresealedModelInferenceChild,
+    computer: SequentialRunComputerResourcePreparation,
+    worker_settings: AgentRunSequentialWorkerSettings,
+) -> SequentialAgentRunBinding:
+    agent = evidence.agent
+    model = evidence.model
+    agent_sidecar = agent.contract_sidecar_snapshot
+    model_sidecar = model.contract_sidecar_snapshot
+    model_activation = model.activation_snapshot
+    return SequentialAgentRunBinding(
+        {
+            "schema_id": SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
+            "schema_version": 1,
+            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            "capability_name": "agent.run",
+            "host_generation_id": computer.binding["host_generation_id"],
+            "agent_provider_id": agent.provider_snapshot.provider_id,
+            "agent_provider_plugin_id": agent.provider_snapshot.provider_plugin_id,
+            "agent_manifest_digest": agent.activation_snapshot.manifest_digest,
+            "agent_runtime_artifact_revision": (
+                agent.activation_snapshot.runtime_artifact_revision
+            ),
+            "agent_contract_steward_plugin_id": agent_sidecar.steward_plugin_id,
+            "agent_contract_id": agent_sidecar.contract_id,
+            "agent_contract_digest": agent_sidecar.contract_digest,
+            "agent_runtime_sidecar_steward_plugin_id": agent_sidecar.steward_plugin_id,
+            "agent_runtime_sidecar_contract_id": agent_sidecar.contract_id,
+            "agent_runtime_sidecar_contract_digest": agent_sidecar.contract_digest,
+            "agent_worker_handler_facet_id": AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+            "agent_settings_revision": worker_settings.payload["revision"],
+            "model_provider_id": model.provider_snapshot.provider_id,
+            "model_provider_plugin_id": model.provider_snapshot.provider_plugin_id,
+            "model_id": model.model_id,
+            "model_manifest_digest": model_activation.manifest_digest,
+            "model_runtime_artifact_revision": model_activation.runtime_artifact_revision,
+            "model_contract_steward_plugin_id": model_sidecar.steward_plugin_id,
+            "model_contract_id": model_sidecar.contract_id,
+            "model_contract_digest": model_sidecar.contract_digest,
+            "model_runtime_sidecar_steward_plugin_id": model_sidecar.steward_plugin_id,
+            "model_runtime_sidecar_contract_id": model_sidecar.contract_id,
+            "model_runtime_sidecar_contract_digest": model_sidecar.contract_digest,
+            "model_authority_scope_schema_id": model_child.authority_scope.schema_id,
+            "model_authority_scope_digest": model_child.authority_scope.digest,
+            "memory_mode": "disabled",
+            **{field_name: None for field_name in _MEMORY_DISABLED_FIELDS},
+            "computer_binding": dict(computer.binding),
+            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+            "runtime_requirement_digest": agent.runtime_requirement_snapshot.digest,
+        }
+    )
+
+
+def _prepare_result_and_computer_plan(
+    *,
+    binding: SequentialAgentRunBinding,
+    evidence: _SequentialOuterEvidence,
+    computer: SequentialRunComputerResourcePreparation,
+    request: AgentRunRequest,
+    computer_cwd: str,
+    computer_predicates: Sequence[Mapping[str, Any]],
+    computer_allowance: int,
+    delegation_lifetime_seconds: int,
+    challenge_token: SequentialRunChallengeToken,
+    issued: datetime,
+    challenge_expires: datetime,
+    provisional_delegation_expires: datetime,
+    app_home: Path,
+) -> tuple[SequentialRunPrepareResult, AgentRunSequentialComputerPlan]:
+    descriptor = computer._prepared_resource_for_currentness().mounted_resource.descriptor
+    prepare_request = SequentialRunPrepareRequest(
+        {
+            "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+            "schema_version": 1,
+            "agent_provider_id": binding.payload["agent_provider_id"],
+            "model_provider_id": binding.payload["model_provider_id"],
+            "model_id": binding.payload["model_id"],
+            "presenter_session_id": None,
+            "memory_mode": "disabled",
+            "memory_recall_provider_id": None,
+            "memory_observe_provider_id": None,
+            "memory_scope_id": None,
+            "resource_reference": binding.computer_binding["resource_reference"],
+            "computer_cwd": computer_cwd,
+            "computer_predicates": list(computer_predicates),
+            "computer_allowance": computer_allowance,
+            "delegation_lifetime_seconds": delegation_lifetime_seconds,
+            "request": request.payload,
+        }
+    )
+    packet = new_sequential_run_challenge_packet(
+        challenge_id=str(uuid4()),
+        safe_computer_resource_descriptor=descriptor,
+        prepare_request=prepare_request,
+        challenge_token=challenge_token,
+    )
+    plan = SequentialRunDisplayedPlan(
+        {
+            "schema_id": SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
+            "schema_version": 1,
+            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            "challenge_id": packet.challenge_id,
+            "invocation_id": str(uuid4()),
+            "host_generation_id": binding.payload["host_generation_id"],
+            "command_name": SEQUENTIAL_RUN_COMMAND_NAME,
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+            "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
+            "authority_scope": f"app_home:{app_home}",
+            "presenter_id": computer.policy.payload["presenter_id"],
+            "approval_method": computer.policy.payload["approval_method"],
+            "warning_id": computer.policy.payload["warning_id"],
+            "presenter_nonce": generate_sequential_run_presenter_nonce(),
+            "presenter_session_id": None,
+            "agent_worker_trust_class": SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
+            "agent_worker_containment": SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
+            "agent_provider_id": binding.payload["agent_provider_id"],
+            "agent_provider_plugin_id": binding.payload["agent_provider_plugin_id"],
+            "agent_runtime_artifact_revision": binding.payload["agent_runtime_artifact_revision"],
+            "model_provider_id": binding.payload["model_provider_id"],
+            "model_provider_plugin_id": binding.payload["model_provider_plugin_id"],
+            "model_id": binding.payload["model_id"],
+            "model_provider_class": evidence.model.authority_snapshot.provider_class,
+            "model_data_egress_class": evidence.model.authority_snapshot.data_egress_class,
+            "memory_mode": "disabled",
+            "memory_plugin_id": None,
+            "memory_recall_provider_id": None,
+            "memory_observe_provider_id": None,
+            "memory_scope_id": None,
+            "resource_reference": binding.computer_binding["resource_reference"],
+            "resource_descriptor_digest": binding.computer_binding["resource_descriptor_digest"],
+            "principal_class": binding.computer_binding["principal_class"],
+            "computer_cwd": prepare_request.payload["computer_cwd"],
+            "computer_predicates": prepare_request.payload["computer_predicates"],
+            "computer_allowance": prepare_request.payload["computer_allowance"],
+            "delegation_lifetime_seconds": prepare_request.payload["delegation_lifetime_seconds"],
+            "concurrency": 1,
+            "agent_binding_digest": binding.digest,
+            "computer_binding_digest": binding.computer_binding_digest,
+            "policy_digest": computer.policy.digest,
+            "limits_digest": computer.limits.digest,
+            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+            "issued_at": _format_utc_second(issued),
+            "challenge_expires_at": _format_utc_second(challenge_expires),
+            "request_schema_id": AGENT_RUN_REQUEST_SCHEMA_ID,
+            "request": request.payload,
+        }
+    )
+    computer_plan = AgentRunSequentialComputerPlan(
+        {
+            "schema_id": AGENT_RUN_SEQUENTIAL_COMPUTER_PLAN_SCHEMA_ID,
+            "schema_version": 1,
+            "role_alias": "computer",
+            "safe_resource_descriptor": descriptor.payload,
+            "approved_cwd": prepare_request.payload["computer_cwd"],
+            "approved_predicates": prepare_request.payload["computer_predicates"],
+            "allowance_total": prepare_request.payload["computer_allowance"],
+            "delegation_expires_at": _format_utc_second(provisional_delegation_expires),
+            "principal_class": binding.computer_binding["principal_class"],
+            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+            "mediated_callbacks_only": True,
+            "agent_worker_containment": SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
+        }
+    )
+    return build_sequential_run_prepare_result(packet, plan), computer_plan
+
+
+def _canonical_source_roots(value: Iterable[Path]) -> tuple[Path, ...]:
+    if isinstance(value, str | bytes | Path):
+        raise ValueError
+    roots = tuple(Path(root).expanduser().resolve() for root in value)
+    if not roots or len(roots) != len(set(roots)) or any(not root.is_dir() for root in roots):
+        raise ValueError
+    return roots
+
+
+def _current_utc_second() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def _format_utc_second(value: datetime) -> str:
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _result(
+    state: SequentialRunInitialChallengePreparationState,
+    *,
+    prepared: PreparedLocalCliSequentialRun | None = None,
+) -> LocalCliSequentialRunPreparationResult:
+    return LocalCliSequentialRunPreparationResult(
+        state=state,
+        reason=_preparation_reason(state),
+        prepared=prepared,
+    )
+
+
+def _revoke_untransferred(
+    *,
+    currentness: SequentialRunInitialCurrentnessCustody | None,
+    computer: SequentialRunComputerResourcePreparation | None,
+    computer_catalog: MountedComputerResourceCatalog | None,
+    raw_computer: PreparedComputerResource | None,
+) -> None:
+    if currentness is not None:
+        with suppress(BaseException):
+            currentness.revoke_memory_owner()
+        return
+    if computer is not None:
+        with suppress(BaseException):
+            computer._revoke_initial_challenge_preparation()
+        return
+    if computer_catalog is not None and raw_computer is not None:
+        with suppress(BaseException):
+            computer_catalog.revoke_prepared_resource_for_challenge(raw_computer)
