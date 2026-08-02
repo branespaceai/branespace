@@ -1,0 +1,25 @@
+{
+  "vector_id": "agent.run.web_shell_presenter_proof.webcrypto_compatible.v1",
+  "session_key_base64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "session_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "target_issued_at": "2026-08-02T10:00:01Z",
+  "target_expires_at": "2026-08-02T10:10:00Z",
+  "unsigned_canonical_json": "{\"actor_id\":\"local.node.operator\",\"authority_scope\":\"app_home:/tmp/brane-home\",\"decision\":\"approve\",\"expires_at\":\"2026-08-02T10:05:00Z\",\"fingerprint\":\"aaaaaaaaaaaaaaaa\",\"issued_at\":\"2026-08-02T10:00:02Z\",\"presenter_nonce\":\"bm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm4\",\"presenter_session_id\":\"2aaaaaaa-0000-4000-8000-000000000002\",\"schema_id\":\"agent.run.web_shell_presenter_proof.v1\",\"schema_version\":1,\"shell_origin\":\"http://127.0.0.1:8766\",\"target_commitment\":\"hmac-sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"target_id\":\"30000000-0000-4000-8000-000000000003\",\"target_kind\":\"run_plan\"}",
+  "proof": {
+    "schema_id": "agent.run.web_shell_presenter_proof.v1",
+    "schema_version": 1,
+    "presenter_session_id": "2aaaaaaa-0000-4000-8000-000000000002",
+    "target_kind": "run_plan",
+    "target_id": "30000000-0000-4000-8000-000000000003",
+    "decision": "approve",
+    "target_commitment": "hmac-sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "fingerprint": "aaaaaaaaaaaaaaaa",
+    "actor_id": "local.node.operator",
+    "authority_scope": "app_home:/tmp/brane-home",
+    "shell_origin": "http://127.0.0.1:8766",
+    "presenter_nonce": "bm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm4",
+    "issued_at": "2026-08-02T10:00:02Z",
+    "expires_at": "2026-08-02T10:05:00Z",
+    "mac": "hmac-sha256:b462f5bb9539233346704e51613f85028c9df462b33fe9ec54fc9587b52437cc"
+  }
+}
