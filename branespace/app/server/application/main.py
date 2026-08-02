@@ -13,6 +13,9 @@ from branespace.app.server.features.agent_runs.composition import (
     AppAgentRunCommand,
     AppMemoryAwareAgentRunCommand,
 )
+from branespace.app.server.features.agent_runs.sequential_composition import (
+    AppSequentialAgentRunsHttpEndpoint,
+)
 from branespace.app.server.features.capabilities.composition import (
     AppCapabilityCatalogReader,
     AppCapabilityInvocationCommand,
@@ -327,6 +330,12 @@ def create_server_app(
         secret_command=AppSecretCommand(
             app_home=app_home,
             plugin_source_roots=source_roots,
+        ),
+        sequential_agent_runs_http_endpoint=AppSequentialAgentRunsHttpEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            authority_scope=authority_scope,
         ),
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
     )

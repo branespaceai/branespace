@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from typing import Any
+
+from fastapi.testclient import TestClient
+from httpx import Response
+
+from branespace.app.server.features.agent_runs.sequential_composition import (
+    sequential_run_composition_options_projection_from_result,
+)
+from branespace.app.services.agent_runs.sequential.composition_option_values import (
+    SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
+    SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_VERSION,
+    SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
+    SequentialRunCompositionOptions,
+    SequentialRunCompositionOptionsResult,
+    SequentialRunCompositionOptionsState,
+    SequentialRunComputerCompositionOption,
+    SequentialRunModelCompositionOption,
+)
+from branespace.kernel.domain.governance.http_command_authority import (
+    LocalHttpCommandAuthorityDecision,
+)
+from branespace.kernel.domain.substrate.status import (
+    KernelStatus,
+    StatusCheck,
+    StatusState,
+)
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
+    SequentialRunCompositionOptionsProjection,
+    SequentialRunComputerOptionProjection,
+    SequentialRunMemoryBoundOptionProjection,
+    SequentialRunModelOptionProjection,
+)
+from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.http.fakes import StaticStatusService
+
+PATH = "/api/v1/agent-runs/sequential/composition-options"
+AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.sequential"
+AUTHORIZATION = "Bearer test-authority"
+
+
+class SequentialHttpCompositionOptionsTests(unittest.TestCase):
+    def test_server_composition_maps_only_exact_ready_or_unavailable_results(self) -> None:
+        descriptor = _descriptor()
+        options = SequentialRunCompositionOptions(
+            schema_id=SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
+            schema_version=SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_VERSION,
+            execution_profile="agent.run.sequential.trusted_host.v1",
+            host_generation_id="00000000-0000-4000-8000-000000000090",
+            agent_provider_id=AGENT_PROVIDER_ID,
+            model_options=(
+                SequentialRunModelCompositionOption(
+                    model_provider_id="model.local",
+                    model_id="model-a",
+                    model_provider_class="local_runtime",
+                    model_data_egress_class="local_process",
+                ),
+            ),
+            memory_disabled_available=True,
+            memory_bound_options=(),
+            computer_options=(
+                SequentialRunComputerCompositionOption(
+                    resource_reference=descriptor.resource_reference,
+                    descriptor=descriptor,
+                ),
+            ),
+        )
+        ready = sequential_run_composition_options_projection_from_result(
+            SequentialRunCompositionOptionsResult(
+                state=SequentialRunCompositionOptionsState.READY,
+                reason=None,
+                options=options,
+            )
+        )
+        unavailable = sequential_run_composition_options_projection_from_result(
+            SequentialRunCompositionOptionsResult(
+                state=SequentialRunCompositionOptionsState.UNAVAILABLE,
+                reason=SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
+                options=None,
+            )
+        )
+
+        self.assertIsInstance(ready, SequentialRunCompositionOptionsProjection)
+        self.assertEqual(ready.agent_provider_id, AGENT_PROVIDER_ID)
+        self.assertIsNone(unavailable)
+
+        object.__setattr__(options, "model_options", (object(),))
+        with self.assertRaises(TypeError):
+            sequential_run_composition_options_projection_from_result(
+                SequentialRunCompositionOptionsResult(
+                    state=SequentialRunCompositionOptionsState.READY,
+                    reason=None,
+                    options=options,
+                )
+            )
+
+    def test_authority_precedes_query_validation_and_endpoint_work(self) -> None:
+        endpoint = _Endpoint(_ready_projection())
+
+        response = self._client(endpoint).get(
+            f"{PATH}?agent_provider_id=%20PRIVATE_PADDED%20&PRIVATE_EXTRA=value"
+        )
+
+        self.assertEqual(response.status_code, 401, response.text)
+        self.assert_no_store(response)
+        self.assertNotIn("PRIVATE", response.text)
+        self.assertEqual(endpoint.calls, [])
+
+    def test_duplicate_authorization_headers_are_rejected_before_query_and_endpoint(self) -> None:
+        endpoint = _Endpoint(_ready_projection())
+
+        response = self._client(endpoint).get(
+            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
+            headers=[
+                ("Authorization", AUTHORIZATION),
+                ("Authorization", "Bearer second"),
+            ],
+        )
+
+        self.assertEqual(response.status_code, 401, response.text)
+        self.assert_no_store(response)
+        self.assertEqual(endpoint.calls, [])
+
+    def test_exact_query_returns_safe_mounted_options_and_forwards_empty_memory_set(self) -> None:
+        projection = _ready_projection()
+        endpoint = _Endpoint(projection)
+
+        response = self._client(endpoint).get(
+            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
+            headers={"Authorization": AUTHORIZATION},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_no_store(response)
+        self.assertEqual(
+            endpoint.calls,
+            [
+                {
+                    "authority_scope": "app_home:/test",
+                    "agent_provider_id": AGENT_PROVIDER_ID,
+                    "memory_scope_candidates": (),
+                }
+            ],
+        )
+        payload = response.json()
+        self.assertEqual(
+            payload["schema_id"],
+            "agent.run.sequential.composition_options.v1",
+        )
+        self.assertEqual(payload["agent_provider_id"], AGENT_PROVIDER_ID)
+        self.assertTrue(payload["memory_disabled_available"])
+        self.assertEqual(payload["memory_bound_options"], [])
+        self.assertEqual(
+            payload["model_options"],
+            [
+                {
+                    "model_provider_id": "model.local",
+                    "model_id": "model-a",
+                    "model_provider_class": "local_runtime",
+                    "model_data_egress_class": "local_process",
+                }
+            ],
+        )
+        self.assertEqual(
+            payload["computer_options"][0]["resource_reference"],
+            projection.computer_options[0].resource_reference,
+        )
+
+    def test_query_is_exact_single_bounded_agent_provider_selector(self) -> None:
+        endpoint = _Endpoint(_ready_projection())
+        client = self._client(endpoint)
+        requests = (
+            PATH,
+            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}&agent_provider_id=second",
+            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}&extra=value",
+            f"{PATH}?other={AGENT_PROVIDER_ID}",
+            f"{PATH}?agent_provider_id=%20{AGENT_PROVIDER_ID}%20",
+            f"{PATH}?agent_provider_id={'a' * 256}",
+            f"{PATH}?agent_provider_id=agent%00provider",
+        )
+
+        for request_path in requests:
+            with self.subTest(request_path=request_path):
+                response = client.get(
+                    request_path,
+                    headers={"Authorization": AUTHORIZATION},
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assert_no_store(response)
+        self.assertEqual(endpoint.calls, [])
+
+    def test_missing_failing_or_malformed_endpoint_is_sanitized(self) -> None:
+        substituted = replace(
+            _ready_projection(),
+            agent_provider_id="agent.substituted",
+        )
+        invented_memory_candidate = replace(
+            _ready_projection(),
+            memory_bound_options=(
+                SequentialRunMemoryBoundOptionProjection(
+                    memory_recall_provider_id="memory.recall",
+                    memory_observe_provider_id="memory.observe",
+                    memory_plugin_id="plugin.memory",
+                    memory_scope_id="scope.one",
+                ),
+            ),
+        )
+        clients = (
+            self._client(None),
+            self._client(_Endpoint(_ready_projection(), failure=RuntimeError("PRIVATE_FAILURE"))),
+            self._client(_Endpoint(None)),
+            self._client(_Endpoint(object())),
+            self._client(_Endpoint(substituted)),
+            self._client(_Endpoint(invented_memory_candidate)),
+        )
+
+        for client in clients:
+            with self.subTest(client=client):
+                response = client.get(
+                    f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
+                    headers={"Authorization": AUTHORIZATION},
+                )
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assert_no_store(response)
+                self.assertNotIn("PRIVATE", response.text)
+
+    def test_framework_redirect_method_and_uncaught_errors_are_no_store(self) -> None:
+        endpoint = _Endpoint(_ready_projection())
+        client = self._client(endpoint)
+
+        redirect = client.get(
+            f"{PATH}/?agent_provider_id={AGENT_PROVIDER_ID}",
+            headers={"Authorization": AUTHORIZATION},
+            follow_redirects=False,
+        )
+        wrong_method = client.post(
+            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
+            headers={"Authorization": AUTHORIZATION},
+        )
+
+        self.assertEqual(redirect.status_code, 307, redirect.text)
+        self.assertEqual(wrong_method.status_code, 405, wrong_method.text)
+        self.assert_no_store(redirect)
+        self.assert_no_store(wrong_method)
+        self.assertEqual(endpoint.calls, [])
+
+    def assert_no_store(self, response: Response) -> None:
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def _client(self, endpoint: object | None) -> TestClient:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        return TestClient(
+            create_asgi_app(
+                services=HttpServices(
+                    status_service=StaticStatusService(status),
+                    local_http_command_authority_verifier=_Verifier(),
+                    sequential_agent_runs_http_endpoint=endpoint,
+                )
+            )
+        )
+
+
+class _Verifier:
+    def verify(
+        self,
+        *,
+        authorization_header: str | None,
+    ) -> LocalHttpCommandAuthorityDecision:
+        allowed = authorization_header == AUTHORIZATION
+        return LocalHttpCommandAuthorityDecision(
+            allowed=allowed,
+            reason="allowed" if allowed else "denied",
+            authority_scope="app_home:/test" if allowed else None,
+        )
+
+
+class _Endpoint:
+    def __init__(self, projection: Any, *, failure: Exception | None = None) -> None:
+        self.projection = projection
+        self.failure = failure
+        self.calls: list[dict[str, object]] = []
+
+    async def composition_options(
+        self,
+        *,
+        authority_scope: str,
+        agent_provider_id: str,
+        memory_scope_candidates: tuple[tuple[str, str, str], ...],
+    ) -> Any:
+        self.calls.append(
+            {
+                "authority_scope": authority_scope,
+                "agent_provider_id": agent_provider_id,
+                "memory_scope_candidates": memory_scope_candidates,
+            }
+        )
+        if self.failure is not None:
+            raise self.failure
+        return self.projection
+
+
+def _ready_projection() -> SequentialRunCompositionOptionsProjection:
+    descriptor = _descriptor()
+    return SequentialRunCompositionOptionsProjection(
+        execution_profile="agent.run.sequential.trusted_host.v1",
+        host_generation_id="00000000-0000-4000-8000-000000000090",
+        agent_provider_id=AGENT_PROVIDER_ID,
+        model_options=(
+            SequentialRunModelOptionProjection(
+                model_provider_id="model.local",
+                model_id="model-a",
+                model_provider_class="local_runtime",
+                model_data_egress_class="local_process",
+            ),
+        ),
+        memory_disabled_available=True,
+        memory_bound_options=(),
+        computer_options=(
+            SequentialRunComputerOptionProjection(
+                resource_reference=descriptor.resource_reference,
+                descriptor=descriptor,
+            ),
+        ),
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

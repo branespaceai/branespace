@@ -160,7 +160,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            49,
+            50,
         )
         self.assertEqual(
             tuple(

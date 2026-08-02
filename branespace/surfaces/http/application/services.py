@@ -7,6 +7,9 @@ from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunCommand,
     MemoryAwareAgentRunCommand,
 )
+from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
+    SequentialAgentRunsHttpEndpoint,
+)
 from branespace.surfaces.http.features.capabilities.contracts import (
     CapabilityCatalogReader,
     CapabilityInvocationCommand,
@@ -98,6 +101,7 @@ class HttpServices:
     runtime_move_reader: RuntimeMoveReader | None = None
     runtime_run_reader: RuntimeRunReader | None = None
     secret_command: SecretCommand | None = None
+    sequential_agent_runs_http_endpoint: SequentialAgentRunsHttpEndpoint | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     shell_authority_handoff_command: ShellAuthorityHandoffCommand | None = None
     web_shell_presenter_bootstrap_command: WebShellPresenterBootstrapCommand | None = None

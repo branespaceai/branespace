@@ -17,6 +17,9 @@ from branespace.surfaces.http.features.agent_runs.memory_aware_routes import (
 from branespace.surfaces.http.features.agent_runs.model_only_routes import (
     router as agent_runs_router,
 )
+from branespace.surfaces.http.features.agent_runs.sequential_routes import (
+    router as sequential_agent_runs_router,
+)
 from branespace.surfaces.http.features.capabilities.routes import (
     capabilities_router,
     capability_invocation_local_http_preflights_router,
@@ -109,6 +112,9 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(computer_executions_router)
     app.include_router(events_router)
     app.include_router(memory_aware_agent_runs_router)
+    # Keep the static sequential routes ahead of the future profile-aware
+    # ``/agent-runs/{job_id}`` inspection route.
+    app.include_router(sequential_agent_runs_router)
     app.include_router(memory_revectorizations_router)
     app.include_router(model_provider_options_router)
     app.include_router(objects_router)
@@ -129,7 +135,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 
 def _requires_no_store(path: str) -> bool:
     protected_paths = (
-        "/api/v1/agent-runs/memory-aware",
+        "/api/v1/agent-runs",
         "/api/v1/computer-execution-challenges",
         "/api/v1/computer-executions",
         "/api/v1/computer-resources",
@@ -140,6 +146,8 @@ def _requires_no_store(path: str) -> bool:
 
 
 def _sensitive_surface_unavailable_detail(path: str) -> str:
+    if path == "/api/v1/agent-runs/sequential" or path.startswith("/api/v1/agent-runs/sequential/"):
+        return "Sequential agent Run endpoint is unavailable."
     if any(
         path == prefix or path.startswith(f"{prefix}/")
         for prefix in (
@@ -153,6 +161,8 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         "/api/v1/agent-runs/memory-aware/"
     ):
         return "Memory-aware agent run endpoint is unavailable."
+    if path == "/api/v1/agent-runs" or path.startswith("/api/v1/agent-runs/"):
+        return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
         return "Web Shell presenter bootstrap is unavailable."
     return "Model provider options endpoint is unavailable."
