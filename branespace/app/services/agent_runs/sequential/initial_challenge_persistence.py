@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -43,6 +44,27 @@ class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):
 
 class SequentialRunInitialChallengePersistenceOutcomeUnknownError(RuntimeError):
     """A challenge write or its strict readback may have committed."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialRunCliChallengeDecisionReceipt:
+    """Strictly read-backed proof of whether this exact CLI CAS won."""
+
+    challenge: SequentialRunSupervisedChallenge
+    applied: bool
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.challenge) is not SequentialRunSupervisedChallenge
+            or type(self.applied) is not bool
+        ):
+            raise TypeError("CLI challenge decision receipt is invalid.")
+
+    def __repr__(self) -> str:
+        return (
+            "<SequentialRunCliChallengeDecisionReceipt "
+            f"state={self.challenge.state.value} applied={self.applied}>"
+        )
 
 
 def prepare_durable_sequential_run_challenge(
@@ -182,6 +204,25 @@ def apply_cli_sequential_run_challenge_decision(
 ) -> SequentialRunSupervisedChallenge:
     """Apply one verified CLI phrase result with CAS and strict readback."""
 
+    return apply_cli_sequential_run_challenge_decision_with_receipt(
+        app_home=app_home,
+        expected=expected,
+        prepare_result=prepare_result,
+        approval_phrase=approval_phrase,
+        transitioned_at=transitioned_at,
+    ).challenge
+
+
+def apply_cli_sequential_run_challenge_decision_with_receipt(
+    *,
+    app_home: Path,
+    expected: SequentialRunSupervisedChallenge,
+    prepare_result: SequentialRunPrepareResult,
+    approval_phrase: str | None,
+    transitioned_at: str,
+) -> SequentialRunCliChallengeDecisionReceipt:
+    """Apply one CLI decision and prove whether this caller won the CAS."""
+
     committed = False
     try:
         home = _app_home(app_home)
@@ -227,8 +268,10 @@ def apply_cli_sequential_run_challenge_decision(
                     )
                     if written != replacement:
                         raise ValueError("CLI challenge decision write is inexact.")
+                    applied = True
                 else:
                     written = accessed
+                    applied = False
                 transactions.require_active_for_connection(
                     scope,
                     connection=connection,
@@ -248,7 +291,10 @@ def apply_cli_sequential_run_challenge_decision(
         )
         if readback != written:
             raise ValueError("CLI challenge decision readback is inexact.")
-        return written
+        return SequentialRunCliChallengeDecisionReceipt(
+            challenge=written,
+            applied=applied,
+        )
     except Exception:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
@@ -338,10 +384,12 @@ def _require_canonical_timestamp(value: object) -> None:
 
 
 __all__ = (
+    "SequentialRunCliChallengeDecisionReceipt",
     "SequentialRunInitialChallengePersistenceOutcomeUnknownError",
     "SequentialRunInitialChallengePersistenceUnavailableError",
     "access_durable_sequential_run_challenge",
     "apply_cli_sequential_run_challenge_decision",
+    "apply_cli_sequential_run_challenge_decision_with_receipt",
     "invalidate_durable_sequential_run_challenge",
     "prepare_durable_sequential_run_challenge",
     "read_durable_sequential_run_challenge",
