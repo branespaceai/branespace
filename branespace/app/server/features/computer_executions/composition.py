@@ -54,10 +54,13 @@ class AppComputerExecutionEndpoint:
         *,
         app_home: Path,
         mounted_runtime: MountedPluginRuntime,
+        process_gates: ComputerExecutionProcessGates,
     ) -> None:
+        if type(process_gates) is not ComputerExecutionProcessGates:
+            raise TypeError("process_gates must be exact computer execution process gates.")
         self._app_home = resolve_home(app_home)
         self._catalog = mounted_runtime.computer_resources
-        self._process_gates = ComputerExecutionProcessGates()
+        self._process_gates = process_gates
         self._service = DirectSupervisedComputerExecutionService(
             app_home=self._app_home,
             catalog=self._catalog,

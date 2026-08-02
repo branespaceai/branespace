@@ -62,6 +62,9 @@ from branespace.app.server.features.substrate_inspection.composition import (
     AppRuntimeReader,
     AppSettingRegistryReader,
 )
+from branespace.app.services.computer_executions.process_gates import (
+    ComputerExecutionProcessGates,
+)
 from branespace.app.services.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     generate_local_http_command_authority_token,
@@ -141,9 +144,11 @@ def create_server_app(
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
     )
+    computer_execution_process_gates = ComputerExecutionProcessGates()
     computer_execution_endpoint = AppComputerExecutionEndpoint(
         app_home=app_home,
         mounted_runtime=mounted_runtime,
+        process_gates=computer_execution_process_gates,
     )
     database_inspection = inspect_database(database_path(app_home))
     if (

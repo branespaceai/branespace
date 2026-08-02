@@ -12,6 +12,9 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
+from branespace.app.services.computer_executions.process_gates import (
+    ComputerExecutionProcessGates,
+)
 from branespace.app.services.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
@@ -431,6 +434,7 @@ class HttpComputerExecutionTests(unittest.TestCase):
             endpoint = AppComputerExecutionEndpoint(
                 app_home=app_home,
                 mounted_runtime=_ProductionMountedRuntime(),  # type: ignore[arg-type]
+                process_gates=ComputerExecutionProcessGates(),
             )
             client = self._client(endpoint)
 

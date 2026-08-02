@@ -30,6 +30,7 @@ from branespace.app.services.computer_executions.presenter import (
     approve_supervised_computer_execution_from_local_controlling_terminal,
 )
 from branespace.app.services.computer_executions.process_gates import (
+    ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownState,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (
@@ -193,6 +194,7 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
             endpoint = AppComputerExecutionEndpoint(
                 app_home=fixture.app_home,
                 mounted_runtime=fixture.runtime,  # type: ignore[arg-type]
+                process_gates=ComputerExecutionProcessGates(),
             )
             app = create_asgi_app(
                 services=HttpServices(

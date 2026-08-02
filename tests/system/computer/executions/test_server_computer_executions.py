@@ -19,6 +19,10 @@ from branespace.app.services.computer_executions.dtos import (
     PrepareSupervisedComputerCommandResult,
     PrepareSupervisedComputerCommandState,
 )
+from branespace.app.services.computer_executions.process_gates import (
+    ComputerExecutionProcessGates,
+    ComputerExecutionProcessGateShutdownState,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.computer.executions.execution_results import (
     ComputerExecutionDirectResult,
@@ -42,31 +46,25 @@ _PREPARE_REQUEST = {
 
 
 class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
-    async def test_endpoint_constructs_one_service_and_gate_for_exact_catalog(
+    async def test_endpoint_constructs_one_service_with_caller_owned_gate_and_catalog(
         self,
     ) -> None:
         catalog = object()
         runtime = _MountedRuntime(catalog=catalog)
-        gates = object()
+        gates = ComputerExecutionProcessGates()
         service = _CommandService()
 
-        with (
-            patch(
-                "branespace.app.server.features.computer_executions.composition.ComputerExecutionProcessGates",
-                return_value=gates,
-            ) as gates_factory,
-            patch(
-                "branespace.app.server.features.computer_executions.composition."
-                "DirectSupervisedComputerExecutionService",
-                return_value=service,
-            ) as service_factory,
-        ):
+        with patch(
+            "branespace.app.server.features.computer_executions.composition."
+            "DirectSupervisedComputerExecutionService",
+            return_value=service,
+        ) as service_factory:
             endpoint = AppComputerExecutionEndpoint(
                 app_home=Path("/tmp/brane-server-computer-fixture"),
                 mounted_runtime=runtime,  # type: ignore[arg-type]
+                process_gates=gates,
             )
 
-        gates_factory.assert_called_once_with()
         service_factory.assert_called_once_with(
             app_home=endpoint._app_home,
             catalog=catalog,
@@ -76,6 +74,45 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(endpoint._process_gates, gates)
         self.assertIs(endpoint._service, service)
         self.assertNotIn("/tmp", repr(endpoint))
+
+    async def test_endpoint_rejects_non_exact_process_gates_before_service_composition(
+        self,
+    ) -> None:
+        class _DerivedProcessGates(ComputerExecutionProcessGates):
+            pass
+
+        runtime = _MountedRuntime(catalog=object())
+        invalid_values = (object(), _DerivedProcessGates())
+        with patch(
+            "branespace.app.server.features.computer_executions.composition."
+            "DirectSupervisedComputerExecutionService"
+        ) as service_factory:
+            for value in invalid_values:
+                with (
+                    self.subTest(value_type=type(value).__name__),
+                    self.assertRaisesRegex(TypeError, "exact computer execution process gates"),
+                ):
+                    AppComputerExecutionEndpoint(
+                        app_home=Path("/tmp/brane-server-computer-fixture"),
+                        mounted_runtime=runtime,  # type: ignore[arg-type]
+                        process_gates=value,  # type: ignore[arg-type]
+                    )
+
+        service_factory.assert_not_called()
+
+    async def test_endpoint_shutdown_terminalizes_the_exact_caller_owned_gate(self) -> None:
+        gates = ComputerExecutionProcessGates()
+        endpoint = AppComputerExecutionEndpoint(
+            app_home=Path("/tmp/brane-server-computer-fixture"),
+            mounted_runtime=_MountedRuntime(catalog=object()),  # type: ignore[arg-type]
+            process_gates=gates,
+        )
+
+        endpoint.begin_shutdown()
+        shutdown = endpoint.finish_shutdown(timeout_seconds=0.0)
+
+        self.assertIs(shutdown.state, ComputerExecutionProcessGateShutdownState.COMPLETE)
+        self.assertIs(gates.finish_shutdown(timeout_seconds=0.0), shutdown)
 
     async def test_prepare_uses_fixed_http_origin_off_loop(self) -> None:
         service = _CommandService()
@@ -245,16 +282,23 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_composition_shares_endpoint_with_lifespan_and_catalog(
         self,
     ) -> None:
+        process_gates = ComputerExecutionProcessGates()
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            app = create_server_app(app_home=app_home)
+            with patch(
+                "branespace.app.server.application.main.ComputerExecutionProcessGates",
+                return_value=process_gates,
+            ) as process_gates_factory:
+                app = create_server_app(app_home=app_home)
 
         endpoint = app.state.services.computer_execution_endpoint
         lifespan = app.state.services.lifespan_startup_service
+        process_gates_factory.assert_called_once_with()
         self.assertIsInstance(endpoint, AppComputerExecutionEndpoint)
         self.assertIsInstance(lifespan, AppServerLifespan)
         self.assertIs(lifespan._computer_executions, endpoint)
         self.assertIs(endpoint._catalog, app.state.plugin_runtime.computer_resources)
+        self.assertIs(endpoint._process_gates, process_gates)
 
 
 class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
