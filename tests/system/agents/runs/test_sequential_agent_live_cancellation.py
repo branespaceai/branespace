@@ -18,8 +18,14 @@ from branespace.app.services.agent_runs.sequential.computer_callback import (
     SequentialAgentComputerCallback,
     SequentialComputerDeferredResult,
 )
+from branespace.app.services.agent_runs.sequential.computer_operation_approval_presenter import (
+    LocalSequentialComputerOperationApprovalPresenter,
+)
 from branespace.app.services.agent_runs.sequential.coordinator import (
     SequentialAgentRunCoordinator,
+)
+from branespace.app.services.agent_runs.sequential.foreground_execution import (
+    create_sequential_agent_run_live_cancellation,
 )
 from branespace.app.services.agent_runs.sequential.host_session import (
     SequentialAgentWorkerHostSession,
@@ -55,6 +61,206 @@ from tests.support.agents.sequential_runtime import sequential_runtime_fixture
 
 
 class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
+    def test_owner_accessor_returns_the_exact_slot_interrupt_event(self) -> None:
+        cancellation = create_sequential_agent_run_live_cancellation()
+
+        event = cancellation.interrupt_event_for_owner()
+        self.assertIs(event, cancellation.interrupt_event_for_owner())
+        self.assertIs(type(event), threading.Event)
+
+        failures: list[BaseException] = []
+
+        def access_from_nonowner() -> None:
+            try:
+                cancellation.interrupt_event_for_owner()
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=access_from_nonowner)
+        thread.start()
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertIsInstance(
+            failures[0],
+            live_cancellation_module.SequentialAgentLiveCancellationUnavailable,
+        )
+
+        slot = cancellation._claim_for_invocation()
+        self.assertIs(slot._interrupt_event_from_owner(), event)
+        slot._close_from_owner()
+        event.set()
+        with self.assertRaises(live_cancellation_module.SequentialAgentLiveCancellationUnavailable):
+            slot._wait_for_interrupt_resolution_from_owner()
+
+    def test_coordinator_passes_exact_slot_event_to_operation_presenter(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.execute_bound_computer(request={"
+            "'schema_version': 1, 'executable': '/bin/printf', "
+            "'arguments': ['%s', 'event-identity'], 'cwd': '/tmp'})\n"
+            "    return {'schema_version': 1, 'output': []}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+                computer_approval_requirement="per_operation",
+            ) as arranged,
+        ):
+            slot = _create_sequential_agent_live_cancellation_control_slot()
+            exact_event = slot._interrupt_event_from_owner()
+            observed_events: list[threading.Event | None] = []
+            observed_resolutions = []
+
+            def deny_and_capture(
+                presenter: LocalSequentialComputerOperationApprovalPresenter,
+                _packet: object,
+            ) -> bool:
+                observed_events.append(presenter._interruption_event)
+                observed_resolutions.append(presenter._interrupt_resolution)
+                return False
+
+            with patch.object(
+                LocalSequentialComputerOperationApprovalPresenter,
+                "present",
+                new=deny_and_capture,
+            ):
+                result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                    arranged.custody
+                )
+
+            self.assertEqual(len(observed_events), 1, repr(result))
+            self.assertIs(observed_events[0], exact_event)
+            self.assertEqual(len(observed_resolutions), 1)
+            self.assertIs(observed_resolutions[0].__self__, slot)
+            self.assertEqual(result.state, "failed")
+
+    def test_owner_first_prompt_interrupt_waits_for_revocation_without_t1(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.execute_bound_computer(request={"
+            "'schema_version': 1, 'executable': '/bin/printf', "
+            "'arguments': ['%s', 'must-not-run'], 'cwd': '/tmp'})\n"
+            "    return {'schema_version': 1, 'output': []}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+                computer_approval_requirement="per_operation",
+            ) as arranged,
+        ):
+            cancellation = create_sequential_agent_run_live_cancellation()
+            interrupt_event = cancellation.interrupt_event_for_owner()
+            slot = cancellation._claim_for_invocation()
+            release_control = threading.Event()
+            owner_wait_entered = threading.Event()
+            owner_unwound = threading.Event()
+            cancellation_results = []
+            thread_failures: list[BaseException] = []
+            owner_blocked_observations: list[bool] = []
+            slot_type = type(slot)
+            exact_wait = slot_type._wait_for_interrupt_resolution_from_owner
+
+            def request_cancellation() -> None:
+                try:
+                    interrupt_event.wait()
+                    if not release_control.wait(timeout=10):
+                        raise AssertionError("owner-first release was not published")
+                    cancellation_results.append(cancellation.cancel())
+                except BaseException as error:
+                    thread_failures.append(error)
+
+            def observe_owner_wait(exact_slot):
+                if exact_slot is slot:
+                    owner_wait_entered.set()
+                return exact_wait(exact_slot)
+
+            def interrupt_prompt(
+                presenter: LocalSequentialComputerOperationApprovalPresenter,
+                _packet: object,
+            ) -> bool:
+                if presenter._interruption_event is not interrupt_event:
+                    raise AssertionError("operation presenter Event identity changed")
+                interrupt_event.set()
+                try:
+                    presenter._raise_interrupt_resolution()
+                finally:
+                    owner_unwound.set()
+
+            def release_after_owner_waits() -> None:
+                try:
+                    if not owner_wait_entered.wait(timeout=10):
+                        raise AssertionError("owner did not enter settlement wait")
+                    owner_blocked_observations.append(not owner_unwound.is_set())
+                except BaseException as error:
+                    thread_failures.append(error)
+                finally:
+                    release_control.set()
+
+            canceller = threading.Thread(target=request_cancellation)
+            releaser = threading.Thread(target=release_after_owner_waits)
+            canceller.start()
+            releaser.start()
+            try:
+                with (
+                    patch.object(
+                        slot_type,
+                        "_wait_for_interrupt_resolution_from_owner",
+                        new=observe_owner_wait,
+                    ),
+                    patch.object(
+                        LocalSequentialComputerOperationApprovalPresenter,
+                        "present",
+                        new=interrupt_prompt,
+                    ),
+                ):
+                    result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                        arranged.custody
+                    )
+            finally:
+                interrupt_event.set()
+                release_control.set()
+                canceller.join(timeout=10)
+                releaser.join(timeout=10)
+
+            self.assertFalse(canceller.is_alive())
+            self.assertFalse(releaser.is_alive())
+            self.assertEqual(thread_failures, [])
+            self.assertEqual(owner_blocked_observations, [True])
+            self.assertEqual(len(cancellation_results), 1)
+            self.assertEqual(cancellation_results[0].state, "revoked")
+            self.assertEqual(
+                (result.state, result.reason_code),
+                ("cancelled", "operator_cancelled"),
+            )
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                approval = connection.execute(
+                    """
+                    SELECT state, invalidation_code
+                    FROM agent_run_sequential_computer_operation_approvals
+                    WHERE run_id = ?
+                    """,
+                    (result.run_id,),
+                ).fetchone()
+                move_count = connection.execute(
+                    "SELECT COUNT(*) FROM moves WHERE run_id = ?",
+                    (result.run_id,),
+                ).fetchone()[0]
+                operation_count = connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM agent_run_sequential_computer_operations
+                    WHERE run_id = ?
+                    """,
+                    (result.run_id,),
+                ).fetchone()[0]
+            self.assertEqual(tuple(approval), ("invalidated", "run_cancelled"))
+            self.assertEqual((move_count, operation_count), (0, 0))
+
     def test_cancellation_before_first_callback_revokes_and_closes_exact_run(self) -> None:
         source = (
             "def handle(request, context):\n"

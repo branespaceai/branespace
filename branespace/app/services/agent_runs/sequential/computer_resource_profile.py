@@ -207,6 +207,14 @@ class SequentialRunComputerResourcePreparation:
         self._require_thread()
         return self._operation_id
 
+    @property
+    def operation_presenter_session_id(self) -> str | None:
+        """Return the exact T0 presenter selection without returning key custody."""
+
+        self._require_thread()
+        context = self._web_presenter
+        return None if context is None else context.session.presenter_session_id
+
     def _direct_binding_for_currentness(self) -> ComputerExecutionBinding:
         self._require_thread()
         return self._prepared_resource.binding
@@ -318,7 +326,7 @@ class SequentialRunComputerResourcePreparation:
             request=request,
         )
 
-    def create_cli_operation_approval(
+    def create_operation_approval(
         self,
         *,
         delegation: SequentialRunDelegation,
@@ -333,7 +341,7 @@ class SequentialRunComputerResourcePreparation:
         SequentialComputerOperationApprovalPacket,
         SequentialComputerOperationApproval,
     ]:
-        """Seal one CLI T0 packet without exposing the Run challenge token."""
+        """Seal one CLI or Web T0 packet without exposing private authority."""
 
         self._require_thread()
         operation_id = self._operation_id
@@ -343,6 +351,20 @@ class SequentialRunComputerResourcePreparation:
             allowance_ordinal=delegation.next_allowance_ordinal,
             request=request,
         )
+        context = self._web_presenter
+        if context is not None and (
+            context.registry.resolve_session(
+                presenter_session_id=context.session.presenter_session_id,
+                shell_origin=context.shell_origin,
+                actor_id=context.session.actor_id,
+                authority_scope=context.session.authority_scope,
+                host_generation_id=context.session.host_generation_id,
+            )
+            != context.session
+        ):
+            raise RuntimeError("Web computer operation presenter session is unavailable.")
+        presenter_session_id = None if context is None else context.session.presenter_session_id
+        presenter_session_expires_at = None if context is None else context.session.expires_at
         plan = build_sequential_computer_operation_approval_plan(
             delegation=delegation,
             approval_id=approval_id,
@@ -352,10 +374,11 @@ class SequentialRunComputerResourcePreparation:
             operation_id=operation_id,
             operation_request_commitment=request_commitment,
             resource_reference=self._binding["resource_reference"],
-            presenter_session_id=None,
+            presenter_session_id=presenter_session_id,
             presenter_nonce=presenter_nonce,
             issued_at=issued_at,
             request=request,
+            presenter_session_expires_at=presenter_session_expires_at,
         )
         packet = build_sequential_computer_operation_approval_packet(
             plan,
@@ -365,10 +388,24 @@ class SequentialRunComputerResourcePreparation:
             packet,
             challenge_token=self._challenge_token,
             delegation=delegation,
+            presenter_session_expires_at=presenter_session_expires_at,
         )
         return packet, approval
 
-    def validate_cli_operation_approval_for_t1(
+    def create_cli_operation_approval(
+        self,
+        **kwargs: Any,
+    ) -> tuple[
+        SequentialComputerOperationApprovalPacket,
+        SequentialComputerOperationApproval,
+    ]:
+        """Compatibility alias retained for existing CLI-only callers."""
+
+        if self._web_presenter is not None:
+            raise RuntimeError("CLI computer operation approval is unavailable.")
+        return self.create_operation_approval(**kwargs)
+
+    def validate_operation_approval_for_t1(
         self,
         *,
         approval: SequentialComputerOperationApproval,
@@ -398,13 +435,25 @@ class SequentialRunComputerResourcePreparation:
             )
         ):
             raise RuntimeError("computer operation approval changed before T1.")
+        context = self._web_presenter
         validate_sequential_computer_operation_approval_for_t1(
             approval,
             packet=packet,
             delegation=delegation,
             challenge_token=self._challenge_token,
             observed_at=observed_at,
+            presenter_session_expires_at=(None if context is None else context.session.expires_at),
         )
+
+    def validate_cli_operation_approval_for_t1(
+        self,
+        **kwargs: Any,
+    ) -> None:
+        """Compatibility alias retained for existing CLI-only callers."""
+
+        if self._web_presenter is not None:
+            raise RuntimeError("CLI computer operation approval is unavailable.")
+        self.validate_operation_approval_for_t1(**kwargs)
 
     def retain_process_local_quarantine(self) -> None:
         """Fence every mounted alias after process-local operation uncertainty."""

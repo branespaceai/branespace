@@ -10,8 +10,10 @@ before presentation, and consumes one bounded phrase line.
 from __future__ import annotations
 
 import array
+import errno
 import hmac
 import os
+import select
 import stat
 import threading
 from contextlib import suppress
@@ -30,6 +32,7 @@ else:  # pragma: no cover - exercised through the platform fail-closed test
 
 __all__ = (
     "ComputerExecutionControllingTerminalInputError",
+    "ComputerExecutionControllingTerminalInterruptedError",
     "ComputerExecutionControllingTerminalSession",
     "ComputerExecutionControllingTerminalUnavailableError",
     "open_local_computer_execution_controlling_terminal",
@@ -42,12 +45,14 @@ _MAX_APPROVAL_PHRASE_CONTENT_BYTES = 80
 _MAX_EXACT_SELECTION_PHRASES = 256
 _READ_CHUNK_BYTES = 4_096
 _CLEANUP_ATTEMPTS = 2
+_INTERRUPTION_POLL_SECONDS = 0.05
 
 _CURRENT_PROCESS_ID = os.getpid
 _CURRENT_THREAD = threading.current_thread
 _OPEN_DESCRIPTOR = os.open
 _CLOSE_DESCRIPTOR = os.close
 _READ_DESCRIPTOR = os.read
+_WAIT_FOR_READABLE = select.select
 _WRITE_DESCRIPTOR = os.write
 _FSTAT_DESCRIPTOR = os.fstat
 _IS_A_TERMINAL = os.isatty
@@ -146,7 +151,18 @@ class ComputerExecutionControllingTerminalInputError(RuntimeError):
         super().__init__("computer execution controlling terminal input is invalid.")
 
 
+class ComputerExecutionControllingTerminalInterruptedError(RuntimeError):
+    """Operator interruption ended one bounded terminal confirmation."""
+
+    def __init__(self) -> None:
+        super().__init__("computer execution controlling terminal was interrupted.")
+
+
 class _TerminalInputRejected(Exception):
+    pass
+
+
+class _TerminalInputInterrupted(BaseException):
     pass
 
 
@@ -294,6 +310,7 @@ class ComputerExecutionControllingTerminalSession:
         *,
         display_bytes: bytes,
         expected_phrase: bytes,
+        interruption_event: threading.Event | None = None,
     ) -> bool:
         """Confirm one in-memory prepared packet without a hidden packet read."""
 
@@ -302,6 +319,7 @@ class ComputerExecutionControllingTerminalSession:
             expected_phrases=(expected_phrase,),
             expected_state="opened",
             reject_unmatched=False,
+            interruption_event=interruption_event,
         )
         return selected == 0
 
@@ -335,6 +353,7 @@ class ComputerExecutionControllingTerminalSession:
         expected_phrases: tuple[bytes, ...],
         expected_state: str,
         reject_unmatched: bool,
+        interruption_event: threading.Event | None = None,
     ) -> int | None:
         selected: int | None = None
         phrase: bytearray | None = None
@@ -342,6 +361,8 @@ class ComputerExecutionControllingTerminalSession:
         try:
             safe_display = _require_safe_display_bytes(display_bytes)
             safe_expected_phrases = _require_unique_expected_phrases(expected_phrases)
+            exact_interruption_event = _require_interruption_event(interruption_event)
+            _reject_if_interrupted(exact_interruption_event)
             self._require_operation_custody(expected_state=expected_state)
             with self._lock:
                 self._require_operation_custody_locked(expected_state=expected_state)
@@ -362,17 +383,21 @@ class ComputerExecutionControllingTerminalSession:
                 phrase = _read_bounded_line(
                     descriptor,
                     maximum_content_bytes=_MAX_APPROVAL_PHRASE_CONTENT_BYTES,
+                    interruption_event=exact_interruption_event,
                 )
                 try:
+                    _reject_if_interrupted(exact_interruption_event)
                     queued_input_bytes = _queued_input_bytes(descriptor)
                     self._purge_input_and_reconcile_original_attributes_locked()
                     if queued_input_bytes != 0:
                         raise _TerminalInputRejected
+                    _reject_if_interrupted(exact_interruption_event)
                     matched_indexes = tuple(
                         index
                         for index, expected_phrase in enumerate(safe_expected_phrases)
                         if hmac.compare_digest(phrase, expected_phrase)
                     )
+                    _reject_if_interrupted(exact_interruption_event)
                     if len(matched_indexes) == 1:
                         selected = matched_indexes[0]
                     elif reject_unmatched:
@@ -382,6 +407,8 @@ class ComputerExecutionControllingTerminalSession:
                     phrase = None
                 object.__setattr__(self, "_state", "phrase_read")
             self.close()
+        except _TerminalInputInterrupted:
+            failure = "interrupted"
         except _TerminalInputRejected:
             failure = "input"
         except BaseException:
@@ -390,6 +417,8 @@ class ComputerExecutionControllingTerminalSession:
             _wipe_bytearray(phrase)
         if failure is not None:
             self._cleanup_after_failure()
+            if failure == "interrupted":
+                raise ComputerExecutionControllingTerminalInterruptedError from None
             if failure == "input":
                 raise ComputerExecutionControllingTerminalInputError from None
             raise ComputerExecutionControllingTerminalUnavailableError from None
@@ -790,6 +819,7 @@ def _read_bounded_line(
     descriptor: int,
     *,
     maximum_content_bytes: int,
+    interruption_event: threading.Event | None = None,
 ) -> bytearray:
     collected = bytearray()
     try:
@@ -797,10 +827,38 @@ def _read_bounded_line(
             remaining_with_lf = maximum_content_bytes + 1 - len(collected)
             if remaining_with_lf <= 0:
                 raise _TerminalInputRejected
-            chunk = _READ_DESCRIPTOR(
-                descriptor,
-                min(_READ_CHUNK_BYTES, remaining_with_lf + 1),
-            )
+            if interruption_event is not None:
+                _reject_if_interrupted(interruption_event)
+                try:
+                    readable, writable, exceptional = _WAIT_FOR_READABLE(
+                        (descriptor,),
+                        (),
+                        (),
+                        _INTERRUPTION_POLL_SECONDS,
+                    )
+                except OSError as error:
+                    if error.errno != errno.EINTR:
+                        raise
+                    _reject_if_interrupted(interruption_event)
+                    continue
+                _reject_if_interrupted(interruption_event)
+                if writable or exceptional:
+                    raise RuntimeError("terminal input readiness is invalid.")
+                if not readable:
+                    continue
+                if tuple(readable) != (descriptor,):
+                    raise RuntimeError("terminal input readiness is invalid.")
+            try:
+                chunk = _READ_DESCRIPTOR(
+                    descriptor,
+                    min(_READ_CHUNK_BYTES, remaining_with_lf + 1),
+                )
+            except OSError as error:
+                if error.errno != errno.EINTR:
+                    raise
+                _reject_if_interrupted(interruption_event)
+                continue
+            _reject_if_interrupted(interruption_event)
             if type(chunk) is not bytes or not chunk:
                 raise _TerminalInputRejected
             newline_offset = chunk.find(b"\n")
@@ -815,6 +873,19 @@ def _read_bounded_line(
     except BaseException:
         _wipe_bytearray(collected)
         raise
+
+
+def _require_interruption_event(
+    value: object,
+) -> threading.Event | None:
+    if value is not None and type(value) is not threading.Event:
+        raise _TerminalInputRejected
+    return value
+
+
+def _reject_if_interrupted(value: threading.Event | None) -> None:
+    if value is not None and value.is_set():
+        raise _TerminalInputInterrupted
 
 
 def _queued_input_bytes(descriptor: int) -> int:

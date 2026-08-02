@@ -14,6 +14,9 @@ from branespace.app.cli.rendering_agents import (
     sanitized_agent_run_inspection_state,
     sanitized_agent_run_output_value,
 )
+from branespace.app.cli.sequential_agent_run_runtime import (
+    invoke_local_cli_sequential_agent_run,
+)
 from branespace.app.services.agent_runs.core import (
     AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
@@ -26,9 +29,14 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_cli_approva
 )
 from branespace.kernel.domain.agents.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
+    AgentRunSequentialCommandResult,
+    AgentRunSequentialCommandResultState,
+    revalidate_agent_run_sequential_command_result,
+    serialize_agent_run_sequential_command_result,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
+    SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionResultState,
@@ -101,8 +109,9 @@ def register_sequential_agent_run_parsers(
     run_agent_runs_inspect: CommandHandler,
 ) -> None:
     sequential_invoke_description = (
-        "Invoke one foreground sequential trusted-host agent Run with the "
-        "text request read only from stdin."
+        "Invoke one foreground sequential trusted-host agent Run with the text "
+        "request read only from stdin and exact live resource selection through "
+        "the controlling terminal."
     )
     sequential_invoke_parser = agent_runs_subcommands.add_parser(
         "sequential-invoke",
@@ -148,11 +157,6 @@ def register_sequential_agent_run_parsers(
         "--memory-scope-id",
         default=None,
         help="Exact shared Memory scope id required only in bound Memory mode.",
-    )
-    sequential_invoke_parser.add_argument(
-        "--resource-reference",
-        required=True,
-        help="Exact live computer resource reference from the mounted generation.",
     )
     sequential_invoke_parser.add_argument(
         "--computer-cwd",
@@ -238,19 +242,35 @@ def register_sequential_agent_run_parsers(
 
 
 def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
-    """Validate the public grammar until the foreground runtime is composed."""
+    """Run one trusted local sequential agent invocation in the foreground."""
 
     try:
         request_text = _read_bounded_utf8_stdin()
-        sequential_agent_run_prepare_request_from_args(
+        prepare_request_for_resource = _sequential_agent_run_prepare_request_binder_from_args(
             args,
             request_text=request_text,
         )
     except OSError, RuntimeError, TypeError, ValueError:
         print("Sequential agent run invocation input is invalid.", file=sys.stderr)
         return 2
-    print("Sequential agent run invocation is unavailable.", file=sys.stderr)
-    return 1
+
+    try:
+        result = invoke_local_cli_sequential_agent_run(
+            home=args.home,
+            plugin_source_roots=tuple(args.plugin_source_roots or ()),
+            prepare_request_for_resource=prepare_request_for_resource,
+        )
+        if type(result) is not AgentRunSequentialCommandResult:
+            raise ValueError("sequential agent Run result is unavailable.")
+        result = revalidate_agent_run_sequential_command_result(result)
+        output = canonical_json_bytes(serialize_agent_run_sequential_command_result(result)).decode(
+            "utf-8"
+        )
+    except Exception, KeyboardInterrupt:
+        print("Sequential agent run invocation is unavailable.", file=sys.stderr)
+        return 1
+    print(output)
+    return 0 if result.state is AgentRunSequentialCommandResultState.SUCCEEDED else 1
 
 
 def _read_bounded_utf8_stdin() -> str:
@@ -319,44 +339,149 @@ def sequential_agent_run_prepare_request_from_args(
     args: argparse.Namespace,
     *,
     request_text: str,
+    resource_reference: str,
 ) -> SequentialRunPrepareRequest:
-    """Purely normalize CLI selections into the exact ADR-123 request DTO."""
+    """Purely bind normalized CLI inputs to one current-generation resource."""
+
+    return _sequential_agent_run_prepare_request_binder_from_args(
+        args,
+        request_text=request_text,
+    )(resource_reference)
+
+
+def _sequential_agent_run_prepare_request_binder_from_args(
+    args: argparse.Namespace,
+    *,
+    request_text: str,
+) -> Callable[[str], SequentialRunPrepareRequest]:
+    """Normalize all non-resource inputs before the runtime is mounted."""
 
     if type(args) is not argparse.Namespace:
         raise TypeError("args must be an argparse Namespace.")
     if type(request_text) is not str or not request_text:
         raise ValueError("request text must be non-empty.")
     computer_predicates = _sequential_computer_predicates_from_args(args)
-    return SequentialRunPrepareRequest(
-        {
-            "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-            "schema_version": 1,
-            "agent_provider_id": args.agent_provider_id,
-            "model_provider_id": args.model_provider_id,
-            "model_id": args.model_id,
-            "presenter_session_id": None,
-            "memory_mode": args.memory_mode,
-            "memory_recall_provider_id": args.memory_recall_provider_id,
-            "memory_observe_provider_id": args.memory_observe_provider_id,
-            "memory_scope_id": args.memory_scope_id,
-            "resource_reference": args.resource_reference,
-            "computer_cwd": args.computer_cwd,
-            "computer_predicates": computer_predicates,
-            "computer_allowance": _parse_cli_decimal_integer(
-                "computer-allowance",
-                args.computer_allowance,
-            ),
-            "delegation_lifetime_seconds": _parse_cli_decimal_integer(
-                "delegation-lifetime-seconds",
-                args.delegation_lifetime_seconds,
-            ),
-            "request": {
-                "schema_version": 1,
-                "goal": [{"type": "text", "text": request_text}],
-                "metadata": {},
-            },
-        }
+    computer_allowance = _parse_cli_decimal_integer(
+        "computer-allowance",
+        args.computer_allowance,
     )
+    delegation_lifetime_seconds = _parse_cli_decimal_integer(
+        "delegation-lifetime-seconds",
+        args.delegation_lifetime_seconds,
+    )
+    if (
+        not 1 <= len(computer_predicates) <= 16
+        or computer_allowance > 16
+        or delegation_lifetime_seconds > 3_600
+    ):
+        raise ValueError("sequential agent Run bounds are invalid.")
+    _require_cli_memory_selection(args)
+    for value in (
+        args.agent_provider_id,
+        args.model_provider_id,
+        args.model_id,
+        args.computer_cwd,
+    ):
+        if type(value) is not str or not value:
+            raise ValueError("sequential agent Run selection is invalid.")
+
+    payload_without_resource = {
+        "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+        "schema_version": 1,
+        "agent_provider_id": args.agent_provider_id,
+        "model_provider_id": args.model_provider_id,
+        "model_id": args.model_id,
+        "presenter_session_id": None,
+        "memory_mode": args.memory_mode,
+        "memory_recall_provider_id": args.memory_recall_provider_id,
+        "memory_observe_provider_id": args.memory_observe_provider_id,
+        "memory_scope_id": args.memory_scope_id,
+        "computer_cwd": args.computer_cwd,
+        "computer_predicates": computer_predicates,
+        "computer_allowance": computer_allowance,
+        "delegation_lifetime_seconds": delegation_lifetime_seconds,
+        "request": {
+            "schema_version": 1,
+            "goal": [{"type": "text", "text": request_text}],
+            "metadata": {},
+        },
+    }
+    _validate_cli_payload_without_resource(payload_without_resource)
+
+    def bind_resource_reference(resource_reference: str) -> SequentialRunPrepareRequest:
+        return SequentialRunPrepareRequest(
+            {
+                **payload_without_resource,
+                "resource_reference": resource_reference,
+            }
+        )
+
+    return bind_resource_reference
+
+
+def _require_cli_memory_selection(args: argparse.Namespace) -> None:
+    selectors = (
+        args.memory_recall_provider_id,
+        args.memory_observe_provider_id,
+        args.memory_scope_id,
+    )
+    if args.memory_mode == "disabled":
+        if any(value is not None for value in selectors):
+            raise ValueError("disabled Memory forbids provider selections.")
+        return
+    if args.memory_mode != "bound" or any(
+        type(value) is not str or not value for value in selectors
+    ):
+        raise ValueError("bound Memory requires every provider selection.")
+    for value in selectors:
+        _require_cli_unpadded_text(value, maximum=255)
+
+
+def _validate_cli_payload_without_resource(payload: dict[str, object]) -> None:
+    for field_name in ("agent_provider_id", "model_provider_id", "model_id"):
+        _require_cli_unpadded_text(payload[field_name], maximum=255)
+    _require_cli_unpadded_text(payload["computer_cwd"], maximum=4_096)
+    predicates = payload["computer_predicates"]
+    if type(predicates) is not list:
+        raise ValueError("computer predicates are invalid.")
+    executables: set[str] = set()
+    for predicate in predicates:
+        if type(predicate) is not dict:
+            raise ValueError("computer predicate is invalid.")
+        executable = _require_cli_unpadded_text(
+            predicate.get("executable"),
+            maximum=4_096,
+        )
+        if executable in executables or predicate.get("approval_requirement") not in {
+            "run_delegated",
+            "per_operation",
+        }:
+            raise ValueError("computer predicate is invalid.")
+        executables.add(executable)
+        if predicate.get("predicate_kind") == "advertised_shell":
+            for field_name in ("shell_profile_id", "executable_revision", "dialect_id"):
+                _require_cli_unpadded_text(predicate.get(field_name), maximum=255)
+    validation_payload = {
+        **payload,
+        "resource_reference": "00000000-0000-4000-8000-000000000000",
+    }
+    if (
+        len(canonical_json_bytes(payload["request"])) > SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES
+        or len(canonical_json_bytes(validation_payload)) > SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES
+    ):
+        raise ValueError("sequential agent Run request exceeds its canonical bound.")
+
+
+def _require_cli_unpadded_text(value: object, *, maximum: int) -> str:
+    if (
+        type(value) is not str
+        or not value
+        or value != value.strip()
+        or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+        or len(value.encode("utf-8")) > maximum
+    ):
+        raise ValueError("sequential agent Run text selection is invalid.")
+    return value
 
 
 def agent_run_inspection_paging_from_args(args: argparse.Namespace) -> tuple[int, int]:

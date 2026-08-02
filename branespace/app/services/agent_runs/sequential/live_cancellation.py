@@ -6,7 +6,8 @@ import math
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event, Lock, get_ident
+from threading import Condition, Event, Lock, get_ident
+from time import monotonic
 from typing import Any, NoReturn
 
 from branespace.app.services.agent_runs.sequential.cancellation import (
@@ -23,6 +24,9 @@ from branespace.app.services.agent_runs.sequential.currentness import (
 )
 from branespace.app.services.agent_runs.sequential.host_session import (
     SequentialAgentWorkerHostSession,
+)
+from branespace.app.services.agent_runs.sequential.live_cancellation_contracts import (
+    SequentialAgentRunLiveCancellationRequestResult,
 )
 from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     SequentialAgentRunTerminalIntegrityFence,
@@ -67,16 +71,28 @@ class SequentialAgentLiveCancellationUnavailable(RuntimeError):
 
 
 class _SequentialAgentLiveCancellationControlSlot:
-    """One-use Event-backed publication from the Run owner to a control thread."""
+    """One-use control publication plus one exact operator-interrupt Event."""
 
-    __slots__ = ("_control", "_event", "_lock", "_owner_thread_id", "_state")
+    __slots__ = (
+        "_condition",
+        "_control",
+        "_interrupt_event",
+        "_interrupt_claimant_thread_id",
+        "_interrupt_resolution",
+        "_lock",
+        "_owner_thread_id",
+        "_state",
+    )
 
     def __init__(self, *, _guard: object) -> None:
         if _guard is not _SLOT_GUARD:
             raise TypeError("live cancellation slot must be locally created.")
         self._owner_thread_id = get_ident()
         self._lock = Lock()
-        self._event = Event()
+        self._condition = Condition(self._lock)
+        self._interrupt_event = Event()
+        self._interrupt_claimant_thread_id: int | None = None
+        self._interrupt_resolution: SequentialAgentRunLiveCancellationRequestResult | None = None
         self._state = "open"
         self._control: _SequentialAgentRunLiveCancellationControl | None = None
 
@@ -94,7 +110,61 @@ class _SequentialAgentLiveCancellationControlSlot:
                 raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
             self._control = control
             self._state = "published"
-            self._event.set()
+            self._condition.notify_all()
+
+    def _interrupt_event_from_owner(self) -> Event:
+        """Return the exact per-operation interrupt Event to its owner thread."""
+
+        if get_ident() != self._owner_thread_id:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        return self._interrupt_event
+
+    def _publish_interrupt_resolution_from_nonowner(
+        self,
+        result: SequentialAgentRunLiveCancellationRequestResult,
+    ) -> None:
+        """Publish the exact sanitized cancellation result after its durable attempt."""
+
+        claimant_thread_id = get_ident()
+        if (
+            claimant_thread_id == self._owner_thread_id
+            or type(result) is not SequentialAgentRunLiveCancellationRequestResult
+        ):
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        with self._condition:
+            if (
+                self._interrupt_claimant_thread_id != claimant_thread_id
+                or self._interrupt_resolution is not None
+            ):
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            self._interrupt_resolution = result
+            self._condition.notify_all()
+
+    def _claim_interrupt_request_from_nonowner(self) -> None:
+        """Bind settlement publication to the exact one-use requester thread."""
+
+        claimant_thread_id = get_ident()
+        if claimant_thread_id == self._owner_thread_id:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        with self._condition:
+            if self._interrupt_claimant_thread_id is not None:
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            self._interrupt_claimant_thread_id = claimant_thread_id
+
+    def _wait_for_interrupt_resolution_from_owner(
+        self,
+    ) -> SequentialAgentRunLiveCancellationRequestResult:
+        """Hold an interrupted owner prompt until the control request settles."""
+
+        if get_ident() != self._owner_thread_id or not self._interrupt_event.is_set():
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        with self._condition:
+            while self._interrupt_resolution is None and self._state != "closed":
+                self._condition.wait()
+            result = self._interrupt_resolution
+            if type(result) is not SequentialAgentRunLiveCancellationRequestResult:
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            return result
 
     def wait_for_control(
         self,
@@ -104,9 +174,13 @@ class _SequentialAgentLiveCancellationControlSlot:
         timeout = _require_wait_timeout(timeout_seconds)
         if get_ident() == self._owner_thread_id:
             raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
-        if not self._event.wait(timeout=timeout):
-            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
-        with self._lock:
+        deadline = monotonic() + timeout
+        with self._condition:
+            while self._state == "open":
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+                self._condition.wait(timeout=remaining)
             control = self._control
             if (
                 self._state != "published"
@@ -127,8 +201,9 @@ class _SequentialAgentLiveCancellationControlSlot:
 
         if get_ident() == self._owner_thread_id:
             raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
-        self._event.wait()
-        with self._lock:
+        with self._condition:
+            while self._state == "open":
+                self._condition.wait()
             control = self._control
             if (
                 self._state != "published"
@@ -147,7 +222,7 @@ class _SequentialAgentLiveCancellationControlSlot:
                 return
             self._control = None
             self._state = "closed"
-            self._event.set()
+            self._condition.notify_all()
 
     def __repr__(self) -> str:
         return "<sequential agent live cancellation control slot>"

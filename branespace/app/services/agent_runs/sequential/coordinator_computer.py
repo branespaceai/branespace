@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from threading import Event
 from typing import Any
 
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
@@ -30,8 +31,12 @@ from .computer_operation_approval import (
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalOwnerIdentity,
 )
+from .computer_operation_approval_presenter import (
+    LocalSequentialComputerOperationApprovalPresenter,
+)
 from .coordinator_preparation import _SequentialPreparedExecution
 from .lifecycle import SequentialAgentMoveLifecycleOwner
+from .live_cancellation_contracts import SequentialAgentRunLiveCancellationRequestResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,8 +57,22 @@ def _compose_sequential_computer_callback(
     events: SQLiteEventStore,
     relations: SQLiteRelationStore,
     branes: BraneRegistryService,
+    operator_interrupt_event: Event | None = None,
+    operator_interrupt_resolution: (
+        Callable[[], SequentialAgentRunLiveCancellationRequestResult] | None
+    ) = None,
 ) -> _SequentialComputerCoordinatorComposition:
     """Build one exact callback plus the stores used by its terminal fence."""
+
+    if (
+        (operator_interrupt_event is not None and type(operator_interrupt_event) is not Event)
+        or (
+            operator_interrupt_resolution is not None
+            and not callable(operator_interrupt_resolution)
+        )
+        or ((operator_interrupt_event is None) != (operator_interrupt_resolution is None))
+    ):
+        raise TypeError("sequential computer operator interrupt Event is invalid.")
 
     operations = SQLiteSequentialRunComputerExecutionStore(
         connection,
@@ -76,6 +95,14 @@ def _compose_sequential_computer_callback(
         delegations=delegations,
         approvals=approvals,
         process_gates=prepared.computer_process_gates,
+        presenter=(
+            None
+            if operator_interrupt_event is None
+            else LocalSequentialComputerOperationApprovalPresenter(
+                interruption_event=operator_interrupt_event,
+                interrupt_resolution=operator_interrupt_resolution,
+            )
+        ),
     )
     callback = SequentialAgentComputerCallback(
         identity=identity,

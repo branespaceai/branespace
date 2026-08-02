@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import errno
 import os
 import select
+import threading
 import time
 import unittest
 from contextlib import suppress
@@ -9,6 +11,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime import computer_execution_terminal as terminal_module
 from branespace.app.runtime.computer_execution_terminal import (
+    ComputerExecutionControllingTerminalInterruptedError,
     ComputerExecutionControllingTerminalUnavailableError,
     open_local_computer_execution_controlling_terminal,
 )
@@ -82,6 +85,35 @@ def _close_and_reap_native_child(pid: int, *descriptors: int) -> int:
 
 
 class ComputerExecutionControllingTerminalNativeTests(unittest.TestCase):
+    def test_eintr_with_set_event_maps_to_exact_internal_interruption(self) -> None:
+        reader, writer = os.pipe()
+        try:
+            for boundary in ("select", "read"):
+                with self.subTest(boundary=boundary):
+                    event = threading.Event()
+
+                    def interrupt(*_args: object, exact_event=event) -> None:
+                        exact_event.set()
+                        raise InterruptedError(errno.EINTR, "interrupted")
+
+                    readiness = (
+                        interrupt if boundary == "select" else lambda *_args: ([reader], [], [])
+                    )
+                    read = interrupt if boundary == "read" else os.read
+                    with (
+                        patch.object(terminal_module, "_WAIT_FOR_READABLE", readiness),
+                        patch.object(terminal_module, "_READ_DESCRIPTOR", read),
+                        self.assertRaises(terminal_module._TerminalInputInterrupted),
+                    ):
+                        terminal_module._read_bounded_line(
+                            reader,
+                            maximum_content_bytes=80,
+                            interruption_event=event,
+                        )
+        finally:
+            os.close(reader)
+            os.close(writer)
+
     def test_native_pty_keeps_packet_hidden_restores_and_matches_phrase(self) -> None:
         ready_reader, ready_writer = os.pipe()
         phrase_ready_reader, phrase_ready_writer = os.pipe()
@@ -195,6 +227,99 @@ class ComputerExecutionControllingTerminalNativeTests(unittest.TestCase):
         self.assertTrue(os.WIFEXITED(wait_status))
         self.assertEqual(os.WEXITSTATUS(wait_status), 0)
         self.assertEqual(result, b"OK:1:1:" + _PACKET)
+
+    def test_interrupt_event_wakes_blocked_phrase_read_and_restores_terminal(self) -> None:
+        interrupt_reader, interrupt_writer = os.pipe()
+        result_reader, result_writer = os.pipe()
+        pid, master_descriptor = os.forkpty()
+        if pid == 0:
+            os.close(interrupt_writer)
+            os.close(result_reader)
+
+            def open_controlling_terminal(path: str, flags: int) -> int:
+                if (
+                    path != terminal_module._CONTROLLING_TERMINAL_PATH
+                    or flags != terminal_module._OPEN_FLAGS
+                ):
+                    raise RuntimeError("unexpected terminal open request")
+                descriptor = os.dup(0)
+                descriptor_flags = terminal_module._fcntl.fcntl(
+                    descriptor,
+                    terminal_module._fcntl.F_GETFD,
+                )
+                terminal_module._fcntl.fcntl(
+                    descriptor,
+                    terminal_module._fcntl.F_SETFD,
+                    descriptor_flags | terminal_module._fcntl.FD_CLOEXEC,
+                )
+                return descriptor
+
+            interruption_event = threading.Event()
+
+            def request_interruption() -> None:
+                if os.read(interrupt_reader, 1) == b"X":
+                    interruption_event.set()
+
+            requester = threading.Thread(target=request_interruption)
+            requester.start()
+            try:
+                original = terminal_module._termios.tcgetattr(0)
+                with patch.object(
+                    terminal_module,
+                    "_OPEN_DESCRIPTOR",
+                    open_controlling_terminal,
+                ):
+                    session = open_local_computer_execution_controlling_terminal()
+                    try:
+                        session.present_and_confirm_prepared(
+                            display_bytes=_DISPLAY,
+                            expected_phrase=_EXPECTED_PHRASE,
+                            interruption_event=interruption_event,
+                        )
+                    except ComputerExecutionControllingTerminalInterruptedError:
+                        rejected = True
+                    else:
+                        rejected = False
+                requester.join(timeout=_NATIVE_TIMEOUT_SECONDS)
+                restored = terminal_module._termios.tcgetattr(0) == original
+                result = (
+                    b"OK:"
+                    + (b"1" if rejected else b"0")
+                    + b":"
+                    + (b"1" if restored else b"0")
+                    + b":"
+                    + (b"1" if interruption_event.is_set() else b"0")
+                    + b":"
+                    + (b"1" if not requester.is_alive() else b"0")
+                )
+            except BaseException as exception:
+                result = b"FAIL:" + type(exception).__name__.encode("ascii", "replace")
+            with suppress(BaseException):
+                os.close(interrupt_reader)
+            with suppress(BaseException):
+                os.write(result_writer, result)
+            os.close(result_writer)
+            os._exit(0)
+
+        os.close(interrupt_reader)
+        os.close(result_writer)
+        try:
+            _read_until(master_descriptor, b"SAFE COMPUTER")
+            started = time.monotonic()
+            os.write(interrupt_writer, b"X")
+            result = _read_pipe(result_reader)
+            elapsed = time.monotonic() - started
+        finally:
+            wait_status = _close_and_reap_native_child(
+                pid,
+                master_descriptor,
+                interrupt_writer,
+                result_reader,
+            )
+        self.assertTrue(os.WIFEXITED(wait_status))
+        self.assertEqual(os.WEXITSTATUS(wait_status), 0)
+        self.assertEqual(result, b"OK:1:1:1:1")
+        self.assertLess(elapsed, 1.0)
 
     def test_native_fork_invalidates_only_child_copy_of_open_session(self) -> None:
         result_reader, result_writer = os.pipe()

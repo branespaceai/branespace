@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from threading import Event
+from typing import NoReturn
+
 from branespace.app.runtime.computer_execution_terminal import (
     ComputerExecutionControllingTerminalInputError,
+    ComputerExecutionControllingTerminalInterruptedError,
     open_local_computer_execution_controlling_terminal,
+)
+from branespace.app.services.agent_runs.sequential.computer_operation_approval_errors import (
+    SequentialComputerOperationApprovalCancelled,
+    SequentialComputerOperationApprovalOutcomeUnknown,
+    SequentialComputerOperationApprovalUnavailable,
+)
+from branespace.app.services.agent_runs.sequential.live_cancellation_contracts import (
+    SequentialAgentRunLiveCancellationRequestResult,
 )
 from branespace.app.services.computer_executions.trusted_presenter_rendering import (
     render_trusted_presenter_field,
@@ -24,18 +37,76 @@ _TRUSTED_HOST_WARNING = (
 class LocalSequentialComputerOperationApprovalPresenter:
     """Render one exact packet on the verified local controlling terminal."""
 
-    __slots__ = ()
+    __slots__ = ("_interrupt_resolution", "_interruption_event")
+
+    def __init__(
+        self,
+        *,
+        interruption_event: Event | None = None,
+        interrupt_resolution: (
+            Callable[[], SequentialAgentRunLiveCancellationRequestResult] | None
+        ) = None,
+    ) -> None:
+        if (
+            (interruption_event is not None and type(interruption_event) is not Event)
+            or (interrupt_resolution is not None and not callable(interrupt_resolution))
+            or ((interruption_event is None) != (interrupt_resolution is None))
+        ):
+            raise TypeError("operation approval interruption Event is invalid.")
+        self._interruption_event = interruption_event
+        self._interrupt_resolution = interrupt_resolution
 
     def present(self, packet: SequentialComputerOperationApprovalPacket) -> bool:
         display_bytes, expected_phrase = render_sequential_computer_operation_approval(packet)
         try:
             with open_local_computer_execution_controlling_terminal() as terminal:
+                if self._interruption_event is not None:
+                    return terminal.present_and_confirm_prepared(
+                        display_bytes=display_bytes,
+                        expected_phrase=expected_phrase,
+                        interruption_event=self._interruption_event,
+                    )
                 return terminal.present_and_confirm_prepared(
                     display_bytes=display_bytes,
                     expected_phrase=expected_phrase,
                 )
+        except ComputerExecutionControllingTerminalInterruptedError:
+            self._raise_interrupt_resolution()
         except ComputerExecutionControllingTerminalInputError:
             return False
+
+    def _raise_interrupt_resolution(self) -> NoReturn:
+        resolver = self._interrupt_resolution
+        if resolver is None:
+            raise SequentialComputerOperationApprovalUnavailable(
+                "computer operation interruption is unavailable."
+            ) from None
+        try:
+            result = resolver()
+            if type(result) is not SequentialAgentRunLiveCancellationRequestResult:
+                raise TypeError
+            snapshot = SequentialAgentRunLiveCancellationRequestResult(
+                state=result.state,
+                reason_code=result.reason_code,
+                delegation_revision=result.delegation_revision,
+            )
+            if snapshot != result:
+                raise ValueError
+        except Exception:
+            raise SequentialComputerOperationApprovalUnavailable(
+                "computer operation interruption is unavailable."
+            ) from None
+        if result.state == "revoked":
+            raise SequentialComputerOperationApprovalCancelled(
+                "computer operation approval was cancelled."
+            ) from None
+        if result.state == "outcome_unknown":
+            raise SequentialComputerOperationApprovalOutcomeUnknown(
+                "computer operation interruption outcome is unknown."
+            ) from None
+        raise SequentialComputerOperationApprovalUnavailable(
+            "computer operation interruption is unavailable."
+        ) from None
 
 
 def render_sequential_computer_operation_approval(

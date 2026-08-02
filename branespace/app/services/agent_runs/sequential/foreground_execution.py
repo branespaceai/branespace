@@ -10,10 +10,11 @@ surface response.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
-from threading import Lock, get_ident
+from threading import Event, Lock, get_ident
 from typing import NoReturn
 
 from branespace.app.services.agent_runs.sequential.cancellation import (
@@ -28,6 +29,7 @@ from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
 )
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
+    SequentialRunInitialChallengeResult,
     SequentialRunInitialChallengeState,
     _present_and_initialize_local_cli_sequential_run,
 )
@@ -37,6 +39,9 @@ from branespace.app.services.agent_runs.sequential.initial_currentness import (
 from branespace.app.services.agent_runs.sequential.live_cancellation import (
     _create_sequential_agent_live_cancellation_control_slot,
     _SequentialAgentLiveCancellationControlSlot,
+)
+from branespace.app.services.agent_runs.sequential.live_cancellation_contracts import (
+    SequentialAgentRunLiveCancellationRequestResult,
 )
 from branespace.app.services.agent_runs.sequential.preparation_results import (
     PreparedLocalCliSequentialRun,
@@ -106,37 +111,6 @@ class LocalCliSequentialRunInitialOutcome:
             raise ValueError("local CLI sequential Run initial outcome is invalid.")
 
 
-@dataclass(frozen=True, slots=True)
-class SequentialAgentRunLiveCancellationRequestResult:
-    """Content-free projection of one cross-thread live cancellation request."""
-
-    state: str
-    reason_code: str
-    delegation_revision: int | None = None
-
-    def __post_init__(self) -> None:
-        valid = (
-            (
-                self.state == "revoked"
-                and self.reason_code == "operator_cancelled"
-                and type(self.delegation_revision) is int
-                and self.delegation_revision >= 1
-            )
-            or (
-                self.state == "unavailable"
-                and self.reason_code == SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON
-                and self.delegation_revision is None
-            )
-            or (
-                self.state == "outcome_unknown"
-                and self.reason_code == SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON
-                and self.delegation_revision is None
-            )
-        )
-        if not valid:
-            raise ValueError("foreground sequential Run cancellation result is invalid.")
-
-
 class SequentialAgentRunLiveCancellation:
     """One-use cross-thread cancellation handle for one foreground invocation.
 
@@ -171,14 +145,33 @@ class SequentialAgentRunLiveCancellation:
                 return _cancellation_unavailable()
             self.__cancel_claimed = True
         try:
-            control = self.__slot._wait_until_owner_settles()
-        except Exception:
+            self.__slot._claim_interrupt_request_from_nonowner()
+        except BaseException:
             return _cancellation_unavailable()
         try:
-            result = control.cancel(reason_code="operator_cancelled")
-        except Exception:
+            control = self.__slot._wait_until_owner_settles()
+        except BaseException:
+            projected = _cancellation_unavailable()
+        else:
+            try:
+                result = control.cancel(reason_code="operator_cancelled")
+            except BaseException:
+                projected = _cancellation_outcome_unknown()
+            else:
+                try:
+                    projected = _project_cancellation_result(result)
+                except BaseException:
+                    projected = _cancellation_outcome_unknown()
+        try:
+            self.__slot._publish_interrupt_resolution_from_nonowner(projected)
+        except BaseException:
             return _cancellation_outcome_unknown()
-        return _project_cancellation_result(result)
+        return projected
+
+    def interrupt_event_for_owner(self) -> Event:
+        """Return the exact operation Event used by SIGINT and TTY approval."""
+
+        return self.__slot._interrupt_event_from_owner()
 
     def _claim_for_invocation(self) -> _SequentialAgentLiveCancellationControlSlot:
         with self.__lock:
@@ -220,6 +213,7 @@ def invoke_prepared_memory_disabled_local_cli_sequential_run(
     computer_process_gates: ComputerExecutionProcessGates,
     event_reader: AgentRunEventReader,
     live_cancellation: SequentialAgentRunLiveCancellation | None = None,
+    on_live_custody: Callable[[], None] | None = None,
 ) -> LocalCliSequentialRunForegroundResult:
     """Present, initialize, launch, and execute one Memory-disabled Run."""
 
@@ -229,6 +223,7 @@ def invoke_prepared_memory_disabled_local_cli_sequential_run(
         computer_process_gates=computer_process_gates,
         event_reader=event_reader,
         live_cancellation=live_cancellation,
+        on_live_custody=on_live_custody,
     )
 
 
@@ -238,6 +233,7 @@ def invoke_prepared_memory_bound_local_cli_sequential_run(
     computer_process_gates: ComputerExecutionProcessGates,
     event_reader: AgentRunEventReader,
     live_cancellation: SequentialAgentRunLiveCancellation | None = None,
+    on_live_custody: Callable[[], None] | None = None,
 ) -> LocalCliSequentialRunForegroundResult:
     """Present, initialize, launch, and execute one correlated-Memory Run."""
 
@@ -247,6 +243,7 @@ def invoke_prepared_memory_bound_local_cli_sequential_run(
         computer_process_gates=computer_process_gates,
         event_reader=event_reader,
         live_cancellation=live_cancellation,
+        on_live_custody=on_live_custody,
     )
 
 
@@ -257,6 +254,7 @@ def _invoke_prepared_local_cli_sequential_run(
     computer_process_gates: ComputerExecutionProcessGates,
     event_reader: AgentRunEventReader,
     live_cancellation: SequentialAgentRunLiveCancellation | None,
+    on_live_custody: Callable[[], None] | None,
 ) -> LocalCliSequentialRunForegroundResult:
     """Perform the TTY phase before transferring into live cancellation.
 
@@ -271,6 +269,8 @@ def _invoke_prepared_local_cli_sequential_run(
         event_reader=event_reader,
         live_cancellation=live_cancellation,
     )
+    if on_live_custody is not None and not callable(on_live_custody):
+        raise TypeError("foreground sequential Run live-custody hook is invalid.")
     if (
         type(prepared) is not PreparedLocalCliSequentialRun
         or expected_memory_mode not in {"disabled", "bound"}
@@ -291,7 +291,10 @@ def _invoke_prepared_local_cli_sequential_run(
             binding=binding,
             computer_policy=policy,
             computer_limits=limits,
+            on_live_custody=on_live_custody,
         )
+        if type(initialized) is not SequentialRunInitialChallengeResult:
+            raise RuntimeError("foreground sequential Run initialization is unavailable.")
         if initialized.state is not SequentialRunInitialChallengeState.INITIALIZED:
             return _initial_outcome(initialized.state)
         consumed = initialized.challenge

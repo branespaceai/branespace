@@ -133,6 +133,7 @@ class AgentRunCliTests(unittest.TestCase):
         prepared = sequential_agent_run_prepare_request_from_args(
             args,
             request_text=PRIVATE_SEQUENTIAL_REQUEST,
+            resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
         )
         payload = prepared.payload
 
@@ -193,6 +194,7 @@ class AgentRunCliTests(unittest.TestCase):
         bound_payload = sequential_agent_run_prepare_request_from_args(
             bound,
             request_text=PRIVATE_SEQUENTIAL_REQUEST,
+            resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
         ).payload
         self.assertEqual(bound_payload["memory_mode"], "bound")
         self.assertEqual(bound_payload["memory_recall_provider_id"], "memory.recall")
@@ -223,6 +225,7 @@ class AgentRunCliTests(unittest.TestCase):
                     sequential_agent_run_prepare_request_from_args(
                         args,
                         request_text=PRIVATE_SEQUENTIAL_REQUEST,
+                        resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
                     )
 
         no_predicate_args = parse_args(self.sequential_invoke_args(include_predicate=False))
@@ -230,6 +233,7 @@ class AgentRunCliTests(unittest.TestCase):
             sequential_agent_run_prepare_request_from_args(
                 no_predicate_args,
                 request_text=PRIVATE_SEQUENTIAL_REQUEST,
+                resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
             )
 
         too_many_predicates = self.sequential_invoke_args(include_predicate=False)
@@ -241,6 +245,7 @@ class AgentRunCliTests(unittest.TestCase):
             sequential_agent_run_prepare_request_from_args(
                 parse_args(too_many_predicates),
                 request_text=PRIVATE_SEQUENTIAL_REQUEST,
+                resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
             )
 
     def test_sequential_invoke_reads_only_stdin_and_never_echoes_request(self) -> None:
@@ -892,8 +897,6 @@ class AgentRunCliTests(unittest.TestCase):
             "model.example",
             "--memory-mode",
             memory_mode,
-            "--resource-reference",
-            SEQUENTIAL_RESOURCE_REFERENCE,
             "--computer-cwd",
             "/tmp",
             "--computer-allowance",

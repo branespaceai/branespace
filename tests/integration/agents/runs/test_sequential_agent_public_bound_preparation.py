@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -115,6 +115,10 @@ class _InterruptingBoundTerminal:
         if b"Memory: bound" not in display_bytes or not expected_phrase.startswith(b"run "):
             raise AssertionError("bound-Memory interrupt plan was not presented exactly")
         raise KeyboardInterrupt
+
+
+class _LiveCustodyHookFailure(BaseException):
+    pass
 
 
 class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
@@ -497,6 +501,200 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 canceller.join(timeout=10)
                 gates.finish_shutdown(timeout_seconds=0.0)
 
+    def test_interrupt_armed_before_consume_cancels_after_control_publication(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.seal_base_blocks(tuple(request['goal']))\n"
+            "    return {'schema_version': 1, 'output': []}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+                goal_text=_PRIVATE_GOAL,
+            ) as fixture,
+        ):
+            lifecycle_before = _lifecycle_counts(fixture.app_home)
+            prepared = _prepare_disabled(fixture).prepared
+            self.assertIsNotNone(prepared)
+            assert prepared is not None
+            gates = ComputerExecutionProcessGates()
+            cancellation = create_sequential_agent_run_live_cancellation()
+            interrupt_event = cancellation.interrupt_event_for_owner()
+            cancellation_results = []
+            cancellation_failures: list[BaseException] = []
+            control_threads: list[threading.Thread] = []
+            hook_lifecycle_counts: list[tuple[int, int]] = []
+            exact_seal = SequentialAgentWorkerHostSession.seal_base_blocks
+
+            def request_cancellation() -> None:
+                try:
+                    interrupt_event.wait()
+                    cancellation_results.append(cancellation.cancel())
+                except BaseException as error:
+                    cancellation_failures.append(error)
+
+            def arm_before_consume() -> None:
+                hook_lifecycle_counts.append(_lifecycle_counts(fixture.app_home))
+                thread = threading.Thread(target=request_cancellation)
+                control_threads.append(thread)
+                thread.start()
+                interrupt_event.set()
+
+            def wait_for_cancellation(host, *, operation_ordinal, payload):
+                if not control_threads or control_threads[0] is threading.current_thread():
+                    raise AssertionError("interrupt control thread was not armed")
+                control_threads[0].join(timeout=10)
+                if control_threads[0].is_alive():
+                    raise AssertionError("cancellation did not settle after publication")
+                return exact_seal(
+                    host,
+                    operation_ordinal=operation_ordinal,
+                    payload=payload,
+                )
+
+            try:
+                with (
+                    closing(
+                        connect_existing_database(database_path(fixture.app_home))
+                    ) as connection,
+                    patch(
+                        "branespace.app.services.agent_runs.sequential."
+                        "initial_challenge_presenter."
+                        "LocalSequentialRunInitialChallengePresenter.present",
+                        return_value=True,
+                    ),
+                    patch.object(
+                        SequentialAgentWorkerHostSession,
+                        "seal_base_blocks",
+                        new=wait_for_cancellation,
+                    ),
+                ):
+                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                        prepared=prepared,
+                        computer_process_gates=gates,
+                        event_reader=SQLiteEventStore(connection),
+                        live_cancellation=cancellation,
+                        on_live_custody=arm_before_consume,
+                    )
+                self.assertEqual(hook_lifecycle_counts, [lifecycle_before])
+                self.assertEqual(cancellation_failures, [])
+                self.assertEqual(len(cancellation_results), 1)
+                self.assertEqual(cancellation_results[0].state, "revoked")
+                self.assertEqual(
+                    (result.state, result.reason_code), ("cancelled", "operator_cancelled")
+                )
+            finally:
+                interrupt_event.set()
+                for thread in control_threads:
+                    thread.join(timeout=10)
+                gates.finish_shutdown(timeout_seconds=0.0)
+
+    def test_preconsume_hook_and_consume_failure_leave_no_lifecycle(self) -> None:
+        for failure_kind in ("hook", "consume"):
+            with (
+                self.subTest(failure_kind=failure_kind),
+                tempfile.TemporaryDirectory() as temporary,
+                sequential_runtime_fixture(
+                    Path(temporary),
+                    handler_source=_HANDLER_SOURCE,
+                    goal_text=_PRIVATE_GOAL,
+                ) as fixture,
+            ):
+                lifecycle_before = _lifecycle_counts(fixture.app_home)
+                prepared = _prepare_disabled(fixture).prepared
+                self.assertIsNotNone(prepared)
+                assert prepared is not None
+                gates = ComputerExecutionProcessGates()
+                cancellation = create_sequential_agent_run_live_cancellation()
+                interrupt_event = cancellation.interrupt_event_for_owner()
+                hook_error = _LiveCustodyHookFailure("preconsume-hook-failure")
+                cancellation_results = []
+                control_threads: list[threading.Thread] = []
+
+                def request_cancellation(
+                    event=interrupt_event,
+                    results=cancellation_results,
+                    live_cancellation=cancellation,
+                ) -> None:
+                    event.wait()
+                    results.append(live_cancellation.cancel())
+
+                def fail_or_interrupt(
+                    kind=failure_kind,
+                    error=hook_error,
+                    event=interrupt_event,
+                    threads=control_threads,
+                ) -> None:
+                    if kind == "hook":
+                        raise error
+                    thread = threading.Thread(target=request_cancellation)
+                    threads.append(thread)
+                    thread.start()
+                    event.set()
+
+                initializer_patch = (
+                    patch(
+                        "branespace.app.services.agent_runs.sequential."
+                        "initial_challenge."
+                        "_consume_approved_challenge_and_initialize_sequential_agent_session",
+                        side_effect=RuntimeError("consume-window-failure"),
+                    )
+                    if failure_kind == "consume"
+                    else nullcontext()
+                )
+                try:
+                    with (
+                        closing(
+                            connect_existing_database(database_path(fixture.app_home))
+                        ) as connection,
+                        patch(
+                            "branespace.app.services.agent_runs.sequential."
+                            "initial_challenge_presenter."
+                            "LocalSequentialRunInitialChallengePresenter.present",
+                            return_value=True,
+                        ),
+                        initializer_patch,
+                    ):
+                        if failure_kind == "hook":
+                            with self.assertRaises(_LiveCustodyHookFailure) as raised:
+                                invoke_prepared_memory_disabled_local_cli_sequential_run(
+                                    prepared=prepared,
+                                    computer_process_gates=gates,
+                                    event_reader=SQLiteEventStore(connection),
+                                    live_cancellation=cancellation,
+                                    on_live_custody=fail_or_interrupt,
+                                )
+                            self.assertIs(raised.exception, hook_error)
+                        else:
+                            result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                                prepared=prepared,
+                                computer_process_gates=gates,
+                                event_reader=SQLiteEventStore(connection),
+                                live_cancellation=cancellation,
+                                on_live_custody=fail_or_interrupt,
+                            )
+                            self.assertIs(
+                                result.state,
+                                SequentialRunInitialChallengeState.UNAVAILABLE,
+                            )
+                    for thread in control_threads:
+                        thread.join(timeout=10)
+                        self.assertFalse(thread.is_alive())
+                    self.assertEqual(
+                        _lifecycle_counts(fixture.app_home),
+                        lifecycle_before,
+                    )
+                    if failure_kind == "consume":
+                        self.assertEqual(len(cancellation_results), 1)
+                        self.assertEqual(cancellation_results[0].state, "unavailable")
+                finally:
+                    interrupt_event.set()
+                    for thread in control_threads:
+                        thread.join(timeout=10)
+                    gates.finish_shutdown(timeout_seconds=0.0)
+
     def test_keyboard_interrupt_abandons_tty_challenge_and_live_owners(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -515,19 +713,35 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             self.assertIsNotNone(prepared)
             assert prepared is not None
             terminal = _InterruptingBoundTerminal()
+            gates = ComputerExecutionProcessGates()
+            cancellation = create_sequential_agent_run_live_cancellation()
+            hook_calls: list[str] = []
 
-            with (
-                patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "initial_challenge_presenter."
-                    "open_local_computer_execution_controlling_terminal",
-                    return_value=terminal,
-                ),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                present_and_initialize_memory_bound_local_cli_sequential_run(prepared=prepared)
+            try:
+                with (
+                    closing(
+                        connect_existing_database(database_path(fixture.app_home))
+                    ) as connection,
+                    patch(
+                        "branespace.app.services.agent_runs.sequential."
+                        "initial_challenge_presenter."
+                        "open_local_computer_execution_controlling_terminal",
+                        return_value=terminal,
+                    ),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    invoke_prepared_memory_bound_local_cli_sequential_run(
+                        prepared=prepared,
+                        computer_process_gates=gates,
+                        event_reader=SQLiteEventStore(connection),
+                        live_cancellation=cancellation,
+                        on_live_custody=lambda: hook_calls.append("live"),
+                    )
+            finally:
+                gates.finish_shutdown(timeout_seconds=0.0)
 
             self.assertTrue(terminal.restored)
+            self.assertEqual(hook_calls, [])
             self.assertEqual(_lifecycle_counts(fixture.app_home), lifecycle_before)
             self.assertEqual(
                 len(catalog._preparations),  # noqa: SLF001

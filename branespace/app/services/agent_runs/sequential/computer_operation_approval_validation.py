@@ -28,6 +28,7 @@ from .computer_operation_approval_errors import (
 
 OPERATION_APPROVAL_NONCE_BYTES = 32
 _TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_MISSING = object()
 
 
 class _ApprovalOwnerIdentity(Protocol):
@@ -47,6 +48,7 @@ def require_prepared_material(
     operation_id: str,
     callback_ordinal: int,
     predicate_ordinal: int,
+    presenter_session_id: str | None,
     request: ComputerExecutionRequest,
 ) -> None:
     validate_sequential_computer_operation_approval_packet_record(
@@ -69,7 +71,7 @@ def require_prepared_material(
         or plan["request"] != request.payload
         or plan["computer_output_flow_id"] != scope["computer_output_flow_id"]
         or plan["principal_class"] != "current_user"
-        or plan["presenter_session_id"] is not None
+        or plan["presenter_session_id"] != presenter_session_id
     ):
         raise SequentialComputerOperationApprovalUnavailable(
             "computer operation approval material is invalid."
@@ -95,10 +97,6 @@ def require_preparation(value: object) -> None:
         "physical_resource_lock_id",
         "operation_id",
     )
-    methods = (
-        "create_cli_operation_approval",
-        "validate_cli_operation_approval_for_t1",
-    )
     try:
         for name in required:
             getattr(value, name)
@@ -106,10 +104,72 @@ def require_preparation(value: object) -> None:
         raise SequentialComputerOperationApprovalUnavailable(
             "computer operation preparation is incomplete."
         ) from exc
-    if any(not callable(getattr(value, name, None)) for name in methods):
+    generic_methods = (
+        "create_operation_approval",
+        "validate_operation_approval_for_t1",
+    )
+    legacy_cli_methods = (
+        "create_cli_operation_approval",
+        "validate_cli_operation_approval_for_t1",
+    )
+    if not any(
+        all(callable(getattr(value, name, None)) for name in method_pair)
+        for method_pair in (generic_methods, legacy_cli_methods)
+    ):
         raise SequentialComputerOperationApprovalUnavailable(
             "computer operation preparation is incomplete."
         )
+
+
+def preparation_presenter_session_id(value: object) -> str | None:
+    """Return the exact selected presenter pair, preserving legacy CLI fixtures."""
+
+    require_preparation(value)
+    if getattr(type(value), "operation_presenter_session_id", _MISSING) is _MISSING:
+        return None
+    try:
+        session_id = value.operation_presenter_session_id
+    except Exception as exc:
+        raise SequentialComputerOperationApprovalUnavailable(
+            "computer operation presenter selection is unavailable."
+        ) from exc
+    if session_id is None:
+        return None
+    try:
+        return require_uuid("presenter_session_id", session_id)
+    except (TypeError, ValueError) as exc:
+        raise SequentialComputerOperationApprovalUnavailable(
+            "computer operation presenter selection is unavailable."
+        ) from exc
+
+
+def create_operation_approval(
+    value: object,
+    **kwargs: object,
+) -> tuple[
+    SequentialComputerOperationApprovalPacket,
+    SequentialComputerOperationApproval,
+]:
+    """Invoke the generalized seam or its CLI-only compatibility alias."""
+
+    require_preparation(value)
+    method = getattr(value, "create_operation_approval", None)
+    if not callable(method):
+        method = value.create_cli_operation_approval
+    return method(**kwargs)
+
+
+def validate_operation_approval_for_t1(
+    value: object,
+    **kwargs: object,
+) -> None:
+    """Invoke the generalized seam or its CLI-only compatibility alias."""
+
+    require_preparation(value)
+    method = getattr(value, "validate_operation_approval_for_t1", None)
+    if not callable(method):
+        method = value.validate_cli_operation_approval_for_t1
+    method(**kwargs)
 
 
 def revalidate_packet(value: object) -> SequentialComputerOperationApprovalPacket:

@@ -143,6 +143,16 @@ class SequentialAgentRunCoordinator:
         delegation = claim.delegation
         metadata = validate_sequential_agent_run_job_metadata(job.payload)
         observation: SequentialMemoryObservation | None = None
+        operator_interrupt_event = (
+            None
+            if self._live_control_slot is None
+            else self._live_control_slot._interrupt_event_from_owner()
+        )
+        operator_interrupt_resolution = (
+            None
+            if self._live_control_slot is None
+            else self._live_control_slot._wait_for_interrupt_resolution_from_owner
+        )
 
         with closing(
             connect_existing_database(database_path(resolve_home(prepared.app_home)))
@@ -208,6 +218,8 @@ class SequentialAgentRunCoordinator:
                 events=events,
                 relations=relations,
                 branes=branes,
+                operator_interrupt_event=operator_interrupt_event,
+                operator_interrupt_resolution=operator_interrupt_resolution,
             )
             host = SequentialAgentWorkerHostSession(
                 run=run,

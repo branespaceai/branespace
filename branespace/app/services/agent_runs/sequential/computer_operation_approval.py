@@ -5,7 +5,6 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from threading import RLock, get_ident
 from typing import Any, NoReturn, Protocol
 
@@ -45,6 +44,11 @@ from branespace.kernel.ports.transactions import (
     TransactionScope,
 )
 
+from .computer_operation_approval_decisions import (
+    _classify_existing_decision,
+    _DecisionKind,
+    _DecisionOutcome,
+)
 from .computer_operation_approval_errors import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalDenied,
@@ -62,7 +66,13 @@ from .computer_operation_approval_validation import (
     OPERATION_APPROVAL_NONCE_BYTES as _NONCE_BYTES,
 )
 from .computer_operation_approval_validation import canonical_nonce as _canonical_nonce
+from .computer_operation_approval_validation import (
+    create_operation_approval as _create_operation_approval,
+)
 from .computer_operation_approval_validation import new_uuid as _uuid
+from .computer_operation_approval_validation import (
+    preparation_presenter_session_id as _preparation_presenter_session_id,
+)
 from .computer_operation_approval_validation import (
     require_approval_store as _require_approval_store,
 )
@@ -102,12 +112,19 @@ from .computer_operation_approval_validation import (
     revalidate_request as _revalidate_request,
 )
 from .computer_operation_approval_validation import utc_timestamp as _utc_timestamp
+from .computer_operation_approval_validation import (
+    validate_operation_approval_for_t1 as _validate_operation_approval_for_t1,
+)
 
 
 class SequentialComputerOperationApprovalPresenter(Protocol):
     """One live no-store presenter; returning ``False`` is exact denial."""
 
     def present(self, packet: SequentialComputerOperationApprovalPacket) -> bool: ...
+
+
+class _SequentialComputerOperationApprovalClassificationRequired(RuntimeError):
+    """A live presenter wake whose durable state must be classified, not mutated."""
 
 
 class SequentialComputerOperationApprovalPreparation(Protocol):
@@ -125,7 +142,10 @@ class SequentialComputerOperationApprovalPreparation(Protocol):
     @property
     def operation_id(self) -> str | None: ...
 
-    def create_cli_operation_approval(
+    @property
+    def operation_presenter_session_id(self) -> str | None: ...
+
+    def create_operation_approval(
         self,
         *,
         delegation: SequentialRunDelegation,
@@ -141,7 +161,7 @@ class SequentialComputerOperationApprovalPreparation(Protocol):
         SequentialComputerOperationApproval,
     ]: ...
 
-    def validate_cli_operation_approval_for_t1(
+    def validate_operation_approval_for_t1(
         self,
         *,
         approval: SequentialComputerOperationApproval,
@@ -302,7 +322,8 @@ class SequentialComputerOperationApprovalCustody:
                 "computer operation approval currentness is uncertain."
             )
         try:
-            preparation.validate_cli_operation_approval_for_t1(
+            _validate_operation_approval_for_t1(
+                preparation,
                 approval=self._approval,
                 packet=self._packet,
                 delegation=exact_delegation,
@@ -524,7 +545,7 @@ class SequentialComputerOperationApprovalCeremony:
         callback_ordinal: int,
         predicate_ordinal: int,
     ) -> SequentialComputerOperationApprovalCustody:
-        """Perform one exact CLI T0 ceremony without creating any T1 fact."""
+        """Perform one exact live-presenter T0 ceremony without any T1 fact."""
 
         self._begin()
         try:
@@ -533,6 +554,11 @@ class SequentialComputerOperationApprovalCeremony:
             _require_positive_ordinal("callback_ordinal", callback_ordinal)
             _require_bounded_predicate_ordinal(predicate_ordinal)
             _require_preparation(preparation)
+            selected_presenter_session_id = _preparation_presenter_session_id(preparation)
+            if _presenter_session_id(self._presenter) != selected_presenter_session_id:
+                raise SequentialComputerOperationApprovalUnavailable(
+                    "computer operation presenter selection changed before T0."
+                )
             self._require_owner_matches_delegation(exact_delegation)
             _require_t0_delegation(exact_delegation)
             operation_id = _require_uuid("operation_id", preparation.operation_id)
@@ -568,6 +594,32 @@ class SequentialComputerOperationApprovalCeremony:
             )
             try:
                 presenter_approved = self._presenter.present(packet)
+            except SequentialComputerOperationApprovalCancelled:
+                self._decide(
+                    delegation=exact_delegation,
+                    packet=packet,
+                    prepared=prepared,
+                    presenter_approved=None,
+                )
+                raise SequentialComputerOperationApprovalOutcomeUnknown(
+                    "computer operation cancellation currentness is uncertain."
+                ) from None
+            except _SequentialComputerOperationApprovalClassificationRequired:
+                decided = self._decide(
+                    delegation=exact_delegation,
+                    packet=packet,
+                    prepared=prepared,
+                    presenter_approved=None,
+                )
+                return SequentialComputerOperationApprovalCustody(
+                    _guard=_CUSTODY_GUARD,
+                    packet=packet,
+                    approval=decided,
+                    approvals=self._approvals,
+                    transactions=self._transactions,
+                )
+            except SequentialComputerOperationApprovalOutcomeUnknown:
+                raise
             except SequentialComputerOperationApprovalUnavailable as exc:
                 raise SequentialComputerOperationApprovalOutcomeUnknown(
                     "computer operation presenter custody was lost."
@@ -642,7 +694,8 @@ class SequentialComputerOperationApprovalCeremony:
                     if persisted_delegation != expired:
                         raise _OperationApprovalStructuralInvalid
                 else:
-                    packet, approval = preparation.create_cli_operation_approval(
+                    packet, approval = _create_operation_approval(
+                        preparation,
                         delegation=current,
                         approval_id=approval_id,
                         worker_generation_id=worker_generation_id,
@@ -662,6 +715,7 @@ class SequentialComputerOperationApprovalCeremony:
                         operation_id=operation_id,
                         callback_ordinal=callback_ordinal,
                         predicate_ordinal=predicate_ordinal,
+                        presenter_session_id=(_preparation_presenter_session_id(preparation)),
                         request=request,
                     )
                     persisted = self._approvals.create_prepared(
@@ -720,7 +774,7 @@ class SequentialComputerOperationApprovalCeremony:
         delegation: SequentialRunDelegation,
         packet: SequentialComputerOperationApprovalPacket,
         prepared: SequentialComputerOperationApproval,
-        presenter_approved: bool,
+        presenter_approved: bool | None,
     ) -> SequentialComputerOperationApproval:
         scope: TransactionScope | None = None
         outcome: _DecisionOutcome | None = None
@@ -740,7 +794,7 @@ class SequentialComputerOperationApprovalCeremony:
                     expected_delegation=delegation,
                     packet=packet,
                 )
-                if outcome.kind is _DecisionKind.PREPARED:
+                if outcome.kind is _DecisionKind.PREPARED and presenter_approved is not None:
                     assert current is not None
                     replacement = (
                         approve_sequential_computer_operation_approval(
@@ -885,22 +939,6 @@ class SequentialComputerOperationApprovalCeremony:
         return "<SequentialComputerOperationApprovalCeremony redacted>"
 
 
-class _DecisionKind(StrEnum):
-    PREPARED = "prepared"
-    APPROVED = "approved"
-    DENIED = "denied"
-    EXPIRED = "expired"
-    CANCELLED = "cancelled"
-    UNAVAILABLE = "unavailable"
-    OUTCOME_UNKNOWN = "outcome_unknown"
-
-
-@dataclass(frozen=True, slots=True)
-class _DecisionOutcome:
-    kind: _DecisionKind
-    approval: SequentialComputerOperationApproval | None
-
-
 class _OperationApprovalCurrentnessChanged(RuntimeError):
     pass
 
@@ -912,41 +950,23 @@ class _OperationApprovalStructuralInvalid(RuntimeError):
 _CUSTODY_GUARD = object()
 
 
-def _classify_existing_decision(
-    *,
-    current: SequentialComputerOperationApproval | None,
-    current_delegation: SequentialRunDelegation | None,
-    expected_delegation: SequentialRunDelegation,
-    packet: SequentialComputerOperationApprovalPacket,
-) -> _DecisionOutcome:
-    if current is None:
-        return _DecisionOutcome(_DecisionKind.OUTCOME_UNKNOWN, None)
+def _presenter_session_id(
+    presenter: SequentialComputerOperationApprovalPresenter,
+) -> str | None:
     try:
-        validate_sequential_computer_operation_approval_packet_record(
-            current,
-            packet=packet,
-        )
-    except Exception:
-        return _DecisionOutcome(_DecisionKind.OUTCOME_UNKNOWN, current)
-    if current.state is SequentialComputerOperationApprovalState.EXPIRED:
-        return _DecisionOutcome(_DecisionKind.EXPIRED, current)
-    if current.state is SequentialComputerOperationApprovalState.INVALIDATED:
-        if (
-            current.invalidation_code
-            is SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
-        ):
-            return _DecisionOutcome(_DecisionKind.CANCELLED, current)
-        if (
-            current.invalidation_code
-            is SequentialComputerOperationApprovalInvalidationCode.PRESENTER_DENIED
-        ):
-            return _DecisionOutcome(_DecisionKind.DENIED, current)
-        return _DecisionOutcome(_DecisionKind.UNAVAILABLE, current)
-    if current_delegation != expected_delegation:
-        return _DecisionOutcome(_DecisionKind.UNAVAILABLE, current)
-    if current.state is SequentialComputerOperationApprovalState.PREPARED:
-        return _DecisionOutcome(_DecisionKind.PREPARED, current)
-    return _DecisionOutcome(_DecisionKind.OUTCOME_UNKNOWN, current)
+        value = getattr(presenter, "presenter_session_id", None)
+    except Exception as exc:
+        raise SequentialComputerOperationApprovalUnavailable(
+            "computer operation presenter selection is unavailable."
+        ) from exc
+    if value is None:
+        return None
+    try:
+        return _require_uuid("presenter_session_id", value)
+    except (TypeError, ValueError) as exc:
+        raise SequentialComputerOperationApprovalUnavailable(
+            "computer operation presenter selection is unavailable."
+        ) from exc
 
 
 __all__ = (

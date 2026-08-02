@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -379,6 +380,7 @@ def _present_and_initialize_local_cli_sequential_run(
     binding: SequentialAgentRunBinding,
     computer_policy: SequentialRunComputerPolicy,
     computer_limits: SequentialRunComputerLimits,
+    on_live_custody: Callable[[], None] | None = None,
 ) -> SequentialRunInitialChallengeResult:
     """Production path: live currentness is mandatory before lifecycle creation."""
 
@@ -391,6 +393,7 @@ def _present_and_initialize_local_cli_sequential_run(
         fixture_guard=None,
         expected_command_origin="local.cli",
         present_with_cli=True,
+        on_live_custody=on_live_custody,
     )
     if (
         result.state is SequentialRunInitialChallengeState.INITIALIZED
@@ -432,6 +435,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
     fixture_guard: object | None,
     expected_command_origin: str,
     present_with_cli: bool,
+    on_live_custody: Callable[[], None] | None = None,
 ) -> SequentialRunInitialChallengeResult | _FixtureSequentialRunInitialChallengeResult:
     """Shared ceremony mechanics behind disjoint production and fixture gates."""
 
@@ -449,6 +453,10 @@ def _present_and_initialize_local_cli_sequential_run_common(
         or type(present_with_cli) is not bool
         or (fixture and (not present_with_cli or expected_command_origin != "local.cli"))
         or (present_with_cli != (expected_command_origin == "local.cli"))
+        or (
+            on_live_custody is not None
+            and (not production or not present_with_cli or not callable(on_live_custody))
+        )
     ):
         return _result(
             SequentialRunInitialChallengeState.UNAVAILABLE,
@@ -711,6 +719,26 @@ def _present_and_initialize_local_cli_sequential_run_common(
             if fixture
             else _consume_approved_challenge_and_initialize_sequential_agent_session
         )
+    except SequentialRunInitialChallengePersistenceOutcomeUnknownError:
+        return abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
+    except Exception:
+        return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
+    except BaseException:
+        try:
+            abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
+        finally:
+            raise
+
+    if on_live_custody is not None:
+        try:
+            on_live_custody()
+        except BaseException:
+            try:
+                abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
+            finally:
+                raise
+
+    try:
         initialized = initializer(
             app_home=app_home,
             initiator=initiator,
