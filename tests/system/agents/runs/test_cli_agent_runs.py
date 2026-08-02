@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -10,10 +11,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.cli.main import main
+from branespace.app.cli.main import main, parse_args
+from branespace.app.cli.sequential_agent_runs import (
+    sequential_agent_run_prepare_request_from_args,
+)
 from branespace.app.services.agent_runs.core import (
+    AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     AgentRunInvocationResult,
+    ProfileAwareAgentRunInspectionResult,
+)
+from branespace.app.services.agent_runs.sequential.inspection import (
+    SequentialAgentRunInspection,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.permissions.scoped_store import (
@@ -42,6 +51,8 @@ from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PRIVATE_GOAL = "PRIVATE_GOAL_NEVER_DURABLE"
 PRIVATE_MODEL_OUTPUT = "PRIVATE_MODEL_OUTPUT_NEVER_DURABLE"
+SEQUENTIAL_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000501"
+PRIVATE_SEQUENTIAL_REQUEST = "PRIVATE_SEQUENTIAL_REQUEST_NEVER_ECHOED"
 
 
 class AgentRunCliTests(unittest.TestCase):
@@ -51,6 +62,8 @@ class AgentRunCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         self.assertIn("invoke", stdout)
+        self.assertIn("sequential-invoke", stdout)
+        self.assertIn("sequential-approve", stdout)
         self.assertIn("inspect", stdout)
         self.assertIn("authority", stdout)
 
@@ -60,6 +73,8 @@ class AgentRunCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertIn("job_id", stdout)
         self.assertIn("--home", stdout)
+        self.assertIn("--after-sequence", stdout)
+        self.assertIn("--page-limit", stdout)
         self.assertNotIn("--plugin-source-root", stdout)
         self.assertNotIn("--agent-provider-id", stdout)
         self.assertNotIn("--model-provider-id", stdout)
@@ -70,6 +85,224 @@ class AgentRunCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertIn("grant", stdout)
         self.assertIn("revoke", stdout)
+
+    def test_sequential_help_fixes_stdin_and_controlling_terminal_transports(self) -> None:
+        code, stdout, stderr = self.run_cli(["agent-runs", "sequential-invoke", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("--memory-mode", stdout)
+        self.assertIn("--exact-executable", stdout)
+        self.assertIn("--advertised-shell", stdout)
+        self.assertIn("--computer-allowance", stdout)
+        self.assertIn("--delegation-lifetime-seconds", stdout)
+        self.assertIn("read only from stdin", stdout)
+        self.assertNotIn("--goal", stdout)
+        self.assertNotIn("--request", stdout)
+        self.assertNotIn("--challenge-token", stdout)
+
+        code, stdout, stderr = self.run_cli(["agent-runs", "sequential-approve", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("/dev/tty", stdout)
+        self.assertIn("--home", stdout)
+        self.assertNotIn("--plugin-source-root", stdout)
+        self.assertNotIn("packet", stdout.split("options:", maxsplit=1)[-1])
+        self.assertNotIn("token", stdout)
+
+    def test_sequential_normalization_preserves_mixed_predicate_order(self) -> None:
+        args = parse_args(
+            [
+                *self.sequential_invoke_args(include_predicate=False),
+                "--exact-executable",
+                "/bin/printf",
+                "run_delegated",
+                "--advertised-shell",
+                "shell.posix.sh.v1",
+                "/bin/sh",
+                "sha256:" + ("a" * 64),
+                "posix.sh.v1",
+                "per_operation",
+                "--exact-executable",
+                "/usr/bin/id",
+                "per_operation",
+            ]
+        )
+
+        prepared = sequential_agent_run_prepare_request_from_args(
+            args,
+            request_text=PRIVATE_SEQUENTIAL_REQUEST,
+        )
+        payload = prepared.payload
+
+        self.assertEqual(
+            payload["schema_id"], "agent.run.prepare_request.sequential_trusted_host.v1"
+        )
+        self.assertEqual(payload["presenter_session_id"], None)
+        self.assertEqual(payload["memory_mode"], "disabled")
+        self.assertEqual(payload["memory_recall_provider_id"], None)
+        self.assertEqual(payload["memory_observe_provider_id"], None)
+        self.assertEqual(payload["memory_scope_id"], None)
+        self.assertEqual(payload["computer_allowance"], 3)
+        self.assertEqual(payload["delegation_lifetime_seconds"], 600)
+        self.assertEqual(
+            [predicate["predicate_kind"] for predicate in payload["computer_predicates"]],
+            ["exact_executable", "advertised_shell", "exact_executable"],
+        )
+        self.assertEqual(
+            [predicate["predicate_ordinal"] for predicate in payload["computer_predicates"]],
+            [1, 2, 3],
+        )
+        self.assertEqual(
+            [predicate["approval_requirement"] for predicate in payload["computer_predicates"]],
+            ["run_delegated", "per_operation", "per_operation"],
+        )
+        shell = payload["computer_predicates"][1]
+        self.assertEqual(shell["shell_profile_id"], "shell.posix.sh.v1")
+        self.assertEqual(shell["executable"], "/bin/sh")
+        self.assertEqual(shell["executable_revision"], "sha256:" + ("a" * 64))
+        self.assertEqual(shell["dialect_id"], "posix.sh.v1")
+        self.assertIs(shell["arbitrary_shell_script"], True)
+        self.assertEqual(
+            payload["request"],
+            {
+                "schema_version": 1,
+                "goal": [{"type": "text", "text": PRIVATE_SEQUENTIAL_REQUEST}],
+                "metadata": {},
+            },
+        )
+        self.assertNotIn(PRIVATE_SEQUENTIAL_REQUEST, repr(prepared))
+
+    def test_sequential_memory_cross_product_and_bounds_fail_closed(self) -> None:
+        bound = parse_args(
+            [
+                *self.sequential_invoke_args(
+                    memory_mode="bound",
+                    computer_allowance="16",
+                    delegation_lifetime="3600",
+                ),
+                "--memory-recall-provider-id",
+                "memory.recall",
+                "--memory-observe-provider-id",
+                "memory.observe",
+                "--memory-scope-id",
+                "memory.scope",
+            ]
+        )
+        bound_payload = sequential_agent_run_prepare_request_from_args(
+            bound,
+            request_text=PRIVATE_SEQUENTIAL_REQUEST,
+        ).payload
+        self.assertEqual(bound_payload["memory_mode"], "bound")
+        self.assertEqual(bound_payload["memory_recall_provider_id"], "memory.recall")
+        self.assertEqual(bound_payload["memory_observe_provider_id"], "memory.observe")
+        self.assertEqual(bound_payload["memory_scope_id"], "memory.scope")
+        self.assertEqual(bound_payload["computer_allowance"], 16)
+        self.assertEqual(bound_payload["delegation_lifetime_seconds"], 3600)
+
+        invalid_cases = (
+            [*self.sequential_invoke_args(), "--memory-recall-provider-id", "memory.recall"],
+            [
+                *self.sequential_invoke_args(memory_mode="bound"),
+                "--memory-recall-provider-id",
+                "memory.recall",
+                "--memory-observe-provider-id",
+                "memory.observe",
+            ],
+            [*self.sequential_invoke_args(computer_allowance="0")],
+            [*self.sequential_invoke_args(computer_allowance="17")],
+            [*self.sequential_invoke_args(delegation_lifetime="0")],
+            [*self.sequential_invoke_args(delegation_lifetime="3601")],
+            [*self.sequential_invoke_args(), "--exact-executable", "/bin/id", "sometimes"],
+        )
+        for argv in invalid_cases:
+            with self.subTest(argv=argv):
+                args = parse_args(argv)
+                with self.assertRaises(ValueError):
+                    sequential_agent_run_prepare_request_from_args(
+                        args,
+                        request_text=PRIVATE_SEQUENTIAL_REQUEST,
+                    )
+
+        no_predicate_args = parse_args(self.sequential_invoke_args(include_predicate=False))
+        with self.assertRaises(ValueError):
+            sequential_agent_run_prepare_request_from_args(
+                no_predicate_args,
+                request_text=PRIVATE_SEQUENTIAL_REQUEST,
+            )
+
+        too_many_predicates = self.sequential_invoke_args(include_predicate=False)
+        for ordinal in range(17):
+            too_many_predicates.extend(
+                ["--exact-executable", f"/bin/tool-{ordinal}", "run_delegated"]
+            )
+        with self.assertRaises(ValueError):
+            sequential_agent_run_prepare_request_from_args(
+                parse_args(too_many_predicates),
+                request_text=PRIVATE_SEQUENTIAL_REQUEST,
+            )
+
+    def test_sequential_invoke_reads_only_stdin_and_never_echoes_request(self) -> None:
+        class _BinaryStdin:
+            def __init__(self, value: bytes) -> None:
+                self.buffer = io.BytesIO(value)
+
+        request = f"{PRIVATE_SEQUENTIAL_REQUEST} café".encode()
+        with patch("sys.stdin", _BinaryStdin(request)):
+            code, stdout, stderr = self.run_cli(self.sequential_invoke_args())
+        self.assertEqual((code, stdout), (1, ""))
+        self.assertEqual(stderr, "Sequential agent run invocation is unavailable.\n")
+        self.assertNotIn(PRIVATE_SEQUENTIAL_REQUEST, stderr)
+
+        invalid_requests = (
+            b"",
+            b"x" * 1_048_577,
+            (b"a" * 1_048_575) + "é".encode(),
+            b"\xff",
+            b"\x00" * 174_763,
+        )
+        for invalid_request in invalid_requests:
+            with self.subTest(size=len(invalid_request)):
+                with patch("sys.stdin", _BinaryStdin(invalid_request)):
+                    code, stdout, stderr = self.run_cli(self.sequential_invoke_args())
+                self.assertEqual((code, stdout), (2, ""))
+                self.assertEqual(
+                    stderr,
+                    "Sequential agent run invocation input is invalid.\n",
+                )
+
+    def test_sequential_approve_accepts_only_home_and_never_reads_stdin(self) -> None:
+        class _ForbiddenStdin:
+            def read(self, *args: object, **kwargs: object) -> str:
+                del args, kwargs
+                raise AssertionError("sequential approval must not read stdin")
+
+        with patch("sys.stdin", _ForbiddenStdin()):
+            code, stdout, stderr = self.run_cli(
+                ["agent-runs", "sequential-approve", "--home", "/tmp/home"]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "Sequential agent run approval is unavailable.\n")
+
+        code, stdout, stderr = self.run_cli(
+            [
+                "agent-runs",
+                "sequential-approve",
+                "--home",
+                "/tmp/home",
+                "PRIVATE_PACKET_OR_TOKEN",
+            ]
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout, "")
+        self.assertEqual(
+            stderr,
+            "branespace: error: unrecognized arguments for sensitive command.\n",
+        )
+        self.assertNotIn("PRIVATE_", stderr)
 
     def test_malformed_arguments_do_not_echo_private_values(self) -> None:
         malformed_cases = (
@@ -244,7 +477,7 @@ class AgentRunCliTests(unittest.TestCase):
                 "Agent run invocation failed.\n",
             ),
             (
-                "branespace.app.cli.agents.inspect_agent_run",
+                "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile",
                 ["agent-runs", "inspect", "job-1", "--home", str(app_home)],
                 "Agent run inspection failed.\n",
             ),
@@ -430,6 +663,96 @@ class AgentRunCliTests(unittest.TestCase):
             self.assertIn("validation_error_count: 1", stdout)
             self.assertFalse(app_home.exists())
 
+    def test_sequential_inspection_forwards_page_and_prints_exact_contract_json(self) -> None:
+        sequential = SequentialAgentRunInspection(
+            classification="invalid",
+            reason_code="structural_invalid",
+            record=None,
+        )
+        dispatched = ProfileAwareAgentRunInspectionResult(
+            app_home=Path("/tmp/sequential-inspection-home"),
+            job_id="job-1",
+            profile_kind=AgentRunInspectionProfileKind.SEQUENTIAL,
+            execution_profile="agent.run.sequential.trusted_host.v1",
+            legacy_inspection=None,
+            sequential_inspection=sequential,
+            reason_code=None,
+        )
+        with patch(
+            "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile",
+            return_value=dispatched,
+        ) as inspect:
+            code, stdout, stderr = self.run_cli(
+                [
+                    "agent-runs",
+                    "inspect",
+                    "job-1",
+                    "--home",
+                    "/tmp/sequential-inspection-home",
+                    "--after-sequence",
+                    "9",
+                    "--page-limit",
+                    "17",
+                ]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "")
+        self.assertEqual(
+            json.loads(stdout),
+            {
+                "schema_id": "agent.run.sequential.inspection.v1",
+                "schema_version": 1,
+                "classification": "invalid",
+                "reason_code": "structural_invalid",
+                "record": None,
+            },
+        )
+        inspect.assert_called_once_with(
+            home=Path("/tmp/sequential-inspection-home"),
+            job_id="job-1",
+            after_sequence=9,
+            page_limit=17,
+        )
+
+    def test_inspection_rejects_page_bounds_before_storage(self) -> None:
+        invalid_pages = (
+            ("-1", "1"),
+            (str(1 << 63), "1"),
+            ("0", "0"),
+            ("0", "257"),
+            ("PRIVATE_PAGE", "1"),
+        )
+        for after_sequence, page_limit in invalid_pages:
+            with (
+                self.subTest(
+                    after_sequence=after_sequence,
+                    page_limit=page_limit,
+                ),
+                patch(
+                    "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile"
+                ) as inspect,
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "agent-runs",
+                        "inspect",
+                        "job-1",
+                        "--home",
+                        "/tmp/home",
+                        "--after-sequence",
+                        after_sequence,
+                        "--page-limit",
+                        page_limit,
+                    ]
+                )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertEqual(stderr, "Agent run inspection failed.\n")
+            self.assertNotIn("PRIVATE_PAGE", stderr)
+            inspect.assert_not_called()
+
     def test_inspection_sanitizes_unknown_state_reason_ids_and_error_details(self) -> None:
         result = AgentRunInspectionResult(
             app_home=Path("/tmp/agent-run-cli-home"),
@@ -448,9 +771,18 @@ class AgentRunCliTests(unittest.TestCase):
             failure_closure_event_id=None,
             errors=("PRIVATE_ERROR_DETAIL",),
         )
+        dispatched = ProfileAwareAgentRunInspectionResult(
+            app_home=result.app_home,
+            job_id=result.job_id,
+            profile_kind=AgentRunInspectionProfileKind.LEGACY,
+            execution_profile=AGENT_RUN_EXECUTION_PROFILE,
+            legacy_inspection=result,
+            sequential_inspection=None,
+            reason_code=None,
+        )
         with patch(
-            "branespace.app.cli.agents.inspect_agent_run",
-            return_value=result,
+            "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile",
+            return_value=dispatched,
         ):
             code, stdout, stderr = self.run_cli(
                 ["agent-runs", "inspect", "job-1", "--home", "/tmp/home"]
@@ -536,6 +868,42 @@ class AgentRunCliTests(unittest.TestCase):
             "--goal-text",
             goal_text,
         ]
+
+    def sequential_invoke_args(
+        self,
+        *,
+        memory_mode: str = "disabled",
+        computer_allowance: str = "3",
+        delegation_lifetime: str = "600",
+        include_predicate: bool = True,
+    ) -> list[str]:
+        arguments = [
+            "agent-runs",
+            "sequential-invoke",
+            "--home",
+            "/tmp/sequential-agent-run-home",
+            "--plugin-source-root",
+            "/tmp/sequential-agent-run-plugins",
+            "--agent-provider-id",
+            "ai.example.agent.sequential",
+            "--model-provider-id",
+            "ai.example.model.local",
+            "--model-id",
+            "model.example",
+            "--memory-mode",
+            memory_mode,
+            "--resource-reference",
+            SEQUENTIAL_RESOURCE_REFERENCE,
+            "--computer-cwd",
+            "/tmp",
+            "--computer-allowance",
+            computer_allowance,
+            "--delegation-lifetime-seconds",
+            delegation_lifetime,
+        ]
+        if include_predicate:
+            arguments.extend(["--exact-executable", "/usr/bin/printf", "run_delegated"])
+        return arguments
 
     def agent_authority_args(
         self,

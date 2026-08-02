@@ -1,0 +1,475 @@
+"""CLI grammar, normalization, and inspection for ADR-123 sequential Runs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from branespace.app.cli.rendering_agents import (
+    print_agent_run_inspection_result,
+    sanitized_agent_run_inspection_state,
+    sanitized_agent_run_output_value,
+)
+from branespace.app.services.agent_runs.core import (
+    AgentRunInspectionDispatchReason,
+    AgentRunInspectionProfileKind,
+    AgentRunInspectionResult,
+    ProfileAwareAgentRunInspectionResult,
+    inspect_agent_run_by_profile,
+)
+from branespace.kernel.domain.agents.sequential_contracts import (
+    AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
+    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SequentialRunPrepareRequest,
+)
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+CommandHandler = Callable[[argparse.Namespace], int]
+ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialComputerPredicateSelection:
+    predicate_kind: str
+    values: tuple[str, ...]
+
+    def __repr__(self) -> str:
+        return "<_SequentialComputerPredicateSelection values=redacted>"
+
+
+class _AppendSequentialComputerPredicate(argparse.Action):
+    """Append either predicate shape without losing mixed option order."""
+
+    def __init__(
+        self,
+        option_strings: list[str],
+        dest: str,
+        *,
+        predicate_kind: str,
+        **kwargs: Any,
+    ) -> None:
+        if predicate_kind not in {"exact_executable", "advertised_shell"}:
+            raise ValueError("predicate_kind is unsupported.")
+        self._predicate_kind = predicate_kind
+        super().__init__(option_strings, dest, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        del parser, option_string
+        if type(values) is not list or not all(type(value) is str for value in values):
+            raise argparse.ArgumentError(self, "computer predicate is invalid")
+        selections = tuple(getattr(namespace, self.dest, None) or ())
+        setattr(
+            namespace,
+            self.dest,
+            (
+                *selections,
+                _SequentialComputerPredicateSelection(
+                    predicate_kind=self._predicate_kind,
+                    values=tuple(values),
+                ),
+            ),
+        )
+
+
+def register_sequential_agent_run_parsers(
+    agent_runs_subcommands: Any,
+    *,
+    add_home_argument: ParserArgumentAdder,
+    add_plugin_source_roots_argument: ParserArgumentAdder,
+    run_agent_runs_sequential_invoke: CommandHandler,
+    run_agent_runs_sequential_approve: CommandHandler,
+    run_agent_runs_inspect: CommandHandler,
+) -> None:
+    sequential_invoke_description = (
+        "Invoke one foreground sequential trusted-host agent Run with the "
+        "text request read only from stdin."
+    )
+    sequential_invoke_parser = agent_runs_subcommands.add_parser(
+        "sequential-invoke",
+        description=sequential_invoke_description,
+        help=sequential_invoke_description,
+    )
+    add_home_argument(sequential_invoke_parser)
+    add_plugin_source_roots_argument(sequential_invoke_parser)
+    sequential_invoke_parser.add_argument(
+        "--agent-provider-id",
+        required=True,
+        help="Exact active sequential agent provider id to invoke.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--model-provider-id",
+        required=True,
+        help="Exact active leaf model provider id to bind.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact leaf provider model id to bind.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--memory-mode",
+        required=True,
+        help=(
+            "Exact Memory mode: disabled or bound. Disabled forbids Memory "
+            "selectors; bound requires all three selectors."
+        ),
+    )
+    sequential_invoke_parser.add_argument(
+        "--memory-recall-provider-id",
+        default=None,
+        help="Exact Recall provider id required only in bound Memory mode.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--memory-observe-provider-id",
+        default=None,
+        help="Exact Observe provider id required only in bound Memory mode.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--memory-scope-id",
+        default=None,
+        help="Exact shared Memory scope id required only in bound Memory mode.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--resource-reference",
+        required=True,
+        help="Exact live computer resource reference from the mounted generation.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--computer-cwd",
+        required=True,
+        help="Exact absolute computer working-directory spelling to approve.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--exact-executable",
+        dest="sequential_computer_predicates",
+        action=_AppendSequentialComputerPredicate,
+        predicate_kind="exact_executable",
+        nargs=2,
+        metavar=("EXECUTABLE", "APPROVAL"),
+        help=(
+            "Append an exact executable predicate and explicit "
+            "run_delegated|per_operation approval. May be mixed with "
+            "--advertised-shell and repeated up to 16 times."
+        ),
+    )
+    sequential_invoke_parser.add_argument(
+        "--advertised-shell",
+        dest="sequential_computer_predicates",
+        action=_AppendSequentialComputerPredicate,
+        predicate_kind="advertised_shell",
+        nargs=5,
+        metavar=(
+            "SHELL_PROFILE_ID",
+            "EXECUTABLE",
+            "EXECUTABLE_REVISION",
+            "DIALECT_ID",
+            "APPROVAL",
+        ),
+        help=(
+            "Append an exact advertised-shell descriptor and explicit "
+            "run_delegated|per_operation approval. May be mixed with "
+            "--exact-executable and repeated up to 16 times."
+        ),
+    )
+    sequential_invoke_parser.add_argument(
+        "--computer-allowance",
+        required=True,
+        help="Explicit finite computer operation allowance from 1 through 16.",
+    )
+    sequential_invoke_parser.add_argument(
+        "--delegation-lifetime-seconds",
+        required=True,
+        help="Explicit finite delegation lifetime from 1 through 3600 seconds.",
+    )
+    sequential_invoke_parser.set_defaults(func=run_agent_runs_sequential_invoke)
+
+    sequential_approve_description = (
+        "Approve one challenge packet pasted only through the verified, "
+        "no-echo controlling terminal (/dev/tty)."
+    )
+    sequential_approve_parser = agent_runs_subcommands.add_parser(
+        "sequential-approve",
+        description=sequential_approve_description,
+        help=sequential_approve_description,
+    )
+    add_home_argument(sequential_approve_parser)
+    sequential_approve_parser.set_defaults(func=run_agent_runs_sequential_approve)
+
+    agent_runs_inspect_parser = agent_runs_subcommands.add_parser(
+        "inspect",
+        help="Inspect one durable agent run through a fresh, bounded read-only connection.",
+    )
+    agent_runs_inspect_parser.add_argument(
+        "job_id",
+        help="Exact durable agent-run Job id to inspect.",
+    )
+    add_home_argument(agent_runs_inspect_parser)
+    agent_runs_inspect_parser.add_argument(
+        "--after-sequence",
+        default="0",
+        help="Return sequential Moves strictly after this nonnegative sequence.",
+    )
+    agent_runs_inspect_parser.add_argument(
+        "--page-limit",
+        default="256",
+        help="Return from 1 through 256 sequential Move items. Defaults to 256.",
+    )
+    agent_runs_inspect_parser.set_defaults(func=run_agent_runs_inspect)
+
+
+def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
+    """Validate the public grammar until the foreground runtime is composed."""
+
+    try:
+        request_text = _read_bounded_utf8_stdin()
+        sequential_agent_run_prepare_request_from_args(
+            args,
+            request_text=request_text,
+        )
+    except OSError, RuntimeError, TypeError, ValueError:
+        print("Sequential agent run invocation input is invalid.", file=sys.stderr)
+        return 2
+    print("Sequential agent run invocation is unavailable.", file=sys.stderr)
+    return 1
+
+
+def _read_bounded_utf8_stdin() -> str:
+    """Read one request from raw stdin without crossing the public byte bound."""
+
+    binary_stdin = getattr(sys.stdin, "buffer", None)
+    if binary_stdin is None:
+        raise TypeError("stdin must expose its raw byte stream.")
+    request_bytes = binary_stdin.read(SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES + 1)
+    if type(request_bytes) is not bytes:
+        raise TypeError("stdin raw read must return exact bytes.")
+    if not request_bytes or len(request_bytes) > SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES:
+        raise ValueError("request text is empty or exceeds its read bound.")
+    return request_bytes.decode("utf-8", errors="strict")
+
+
+def run_agent_runs_sequential_approve(args: argparse.Namespace) -> int:
+    """Keep packet transport off argv/stdin until the terminal service is wired."""
+
+    del args
+    print("Sequential agent run approval is unavailable.", file=sys.stderr)
+    return 1
+
+
+def run_agent_runs_inspect(args: argparse.Namespace) -> int:
+    try:
+        after_sequence, page_limit = agent_run_inspection_paging_from_args(args)
+        result = inspect_agent_run_by_profile(
+            home=args.home,
+            job_id=args.job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
+        )
+        state = print_profile_aware_agent_run_inspection_result(result)
+    except OSError, RuntimeError, TypeError, ValueError:
+        print("Agent run inspection failed.", file=sys.stderr)
+        return 1
+
+    return (
+        0
+        if state
+        in {
+            "interrupted",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "outcome_unknown",
+        }
+        else 1
+    )
+
+
+def sequential_agent_run_prepare_request_from_args(
+    args: argparse.Namespace,
+    *,
+    request_text: str,
+) -> SequentialRunPrepareRequest:
+    """Purely normalize CLI selections into the exact ADR-123 request DTO."""
+
+    if type(args) is not argparse.Namespace:
+        raise TypeError("args must be an argparse Namespace.")
+    if type(request_text) is not str or not request_text:
+        raise ValueError("request text must be non-empty.")
+    computer_predicates = _sequential_computer_predicates_from_args(args)
+    return SequentialRunPrepareRequest(
+        {
+            "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+            "schema_version": 1,
+            "agent_provider_id": args.agent_provider_id,
+            "model_provider_id": args.model_provider_id,
+            "model_id": args.model_id,
+            "presenter_session_id": None,
+            "memory_mode": args.memory_mode,
+            "memory_recall_provider_id": args.memory_recall_provider_id,
+            "memory_observe_provider_id": args.memory_observe_provider_id,
+            "memory_scope_id": args.memory_scope_id,
+            "resource_reference": args.resource_reference,
+            "computer_cwd": args.computer_cwd,
+            "computer_predicates": computer_predicates,
+            "computer_allowance": _parse_cli_decimal_integer(
+                "computer-allowance",
+                args.computer_allowance,
+            ),
+            "delegation_lifetime_seconds": _parse_cli_decimal_integer(
+                "delegation-lifetime-seconds",
+                args.delegation_lifetime_seconds,
+            ),
+            "request": {
+                "schema_version": 1,
+                "goal": [{"type": "text", "text": request_text}],
+                "metadata": {},
+            },
+        }
+    )
+
+
+def agent_run_inspection_paging_from_args(args: argparse.Namespace) -> tuple[int, int]:
+    """Normalize the bounded sequential inspection page without touching storage."""
+
+    if type(args) is not argparse.Namespace:
+        raise TypeError("args must be an argparse Namespace.")
+    after_sequence = _parse_cli_decimal_integer(
+        "after-sequence",
+        args.after_sequence,
+        allow_zero=True,
+    )
+    page_limit = _parse_cli_decimal_integer("page-limit", args.page_limit)
+    if after_sequence > (1 << 63) - 1 or page_limit > 256:
+        raise ValueError("agent Run inspection page is out of bounds.")
+    return after_sequence, page_limit
+
+
+def _sequential_computer_predicates_from_args(
+    args: argparse.Namespace,
+) -> list[dict[str, object]]:
+    selections = args.sequential_computer_predicates or ()
+    if type(selections) is not tuple:
+        raise ValueError("computer predicates are invalid.")
+    predicates: list[dict[str, object]] = []
+    for ordinal, selection in enumerate(selections, start=1):
+        if type(selection) is not _SequentialComputerPredicateSelection:
+            raise ValueError("computer predicate selection is invalid.")
+        values = selection.values
+        common: dict[str, object] = {
+            "schema_id": AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
+            "schema_version": 1,
+            "predicate_ordinal": ordinal,
+            "approval_requirement": values[-1] if values else None,
+            "predicate_kind": selection.predicate_kind,
+        }
+        if selection.predicate_kind == "exact_executable" and len(values) == 2:
+            common["executable"] = values[0]
+        elif selection.predicate_kind == "advertised_shell" and len(values) == 5:
+            common.update(
+                {
+                    "shell_profile_id": values[0],
+                    "executable": values[1],
+                    "executable_revision": values[2],
+                    "dialect_id": values[3],
+                    "arbitrary_shell_script": True,
+                }
+            )
+        else:
+            raise ValueError("computer predicate selection is invalid.")
+        predicates.append(common)
+    return predicates
+
+
+def _parse_cli_decimal_integer(
+    label: str,
+    value: object,
+    *,
+    allow_zero: bool = False,
+) -> int:
+    if type(value) is not str or not value or not value.isascii() or not value.isdecimal():
+        raise ValueError(f"{label} must be an unsigned decimal integer.")
+    parsed = int(value, 10)
+    if parsed == 0 and not allow_zero:
+        raise ValueError(f"{label} must be positive.")
+    return parsed
+
+
+def print_profile_aware_agent_run_inspection_result(
+    result: ProfileAwareAgentRunInspectionResult,
+) -> str:
+    """Render the established legacy form or exact sequential contract JSON."""
+
+    if type(result) is not ProfileAwareAgentRunInspectionResult:
+        raise TypeError("profile-aware agent Run inspection result is invalid.")
+    if result.profile_kind is AgentRunInspectionProfileKind.LEGACY:
+        legacy = result.legacy_inspection
+        if type(legacy) is not AgentRunInspectionResult:
+            raise ValueError("legacy agent Run inspection result is invalid.")
+        state = sanitized_agent_run_inspection_state(legacy.inspection_state)
+        print_agent_run_inspection_result(legacy, state=state)
+        return state
+    if result.profile_kind is AgentRunInspectionProfileKind.SEQUENTIAL:
+        sequential = result.sequential_inspection
+        if sequential is None:
+            raise ValueError("sequential agent Run inspection result is invalid.")
+        print(
+            json.dumps(
+                to_json_compatible(sequential.to_payload()),
+                ensure_ascii=True,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+        return sequential.classification
+
+    state = (
+        "invalid" if result.profile_kind is AgentRunInspectionProfileKind.INVALID else "unavailable"
+    )
+    reason = _sanitized_agent_run_dispatch_reason(result.reason_code, state=state)
+    print(f"Branespace home: {sanitized_agent_run_output_value(result.app_home)}")
+    print(f"Agent run inspection: {state}")
+    print(f"reason: {reason}")
+    print(f"job_id: {sanitized_agent_run_output_value(result.job_id)}")
+    print("agent_run_invocation_id: none")
+    print("run_id: none")
+    print("move_id: none")
+    print("child_model_invocation_id: none")
+    print("job_state: none")
+    print("run_state: none")
+    print("move_state: none")
+    print("relation_id: none")
+    print("outer_trace_event_id: none")
+    print("failure_closure_event_id: none")
+    print("validation_error_count: 1")
+    return state
+
+
+def _sanitized_agent_run_dispatch_reason(
+    reason: AgentRunInspectionDispatchReason | None,
+    *,
+    state: str,
+) -> str:
+    safe_reasons = {
+        AgentRunInspectionDispatchReason.DATABASE_MISSING,
+        AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE,
+        AgentRunInspectionDispatchReason.DATABASE_INCOMPATIBLE,
+        AgentRunInspectionDispatchReason.JOB_NOT_FOUND,
+        AgentRunInspectionDispatchReason.PROFILE_INVALID,
+    }
+    if reason in safe_reasons:
+        return reason.value
+    return "agent_run_profile_invalid" if state == "invalid" else "agent_run_facts_unavailable"

@@ -15,6 +15,7 @@ from branespace.app.cli import (
     conversation_parsers,
     conversations,
     memory,
+    sequential_agent_runs,
 )
 from branespace.app.cli.administration import plugin_source_roots_from_args
 from branespace.app.cli.computer_executions import (
@@ -226,7 +227,9 @@ def build_parser() -> argparse.ArgumentParser:
             add_memory_aware_agent_run_authority_arguments
         ),
         run_agent_runs_invoke=agents.run_agent_runs_invoke,
-        run_agent_runs_inspect=agents.run_agent_runs_inspect,
+        run_agent_runs_sequential_invoke=(sequential_agent_runs.run_agent_runs_sequential_invoke),
+        run_agent_runs_sequential_approve=(sequential_agent_runs.run_agent_runs_sequential_approve),
+        run_agent_runs_inspect=sequential_agent_runs.run_agent_runs_inspect,
         run_agent_runs_authority_grant=agents.run_agent_runs_authority_grant,
         run_agent_runs_authority_revoke=agents.run_agent_runs_authority_revoke,
         run_memory_aware_agent_run_invoke=agents.run_memory_aware_agent_run_invoke,
@@ -462,6 +465,8 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
         return False
     if argv[1] not in {
         "invoke",
+        "sequential-invoke",
+        "sequential-approve",
         "inspect",
         "authority",
         "memory-aware-invoke",

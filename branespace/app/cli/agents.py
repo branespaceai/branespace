@@ -12,18 +12,16 @@ from branespace.app.cli.administration import (
 )
 from branespace.app.cli.rendering_agents import (
     print_agent_run_authority_command_result,
-    print_agent_run_inspection_result,
     print_agent_run_invocation_result,
     print_local_model_inference_result,
     print_memory_aware_agent_run_authority_result,
     print_model_embedding_authority_command_result,
     print_model_inference_authority_command_result,
     print_model_provider_options_result,
-    sanitized_agent_run_inspection_state,
 )
+from branespace.app.cli.sequential_agent_runs import register_sequential_agent_run_parsers
 from branespace.app.services.agent_runs.core import (
     grant_agent_run_authority,
-    inspect_agent_run,
     invoke_agent_run,
     invoke_agent_run_from_local_operator,
     revoke_agent_run_authority,
@@ -66,6 +64,8 @@ def register_agent_run_parsers(
     add_memory_aware_agent_run_profile_arguments: ParserArgumentAdder,
     add_memory_aware_agent_run_authority_arguments: ParserArgumentAdder,
     run_agent_runs_invoke: CommandHandler,
+    run_agent_runs_sequential_invoke: CommandHandler,
+    run_agent_runs_sequential_approve: CommandHandler,
     run_agent_runs_inspect: CommandHandler,
     run_agent_runs_authority_grant: CommandHandler,
     run_agent_runs_authority_revoke: CommandHandler,
@@ -119,16 +119,14 @@ def register_agent_run_parsers(
     )
     agent_runs_invoke_parser.set_defaults(func=run_agent_runs_invoke)
 
-    agent_runs_inspect_parser = agent_runs_subcommands.add_parser(
-        "inspect",
-        help="Inspect one durable agent run through a fresh read-only connection.",
+    register_sequential_agent_run_parsers(
+        agent_runs_subcommands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+        run_agent_runs_sequential_invoke=run_agent_runs_sequential_invoke,
+        run_agent_runs_sequential_approve=run_agent_runs_sequential_approve,
+        run_agent_runs_inspect=run_agent_runs_inspect,
     )
-    agent_runs_inspect_parser.add_argument(
-        "job_id",
-        help="Exact durable agent-run Job id to inspect.",
-    )
-    add_home_argument(agent_runs_inspect_parser)
-    agent_runs_inspect_parser.set_defaults(func=run_agent_runs_inspect)
 
     agent_runs_authority_parser = agent_runs_subcommands.add_parser(
         "authority",
@@ -381,18 +379,6 @@ def run_agent_runs_invoke(args: argparse.Namespace) -> int:
 
     print_agent_run_invocation_result(result)
     return 0 if result.invocation_state == "succeeded" else 1
-
-
-def run_agent_runs_inspect(args: argparse.Namespace) -> int:
-    try:
-        result = inspect_agent_run(home=args.home, job_id=args.job_id)
-    except OSError, RuntimeError, ValueError:
-        print("Agent run inspection failed.", file=sys.stderr)
-        return 1
-
-    state = sanitized_agent_run_inspection_state(result.inspection_state)
-    print_agent_run_inspection_result(result, state=state)
-    return 0 if state in {"interrupted", "completed", "failed"} else 1
 
 
 def run_agent_runs_authority_grant(args: argparse.Namespace) -> int:
