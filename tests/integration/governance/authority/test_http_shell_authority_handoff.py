@@ -27,6 +27,9 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.local_access.contracts import (
     ShellAuthorityHandoffProjection,
 )
+from branespace.surfaces.http.features.local_access.routes import (
+    SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES,
+)
 from tests.support.http.fakes import StaticStatusService
 
 
@@ -82,6 +85,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(
             response.json(),
             {
@@ -113,6 +117,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.json(), {"detail": "Shell authority handoff was rejected."})
         self.assertNotIn("wrong-secret", response.text)
         self.assertNotIn("local-secret", response.text)
@@ -139,6 +144,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 410)
+        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.json(), {"detail": "Shell authority handoff expired."})
         self.assertNotIn("handoff-secret", response.text)
         self.assertNotIn("local-secret", response.text)
@@ -165,6 +171,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 410)
+        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(
             response.json(),
             {"detail": "Shell authority handoff was already consumed."},
@@ -193,6 +200,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(command.received_codes, [])
         self.assertNotIn("local-secret", response.text)
         self.assertNotIn("handoff-secret", response.text)
@@ -213,9 +221,47 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             "/api/v1/shell/authority-handoff",
             json={"handoff_code": " handoff-secret "},
         )
+        oversized = client.post(
+            "/api/v1/shell/authority-handoff",
+            content=(b"[" * (SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES * 25))
+            + b"0"
+            + (b"]" * (SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES * 25)),
+        )
+        deeply_nested = client.post(
+            "/api/v1/shell/authority-handoff",
+            content=(b"[" * 1_500) + b"0" + (b"]" * 1_500),
+        )
+        with patch(
+            "branespace.surfaces.http.features.local_access.routes.json.loads",
+            side_effect=RecursionError,
+        ):
+            recursive_parser_failure = client.post(
+                "/api/v1/shell/authority-handoff",
+                json={"handoff_code": "handoff-secret"},
+            )
 
         self.assertEqual(malformed.status_code, 400)
+        self.assertEqual(malformed.headers["cache-control"], "no-store")
         self.assertEqual(invalid_shape.status_code, 400)
+        self.assertEqual(invalid_shape.headers["cache-control"], "no-store")
+        self.assertEqual(oversized.status_code, 413)
+        self.assertEqual(oversized.headers["cache-control"], "no-store")
+        self.assertEqual(
+            oversized.json(),
+            {"detail": "Shell authority handoff body is too large."},
+        )
+        self.assertEqual(deeply_nested.status_code, 400)
+        self.assertEqual(deeply_nested.headers["cache-control"], "no-store")
+        self.assertLess(len(deeply_nested.content), 512)
+        self.assertEqual(recursive_parser_failure.status_code, 400)
+        self.assertEqual(
+            recursive_parser_failure.headers["cache-control"],
+            "no-store",
+        )
+        self.assertEqual(
+            recursive_parser_failure.json(),
+            {"detail": "Malformed JSON request body."},
+        )
         self.assertEqual(command.received_codes, [])
         self.assertNotIn("not-json", malformed.text)
         self.assertNotIn("handoff-secret", invalid_shape.text)
@@ -232,6 +278,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("handoff-secret", response.text)
 
     def test_create_server_app_without_handoff_code_leaves_service_unconfigured(
@@ -248,6 +295,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             )
 
             self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
             self.assertNotIn("handoff-secret", response.text)
@@ -273,6 +321,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             )
 
             self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.headers["cache-control"], "no-store")
             self.assertEqual(
                 first.json(),
                 {
@@ -282,6 +331,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             )
             self.assertNotIn("handoff-secret", first.text)
             self.assertEqual(second.status_code, 410)
+            self.assertEqual(second.headers["cache-control"], "no-store")
             self.assertNotIn("local-secret", second.text)
 
     def test_create_server_app_invalid_handoff_rejects_before_home_database_access(
@@ -301,6 +351,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             )
 
             self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
             self.assertNotIn("wrong-secret", response.text)

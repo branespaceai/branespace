@@ -35,7 +35,10 @@ class LocalHttpCommandAuthorityVerifier:
                 reason="local HTTP command authority rejected.",
             )
 
-        if not hmac.compare_digest(candidate_token, self._expected_token):
+        if not hmac.compare_digest(
+            candidate_token.encode("utf-8"),
+            self._expected_token.encode("utf-8"),
+        ):
             return LocalHttpCommandAuthorityDecision(
                 allowed=False,
                 reason="local HTTP command authority rejected.",
@@ -52,13 +55,14 @@ class LocalHttpCommandAuthorityVerifier:
         *,
         idempotency_key: str,
     ) -> bool:
+        authorization_header = f"{AUTHORIZATION_BEARER_PREFIX}{self._expected_token}"
         raw_token_collision = hmac.compare_digest(
-            idempotency_key,
-            self._expected_token,
+            idempotency_key.encode("utf-8"),
+            self._expected_token.encode("utf-8"),
         )
         authorization_header_collision = hmac.compare_digest(
-            idempotency_key,
-            f"{AUTHORIZATION_BEARER_PREFIX}{self._expected_token}",
+            idempotency_key.encode("utf-8"),
+            authorization_header.encode("utf-8"),
         )
         return raw_token_collision or authorization_header_collision
 

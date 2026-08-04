@@ -34,6 +34,10 @@ from branespace.app.services.agent_runs.sequential.http_challenge_lane import _T
 from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
+from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+    SequentialHttpLiveInspectionProbe,
+    _mint_sequential_http_live_inspection_probe,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
@@ -263,6 +267,19 @@ class _FakeLiveControl:
     @property
     def delegation_id(self) -> str:
         return _id(5)
+
+    def inspection_probe(self) -> SequentialHttpLiveInspectionProbe:
+        return _mint_sequential_http_live_inspection_probe(
+            challenge_id=self.challenge_id,
+            invocation_id=_id(2),
+            job_id=self.job_id,
+            run_id=self.run_id,
+            delegation_id=self.delegation_id,
+            authority_scope="app_home:/tmp/brane",
+            host_generation_id=_id(6),
+            worker_generation_id=_id(7),
+            prior_effect_or_commit_uncertainty_recorded=False,
+        )
 
     def get_computer_operation_approval(
         self,

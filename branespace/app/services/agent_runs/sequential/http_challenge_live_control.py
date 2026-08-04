@@ -10,6 +10,12 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpLiveRunControl,
     canonical_uuid,
 )
+from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+    SQLiteSequentialHttpLiveInspector,
+)
+from branespace.app.services.agent_runs.sequential.inspection import (
+    SequentialAgentRunInspection,
+)
 
 
 class _SequentialHttpLiveControlLane(Protocol):
@@ -74,6 +80,42 @@ class _SequentialHttpLiveControlSlot:
         with self._lock:
             return None if self._closed else self._control
 
+    def inspect_current_run(
+        self,
+        *,
+        inspector: SQLiteSequentialHttpLiveInspector,
+        job_id: str,
+        after_sequence: int,
+        page_limit: int,
+    ) -> SequentialAgentRunInspection | None:
+        if type(inspector) is not SQLiteSequentialHttpLiveInspector:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        with self._lock:
+            if self._closed or self._control is None:
+                return None
+            control = self._control
+        try:
+            probe = control.inspection_probe()
+        except Exception:
+            return None
+        with self._lock:
+            if self._closed or self._control is not control or probe.job_id != job_id:
+                return None
+        candidate = inspector._read_live_candidate(
+            probe=probe,
+            job_id=job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
+        )
+        try:
+            current_probe = control.inspection_probe()
+        except Exception:
+            current_probe = None
+        with self._lock:
+            if self._closed or self._control is not control:
+                current_probe = None
+        return candidate._resolve_after_revalidation(current_probe)
+
     def drive_host_shutdown(self) -> None:
         with self._lock:
             if self._closed or self._control is None:
@@ -97,6 +139,7 @@ def _require_live_control(value: object) -> None:
     canonical_uuid("delegation_id", getattr(value, "delegation_id", None))
     for name in (
         "get_computer_operation_approval",
+        "inspection_probe",
         "decide_computer_operation_approval",
         "cancel",
         "preflight_cancellation",

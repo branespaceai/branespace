@@ -19,9 +19,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/agent_runs/sequential"
-ceiling = 97
+ceiling = 98
 owner = "ADR-123"
-reason = "Keep the sequential runtime split across lifecycle, composition, challenge and idempotency custody, HTTP authority and command coordination, CLI control, Memory, model and computer callbacks, trusted approval, cancellation, terminal integrity, inspection, and foreground worker ownership."
+reason = "Keep the sequential runtime split across lifecycle, composition, challenge and idempotency custody, HTTP authority and command coordination, owner-aware live inspection, CLI control, Memory, model and computer callbacks, trusted approval, cancellation, terminal integrity, and foreground worker ownership."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -51,9 +51,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/runs"
-ceiling = 57
+ceiling = 59
 owner = "ADR-123"
-reason = "Keep ADR-123 lifecycle, authority, currentness, Memory, model, challenge, Web approval and cancellation, HTTP command, idempotency, endpoint, inspection, terminalization, and public preparation conformance in focused integration modules."
+reason = "Keep ADR-123 lifecycle, authority, currentness, Memory, model, challenge, Web approval and cancellation, HTTP command, idempotency, authenticated live inspection, endpoint, terminalization, and public preparation conformance in focused integration modules."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "tests/integration/agents/runs/test_sequential_http_challenge_custody.py"
+ceiling = 1016
+owner = "ADR-123"
+reason = "Keep the adversarial challenge-custody lifecycle, shutdown, typed-reply, and exact live-control protocol matrix together until the ADR-123 conformance extraction review."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -67,7 +75,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/system/agents/runs"
-ceiling = 26
+ceiling = 27
 owner = "ADR-123"
-reason = "Keep independently runnable ADR-123 worker execution, public CLI control, cancellation, Memory, computer callback, cross-role, restart-inspection, and dynamic-Move proofs in focused modules."
+reason = "Keep independently runnable ADR-123 worker execution, public CLI control, cancellation, Memory, computer callback, cross-role, restart-inspection, live HTTP inspection, and dynamic-Move proofs in focused modules."
 review_by = 2026-10-31

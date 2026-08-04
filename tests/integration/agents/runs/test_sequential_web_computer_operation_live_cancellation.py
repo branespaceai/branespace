@@ -4,6 +4,7 @@ import unittest
 from contextlib import closing
 from threading import Event as ThreadEvent
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.agent_runs.sequential.cancellation import (
@@ -70,6 +71,13 @@ class SequentialWebComputerOperationLiveCancellationTests(unittest.TestCase):
         presenter = self._presenter()
         settlement = _TerminalSettlement()
         control = object.__new__(_SequentialAgentRunLiveCancellationControl)
+        control._app_home = self.app_home
+        control._delegation = self.delegation
+        control._host_session = SimpleNamespace(
+            host_generation_id=approval_cases._id(4),
+            worker_generation_id=approval_cases._id(13),
+            prior_effect_or_commit_uncertainty_recorded=lambda: False,
+        )
         result_states: list[AgentRunSequentialCommandResultState] = []
         finished = ThreadEvent()
 

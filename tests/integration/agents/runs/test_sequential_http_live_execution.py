@@ -178,6 +178,29 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         self.assertIs(result.state, AgentRunSequentialCommandResultState.CANCELLED)
         self.assertEqual(result.reason_code, "operator_cancelled")
 
+    def test_outcome_unknown_cancellation_marks_live_probe_uncertain(self) -> None:
+        control = object.__new__(_SequentialAgentRunLiveCancellationControl)
+        composite = _composite(
+            control=control,
+            classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
+        )
+        command = SequentialHttpCancellationCommand(
+            job_id=_id(3),
+            run_id=_id(4),
+            expected_delegation_revision=7,
+        )
+        with patch.object(
+            _SequentialAgentRunLiveCancellationControl,
+            "cancel",
+            return_value=SequentialCancellationResult(
+                state="outcome_unknown",
+                reason_code="outcome_unknown",
+            ),
+        ):
+            composite.cancel(command)
+
+        self.assertTrue(composite.inspection_probe().prior_effect_or_commit_uncertainty_recorded)
+
     def test_null_web_presenter_projects_none(self) -> None:
         composite = _composite(
             control=object.__new__(_SequentialAgentRunLiveCancellationControl),
@@ -314,7 +337,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
 
         def execute(**kwargs):
             kwargs["live_control_ready"](
-                object.__new__(_SequentialAgentRunLiveCancellationControl),
+                _bare_control(identity, app_home=app_home),
                 None,
             )
             events.append("worker")
@@ -380,7 +403,15 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         identity = _identity()
         slot = _Slot()
         presenter = object.__new__(SequentialWebComputerOperationApprovalPresenter)
+        presenter._challenge_id = identity.challenge_id
+        presenter._identity = SimpleNamespace(
+            job_id=identity.job_id,
+            run_id=identity.run_id,
+            delegation_id=identity.delegation_id,
+        )
         published: list[_ProductionSequentialHttpLiveRunControl] = []
+
+        app_home = Path("/private/tmp/brane-http-live-test")
 
         def execute(**kwargs):
             selected = kwargs["approval_presenter_factory"](
@@ -388,13 +419,13 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
                 object(),
             )
             kwargs["live_control_ready"](
-                object.__new__(_SequentialAgentRunLiveCancellationControl),
+                _bare_control(identity, app_home=app_home),
                 selected,
             )
             return SimpleNamespace(job_id=_id(99), run_id=identity.run_id)
 
         executor = ProductionSequentialHttpConsumedRunExecutor(
-            app_home=Path("/private/tmp/brane-http-live-test"),
+            app_home=app_home,
             verified_authority_scope=("app_home:/private/tmp/brane-http-live-test"),
             computer_process_gates=ComputerExecutionProcessGates(),
             metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
@@ -475,11 +506,39 @@ def _composite(
         app_home=Path("/private/tmp/brane-http-live-test"),
         verified_authority_scope="app_home:/private/tmp/brane-http-live-test",
         identity=_identity(),
-        control=control,
+        control=_bind_bare_control(control, _identity()),
         presenter=None,
         metadata_classifier=classifier,
         settlement=_TerminalSettlement() if settlement is None else settlement,
     )
+
+
+def _bare_control(
+    identity: SequentialHttpConsumedRunIdentity,
+    *,
+    app_home: Path = Path("/private/tmp/brane-http-live-test"),
+) -> _SequentialAgentRunLiveCancellationControl:
+    control = object.__new__(_SequentialAgentRunLiveCancellationControl)
+    return _bind_bare_control(control, identity, app_home=app_home)
+
+
+def _bind_bare_control(
+    control: _SequentialAgentRunLiveCancellationControl,
+    identity: SequentialHttpConsumedRunIdentity,
+    *,
+    app_home: Path = Path("/private/tmp/brane-http-live-test"),
+) -> _SequentialAgentRunLiveCancellationControl:
+    control._app_home = app_home
+    control._delegation = SimpleNamespace(
+        scope=SimpleNamespace(job_id=identity.job_id, run_id=identity.run_id),
+        delegation_id=identity.delegation_id,
+    )
+    control._host_session = SimpleNamespace(
+        host_generation_id=_id(6),
+        worker_generation_id=_id(7),
+        prior_effect_or_commit_uncertainty_recorded=lambda: False,
+    )
+    return control
 
 
 def _start_result(

@@ -76,6 +76,103 @@ class _PendingApproval:
     packet: SequentialComputerOperationApprovalPacket = field(repr=False)
 
 
+_INSPECTION_ATTESTATION_GUARD = object()
+
+
+class _SequentialWebComputerOperationInspectionAttestation:
+    __slots__ = (
+        "_guard",
+        "approval_id",
+        "approval_state",
+        "challenge_id",
+        "delegation_id",
+        "invocation_id",
+        "job_id",
+        "presenter_session_id",
+        "prior_effect_or_commit_uncertainty_recorded",
+        "run_id",
+        "worker_generation_id",
+    )
+
+    def __init__(
+        self,
+        *,
+        challenge_id: str,
+        invocation_id: str,
+        job_id: str,
+        run_id: str,
+        delegation_id: str,
+        approval_id: str | None,
+        approval_state: str | None,
+        worker_generation_id: str,
+        presenter_session_id: str,
+        prior_effect_or_commit_uncertainty_recorded: bool,
+        _guard: object,
+    ) -> None:
+        if _guard is not _INSPECTION_ATTESTATION_GUARD:
+            raise TypeError("Web computer operation inspection attestation is invalid.")
+        for field_name, value in (
+            ("_guard", _guard),
+            ("challenge_id", challenge_id),
+            ("invocation_id", invocation_id),
+            ("job_id", job_id),
+            ("run_id", run_id),
+            ("delegation_id", delegation_id),
+            ("approval_id", approval_id),
+            ("approval_state", approval_state),
+            ("worker_generation_id", worker_generation_id),
+            ("presenter_session_id", presenter_session_id),
+            (
+                "prior_effect_or_commit_uncertainty_recorded",
+                prior_effect_or_commit_uncertainty_recorded,
+            ),
+        ):
+            object.__setattr__(self, field_name, value)
+        self._revalidate()
+
+    def _revalidate(self) -> _SequentialWebComputerOperationInspectionAttestation:
+        if self._guard is not _INSPECTION_ATTESTATION_GUARD:
+            raise TypeError("Web computer operation inspection attestation is invalid.")
+        for field_name in (
+            "challenge_id",
+            "invocation_id",
+            "job_id",
+            "run_id",
+            "delegation_id",
+            "worker_generation_id",
+            "presenter_session_id",
+        ):
+            _require_uuid(field_name, getattr(self, field_name))
+        if type(self.prior_effect_or_commit_uncertainty_recorded) is not bool:
+            raise TypeError("Web computer operation inspection attestation is invalid.")
+        if self.prior_effect_or_commit_uncertainty_recorded:
+            if self.approval_id is not None or self.approval_state is not None:
+                raise TypeError("Web computer operation inspection attestation is invalid.")
+        else:
+            _require_uuid("approval_id", self.approval_id)
+            if self.approval_state not in {"prepared", "approved"}:
+                raise TypeError("Web computer operation inspection attestation is invalid.")
+        return self
+
+    def __setattr__(self, _name: str, _value: object) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is immutable.")
+
+    def __repr__(self) -> str:
+        return "<Web computer operation inspection attestation content-free>"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is noncopyable.")
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is noncopyable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is nonserializable.")
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is nonserializable.")
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _DurableDecision:
     result_state: SequentialHttpOperationApprovalDecisionState
@@ -120,6 +217,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         "_condition",
         "_context",
         "_identity",
+        "_inspection_uncertainty_recorded",
         "_owner_thread_id",
         "_pending",
         "_settled",
@@ -156,6 +254,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         self._pending: _PendingApproval | None = None
         self._settled: dict[str, _SettledApproval] = {}
         self._wake = _PresenterWake.WAITING
+        self._inspection_uncertainty_recorded = False
         self._closed = False
 
     @property
@@ -252,6 +351,53 @@ class SequentialWebComputerOperationApprovalPresenter:
                 packet=packet,
             )
 
+    def _inspection_attestation(
+        self,
+    ) -> _SequentialWebComputerOperationInspectionAttestation | None:
+        """Snapshot only content-free affinity while the exact Web packet is live."""
+
+        try:
+            session_current = self._session_is_current()
+        except Exception:
+            return None
+        if not session_current:
+            return None
+        with self._condition:
+            if self._closed:
+                return None
+            pending = self._pending
+            if self._inspection_uncertainty_recorded:
+                approval_id = None
+                approval_state = None
+            elif pending is None:
+                return None
+            else:
+                plan = pending.packet.plan.payload
+                approval_id = plan["approval_id"]
+                settled = self._settled.get(approval_id)
+                if (
+                    settled is not None
+                    and settled.approval.state is SequentialComputerOperationApprovalState.APPROVED
+                ):
+                    approval_state = "approved"
+                elif self._wake is _PresenterWake.WAITING:
+                    approval_state = "prepared"
+                else:
+                    return None
+            return _SequentialWebComputerOperationInspectionAttestation(
+                challenge_id=self._challenge_id,
+                invocation_id=self._identity.invocation_id,
+                job_id=self._identity.job_id,
+                run_id=self._identity.run_id,
+                delegation_id=self._identity.delegation_id,
+                approval_id=approval_id,
+                approval_state=approval_state,
+                worker_generation_id=self._identity.worker_generation_id,
+                presenter_session_id=self._context.session.presenter_session_id,
+                prior_effect_or_commit_uncertainty_recorded=(self._inspection_uncertainty_recorded),
+                _guard=_INSPECTION_ATTESTATION_GUARD,
+            )
+
     def decide_computer_operation_approval(
         self,
         command: SequentialHttpOperationApprovalDecisionCommand,
@@ -317,6 +463,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 )
             except Exception:
                 if wakes_current_pending:
+                    self._inspection_uncertainty_recorded = True
                     self._wake = _PresenterWake.OUTCOME_UNKNOWN
                     self._condition.notify_all()
                 return _decision_result(
@@ -325,6 +472,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 )
             if type(outcome) is not _DurableDecision:
                 if wakes_current_pending:
+                    self._inspection_uncertainty_recorded = True
                     self._wake = _PresenterWake.OUTCOME_UNKNOWN
                     self._condition.notify_all()
                 return _decision_result(
@@ -333,7 +481,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                 )
             self._settled[command.approval_id] = _SettledApproval(outcome.approval)
             if wakes_current_pending:
-                self._wake = _wake_from_approval(outcome.approval)
+                wake = _wake_from_approval(outcome.approval)
+                if wake is _PresenterWake.OUTCOME_UNKNOWN:
+                    self._inspection_uncertainty_recorded = True
+                self._wake = wake
                 self._condition.notify_all()
             return _decision_result(command.approval_id, outcome.result_state)
 

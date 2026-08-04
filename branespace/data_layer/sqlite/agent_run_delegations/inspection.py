@@ -140,6 +140,8 @@ class SQLiteSequentialInspectionRows:
     resource_quarantined: bool
     pending_computer_approval_id: str | None
     pending_computer_approval_state: str | None
+    pending_computer_approval_worker_generation_id: str | None
+    pending_computer_approval_presenter_session_id: str | None
 
 
 class SQLiteSequentialInspectionReader:
@@ -367,6 +369,12 @@ class SQLiteSequentialInspectionReader:
             raise SQLiteSequentialInspectionStructuralError(
                 "pending computer approval lineage is contradictory."
             )
+        pending_affinity = (None, None)
+        if pending_approval is not None:
+            pending_affinity = (
+                pending_approval.payload["worker_generation_id"],
+                pending_approval.payload["presenter_session_id"],
+            )
         return SQLiteSequentialInspectionRows(
             job=job,
             run=run,
@@ -391,6 +399,8 @@ class SQLiteSequentialInspectionReader:
             pending_computer_approval_state=(
                 None if pending_approval is None else pending_approval.state.value
             ),
+            pending_computer_approval_worker_generation_id=pending_affinity[0],
+            pending_computer_approval_presenter_session_id=pending_affinity[1],
         )
 
     def _fact_rows(

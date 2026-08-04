@@ -70,6 +70,12 @@ from branespace.app.services.agent_runs.sequential.http_command_idempotency impo
     SequentialHttpIdempotencyReservationEvidence,
     validate_sequential_http_idempotency_key,
 )
+from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+    SQLiteSequentialHttpLiveInspector,
+)
+from branespace.app.services.agent_runs.sequential.inspection import (
+    SequentialAgentRunInspection,
+)
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
@@ -289,6 +295,39 @@ class SequentialHttpChallengeCustodyManager:
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         lane = self._challenge_lane(canonical_uuid("challenge_id", challenge_id))
         return lane.decide_computer_operation_approval(command)
+
+    def inspect_live_sequential_run(
+        self,
+        *,
+        inspector: SQLiteSequentialHttpLiveInspector,
+        job_id: str,
+        after_sequence: int,
+        page_limit: int,
+    ) -> SequentialAgentRunInspection | None:
+        """Inspect only while this generation's exact job lane holds custody."""
+
+        exact_job_id = canonical_uuid("job_id", job_id)
+        if type(inspector) is not SQLiteSequentialHttpLiveInspector:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        with self._lock:
+            if not self._admitting:
+                return None
+            lane = self._jobs.get(exact_job_id)
+        if lane is None:
+            return None
+        try:
+            result = lane.inspect_live_run(
+                inspector=inspector,
+                job_id=exact_job_id,
+                after_sequence=after_sequence,
+                page_limit=page_limit,
+            )
+        except SequentialHttpChallengeOwnerUnavailableError:
+            return None
+        with self._lock:
+            if not self._admitting or self._jobs.get(exact_job_id) is not lane:
+                return None
+        return result
 
     def preflight_cancellation(
         self,

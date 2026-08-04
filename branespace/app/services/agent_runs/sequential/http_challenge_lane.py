@@ -48,8 +48,14 @@ from branespace.app.services.agent_runs.sequential.http_challenge_live_control i
 from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
     SequentialHttpIdempotencyReservationEvidence,
 )
+from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+    SQLiteSequentialHttpLiveInspector,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
+)
+from branespace.app.services.agent_runs.sequential.inspection import (
+    SequentialAgentRunInspection,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
@@ -337,6 +343,22 @@ class _SequentialHttpChallengeLane:
         if type(result) is not SequentialHttpOperationApprovalQueryResult:
             raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
         return result
+
+    def inspect_live_run(
+        self,
+        *,
+        inspector: SQLiteSequentialHttpLiveInspector,
+        job_id: str,
+        after_sequence: int,
+        page_limit: int,
+    ) -> SequentialAgentRunInspection | None:
+        self._require_claimed()
+        return self._live_control.inspect_current_run(
+            inspector=inspector,
+            job_id=job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
+        )
 
     def decide_computer_operation_approval(
         self,

@@ -83,6 +83,20 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertNotIn("local-secret", repr(verifier))
         self.assertNotIn("wrong-secret", repr(denied))
 
+    def test_verifier_rejects_non_ascii_bearer_without_exposing_input(self) -> None:
+        verifier = LocalHttpCommandAuthorityVerifier(
+            expected_token="local-secret",
+            authority_scope="app_home:/tmp/branespace",
+        )
+
+        denied = verifier.verify(authorization_header="Bearer private-żądanie")
+
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reason, "local HTTP command authority rejected.")
+        self.assertIsNone(denied.authority_scope)
+        self.assertNotIn("private-żądanie", repr(denied))
+        self.assertNotIn("local-secret", repr(verifier))
+
     def test_verifier_detects_authority_idempotency_collisions_without_disclosure(
         self,
     ) -> None:
@@ -110,6 +124,85 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertFalse(distinct)
         self.assertEqual(compare_digest.call_count, 6)
         self.assertNotIn("local-secret", repr(verifier))
+
+    def test_non_ascii_idempotency_key_does_not_collide_with_authority(self) -> None:
+        verifier = LocalHttpCommandAuthorityVerifier(
+            expected_token="local-secret",
+            authority_scope="app_home:/tmp/branespace",
+        )
+
+        with patch(
+            "branespace.app.services.local_access.http_command_authority.service.hmac.compare_digest",
+            wraps=hmac.compare_digest,
+        ) as compare_digest:
+            collision = verifier.idempotency_key_collides_with_authority(
+                idempotency_key="żądanie-1",
+            )
+
+        self.assertFalse(collision)
+        self.assertEqual(compare_digest.call_count, 2)
+        self.assertTrue(
+            all(
+                isinstance(value, bytes)
+                for call in compare_digest.call_args_list
+                for value in call.args
+            )
+        )
+        self.assertNotIn("żądanie-1", repr(verifier))
+        self.assertNotIn("local-secret", repr(verifier))
+
+    def test_sequential_route_handles_non_ascii_authority_inputs_without_disclosure(
+        self,
+    ) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with patch(
+                "branespace.app.server.application.main."
+                "generate_local_http_command_authority_token",
+                return_value="local-secret",
+            ):
+                client = TestClient(create_server_app(app_home=app_home))
+
+            non_ascii_authorization = "Bearer private-żądanie"
+            non_ascii_idempotency_key = "żądanie-1"
+            denied = client.post(
+                "/api/v1/agent-runs/sequential",
+                headers=[
+                    (
+                        b"Authorization",
+                        non_ascii_authorization.encode("utf-8"),
+                    )
+                ],
+                content=b"PRIVATE_NOT_JSON",
+            )
+            distinct = client.post(
+                "/api/v1/agent-runs/sequential",
+                headers=[
+                    (b"Authorization", b"Bearer local-secret"),
+                    (b"Idempotency-Key", non_ascii_idempotency_key.encode("utf-8")),
+                ],
+                content=b"PRIVATE_NOT_JSON",
+            )
+
+        self.assertEqual(denied.status_code, 401, denied.text)
+        self.assertEqual(denied.headers["cache-control"], "no-store")
+        self.assertEqual(
+            denied.json(),
+            {"detail": "local HTTP command authority rejected."},
+        )
+        self.assertEqual(distinct.status_code, 400, distinct.text)
+        self.assertEqual(distinct.headers["cache-control"], "no-store")
+        self.assertEqual(distinct.json(), {"detail": "Malformed JSON request body."})
+        for response in (denied, distinct):
+            self.assertNotIn("PRIVATE_NOT_JSON", response.text)
+            self.assertNotIn("private-żądanie", response.text)
+            self.assertNotIn("local-secret", response.text)
 
     def test_generated_authority_token_is_non_empty_and_unpadded(self) -> None:
         token = generate_local_http_command_authority_token()

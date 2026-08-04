@@ -305,6 +305,36 @@ class _SequentialAgentRunLiveCancellationControl:
         self._lock = Lock()
         self._used = False
 
+    @property
+    def app_home(self) -> Path:
+        return self._app_home
+
+    @property
+    def job_id(self) -> str:
+        return self._delegation.scope.job_id
+
+    @property
+    def run_id(self) -> str:
+        return self._delegation.scope.run_id
+
+    @property
+    def delegation_id(self) -> str:
+        return self._delegation.delegation_id
+
+    @property
+    def host_generation_id(self) -> str:
+        return self._host_session.host_generation_id
+
+    @property
+    def worker_generation_id(self) -> str:
+        return self._host_session.worker_generation_id
+
+    def prior_effect_or_commit_uncertainty_recorded(self) -> bool:
+        value = self._host_session.prior_effect_or_commit_uncertainty_recorded()
+        if type(value) is not bool:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        return value
+
     def cancel(
         self,
         *,

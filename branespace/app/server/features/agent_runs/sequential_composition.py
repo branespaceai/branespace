@@ -48,6 +48,9 @@ from branespace.app.services.agent_runs.sequential.http_command_projections impo
 from branespace.app.services.agent_runs.sequential.http_commands import (
     SequentialHttpAgentRunCommandCoordinator,
 )
+from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+    SQLiteSequentialHttpLiveInspector,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
@@ -58,6 +61,9 @@ from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
@@ -107,6 +113,7 @@ class AppSequentialAgentRunsHttpEndpoint:
         self._command_coordinator = command_coordinator
         self._execution_lanes = execution_lanes
         self._shell_origin = shell_origin
+        self._live_inspector = SQLiteSequentialHttpLiveInspector(app_home=app_home)
 
     async def composition_options(
         self,
@@ -459,13 +466,45 @@ class AppSequentialAgentRunsHttpEndpoint:
         page_limit: int,
     ) -> ProfileAwareAgentRunInspectionProjection:
         result = await asyncio.to_thread(
-            inspect_agent_run_by_profile,
+            self._inspect_sync,
+            job_id=job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
+        )
+        return profile_aware_agent_run_inspection_projection_from_result(result)
+
+    def _inspect_sync(
+        self,
+        *,
+        job_id: str,
+        after_sequence: int,
+        page_limit: int,
+    ) -> ProfileAwareAgentRunInspectionResult:
+        try:
+            live = self._challenge_custody.inspect_live_sequential_run(
+                inspector=self._live_inspector,
+                job_id=job_id,
+                after_sequence=after_sequence,
+                page_limit=page_limit,
+            )
+        except Exception:
+            live = None
+        if live is not None:
+            return ProfileAwareAgentRunInspectionResult(
+                app_home=self._app_home,
+                job_id=job_id,
+                profile_kind=AgentRunInspectionProfileKind.SEQUENTIAL,
+                execution_profile=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                legacy_inspection=None,
+                sequential_inspection=live,
+                reason_code=None,
+            )
+        return inspect_agent_run_by_profile(
             self._app_home,
             job_id,
             after_sequence=after_sequence,
             page_limit=page_limit,
         )
-        return profile_aware_agent_run_inspection_projection_from_result(result)
 
     def _authority_matches(self, value: object) -> bool:
         return _constant_time_text_equal(value, self._authority_scope)

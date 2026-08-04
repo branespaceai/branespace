@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -16,6 +17,9 @@ from branespace.surfaces.http.features.local_access.schemas import (
 
 router = APIRouter(prefix="/api/v1", tags=["shell-authority"])
 
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES = 4_096
+
 
 @router.post(
     "/shell/authority-handoff",
@@ -30,6 +34,7 @@ async def post_shell_authority_handoff(
         raise HTTPException(
             status_code=503,
             detail="Shell authority handoff service was not configured.",
+            headers=dict(NO_STORE_HEADERS),
         )
 
     body = await parse_json_body(request)
@@ -39,17 +44,60 @@ async def post_shell_authority_handoff(
         raise HTTPException(
             status_code=status_code_for_projection(projection),
             detail=detail_for_projection(projection),
+            headers=dict(NO_STORE_HEADERS),
         )
 
     response = ShellAuthorityHandoffResponse.from_projection(projection)
-    return JSONResponse(status_code=200, content=response.model_dump(mode="json"))
+    return JSONResponse(
+        status_code=200,
+        content=response.model_dump(mode="json"),
+        headers=dict(NO_STORE_HEADERS),
+    )
 
 
 async def parse_json_body(request: Request) -> object:
+    body = bytearray()
     try:
-        return await request.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Malformed JSON request body.") from exc
+        try:
+            async for chunk in request.stream():
+                if type(chunk) is not bytes:
+                    raise ValueError("request body chunk is invalid")
+                if len(body) + len(chunk) > SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Shell authority handoff body is too large.",
+                        headers=dict(NO_STORE_HEADERS),
+                    )
+                body.extend(chunk)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=400,
+                detail="Malformed JSON request body.",
+                headers=dict(NO_STORE_HEADERS),
+            ) from None
+        if not body:
+            raise HTTPException(
+                status_code=400,
+                detail="Malformed JSON request body.",
+                headers=dict(NO_STORE_HEADERS),
+            )
+        return json.loads(bytes(body))
+    except HTTPException:
+        raise
+    except UnicodeDecodeError, json.JSONDecodeError, RecursionError:
+        raise HTTPException(
+            status_code=400,
+            detail="Malformed JSON request body.",
+            headers=dict(NO_STORE_HEADERS),
+        ) from None
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Malformed JSON request body.",
+            headers=dict(NO_STORE_HEADERS),
+        ) from None
 
 
 def validate_handoff_request(body: object) -> ShellAuthorityHandoffRequest:
@@ -59,6 +107,7 @@ def validate_handoff_request(body: object) -> ShellAuthorityHandoffRequest:
         raise HTTPException(
             status_code=400,
             detail=sanitized_validation_errors(exc),
+            headers=dict(NO_STORE_HEADERS),
         ) from exc
     if (
         not request.handoff_code
@@ -68,6 +117,7 @@ def validate_handoff_request(body: object) -> ShellAuthorityHandoffRequest:
         raise HTTPException(
             status_code=400,
             detail="handoff_code must not be empty, padded, or contain whitespace.",
+            headers=dict(NO_STORE_HEADERS),
         )
     return request
 

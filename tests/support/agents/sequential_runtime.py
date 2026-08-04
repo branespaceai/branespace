@@ -163,6 +163,7 @@ def sequential_runtime_fixture(
     root: Path,
     *,
     handler_source: str,
+    command_origin: str = "local.cli",
     goal_text: str = "goal",
     memory_mode: str = "disabled",
     memory_recall_items: tuple[str, ...] = (),
@@ -176,6 +177,8 @@ def sequential_runtime_fixture(
     handler_name: str = "handle",
     consumed_challenge_token: str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
 ) -> Iterator[SequentialRuntimeFixture]:
+    if type(command_origin) is not str or command_origin not in {"local.cli", "local.http"}:
+        raise ValueError("sequential runtime fixture command origin is invalid")
     if type(goal_text) is not str or not goal_text:
         raise ValueError("sequential runtime fixture goal must be non-empty text")
     if memory_mode not in ("disabled", "bound"):
@@ -337,7 +340,7 @@ def sequential_runtime_fixture(
             memory_admission=memory_admission,
         )
         commitment = "hmac-sha256:" + ("a" * 64)
-        initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        initiator = AgentRunInitiator.for_local_operator(command_origin=command_origin)
         authority = sequential_agent_run_authority_scope(
             initiator=initiator,
             binding=binding,
@@ -359,7 +362,7 @@ def sequential_runtime_fixture(
             delegation_scope_seed=SequentialRunDelegationScopeSeed(
                 challenge_id=str(uuid4()),
                 invocation_id=str(uuid4()),
-                command_origin="local.cli",
+                command_origin=command_origin,
                 authority_scope=f"app_home:{fixture.app_home}",
                 agent_binding_digest=binding.digest,
                 computer_binding_digest=binding.computer_binding_digest,

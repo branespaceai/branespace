@@ -51,6 +51,10 @@ from branespace.app.services.agent_runs.sequential.http_command_projections impo
     project_sequential_http_cancellation_control_result,
     project_sequential_http_outcome_unknown,
 )
+from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+    SequentialHttpLiveInspectionProbe,
+    _mint_sequential_http_live_inspection_probe,
+)
 from branespace.app.services.agent_runs.sequential.http_production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
@@ -62,6 +66,7 @@ from branespace.app.services.agent_runs.sequential.live_cancellation import (
 )
 from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
     SequentialWebComputerOperationApprovalPresenter,
+    _SequentialWebComputerOperationInspectionAttestation,
     build_sequential_web_computer_operation_approval_presenter,
 )
 from branespace.app.services.computer_executions.process_gates import (
@@ -168,6 +173,7 @@ class _ProductionSequentialHttpLiveRunControl:
         "_classifier",
         "_condition",
         "_control",
+        "_effect_outcome_unknown",
         "_effect_state",
         "_identity",
         "_presenter",
@@ -205,11 +211,28 @@ class _ProductionSequentialHttpLiveRunControl:
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         self._authority_scope = verified_authority_scope
         self._control = control
+        if (
+            control.app_home != self._app_home
+            or control.job_id != identity.job_id
+            or control.run_id != identity.run_id
+            or control.delegation_id != identity.delegation_id
+            or (
+                presenter is not None
+                and (
+                    presenter.challenge_id != identity.challenge_id
+                    or presenter.job_id != identity.job_id
+                    or presenter.run_id != identity.run_id
+                    or presenter.delegation_id != identity.delegation_id
+                )
+            )
+        ):
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
         self._presenter = presenter
         self._classifier = metadata_classifier
         self._settlement = settlement
         self._condition = Condition(Lock())
         self._effect_state = "open"
+        self._effect_outcome_unknown = False
 
     @property
     def challenge_id(self) -> str:
@@ -226,6 +249,66 @@ class _ProductionSequentialHttpLiveRunControl:
     @property
     def delegation_id(self) -> str:
         return self._identity.delegation_id
+
+    def inspection_probe(self) -> SequentialHttpLiveInspectionProbe:
+        host_uncertainty = self._control.prior_effect_or_commit_uncertainty_recorded()
+        if type(host_uncertainty) is not bool:
+            raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
+        with self._condition:
+            control_uncertainty = self._effect_outcome_unknown or self._effect_state in {
+                "operator_in_flight",
+                "shutdown_in_flight",
+            }
+        prior_uncertainty = host_uncertainty or control_uncertainty
+        attestation = None if self._presenter is None else self._presenter._inspection_attestation()
+        if attestation is not None:
+            if type(attestation) is not _SequentialWebComputerOperationInspectionAttestation:
+                raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
+            try:
+                attestation._revalidate()
+            except Exception as exc:
+                raise RuntimeError(HTTP_OWNER_UNAVAILABLE) from exc
+            if (
+                attestation.challenge_id != self.challenge_id
+                or attestation.invocation_id != self._identity.invocation_id
+                or attestation.job_id != self.job_id
+                or attestation.run_id != self.run_id
+                or attestation.delegation_id != self.delegation_id
+                or attestation.worker_generation_id != self._control.worker_generation_id
+                or attestation.presenter_session_id != self._presenter.presenter_session_id
+            ):
+                raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
+        presenter_uncertainty = (
+            attestation is not None and attestation.prior_effect_or_commit_uncertainty_recorded
+        )
+        prior_uncertainty = prior_uncertainty or presenter_uncertainty
+        pending_attestation = None if prior_uncertainty else attestation
+        return _mint_sequential_http_live_inspection_probe(
+            challenge_id=self.challenge_id,
+            invocation_id=self._identity.invocation_id,
+            job_id=self.job_id,
+            run_id=self.run_id,
+            delegation_id=self.delegation_id,
+            authority_scope=self._authority_scope,
+            host_generation_id=self._control.host_generation_id,
+            worker_generation_id=self._control.worker_generation_id,
+            prior_effect_or_commit_uncertainty_recorded=prior_uncertainty,
+            live_web_presenter_session_id=(
+                None if attestation is None else attestation.presenter_session_id
+            ),
+            pending_computer_approval_id=(
+                None if pending_attestation is None else pending_attestation.approval_id
+            ),
+            pending_computer_approval_state=(
+                None if pending_attestation is None else pending_attestation.approval_state
+            ),
+            pending_computer_approval_worker_generation_id=(
+                None if pending_attestation is None else pending_attestation.worker_generation_id
+            ),
+            pending_computer_approval_presenter_session_id=(
+                None if pending_attestation is None else pending_attestation.presenter_session_id
+            ),
+        )
 
     def get_computer_operation_approval(
         self,
@@ -326,7 +409,10 @@ class _ProductionSequentialHttpLiveRunControl:
             )
             return self._project(value, state=state, reason_code=reason_code)
         finally:
-            self._finish_effect(no_effect=state in _NO_EFFECT_RESULT_STATES)
+            self._finish_effect(
+                no_effect=state in _NO_EFFECT_RESULT_STATES,
+                outcome_unknown=state == "outcome_unknown",
+            )
 
     def request_host_shutdown(self) -> None:
         if not self._claim_shutdown_effect():
@@ -359,7 +445,10 @@ class _ProductionSequentialHttpLiveRunControl:
                     with suppress(Exception):
                         presenter.request_host_shutdown()
         finally:
-            self._finish_effect(no_effect=state in _NO_EFFECT_RESULT_STATES)
+            self._finish_effect(
+                no_effect=state in _NO_EFFECT_RESULT_STATES,
+                outcome_unknown=state == "outcome_unknown",
+            )
 
     def _claim_operator_effect(self) -> bool:
         with self._condition:
@@ -375,8 +464,10 @@ class _ProductionSequentialHttpLiveRunControl:
             self._effect_state = "shutdown_in_flight"
             return True
 
-    def _finish_effect(self, *, no_effect: bool) -> None:
+    def _finish_effect(self, *, no_effect: bool, outcome_unknown: bool) -> None:
         with self._condition:
+            if outcome_unknown:
+                self._effect_outcome_unknown = True
             self._effect_state = "open" if no_effect else "consumed"
             self._condition.notify_all()
 
@@ -550,6 +641,8 @@ class ProductionSequentialHttpConsumedRunExecutor:
 
         def publish_live_control(control: object, selected_presenter: object) -> None:
             if selected_presenter is not presenter:
+                raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
+            if type(control) is not _SequentialAgentRunLiveCancellationControl:
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
             composite = _ProductionSequentialHttpLiveRunControl(
                 app_home=self._app_home,

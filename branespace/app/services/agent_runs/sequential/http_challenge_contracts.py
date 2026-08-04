@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import RFC_4122, UUID
 
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
@@ -38,6 +38,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,
 )
+
+if TYPE_CHECKING:
+    from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+        SequentialHttpLiveInspectionProbe,
+    )
 
 SEQUENTIAL_HTTP_CHALLENGE_OWNER_MAX_PRESTART_SECONDS = 300
 SEQUENTIAL_HTTP_CHALLENGE_OWNER_MAX_WAKE_SECONDS = 30.0
@@ -501,6 +506,8 @@ class SequentialHttpLiveRunControl(Protocol):
 
     @property
     def delegation_id(self) -> str: ...
+
+    def inspection_probe(self) -> SequentialHttpLiveInspectionProbe: ...
 
     def get_computer_operation_approval(
         self,
