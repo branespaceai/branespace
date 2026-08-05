@@ -136,7 +136,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(len(fake_http.calls), 4)
         call = fake_http.calls[-1]
         self.assertEqual(call["url"], "http://localhost:11434/api/generate")
-        self.assertEqual(call["timeout"], 30)
+        self.assertEqual(call["timeout"], 180)
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertNotIn("authorization", call["headers"])
         self.assertEqual(

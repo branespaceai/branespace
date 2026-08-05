@@ -44,7 +44,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest_path = PLUGIN_SOURCE_ROOTS[0] / "provider.ollama" / "plugin.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
-        self.assertEqual(manifest["version"], "0.1.6")
+        self.assertEqual(manifest["version"], "0.1.7")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(manifest["runtime_artifacts"], ["ollama_provider.py"])
         self.assertEqual(
@@ -451,6 +451,44 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         self.assertTrue(oversized.closed)
         self.assertTrue(all(http_error.was_closed for http_error in http_errors))
 
+    def test_ollama_timeout_is_bounded_sanitized_and_not_retried(self) -> None:
+        module = load_ollama_provider_module()
+        sentinel = "private provider timeout detail"
+        attempts: list[tuple[str, int]] = []
+
+        class TimeoutOpener:
+            def open(self, request, *, timeout: int):
+                attempts.append((request.full_url, timeout))
+                raise TimeoutError(sentinel)
+
+        with (
+            patch.object(
+                module.urllib.request,
+                "build_opener",
+                return_value=TimeoutOpener(),
+            ),
+            self.assertRaisesRegex(
+                module.OllamaProviderRuntimeError,
+                "^provider timeout$",
+            ) as raised,
+        ):
+            module._post_ollama_json(
+                url="http://127.0.0.1:11434/api/generate",
+                payload={"prompt": "local only"},
+                timeout=module.OLLAMA_GENERATE_TIMEOUT_SECONDS,
+            )
+
+        self.assertEqual(
+            attempts,
+            [
+                (
+                    "http://127.0.0.1:11434/api/generate",
+                    module.OLLAMA_GENERATE_TIMEOUT_SECONDS,
+                )
+            ],
+        )
+        self.assertNotIn(sentinel, str(raised.exception))
+
     def test_ollama_redirect_handler_fails_closed_and_closes_response(self) -> None:
         module = load_ollama_provider_module()
         response = RedirectResponse()
@@ -525,7 +563,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         call = fake_http.calls[-1]
         self.assertEqual(call["url"], "http://localhost:11434/api/generate")
         self.assertEqual(call["method"], "POST")
-        self.assertEqual(call["timeout"], 30)
+        self.assertEqual(call["timeout"], 180)
         self.assertEqual(call["headers"]["content-type"], "application/json")
         self.assertNotIn("authorization", call["headers"])
         self.assertEqual(
