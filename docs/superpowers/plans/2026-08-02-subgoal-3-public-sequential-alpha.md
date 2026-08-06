@@ -1,7 +1,9 @@
 # Sub-goal 3: Public Sequential Trusted-Host Alpha
 
-**Status:** In progress  
-**Date:** 2026-08-02  
+**Status:** Complete
+**Date:** 2026-08-02
+**Completed:** 2026-08-06
+**Evidence:** `docs/superpowers/specs/2026-08-03-subgoal-3-public-sequential-alpha-acceptance-audit.md`
 **Authority:** ADR-123 and its exact normative companion; ADR-122 for computer execution
 
 ## Outcome
