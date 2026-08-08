@@ -45,6 +45,7 @@ from tools.release_gate_runner.publication import (
 )
 from tools.release_support.gates import run_direct_acceptance_gate
 from tools.release_support.identity import DEV_LOCK_SHA256, DEV_LOCKED_VERSIONS
+from tools.repository_paths import REPOSITORY_ROOT
 
 PIN = "a" * 40
 OTHER_PINS = ("b" * 40, "c" * 40, "d" * 40)
@@ -83,6 +84,8 @@ class DirectGateRunnerTests(unittest.TestCase):
             environment = observed["environment"]
             self.assertEqual(environment["PATH"], "/usr/bin:/bin")
             self.assertEqual(environment["PYTHONDONTWRITEBYTECODE"], "1")
+            self.assertNotIn("BRANESPACE_CORE_ROOT", environment)
+            self.assertNotIn("BRANESPACE_REPO", environment)
             self.assertNotIn("OPENAI_API_KEY", environment)
             self.assertFalse(Path(environment["HOME"]).exists())
             self.assertEqual(set(path.name for path in fixture.evidence.iterdir()), {output.name})
@@ -103,6 +106,35 @@ class DirectGateRunnerTests(unittest.TestCase):
                 ):
                     run_direct_acceptance_gate(**fixture.arguments)
                 self.assertEqual(list(fixture.evidence.iterdir()), [])
+
+    def test_external_gate_environment_binds_only_the_exact_core_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = _RunnerFixture(
+                Path(temporary),
+                gate_id=GATE_ID,
+                working_role="memory",
+            )
+            observed: dict[str, str] = {}
+
+            def run(arguments: object, **kwargs: object) -> None:
+                del arguments
+                observed.update(kwargs["environment"])
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "BRANESPACE_CORE_ROOT": "/ambient/core",
+                        "BRANESPACE_REPO": "/ambient/repository",
+                    },
+                ),
+                _patched_runner(fixture.snapshot, run_process=run),
+            ):
+                run_direct_acceptance_gate(**fixture.arguments)
+
+            expected = str(REPOSITORY_ROOT.resolve(strict=True))
+            self.assertEqual(observed["BRANESPACE_CORE_ROOT"], expected)
+            self.assertEqual(observed["BRANESPACE_REPO"], expected)
 
     def test_foreign_target_collision_is_never_deleted_or_executed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -673,7 +705,13 @@ class DirectGatePublicationTests(unittest.TestCase):
 
 
 class _RunnerFixture:
-    def __init__(self, root: Path, *, gate_id: str) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        gate_id: str,
+        working_role: str = "core_runtime",
+    ) -> None:
         self.root = root.resolve()
         self.evidence = self.root / "evidence"
         self.evidence.mkdir(mode=0o700)
@@ -684,7 +722,7 @@ class _RunnerFixture:
         repositories = [self.root / name for name in ("agentic", "memory", "computer")]
         for repository in repositories:
             repository.mkdir()
-        self.snapshot = _snapshot(gate_id)
+        self.snapshot = _snapshot(gate_id, working_role=working_role)
         self.arguments: dict[str, object] = {
             "gate_id": gate_id,
             "compatibility_lock": self.lock,
@@ -742,9 +780,13 @@ def _patched_runner(
     return stack
 
 
-def _snapshot(gate_id: str) -> InputSnapshot:
+def _snapshot(
+    gate_id: str,
+    *,
+    working_role: str = "core_runtime",
+) -> InputSnapshot:
     lock = _lock_fixture()
-    procedures = _procedures_fixture(gate_id)
+    procedures = _procedures_fixture(gate_id, working_role=working_role)
     procedure_bytes = canonical_json_bytes(procedures)
     lock["operator_documents"]["acceptance_procedure_registry"]["sha256"] = digest(procedure_bytes)
     lock_bytes = canonical_json_bytes(lock)
@@ -779,7 +821,11 @@ def _lock_fixture() -> dict[str, object]:
     }
 
 
-def _procedures_fixture(gate_id: str) -> dict[str, object]:
+def _procedures_fixture(
+    gate_id: str,
+    *,
+    working_role: str = "core_runtime",
+) -> dict[str, object]:
     command = "{runtime_python} -B -c pass"
     if gate_id == FINAL_GATE_ID:
         command = (
@@ -793,7 +839,7 @@ def _procedures_fixture(gate_id: str) -> dict[str, object]:
         "procedures": {
             gate_id: {
                 "procedure_id": f"branespace.release.gate.{gate_id}.v1",
-                "working_directory_role": "core_runtime",
+                "working_directory_role": working_role,
                 "command_template": command,
                 "required_assertion": f"{gate_id} exact assertion passed.",
                 "details_kind": "generic",

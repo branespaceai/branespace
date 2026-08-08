@@ -175,6 +175,11 @@ def _run_with_custody(
     )
     working_role = required_string(procedure, "working_directory_role")
     working_directory = roles.for_working_role(working_role)
+    process_environment = _gate_process_environment(
+        environment,
+        roles=roles,
+        working_role=working_role,
+    )
     pinned_roles = roles.pinned_roles(
         working_role=working_role,
         final_gate=gate_id == FINAL_GATE_ID,
@@ -259,7 +264,7 @@ def _run_with_custody(
     run_gate_process(
         arguments,
         cwd=working_directory,
-        environment=environment,
+        environment=process_environment,
         timeout_seconds=procedure_timeout(procedure),
         gate_id=gate_id,
     )
@@ -468,6 +473,22 @@ def _locked_role_commit(lock: Mapping[str, object], working_role: str) -> str:
     if type(commit) is not str or GIT_COMMIT_PATTERN.fullmatch(commit) is None:
         raise ReleaseValidationError("direct gate working role source pin is invalid")
     return commit
+
+
+def _gate_process_environment(
+    environment: Mapping[str, str],
+    *,
+    roles: RolePaths,
+    working_role: str,
+) -> dict[str, str]:
+    process_environment = dict(environment)
+    process_environment.pop("BRANESPACE_CORE_ROOT", None)
+    process_environment.pop("BRANESPACE_REPO", None)
+    if working_role != "core_runtime":
+        core_runtime = str(roles.core_runtime)
+        process_environment["BRANESPACE_CORE_ROOT"] = core_runtime
+        process_environment["BRANESPACE_REPO"] = core_runtime
+    return process_environment
 
 
 def _require_optional_placeholder_exact(
