@@ -119,6 +119,7 @@ def run_captured_process_bytes(
     maximum_bytes: int = DEFAULT_MAX_CAPTURE_BYTES,
     capture_stderr: bool = False,
     input_bytes: bytes | None = None,
+    child_umask: int | None = None,
 ) -> bytes:
     """Capture stdout under one deadline without retaining unbounded child output."""
 
@@ -127,6 +128,10 @@ def run_captured_process_bytes(
         or not 0 < maximum_bytes <= 64 * 1024 * 1024
         or (input_bytes is not None and type(input_bytes) is not bytes)
         or (input_bytes is not None and len(input_bytes) > MAX_INPUT_BYTES)
+        or (
+            child_umask is not None
+            and (type(child_umask) is not int or not 0 <= child_umask <= 0o777)
+        )
     ):
         raise ReleaseValidationError(f"{label} process bounds are invalid")
     _validate_process_request(arguments, cwd=cwd, label=label)
@@ -149,6 +154,7 @@ def run_captured_process_bytes(
                 owned_stdin=input_descriptor,
                 deadline=deadline,
                 label=label,
+                child_umask=child_umask,
             )
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
@@ -190,6 +196,7 @@ def run_captured_process_text(
     maximum_bytes: int = DEFAULT_MAX_CAPTURE_BYTES,
     capture_stderr: bool = False,
     input_bytes: bytes | None = None,
+    child_umask: int | None = None,
 ) -> str:
     """Return strict UTF-8 stdout from one bounded captured process."""
 
@@ -202,6 +209,7 @@ def run_captured_process_text(
         maximum_bytes=maximum_bytes,
         capture_stderr=capture_stderr,
         input_bytes=input_bytes,
+        child_umask=child_umask,
     )
     try:
         return raw.decode("utf-8").strip()
@@ -390,8 +398,11 @@ def _acquire_process(
     owned_stdin: int | None,
     deadline: float,
     label: str,
+    child_umask: int | None = None,
 ) -> subprocess.Popen[bytes]:
     _validate_process_request(arguments, cwd=cwd, label=label)
+    if child_umask is not None and (type(child_umask) is not int or not 0 <= child_umask <= 0o777):
+        raise ReleaseValidationError(f"{label} child umask is invalid")
     state = _AcquisitionState()
 
     def acquire() -> None:
@@ -406,6 +417,7 @@ def _acquire_process(
                 stdout=stdout,
                 stderr=stderr,
                 start_new_session=True,
+                **({"umask": child_umask} if child_umask is not None else {}),
             )
         except BaseException as exc:
             error = exc

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,8 @@ from unittest.mock import patch
 from tools.release_foundation import repository as repository_support
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_gate_runner.execution import sanitized_environment
+from tools.release_gate_runner.materialization import materialize_pinned_checkout
 from tools.release_support import identity, inputs
 
 _GIT = "/usr/bin/git"
@@ -30,13 +33,28 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
 
     def test_accepts_an_exact_closed_worktree(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
+            base = Path(temporary).resolve()
+            root = _repository(base / "source")
             commit = _commit(root)
 
             self.assertEqual(
                 verify_exact_pinned_worktree(root, commit, "probe"),
                 root,
             )
+            workspace = base / "workspace"
+            workspace.mkdir(mode=0o700)
+            previous_umask = os.umask(0o077)
+            try:
+                materialized = materialize_pinned_checkout(
+                    root,
+                    expected_commit=commit,
+                    role="core_runtime",
+                    workspace=workspace,
+                    environment=sanitized_environment(workspace),
+                )
+            finally:
+                os.umask(previous_umask)
+            self.assertEqual(stat.S_IMODE((materialized / "tracked.txt").stat().st_mode), 0o644)
 
     def test_rejects_assume_unchanged_byte_drift(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

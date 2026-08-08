@@ -200,6 +200,7 @@ def run_captured_process(
     environment: Mapping[str, str],
     timeout_seconds: int,
     label: str,
+    child_umask: int | None = None,
 ) -> str:
     """Run a bounded inspection command without exposing its output in errors."""
 
@@ -211,6 +212,7 @@ def run_captured_process(
             timeout_seconds=timeout_seconds,
             label=label,
             maximum_bytes=MAX_CAPTURE_BYTES,
+            child_umask=child_umask,
         )
     except OSError as exc:
         raise ReleaseValidationError(f"{label} failed") from exc

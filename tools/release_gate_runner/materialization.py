@@ -13,6 +13,10 @@ from tools.release_foundation.trusted_tools import trusted_git_executable
 from tools.release_gate_runner.execution import run_captured_process
 
 MATERIALIZATION_TIMEOUT_SECONDS = 300
+# Git applies the launcher umask to new worktree blobs. The checkout is already
+# enclosed by a private 0700 workspace, so fix only the Git child to canonical
+# 0644/0755 modes while retaining the operator's restrictive parent umask.
+_MATERIALIZATION_CHILD_UMASK = 0o022
 _ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_]+")
 
 
@@ -102,6 +106,7 @@ def _git(
         environment=environment,
         timeout_seconds=MATERIALIZATION_TIMEOUT_SECONDS,
         label=label,
+        child_umask=_MATERIALIZATION_CHILD_UMASK,
     )
 
 
