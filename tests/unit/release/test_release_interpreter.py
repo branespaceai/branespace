@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import hashlib
+import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from tools import release
 from tools.release_dependency_install import environment as install_environment
 from tools.release_support import (
+    archives,
     build,
     environment,
     external_tests,
@@ -322,10 +327,124 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 build._build_artifact_set(work, source_payloads={}, qualified=qualified)
 
         self.assertEqual(
-            run.call_args.args[0][:5],
-            ("/qualified/venv/bin/python", "-I", "-B", "-m", "build"),
+            run.call_args.args[0][:4],
+            ("/qualified/venv/bin/python", "-I", "-B", "-c"),
         )
+        self.assertIn("os.umask(0o022)", run.call_args.args[0][4])
+        self.assertEqual(run.call_args.args[0][5], "--no-isolation")
         self.assertEqual(qualified.require_current.call_count, 2)
+        self._assert_staged_source_and_artifact_digests_ignore_parent_umask()
+
+    def _assert_staged_source_and_artifact_digests_ignore_parent_umask(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            invalid_destination = Path(temporary) / "invalid"
+            with self.assertRaisesRegex(
+                release.ReleaseValidationError,
+                "unsafe release source path",
+            ):
+                archives.stage_release_source(
+                    invalid_destination,
+                    source_payloads={"branespace/invalid\0.py": b""},
+                )
+            self.assertFalse(invalid_destination.exists())
+
+        payloads = {
+            "README.md": b"readme\n",
+            "branespace/__init__.py": b"VERSION = 'test'\n",
+            "branespace/nested/module.py": b"VALUE = 1\n",
+            "pyproject.toml": b"[build-system]\n",
+        }
+        mode_inventories: list[dict[str, int]] = []
+        artifact_digests: list[tuple[str, str]] = []
+
+        def synthetic_builder(arguments: tuple[str, ...], **_kwargs: object) -> None:
+            source = Path(arguments[-1])
+            output = Path(arguments[arguments.index("--outdir") + 1])
+            paths = (source, *sorted(source.rglob("*"), key=lambda path: path.as_posix()))
+            modes = {
+                "." if path == source else path.relative_to(source).as_posix(): (
+                    path.stat().st_mode & 0o777
+                )
+                for path in paths
+            }
+            mode_inventories.append(modes)
+            identity = b"\0".join(
+                (
+                    relative.encode("utf-8")
+                    + b":"
+                    + f"{modes[relative]:04o}".encode("ascii")
+                    + b":"
+                    + (
+                        b"directory"
+                        if (source / relative).is_dir() or relative == "."
+                        else (source / relative).read_bytes()
+                    )
+                )
+                for relative in sorted(modes)
+            )
+            digest = hashlib.sha256(identity).digest()
+            (output / "core.whl").write_bytes(b"wheel:" + digest)
+            (output / "core.tar.gz").write_bytes(b"sdist:" + digest)
+
+        def select_artifacts(directory: Path, **_kwargs: object) -> tuple[Path, Path]:
+            return directory / "core.whl", directory / "core.tar.gz"
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for label, mask in (("permissive", 0o022), ("restrictive", 0o077)):
+                previous = os.umask(mask)
+                try:
+                    with (
+                        patch.object(build, "run_command", side_effect=synthetic_builder),
+                        patch.object(
+                            build,
+                            "_select_and_validate_artifacts",
+                            side_effect=select_artifacts,
+                        ),
+                    ):
+                        artifacts = build._build_artifact_set(
+                            root / label,
+                            source_payloads=payloads,
+                        )
+                finally:
+                    os.umask(previous)
+                artifact_digests.append(
+                    tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in artifacts)
+                )
+
+        self.assertEqual(mode_inventories[0], mode_inventories[1])
+        self.assertEqual(
+            mode_inventories[0],
+            {
+                ".": 0o755,
+                "README.md": 0o644,
+                "branespace": 0o755,
+                "branespace/__init__.py": 0o644,
+                "branespace/nested": 0o755,
+                "branespace/nested/module.py": 0o644,
+                "pyproject.toml": 0o644,
+            },
+        )
+        self.assertEqual(artifact_digests[0], artifact_digests[1])
+
+        real_payloads = build.release_source_payloads()
+        real_digests: list[tuple[str, str]] = []
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for label, mask in (("permissive", 0o022), ("restrictive", 0o077)):
+                previous = os.umask(mask)
+                try:
+                    with redirect_stdout(io.StringIO()):
+                        artifacts = build._build_artifact_set(
+                            root / label,
+                            source_payloads=real_payloads,
+                        )
+                finally:
+                    os.umask(previous)
+                real_digests.append(
+                    tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in artifacts)
+                )
+        self.assertEqual(real_digests[0], real_digests[1])
 
     def test_build_rejects_output_inside_runtime_r(self) -> None:
         with (

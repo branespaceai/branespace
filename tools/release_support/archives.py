@@ -7,6 +7,7 @@ import configparser
 import csv
 import hashlib
 import io
+import os
 import stat
 import tarfile
 import zipfile
@@ -396,11 +397,89 @@ def stage_release_source(
     source_payloads: Mapping[str, bytes] | None = None,
 ) -> None:
     payloads = release_source_payloads() if source_payloads is None else source_payloads
-    destination.mkdir()
+    normalized: dict[PurePosixPath, bytes] = {}
+    directories: set[PurePosixPath] = set()
     for relative, contents in payloads.items():
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(contents)
+        if type(relative) is not str or type(contents) is not bytes:
+            raise ReleaseValidationError("release source payload is invalid")
+        _validate_release_source_name(relative)
+        path = PurePosixPath(relative)
+        if path.as_posix() != relative or path in normalized:
+            raise ReleaseValidationError("release source payload path is not canonical")
+        normalized[path] = contents
+        directories.update(parent for parent in path.parents if parent != PurePosixPath("."))
+    if set(normalized) & directories:
+        raise ReleaseValidationError("release source payload has a file-directory collision")
+    _create_staging_directory(destination)
+    for relative in sorted(directories, key=lambda path: (len(path.parts), path.as_posix())):
+        _create_staging_directory(destination.joinpath(*relative.parts))
+    for relative, contents in sorted(normalized.items(), key=lambda item: item[0].as_posix()):
+        _write_staged_regular_file(destination.joinpath(*relative.parts), contents)
+
+
+def _create_staging_directory(path: Path) -> None:
+    descriptor = -1
+    try:
+        path.mkdir(mode=0o755)
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0),
+        )
+        os.fchmod(descriptor, 0o755)
+        opened = os.fstat(descriptor)
+        named = path.lstat()
+    except OSError as exc:
+        raise ReleaseValidationError("cannot create the canonical release staging tree") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    if (
+        not stat.S_ISDIR(opened.st_mode)
+        or stat.S_IMODE(opened.st_mode) != 0o755
+        or opened.st_uid != os.geteuid()
+        or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)
+    ):
+        raise ReleaseValidationError("release staging directory identity is invalid")
+
+
+def _write_staged_regular_file(path: Path, contents: bytes) -> None:
+    descriptor = -1
+    try:
+        descriptor = os.open(
+            path,
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0),
+            0o644,
+        )
+        os.fchmod(descriptor, 0o644)
+        remaining = memoryview(contents)
+        while remaining:
+            written = os.write(descriptor, remaining)
+            if written <= 0:
+                raise ReleaseValidationError("release source staging write made no progress")
+            remaining = remaining[written:]
+        opened = os.fstat(descriptor)
+        named = path.lstat()
+    except OSError as exc:
+        raise ReleaseValidationError("cannot write the canonical release staging tree") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or stat.S_IMODE(opened.st_mode) != 0o644
+        or opened.st_uid != os.geteuid()
+        or opened.st_nlink != 1
+        or opened.st_size != len(contents)
+        or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)
+    ):
+        raise ReleaseValidationError("release staging file identity is invalid")
 
 
 def release_source_payloads() -> dict[str, bytes]:
@@ -472,7 +551,13 @@ def release_source_files() -> dict[str, Path]:
 
 def _validate_release_source_name(relative: str) -> None:
     path = PurePosixPath(relative)
-    if not relative or path.is_absolute() or ".." in path.parts or "\\" in relative:
+    if (
+        not relative
+        or "\0" in relative
+        or path.is_absolute()
+        or ".." in path.parts
+        or "\\" in relative
+    ):
         raise ReleaseValidationError(f"unsafe release source path: {relative!r}")
     if relative in {"README.md", "pyproject.toml"}:
         return

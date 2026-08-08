@@ -39,6 +39,13 @@ from tools.release_support.identity import (
 )
 from tools.release_support.inputs import validate_release_inputs
 
+_BUILD_MODULE_BOOTSTRAP = (
+    "import os,runpy,sys;"
+    "os.umask(0o022);"
+    "sys.argv=['build',*sys.argv[1:]];"
+    "runpy.run_module('build',run_name='__main__')"
+)
+
 
 def build_release_artifacts(
     output_directory: Path,
@@ -202,8 +209,8 @@ def _build_artifact_set(
         (
             str(python),
             *isolation,
-            "-m",
-            "build",
+            "-c",
+            _BUILD_MODULE_BOOTSTRAP,
             "--no-isolation",
             "--outdir",
             str(built_root),
