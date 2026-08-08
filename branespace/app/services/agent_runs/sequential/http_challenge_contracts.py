@@ -48,7 +48,30 @@ SEQUENTIAL_HTTP_CHALLENGE_OWNER_MAX_PRESTART_SECONDS = 300
 SEQUENTIAL_HTTP_CHALLENGE_OWNER_MAX_WAKE_SECONDS = 30.0
 SEQUENTIAL_HTTP_CHALLENGE_OWNER_ABANDON_RETRY_SECONDS = 1.0
 SEQUENTIAL_HTTP_CHALLENGE_OWNER_SETTLEMENT_MAX_ATTEMPTS = 3
-SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS = 30.0
+
+# Release-composition invariant for synchronous owner settlement.  A shutdown
+# can begin while one agent role effect is already in flight.  The qualified
+# local model handler can spend three bounded metadata calls before its bounded
+# inference call.  Once that role returns, a bound-Memory Run must still finish
+# mandatory terminal Observe: retention repeats that complete inference path,
+# then embedding performs three currentness calls, its bounded embedding call,
+# and one final revision call.  Shutdown does not pretend that a synchronous
+# provider call can be hard-cancelled: it fences new work, requests
+# cancellation, and keeps the exact owner alive through that entire bounded
+# chain plus terminal and worker cleanup.
+SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS = 210.0
+SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS = 210.0
+SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS = 160.0
+SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS = (
+    SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS
+    + SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS
+)
+SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS = 30.0
+SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS = (
+    SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS
+    + SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS
+    + SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS
+)
 
 SEQUENTIAL_HTTP_OPERATION_APPROVAL_QUERY_SCHEMA_ID = (
     "agent.run.computer_operation_approval_query_result.v1"

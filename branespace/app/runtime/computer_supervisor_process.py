@@ -9,6 +9,7 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, final
@@ -19,6 +20,13 @@ _WORKER_KILL_SECONDS = 1.0
 _WORKER_POLL_SECONDS = 0.01
 _WORKER_EOF_SECONDS = 0.25
 _MANAGER_CLOSE_MARGIN_SECONDS = 0.25
+COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS = 5.0
+COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS = (
+    _WORKER_GRACEFUL_EXIT_SECONDS
+    + _WORKER_TERMINATE_SECONDS
+    + _WORKER_KILL_SECONDS
+    + _MANAGER_CLOSE_MARGIN_SECONDS
+)
 _CURRENT_PROCESS_ID = os.getpid
 _CLOSE_DESCRIPTOR = os.close
 _WAITPID = os.waitpid
@@ -278,12 +286,7 @@ class _ExactChildCustody:
 
 
 def _manager_close_timeout_seconds() -> float:
-    return (
-        _WORKER_GRACEFUL_EXIT_SECONDS
-        + _WORKER_TERMINATE_SECONDS
-        + _WORKER_KILL_SECONDS
-        + _MANAGER_CLOSE_MARGIN_SECONDS
-    )
+    return COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS
 
 
 def _unique_exact_custodies(
@@ -499,3 +502,322 @@ def _close_socket_endpoint(endpoint: socket.socket) -> bool:
         endpoint.shutdown(socket.SHUT_RDWR)
     endpoint.close()
     return endpoint.fileno() < 0
+
+
+@final
+class _BoundedSupervisorProcessAcquisition:
+    """Let one daemon thread own launch FDs until Popen returns or is abandoned."""
+
+    __slots__ = (
+        "_arguments",
+        "_cancellation_requested",
+        "_condition",
+        "_custody",
+        "_deadline_monotonic_ns",
+        "_owned_descriptors",
+        "_process",
+        "_process_factory",
+        "_retain_spawned_process",
+        "_start_gate",
+        "_state",
+        "_thread",
+    )
+
+    def __init__(
+        self,
+        *,
+        executable_arguments: tuple[str, ...],
+        control_descriptor: int,
+        liveness_descriptor: int,
+        expected_parent_pid: int,
+        process_factory: Callable[..., subprocess.Popen[bytes]],
+        retain_spawned_process: Callable[[subprocess.Popen[bytes]], None],
+        cancellation_requested: Callable[[], bool],
+        custody: _ExactChildCustody,
+        deadline_monotonic_ns: int,
+    ) -> None:
+        owned_descriptors = _duplicate_launch_descriptors((control_descriptor, liveness_descriptor))
+        object.__setattr__(
+            self,
+            "_arguments",
+            (
+                *executable_arguments,
+                str(owned_descriptors[0]),
+                str(owned_descriptors[1]),
+                str(expected_parent_pid),
+            ),
+        )
+        object.__setattr__(self, "_cancellation_requested", cancellation_requested)
+        object.__setattr__(self, "_condition", threading.Condition())
+        object.__setattr__(self, "_custody", custody)
+        object.__setattr__(self, "_deadline_monotonic_ns", deadline_monotonic_ns)
+        object.__setattr__(self, "_owned_descriptors", owned_descriptors)
+        object.__setattr__(self, "_process", None)
+        object.__setattr__(self, "_process_factory", process_factory)
+        object.__setattr__(self, "_retain_spawned_process", retain_spawned_process)
+        object.__setattr__(self, "_start_gate", threading.Event())
+        object.__setattr__(self, "_state", "waiting")
+        object.__setattr__(
+            self,
+            "_thread",
+            threading.Thread(
+                target=self._acquire,
+                name="branespace-computer-supervisor-spawn",
+                daemon=True,
+            ),
+        )
+
+    def start(self) -> None:
+        try:
+            self._thread.start()
+        except BaseException:
+            self.abandon()
+            self._start_gate.set()
+            if self._thread.ident is None:
+                _close_descriptors(self._take_owned_descriptors())
+            raise
+        self._start_gate.set()
+
+    def claim_until_deadline(self) -> subprocess.Popen[bytes]:
+        process: subprocess.Popen[bytes] | None = None
+        while process is None:
+            try:
+                with self._condition:
+                    if self._state == "returned":
+                        if (
+                            time.monotonic_ns() < self._deadline_monotonic_ns
+                            and not self._cancellation_requested()
+                        ):
+                            process = self._process
+                            object.__setattr__(self, "_state", "claimed")
+                        else:
+                            object.__setattr__(self, "_state", "abandoned")
+                        self._condition.notify_all()
+                        break
+                    if self._state in ("abandoned", "failed"):
+                        break
+                    remaining_ns = self._deadline_monotonic_ns - time.monotonic_ns()
+                    if remaining_ns <= 0 or self._cancellation_requested():
+                        object.__setattr__(self, "_state", "abandoned")
+                        self._condition.notify_all()
+                        break
+                    self._condition.wait(min(_WORKER_POLL_SECONDS, remaining_ns / 1_000_000_000))
+            except BaseException:
+                self.abandon()
+                break
+        if process is None:
+            raise RuntimeError("computer supervisor exact child acquisition failed.")
+        _adopt_claimed_process(
+            process=process,
+            retain_spawned_process=self._retain_spawned_process,
+            custody=self._custody,
+        )
+        return process
+
+    def abandon(self) -> None:
+        with self._condition:
+            if self._state in ("waiting", "returned"):
+                object.__setattr__(self, "_state", "abandoned")
+                self._condition.notify_all()
+
+    def _acquire(self) -> None:
+        self._start_gate.wait()
+        with self._condition:
+            if self._state != "waiting":
+                descriptors = self._take_owned_descriptors()
+                self._condition.notify_all()
+                _close_descriptors(descriptors)
+                return
+        process: subprocess.Popen[bytes] | None = None
+        try:
+            process = self._process_factory(
+                self._arguments,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                pass_fds=self._owned_descriptors,
+                env={"LANG": "C", "LC_ALL": "C"},
+                restore_signals=True,
+                start_new_session=True,
+            )
+        except BaseException:
+            pass
+        finally:
+            _close_descriptors(self._take_owned_descriptors())
+        if process is None:
+            with self._condition:
+                if self._state == "waiting":
+                    object.__setattr__(self, "_state", "failed")
+                self._condition.notify_all()
+            return
+        late_process = False
+        with self._condition:
+            if self._state != "waiting" or time.monotonic_ns() >= self._deadline_monotonic_ns:
+                object.__setattr__(self, "_state", "abandoned")
+                late_process = True
+            else:
+                object.__setattr__(self, "_process", process)
+                object.__setattr__(self, "_state", "returned")
+            self._condition.notify_all()
+            while self._state == "returned":
+                self._condition.wait()
+            late_process = late_process or self._state == "abandoned"
+        if late_process:
+            _reap_late_process(process)
+
+    def _take_owned_descriptors(self) -> tuple[int, ...]:
+        descriptors = self._owned_descriptors
+        object.__setattr__(self, "_owned_descriptors", ())
+        return descriptors
+
+
+def _bounded_spawn_and_adopt_exact_process(
+    *,
+    custody: _ExactChildCustody,
+    executable_arguments: tuple[str, ...],
+    control_descriptor: int,
+    liveness_descriptor: int,
+    expected_parent_pid: int,
+    process_factory: Callable[..., subprocess.Popen[bytes]],
+    retain_spawned_process: Callable[[subprocess.Popen[bytes]], None],
+    cancellation_requested: Callable[[], bool],
+    timeout_seconds: float = COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
+) -> subprocess.Popen[bytes]:
+    deadline_monotonic_ns = time.monotonic_ns() + int(max(0.0, timeout_seconds) * 1_000_000_000)
+    acquisition: _BoundedSupervisorProcessAcquisition | None = None
+    try:
+        acquisition = _BoundedSupervisorProcessAcquisition(
+            executable_arguments=executable_arguments,
+            control_descriptor=control_descriptor,
+            liveness_descriptor=liveness_descriptor,
+            expected_parent_pid=expected_parent_pid,
+            process_factory=process_factory,
+            retain_spawned_process=retain_spawned_process,
+            cancellation_requested=cancellation_requested,
+            custody=custody,
+            deadline_monotonic_ns=deadline_monotonic_ns,
+        )
+        acquisition.start()
+        return acquisition.claim_until_deadline()
+    except BaseException:
+        if acquisition is not None:
+            acquisition.abandon()
+        raise RuntimeError("computer supervisor exact child acquisition failed.") from None
+
+
+def _adopt_claimed_process(
+    *,
+    process: subprocess.Popen[bytes],
+    retain_spawned_process: Callable[[subprocess.Popen[bytes]], None],
+    custody: _ExactChildCustody,
+) -> None:
+    retained = False
+    operations = (
+        ("retain", lambda: retain_spawned_process(process)),
+        ("adopt", lambda: custody.adopt_exact_process(process)),
+    )
+    interrupted = False
+    for name, operation in operations:
+        while True:
+            try:
+                operation()
+                retained = retained or name == "retain"
+                break
+            except Exception:
+                if not retained:
+                    _reap_late_process(process)
+                raise RuntimeError("computer supervisor exact child acquisition failed.") from None
+            except BaseException:
+                interrupted = True
+    if interrupted:
+        raise RuntimeError("computer supervisor exact child acquisition failed.")
+
+
+def _duplicate_launch_descriptors(descriptors: tuple[int, int]) -> tuple[int, int]:
+    duplicates: list[int] = []
+    try:
+        for descriptor in descriptors:
+            if type(descriptor) is not int or descriptor < 0:
+                raise ValueError("computer supervisor exact child acquisition failed.")
+            duplicate = os.dup(descriptor)
+            os.set_inheritable(duplicate, False)
+            duplicates.append(duplicate)
+    except BaseException:
+        _close_descriptors(tuple(duplicates))
+        raise RuntimeError("computer supervisor exact child acquisition failed.") from None
+    if len(duplicates) != 2:
+        _close_descriptors(tuple(duplicates))
+        raise RuntimeError("computer supervisor exact child acquisition failed.")
+    return duplicates[0], duplicates[1]
+
+
+def _reap_late_process(process: subprocess.Popen[bytes]) -> None:
+    pid = process.pid
+    if type(pid) is not int or pid <= 0:
+        raise RuntimeError("computer supervisor exact child PID is unavailable.")
+    try:
+        custody = _ExactChildCustody(process)
+        observation = _force_reap_exact_process(custody)
+        if observation.is_terminal:
+            return
+    except BaseException:
+        # This process was returned only to the unpublished acquisition worker.
+        # It is still this host's exact, unreaped child, so a zero-result
+        # waitpid observation pins the PID against reuse before SIGKILL.  Keep a
+        # raw fallback here because exact-custody construction and cleanup must
+        # not be allowed to turn an abandoned late spawn into an orphan.
+        pass
+    _kill_and_wait_unpublished_exact_child(pid)
+
+
+def _kill_and_wait_unpublished_exact_child(pid: int) -> None:
+    while True:
+        try:
+            observed_pid, _ = _WAITPID(pid, _WAITPID_NOHANG)
+        except ChildProcessError:
+            return
+        except OSError as exception:
+            if exception.errno == errno.EINTR:
+                continue
+            if exception.errno == errno.ECHILD:
+                return
+            raise
+        if observed_pid == pid:
+            return
+        if observed_pid != 0:
+            raise RuntimeError("computer supervisor exact child custody drifted.")
+        break
+
+    while True:
+        try:
+            _KILL_EXACT_PROCESS(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            break
+        except OSError as exception:
+            if exception.errno == errno.EINTR:
+                continue
+            if exception.errno != errno.ESRCH:
+                raise
+        break
+
+    while True:
+        try:
+            observed_pid, _ = _WAITPID(pid, 0)
+        except ChildProcessError:
+            return
+        except OSError as exception:
+            if exception.errno == errno.EINTR:
+                continue
+            if exception.errno == errno.ECHILD:
+                return
+            raise
+        if observed_pid != pid:
+            raise RuntimeError("computer supervisor exact child custody drifted.")
+        return
+
+
+def _close_descriptors(descriptors: tuple[int, ...]) -> None:
+    for descriptor in descriptors:
+        with suppress(OSError):
+            os.close(descriptor)

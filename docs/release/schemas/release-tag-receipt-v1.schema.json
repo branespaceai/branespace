@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/release-tag-receipt-v1.schema.json",
+  "title": "Branespace internal release tag receipt v1",
+  "description": "Closed canonical JSON annotation for the internal v0.1.0rc1 tag created only after qualified K-bound bundle verification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "release",
+    "tag_name",
+    "closeout_commit",
+    "compatibility_lock_sha256",
+    "acceptance_audit_sha256",
+    "bundle_checksums_sha256",
+    "bundle_verification",
+    "qualified_host",
+    "verified_at_utc"
+  ],
+  "properties": {
+    "schema_id": {
+      "const": "branespace.release_tag_receipt.v1"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "release": {
+      "$ref": "#/$defs/release"
+    },
+    "tag_name": {
+      "const": "v0.1.0rc1"
+    },
+    "closeout_commit": {
+      "$ref": "#/$defs/git_commit"
+    },
+    "compatibility_lock_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "acceptance_audit_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "bundle_checksums_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "bundle_verification": {
+      "const": "passed"
+    },
+    "qualified_host": {
+      "$ref": "#/$defs/qualified_host"
+    },
+    "verified_at_utc": {
+      "$ref": "#/$defs/timestamp"
+    }
+  },
+  "$defs": {
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "version",
+        "channel",
+        "execution_profile",
+        "support_envelope"
+      ],
+      "properties": {
+        "product": {
+          "const": "branespace"
+        },
+        "version": {
+          "const": "0.1.0rc1"
+        },
+        "channel": {
+          "const": "internal_private_engineering_rc"
+        },
+        "execution_profile": {
+          "const": "agent.run.sequential.trusted_host.v1"
+        },
+        "support_envelope": {
+          "const": "macos_arm64_single_node_loopback.v1"
+        }
+      }
+    },
+    "qualified_host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operating_system",
+        "operating_system_version",
+        "operating_system_build",
+        "architecture",
+        "python_implementation",
+        "python_version",
+        "pip_version"
+      ],
+      "properties": {
+        "operating_system": {
+          "const": "macos"
+        },
+        "operating_system_version": {
+          "const": "26.5.2"
+        },
+        "operating_system_build": {
+          "const": "25F84"
+        },
+        "architecture": {
+          "const": "arm64"
+        },
+        "python_implementation": {
+          "const": "CPython"
+        },
+        "python_version": {
+          "const": "3.14.5"
+        },
+        "pip_version": {
+          "const": "26.1.1"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "git_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 27,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?Z$"
+    }
+  }
+}

@@ -45,6 +45,9 @@ from tests.support.memory.plugin import (
     install_enable_activate,
     write_memory_settings_fixture,
 )
+from tests.support.models.ollama_inference_runtime import (
+    patched_snapshot_ollama_transport,
+)
 from tests.support.models.ollama_runtime import (
     DIGEST_A,
     OLLAMA_CONNECTION_TYPE_ID,
@@ -135,7 +138,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             },
         )
 
-        with patch("urllib.request.build_opener", return_value=route_http):
+        with patched_snapshot_ollama_transport(route_http.open):
             saved = self._replace(OLLAMA_SETTINGS)
 
         self.assertEqual(dict(saved.settings), OLLAMA_SETTINGS)
@@ -230,13 +233,13 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
     ) -> None:
         self._activate(OLLAMA_PLUGIN_ID)
         self._configure_ollama_connection()
-        runtime_snapshot = load_plugin_runtime_providers(
-            home=self.app_home,
-            plugin_source_roots=self.source_roots,
-        )
         opener = RaisingMetadataOpener()
 
-        with patch("urllib.request.build_opener", return_value=opener):
+        with patched_snapshot_ollama_transport(opener.open):
+            runtime_snapshot = load_plugin_runtime_providers(
+                home=self.app_home,
+                plugin_source_roots=self.source_roots,
+            )
             inspection = inspect_model_provider_option(
                 home=self.app_home,
                 plugin_source_roots=self.source_roots,

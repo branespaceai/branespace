@@ -637,6 +637,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app",
             "branespace.data_layer",
         )
+        process_isolated_http_transports = {
+            PROJECT_ROOT / "plugins/provider.ollama/branespace_ollama_http_transport.py",
+            PROJECT_ROOT / "plugins/provider.openai/branespace_openai_http_transport.py",
+        }
         offenders = []
 
         for path in executable_plugin_source_files():
@@ -646,7 +650,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{path.relative_to(PROJECT_ROOT)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
                     )
-            offenders.extend(runtime_loading_symbol_references(path))
+            # ADR-081 keeps provider HTTP transport plugin-local. These two
+            # closed helpers use the running Python interpreter as bounded
+            # transport custody; they do not load plugin code or shell out to
+            # provider executables.
+            if path not in process_isolated_http_transports:
+                offenders.extend(runtime_loading_symbol_references(path))
 
         self.assertEqual(offenders, [])
 

@@ -61,8 +61,11 @@ class ModelInferenceArchitectureTests(unittest.TestCase):
 
         pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         dependencies = list(pyproject["project"].get("dependencies", ()))
-        for group_dependencies in pyproject["project"].get("optional-dependencies", {}).values():
-            dependencies.extend(group_dependencies)
+        for group_name, group_dependencies in (
+            pyproject["project"].get("optional-dependencies", {}).items()
+        ):
+            if group_name != "dev":
+                dependencies.extend(group_dependencies)
 
         for dependency in dependencies:
             dependency_name = normalized_dependency_name(dependency)
@@ -76,7 +79,11 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
     def test_openai_runtime_does_not_import_provider_sdks_or_third_party_http_clients(
         self,
     ) -> None:
-        runtime_path = PROJECT_ROOT / "plugins" / "provider.openai" / "openai_provider.py"
+        plugin_dir = PROJECT_ROOT / "plugins" / "provider.openai"
+        runtime_paths = (
+            plugin_dir / "openai_provider.py",
+            plugin_dir / "branespace_openai_http_transport.py",
+        )
         forbidden_prefixes = (
             "openai",
             "anthropic",
@@ -89,15 +96,26 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
             "vertexai",
         )
         offenders = [
-            imported_name
+            (str(runtime_path.relative_to(PROJECT_ROOT)), imported_name)
+            for runtime_path in runtime_paths
             for imported_name in imported_module_names(runtime_path)
             if imports_forbidden_prefix(imported_name, forbidden_prefixes)
         ]
 
         self.assertEqual(offenders, [])
+        transport_source = runtime_paths[1].read_text(encoding="utf-8")
+        self.assertIn("subprocess.Popen", transport_source)
+        self.assertIn("sys.executable", transport_source)
+        self.assertIn('"-I"', transport_source)
+        self.assertIn('"-c"', transport_source)
+        self.assertIn("shell=False", transport_source)
+        self.assertNotIn('("openai",', transport_source)
 
     def test_openai_protocol_code_stays_in_openai_plugin_runtime(self) -> None:
-        allowed = Path("plugins/provider.openai/openai_provider.py")
+        allowed = {
+            Path("plugins/provider.openai/openai_provider.py"),
+            Path("plugins/provider.openai/branespace_openai_http_transport.py"),
+        }
         endpoint_literal = "api." + "openai.com/v1/responses"
         constant_literal = "OPENAI_" + "RESPONSES_URL"
         skipped_path_parts = frozenset(
@@ -118,7 +136,7 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
                 continue
             for path in sorted(root.rglob("*.py")):
                 relative = path.relative_to(PROJECT_ROOT)
-                if relative == allowed:
+                if relative in allowed:
                     continue
                 if any(
                     part in skipped_path_parts or part.startswith(".") for part in relative.parts
@@ -190,8 +208,10 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         plugin_dir = PROJECT_ROOT / "plugins" / "provider.ollama"
         manifest_path = plugin_dir / "plugin.json"
         runtime_path = plugin_dir / "ollama_provider.py"
+        transport_path = plugin_dir / "branespace_ollama_http_transport.py"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         runtime_source = runtime_path.read_text(encoding="utf-8")
+        transport_source = transport_path.read_text(encoding="utf-8")
         all_plugin_files = sorted(path for path in plugin_dir.rglob("*") if path.is_file())
         source_plugin_files = sorted(
             str(path.relative_to(plugin_dir))
@@ -207,7 +227,10 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
             if path.parts[0] != "__pycache__" or path.suffix != ".pyc"
         ]
 
-        self.assertEqual(source_plugin_files, ["ollama_provider.py", "plugin.json"])
+        self.assertEqual(
+            source_plugin_files,
+            ["branespace_ollama_http_transport.py", "ollama_provider.py", "plugin.json"],
+        )
         self.assertEqual(invalid_cache_files, [])
         self.assertEqual(manifest["id"], "ai.branespace.provider.ollama")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
@@ -294,6 +317,13 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         for term in forbidden_terms:
             with self.subTest(term=term):
                 self.assertNotIn(term, runtime_source)
+
+        self.assertIn("subprocess.Popen", transport_source)
+        self.assertIn("sys.executable", transport_source)
+        self.assertIn('"-I"', transport_source)
+        self.assertIn('"-c"', transport_source)
+        self.assertIn("shell=False", transport_source)
+        self.assertNotIn('("ollama",', transport_source)
 
         self.assertIn("http://localhost:11434/api", runtime_source)
         self.assertIn("local_process", runtime_source)

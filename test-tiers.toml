@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 5264
-test_id_sha256 = "9b1719ea9b5911787fddfcecbbc47df1dbdf63f483f651e0140cae8f9fc5271b"
+test_count = 5563
+test_id_sha256 = "c3364527d555f5fc90f28d490d4a2a760455959b8970c68f4a58364e09ad4047"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 542
-test_id_sha256 = "df944b232db448ea7a3422a66cfd846e209703013a2a730e5972660388686f62"
+test_count = 764
+test_id_sha256 = "4a04f491e84026119a75c43c194eb6186e18ecbcad6890f2a94f80b4eb888fce"
 
 [lanes.contract]
 test_count = 419
 test_id_sha256 = "d92b96da0b325ade50623797d37f53b62274a52bb544db8c376347027ab49d8e"
 
 [lanes.architecture]
-test_count = 354
-test_id_sha256 = "79363f57a2fa09be2218fb54e83c5911c2e608ec77a81ccffecfe47094adc385"
+test_count = 356
+test_id_sha256 = "5605cb02359712fd1694e625f84c2fdd7813ac69b52c560942b1f11579c6d6bb"
 
 [lanes.fast]
-test_count = 1315
-test_id_sha256 = "5de312dd90e8c2af8aba5dc2dd11a5fdc5a403ad90617efef430fa058675ceca"
+test_count = 1539
+test_id_sha256 = "83f4dbcb264661f6777dbf64312559c9dd8b3c72743f11b28f7098c73bbcbae8"
 
 [lanes.integration]
-test_count = 3357
-test_id_sha256 = "6975e46bedc89e4dc1cb0d7746e88969cb071f4bba1b2ed1a9b56cd4d1ce239a"
+test_count = 3392
+test_id_sha256 = "a4f40c7941cfb4f2ad80fbce46fc989a785cb016186cf7f0891db2dea66c78d8"
 
 [lanes.system]
-test_count = 591
-test_id_sha256 = "14d6dbf9564014f10c32e2e57aa9bc04a075706e332c88a9969aecc43cd1dc4e"
+test_count = 631
+test_id_sha256 = "613ea2500eba6ef366478633e57b11c76fac3c7f8ddee1a277f07528e7ad9e53"
 
 [lanes.extended]
-test_count = 3948
-test_id_sha256 = "f562d73db4e188bdaee97022f083526ef4bacd7827de1cb76597f446f1410089"
+test_count = 4023
+test_id_sha256 = "19fce6f7c5e7f715da7aa8555887b44f345b4fe02eb00c087ff18e401bf42417"
 
 [lanes.live]
 test_count = 1
@@ -40,6 +40,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.support.models.inference_contract_vectors" = "contract"
 
 [modules]
+"tests.architecture.application.test_backup_storage_boundary" = "architecture"
 "tests.architecture.application.test_service_and_cli_layout_boundaries" = "architecture"
 "tests.architecture.capabilities.test_adr121_capability_contract_packages" = "architecture"
 "tests.architecture.capabilities.test_capability_contract_architecture" = "architecture"
@@ -399,6 +400,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.models.providers.test_openai_embedding_provider_runtime" = "integration"
 "tests.integration.models.providers.test_openai_provider_invocation" = "integration"
 "tests.integration.models.providers.test_openai_provider_runtime" = "integration"
+"tests.integration.models.providers.test_provider_http_transport_process" = "integration"
 "tests.integration.substrate.branes.test_brane_sqlite_reads" = "integration"
 "tests.integration.substrate.branes.test_branes_sqlite" = "integration"
 "tests.integration.substrate.branes.test_http_branes" = "integration"
@@ -423,6 +425,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.substrate.local_access.test_cli_plugin_activation" = "integration"
 "tests.integration.substrate.local_access.test_cli_plugin_activation_integrity" = "integration"
 "tests.integration.substrate.local_access.test_cli_plugin_lifecycle" = "integration"
+"tests.integration.substrate.local_access.test_home_paths" = "integration"
 "tests.integration.substrate.objects.test_http_objects" = "integration"
 "tests.integration.substrate.objects.test_object_store" = "integration"
 "tests.integration.substrate.persistence.test_json_codec" = "integration"
@@ -469,6 +472,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.system.computer.executions.test_computer_execution_process_gate_shutdown" = "system"
 "tests.system.computer.executions.test_server_computer_executions" = "system"
 "tests.system.computer.executions.test_server_lifespan_shutdown" = "system"
+"tests.system.computer.executions.test_server_sequential_memory_shutdown" = "system"
 "tests.system.computer.supervision.test_computer_host" = "system"
 "tests.system.computer.supervision.test_computer_supervisor_custody" = "system"
 "tests.system.computer.supervision.test_computer_supervisor_execution_lifecycle" = "system"
@@ -499,8 +503,10 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.system.substrate.local_access.test_local_http_setup_idempotency" = "system"
 "tests.system.substrate.persistence.test_database" = "system"
 "tests.system.substrate.persistence.test_database_constraints" = "system"
+"tests.system.substrate.persistence.test_database_crash_recovery" = "system"
 "tests.system.substrate.persistence.test_database_migrations" = "system"
 "tests.system.substrate.persistence.test_database_schema" = "system"
+"tests.system.substrate.persistence.test_offline_node_snapshots" = "system"
 "tests.system.substrate.status.test_local_status" = "system"
 "tests.unit.agents.memory_aware.test_memory_aware_agent_context" = "unit"
 "tests.unit.agents.memory_aware.test_memory_aware_agent_model_context" = "unit"
@@ -548,6 +554,21 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.models.inference.test_model_inference_authority" = "unit"
 "tests.unit.models.inference.test_model_inference_delegation" = "unit"
 "tests.unit.models.inference.test_model_inference_downstream_binding" = "unit"
+"tests.unit.release.test_compatibility_bundle_inventory" = "unit"
+"tests.unit.release.test_compatibility_lock" = "unit"
+"tests.unit.release.test_direct_gate_runner" = "unit"
+"tests.unit.release.test_four_role_acceptance" = "unit"
+"tests.unit.release.test_four_role_evidence_publication" = "unit"
+"tests.unit.release.test_four_role_runtime_evidence" = "unit"
+"tests.unit.release.test_lock_creation" = "unit"
+"tests.unit.release.test_python_environment" = "unit"
+"tests.unit.release.test_release_durable_record" = "unit"
+"tests.unit.release.test_release_gate_cli" = "unit"
+"tests.unit.release.test_release_interpreter" = "unit"
+"tests.unit.release.test_release_publication" = "unit"
+"tests.unit.release.test_release_receipt" = "unit"
+"tests.unit.release.test_release_repository" = "unit"
+"tests.unit.release.test_release_tool" = "unit"
 "tests.unit.substrate.branes.test_branes" = "unit"
 "tests.unit.substrate.idempotency.test_command_idempotency_domain" = "unit"
 "tests.unit.substrate.primitives.test_domain_validation" = "unit"

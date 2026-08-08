@@ -1,0 +1,800 @@
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+import zipfile
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
+
+from tests.unit.release.four_role_fixtures import (
+    digest as _digest,
+)
+from tests.unit.release.four_role_fixtures import (
+    lock_fixture as _lock_fixture,
+)
+from tools.compatibility_lock import canonical_json_bytes
+from tools.four_role_acceptance import _config_from_args
+from tools.four_role_acceptance_support import acceptance_lock
+from tools.four_role_acceptance_support import catalog as live_catalog
+from tools.four_role_acceptance_support import environment as live_environment
+from tools.four_role_acceptance_support.acceptance_lock import (
+    load_four_role_lock,
+    validate_catalog_evidence,
+)
+from tools.four_role_acceptance_support.base import (
+    AGENT_PROVIDER_ID,
+    COMPUTER_PROVIDER_ID,
+    INFERENCE_MODEL_ID,
+    MEMORY_OBSERVE_PROVIDER_ID,
+    MEMORY_PLUGIN_ID,
+    MEMORY_RECALL_PROVIDER_ID,
+    OLLAMA_INFERENCE_PROVIDER_ID,
+    WORKFLOW_MOVE_TYPES,
+    AcceptanceConfig,
+    CatalogEvidence,
+    FourRoleAcceptanceError,
+    PluginSourceEvidence,
+    RepositoryPin,
+    run_process,
+)
+from tools.four_role_acceptance_support.catalog import (
+    materialize_clean_checkouts,
+    stage_manifest_plugin,
+    verify_all_repository_pins,
+    verify_repository_pin,
+)
+from tools.four_role_acceptance_support.cli import (
+    assert_activation_matches_lock,
+    assert_successful_sequential_result,
+)
+from tools.four_role_acceptance_support.http_surface import (
+    assert_http_composition_options,
+    assert_runtime_matches_lock,
+    composition_options_url,
+)
+from tools.release_foundation.python_environment import LockedWheel, LockedWheelhouseSnapshot
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+class FourRoleAcceptanceTests(unittest.TestCase):
+    def test_repository_pin_ignores_a_caller_path_git_spoof(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repository, commit = _git_repository(root / "repository")
+            fake = root / "git"
+            fake.write_text("#!/bin/sh\nprintf 'spoofed\\n'\n", encoding="utf-8")
+            fake.chmod(0o700)
+            with patch.dict(os.environ, {"PATH": str(root)}):
+                verify_repository_pin(RepositoryPin("fixture", repository, commit))
+
+    def test_ollama_client_requires_exact_owned_executable_bytes_and_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            executable = Path(temporary) / "ollama"
+            executable.write_bytes(b"qualified executable")
+            executable.chmod(0o700)
+            digest = _digest(executable.read_bytes())
+            with patch.object(live_catalog, "OLLAMA_CLIENT_EXECUTABLE", executable):
+                snapshot = live_catalog.validate_ollama_client_executable(
+                    expected_path=executable.as_posix(),
+                    expected_sha256=digest,
+                )
+                executable.write_bytes(b"tampered executable!")
+                executable.chmod(0o700)
+                with self.assertRaisesRegex(FourRoleAcceptanceError, "does not match"):
+                    live_catalog.validate_ollama_client_executable(
+                        expected_path=executable.as_posix(),
+                        expected_sha256=digest,
+                        expected_snapshot=snapshot,
+                    )
+
+    def test_config_rejects_any_python_other_than_the_running_artifact_interpreter(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            lock_path = Path(temporary) / "compatibility-lock.json"
+            lock_path.write_bytes(canonical_json_bytes(_lock_fixture()))
+            lock = load_four_role_lock(lock_path)
+            args = argparse.Namespace(
+                core_repo=str(PROJECT_ROOT),
+                agentic_engine_repo=str(PROJECT_ROOT),
+                memory_repo=str(PROJECT_ROOT),
+                computer_repo=str(PROJECT_ROOT),
+                python="/usr/bin/true",
+            )
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "Python is unavailable"):
+                _config_from_args(args, workspace=Path(temporary), lock=lock)
+
+    def test_direct_script_help_bootstraps_the_repository_root(self) -> None:
+        completed = subprocess.run(
+            [sys.executable, "tools/four_role_acceptance.py", "--help"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--compatibility-lock", completed.stdout)
+        self.assertIn("--agentic-engine-repo", completed.stdout)
+        self.assertIn("--dependency-wheelhouse", completed.stdout)
+        self.assertEqual(completed.stderr, "")
+
+    def test_direct_live_authority_requires_isolated_no_site_bytecode_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary) / "evidence"
+            evidence.mkdir(mode=0o700)
+            wheelhouse = Path(temporary) / "wheelhouse"
+            wheelhouse.mkdir(mode=0o700)
+            common = (
+                "tools/four_role_acceptance.py",
+                "--compatibility-lock",
+                str(Path(temporary) / "missing-lock.json"),
+                "--python",
+                sys.executable,
+                "--dependency-wheelhouse",
+                str(wheelhouse),
+                "--evidence-dir",
+                str(evidence),
+            )
+            ambient = subprocess.run(
+                (sys.executable, "-B", *common),
+                cwd=PROJECT_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            isolated = subprocess.run(
+                (sys.executable, "-I", "-S", "-B", *common),
+                cwd=PROJECT_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+        self.assertEqual(ambient.returncode, 1)
+        self.assertIn("requires Python -I -S -B", ambient.stderr)
+        self.assertEqual(isolated.returncode, 1)
+        self.assertNotIn("requires Python -I -S -B", isolated.stderr)
+
+    def test_four_role_lock_extracts_exact_scope_models_and_source_pins(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "compatibility-lock.json"
+            value = _lock_fixture()
+            path.write_bytes(canonical_json_bytes(value))
+
+            lock = load_four_role_lock(path)
+
+        self.assertEqual(lock.memory_scope_id, "memory.scope.default")
+        self.assertEqual(lock.core_commit, value["source_pins"]["core"]["commit"])
+        self.assertEqual(lock.source_embedding_model.model_id, "qwen3-embedding:4b")
+        self.assertEqual(lock.source_embedding_model.dimensions, 2048)
+        self.assertEqual(lock.target_embedding_model.dimensions, 1024)
+        self.assertEqual(lock.ollama_client_version, "0.32.6")
+        self.assertEqual(
+            lock.dev_dependency_lock_path,
+            "locks/pylock.dev-macos-arm64-py314.toml",
+        )
+
+    def test_four_role_digest_is_sealed_from_the_validated_object_without_a_second_read(
+        self,
+    ) -> None:
+        value = _lock_fixture()
+        expected = _digest(canonical_json_bytes(value))
+        path = Path("/does/not/need/to/exist.json")
+
+        with (
+            patch.object(acceptance_lock, "load_compatibility_lock", return_value=value),
+            patch.object(Path, "read_bytes", side_effect=AssertionError("second read")),
+        ):
+            lock = load_four_role_lock(path)
+
+        self.assertEqual(lock.sha256, expected)
+
+    def test_catalog_and_plugin_source_evidence_must_match_the_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "compatibility-lock.json"
+            path.write_bytes(canonical_json_bytes(_lock_fixture()))
+            lock = load_four_role_lock(path)
+        evidence = CatalogEvidence(
+            combined_tree_sha256=_digest(b"combined"),
+            role_tree_sha256=lock.catalog_tree_sha256,
+            plugin_sources=tuple(
+                PluginSourceEvidence(
+                    plugin_id=item.plugin_id,
+                    plugin_version=item.plugin_version,
+                    source_manifest_sha256=item.source_manifest_sha256,
+                )
+                for item in lock.plugins
+            ),
+        )
+
+        validate_catalog_evidence(lock, evidence)
+
+        drifted = CatalogEvidence(
+            combined_tree_sha256=evidence.combined_tree_sha256,
+            role_tree_sha256=(("core", _digest(b"drift")), *evidence.role_tree_sha256[1:]),
+            plugin_sources=evidence.plugin_sources,
+        )
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "catalog tree"):
+            validate_catalog_evidence(lock, drifted)
+
+    def test_materialization_requires_clean_sources_and_uses_detached_private_clones(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pins: list[RepositoryPin] = []
+            for name in ("core", "agentic", "memory", "computer"):
+                repository, commit = _git_repository(root / name)
+                pins.append(RepositoryPin(name, repository, commit))
+            fsmonitor_marker = root / "ambient-fsmonitor-ran"
+            fsmonitor = root / "ambient-fsmonitor"
+            fsmonitor.write_text(
+                "#!/bin/sh\n/usr/bin/touch " + shlex.quote(str(fsmonitor_marker)) + "\n",
+                encoding="utf-8",
+            )
+            fsmonitor.chmod(0o700)
+            _git(pins[0].repository, "config", "core.fsmonitor", str(fsmonitor))
+            idea = pins[2].repository / ".idea/workspace.xml"
+            idea.parent.mkdir()
+            idea.write_text("local IDE state", encoding="utf-8")
+            workspace = root / "acceptance"
+            workspace.mkdir()
+            config = AcceptanceConfig(
+                core=pins[0],
+                agentic_engine=pins[1],
+                memory=pins[2],
+                computer=pins[3],
+                python=Path(sys.executable),
+                dependency_wheelhouse=root,
+                ollama_base_url="http://127.0.0.1:11434",
+                source_embedding_model_id="qwen3-embedding:4b",
+                source_embedding_model_digest="d" * 64,
+                workspace=workspace,
+                memory_scope_id="memory.scope.default",
+            )
+
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
+                verify_repository_pin(config.memory)
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
+                materialize_clean_checkouts(config)
+            idea.unlink()
+            idea.parent.rmdir()
+            qualified = materialize_clean_checkouts(config)
+
+            verify_all_repository_pins(qualified)
+            self.assertFalse(fsmonitor_marker.exists())
+            self.assertFalse(idea.exists())
+            self.assertNotEqual(qualified.memory.repository, config.memory.repository)
+            for pin in (
+                qualified.core,
+                qualified.agentic_engine,
+                qualified.memory,
+                qualified.computer,
+            ):
+                self.assertTrue(pin.repository.is_relative_to(workspace / "checkouts"))
+                self.assertEqual(_git(pin.repository, "status", "--porcelain=v1"), "")
+                self.assertEqual(_git(pin.repository, "branch", "--show-current"), "")
+
+    def test_manifest_staging_reads_only_regular_files_from_the_exact_git_object(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repository = root / "plugin"
+            repository.mkdir()
+            _git(repository, "init", "--quiet")
+            _git(repository, "config", "user.email", "acceptance@example.invalid")
+            _git(repository, "config", "user.name", "Acceptance Test")
+            manifest = canonical_json_bytes(
+                {
+                    "id": "example.plugin",
+                    "version": "1.0.0",
+                    "runtime_artifacts": ["runtime.py"],
+                    "migrations": [],
+                }
+            )
+            (repository / "plugin.json").write_bytes(manifest)
+            (repository / "runtime.py").write_text("PINNED = True\n", encoding="utf-8")
+            _git(repository, "add", "plugin.json", "runtime.py")
+            _git(repository, "commit", "--quiet", "-m", "fixture")
+            commit = _git(repository, "rev-parse", "HEAD")
+            (repository / "runtime.py").write_text("PINNED = False\n", encoding="utf-8")
+            (repository / ".idea").mkdir()
+            (repository / ".idea/workspace.xml").write_text("ignored", encoding="utf-8")
+            destination = root / "staged"
+
+            evidence = stage_manifest_plugin(
+                pin=RepositoryPin("fixture", repository, commit),
+                source_relative=PurePosixPath("."),
+                destination=destination,
+                expected_id="example.plugin",
+            )
+
+            self.assertEqual((destination / "runtime.py").read_text(), "PINNED = True\n")
+            self.assertEqual(evidence.source_manifest_sha256, _digest(manifest))
+            self.assertEqual(
+                {
+                    path.relative_to(destination).as_posix()
+                    for path in destination.rglob("*")
+                    if path.is_file()
+                },
+                {"plugin.json", "runtime.py"},
+            )
+
+    def test_http_memory_probe_is_ordered_and_requires_the_exact_locked_echo(self) -> None:
+        scope = "memory.scope.default"
+        url = composition_options_url(
+            "http://127.0.0.1:8765",
+            agent_provider_id=AGENT_PROVIDER_ID,
+            recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+            observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+            memory_scope_id=scope,
+        )
+        self.assertEqual(
+            url,
+            "http://127.0.0.1:8765/api/v1/agent-runs/sequential/composition-options?"
+            f"agent_provider_id={AGENT_PROVIDER_ID}&"
+            f"memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}&"
+            f"memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}&"
+            f"memory_scope_id={scope}",
+        )
+        body = _composition_options(scope=scope)
+
+        resource = assert_http_composition_options(
+            body,
+            status=200,
+            expected_memory_plugin_id=MEMORY_PLUGIN_ID,
+            expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+            expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+            expected_memory_scope_id=scope,
+        )
+
+        self.assertEqual(resource, body["computer_options"][0]["resource_reference"])
+        body["memory_bound_options"][0]["memory_scope_id"] = "memory.scope.fallback"
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "explicit Memory selection"):
+            assert_http_composition_options(
+                body,
+                status=200,
+                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
+                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+                expected_memory_scope_id=scope,
+            )
+
+    def test_public_runtime_projection_must_equal_every_locked_sidecar_and_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "compatibility-lock.json"
+            path.write_bytes(canonical_json_bytes(_lock_fixture()))
+            lock = load_four_role_lock(path)
+        body = _runtime_projection(lock)
+
+        assert_runtime_matches_lock(
+            body,
+            status=200,
+            locked_plugins=lock.plugins,
+            locked_sidecars=lock.provider_sidecars,
+        )
+
+        body["provider_contract_sidecars"][0]["contract_digest"] = _digest(b"drift")
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "sidecars"):
+            assert_runtime_matches_lock(
+                body,
+                status=200,
+                locked_plugins=lock.plugins,
+                locked_sidecars=lock.provider_sidecars,
+            )
+
+    def test_activation_and_subprocess_failures_never_echo_private_content(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "compatibility-lock.json"
+            path.write_bytes(canonical_json_bytes(_lock_fixture()))
+            lock = load_four_role_lock(path)
+        plugin = lock.plugins[0]
+        output = "\n".join(
+            (
+                f"Activated plugin: {plugin.plugin_id}",
+                "name: Ollama",
+                f"version: {plugin.plugin_version}",
+                "activated: yes",
+                "runtime_loaded: no",
+                "manifest: /redacted/plugin.json",
+                f"manifest_digest: {plugin.activated_manifest_digest}",
+                f"runtime_artifact_revision: {plugin.runtime_artifact_revision}",
+            )
+        )
+        assert_activation_matches_lock(output, expected=plugin)
+        private = "BRANESPACE_RC_PRIVATE_DO_NOT_ECHO"
+        with self.assertRaises(FourRoleAcceptanceError) as raised:
+            run_process(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; print({private!r}); print({private!r}, file=sys.stderr); sys.exit(7)",
+                ],
+                cwd=PROJECT_ROOT,
+                label="content-safe fixture",
+            )
+        self.assertNotIn(private, str(raised.exception))
+
+        payload = {
+            "state": "failed",
+            "response": {"output": [{"type": "text", "text": private}], "move_count": 4},
+        }
+        with self.assertRaises(FourRoleAcceptanceError) as raised:
+            assert_successful_sequential_result(
+                payload,
+                expected_move_types=WORKFLOW_MOVE_TYPES,
+                expected_marker=private,
+            )
+        self.assertNotIn(private, str(raised.exception))
+
+    def test_server_lock_requires_an_exact_interpreter_package_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            lock_value = _lock_fixture()
+            server_lock = PROJECT_ROOT / "locks/pylock.server-macos-arm64-py314.toml"
+            server_bytes = server_lock.read_bytes()
+            dev_lock = PROJECT_ROOT / "locks/pylock.dev-macos-arm64-py314.toml"
+            dev_bytes = dev_lock.read_bytes()
+            lock_value["dependency_locks"]["server_macos_arm64_py314"]["sha256"] = _digest(
+                server_bytes
+            )
+            lock_value["dependency_locks"]["dev_macos_arm64_py314"]["sha256"] = _digest(dev_bytes)
+            lock_path = root / "compatibility-lock.json"
+            lock_path.write_bytes(canonical_json_bytes(lock_value))
+            lock = load_four_role_lock(lock_path)
+            core = root / "core"
+            (core / "locks").mkdir(parents=True)
+            (core / lock.server_dependency_lock_path).write_bytes(server_bytes)
+            (core / lock.dev_dependency_lock_path).write_bytes(dev_bytes)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            config = _minimal_config(core=core, workspace=workspace)
+            packages = [
+                [name, version]
+                for name, version in live_environment._server_lock_packages(server_bytes).items()
+            ]
+            packages.extend((["branespace", "0.1.0rc1"], ["pip", "26.1.1"]))
+            inspection = {"packages": packages}
+            site_packages = root / "site-packages"
+            site_packages.mkdir()
+            coordinates = live_environment._server_lock_coordinates(server_bytes)
+            wheelhouse = {
+                name: LockedWheel(
+                    filename=coordinate.filename,
+                    version=coordinate.version,
+                    sha256=coordinate.sha256,
+                    contents=name.encode(),
+                    source_url=coordinate.source_url,
+                )
+                for name, coordinate in coordinates.items()
+            }
+            wheelhouse["pip"] = LockedWheel(
+                filename="pip-26.1.1-py3-none-any.whl",
+                version="26.1.1",
+                sha256=hashlib.sha256(b"pip").hexdigest(),
+                contents=b"pip",
+            )
+            wheelhouse_snapshot = LockedWheelhouseSnapshot(
+                root=config.dependency_wheelhouse,
+                root_identity=(1, 1, stat.S_IFDIR | 0o700, os.geteuid(), 1, 0, 1, 1),
+                file_identities=tuple(
+                    (
+                        wheel.filename,
+                        (1, index + 3, stat.S_IFREG | 0o600, os.geteuid(), 1, 1, 1, 1),
+                    )
+                    for index, wheel in enumerate(wheelhouse.values())
+                ),
+                _wheels=tuple(sorted(wheelhouse.items())),
+            )
+            core_wheel = LockedWheel(
+                filename="branespace-0.1.0rc1-py3-none-any.whl",
+                version="0.1.0rc1",
+                sha256="a" * 64,
+                contents=b"core-wheel",
+                source_url=(root / "core.whl").as_uri(),
+            )
+            identity = (1, 2, stat.S_IFREG | 0o600, os.geteuid(), 1, 10, 3, 4)
+
+            with (
+                patch.object(live_environment, "require_isolated_release_interpreter"),
+                patch.object(
+                    live_environment,
+                    "inspect_locked_wheelhouse",
+                    return_value=wheelhouse_snapshot,
+                ) as wheelhouse_capture,
+                patch.object(
+                    live_environment,
+                    "_authoritative_site_packages",
+                    return_value=site_packages,
+                ),
+                patch.object(
+                    live_environment,
+                    "_locked_core_wheel",
+                    return_value=(core_wheel, identity),
+                ),
+                patch.object(live_environment, "_validate_site_packages") as site_check,
+                patch.object(live_environment, "_inspect_interpreter", return_value=inspection),
+                patch.object(live_environment, "_validate_installed_wheel") as wheel_check,
+                patch.object(live_environment, "require_runtime_environment_current"),
+            ):
+                live_environment.validate_installed_runtime(config, lock=lock)
+            wheel_check.assert_called_once()
+            site_check.assert_called_once()
+            wheelhouse_capture.assert_called_once_with(
+                config.dependency_wheelhouse,
+                dev_bytes,
+            )
+
+            mismatched = dict(wheelhouse)
+            first_name = next(iter(coordinates))
+            first_wheel = mismatched[first_name]
+            mismatched[first_name] = LockedWheel(
+                filename=first_wheel.filename,
+                version=first_wheel.version,
+                sha256="0" * 64,
+                contents=first_wheel.contents,
+                source_url=first_wheel.source_url,
+            )
+            mismatched_snapshot = LockedWheelhouseSnapshot(
+                root=config.dependency_wheelhouse,
+                root_identity=wheelhouse_snapshot.root_identity,
+                file_identities=wheelhouse_snapshot.file_identities,
+                _wheels=tuple(sorted(mismatched.items())),
+            )
+            with (
+                patch.object(live_environment, "require_isolated_release_interpreter"),
+                patch.object(
+                    live_environment,
+                    "inspect_locked_wheelhouse",
+                    return_value=mismatched_snapshot,
+                ),
+                patch.object(
+                    live_environment,
+                    "_authoritative_site_packages",
+                    return_value=site_packages,
+                ),
+                patch.object(
+                    live_environment,
+                    "_locked_core_wheel",
+                    return_value=(core_wheel, identity),
+                ),
+                self.assertRaisesRegex(FourRoleAcceptanceError, "dependency wheel differs"),
+            ):
+                live_environment.validate_installed_runtime(config, lock=lock)
+
+            inspection["packages"].append(["unlocked-package", "1.0"])
+            with (
+                patch.object(live_environment, "require_isolated_release_interpreter"),
+                patch.object(
+                    live_environment,
+                    "inspect_locked_wheelhouse",
+                    return_value=wheelhouse_snapshot,
+                ),
+                patch.object(
+                    live_environment,
+                    "_authoritative_site_packages",
+                    return_value=site_packages,
+                ),
+                patch.object(
+                    live_environment,
+                    "_locked_core_wheel",
+                    return_value=(core_wheel, identity),
+                ),
+                patch.object(live_environment, "_validate_site_packages"),
+                patch.object(live_environment, "_inspect_interpreter", return_value=inspection),
+                self.assertRaisesRegex(FourRoleAcceptanceError, "package closure"),
+            ):
+                live_environment.validate_installed_runtime(config, lock=lock)
+
+    def test_installed_core_must_resolve_to_the_exact_hash_locked_local_wheel(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            wheel = root / "branespace-0.1.0rc1-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("branespace/__init__.py", b"")
+                archive.writestr(
+                    "branespace-0.1.0rc1.dist-info/METADATA",
+                    b"Name: branespace\nVersion: 0.1.0rc1\n",
+                )
+                archive.writestr("branespace-0.1.0rc1.dist-info/RECORD", b"")
+            lock_value = _lock_fixture()
+            lock_value["artifacts"]["core_wheel"]["sha256"] = _digest(wheel.read_bytes())
+            lock_path = root / "compatibility-lock.json"
+            lock_path.write_bytes(canonical_json_bytes(lock_value))
+            lock = load_four_role_lock(lock_path)
+            distribution = root / "venv/lib/python3.14/site-packages"
+            module = distribution / "branespace/__init__.py"
+            module.parent.mkdir(parents=True)
+            module.write_text("", encoding="utf-8")
+            metadata = distribution / "branespace-0.1.0rc1.dist-info/METADATA"
+            metadata.parent.mkdir(parents=True)
+            metadata.write_bytes(b"Name: branespace\nVersion: 0.1.0rc1\n")
+            source = root / "core-source"
+            source.mkdir()
+            workspace = root / "workspace"
+            workspace.mkdir()
+            config = _minimal_config(core=source, workspace=workspace)
+            digest = lock.core_wheel_sha256.removeprefix("sha256:")
+            inspection = {
+                "core_direct_url": {
+                    "url": wheel.as_uri(),
+                    "archive_info": {"hashes": {"sha256": digest}},
+                },
+                "core_module_file": str(module),
+                "core_distribution_root": str(distribution),
+            }
+            expected_wheel, expected_identity = live_environment._locked_core_wheel_from_url(
+                wheel.as_uri(),
+                expected_sha256=digest,
+            )
+
+            live_environment._validate_installed_wheel(
+                config=config,
+                lock=lock,
+                inspection=inspection,
+                site_packages=distribution.resolve(),
+                expected_wheel=expected_wheel,
+                expected_identity=expected_identity,
+            )
+            wheel.write_bytes(b"drifted wheel bytes")
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "wheel authority"):
+                live_environment._validate_installed_wheel(
+                    config=config,
+                    lock=lock,
+                    inspection=inspection,
+                    site_packages=distribution.resolve(),
+                    expected_wheel=expected_wheel,
+                    expected_identity=expected_identity,
+                )
+
+    def test_virtual_environment_config_disables_foreign_site_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary).resolve() / "venv"
+            prefix.mkdir()
+            config = prefix / "pyvenv.cfg"
+            config.write_text(
+                "home = /qualified/python\n"
+                "include-system-site-packages = false\n"
+                "version = 3.14.5\n",
+                encoding="utf-8",
+            )
+
+            live_environment._validate_pyvenv_configuration(prefix)
+            config.write_text("include-system-site-packages = true\n", encoding="utf-8")
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "foreign site-packages"):
+                live_environment._validate_pyvenv_configuration(prefix)
+            config.write_text("include-system-site-packages = false\n", encoding="utf-8")
+            config.chmod(0o666)
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "unsafe"):
+                live_environment._validate_pyvenv_configuration(prefix)
+
+    def test_site_packages_is_derived_from_the_current_authority_without_a_child(
+        self,
+    ) -> None:
+        workspace = PROJECT_ROOT / ".venv"
+        config = _minimal_config(core=PROJECT_ROOT, workspace=workspace)
+
+        with patch.object(
+            live_environment,
+            "run_process",
+            side_effect=AssertionError("must not spawn"),
+        ):
+            site_packages = live_environment._authoritative_site_packages(config)
+
+        self.assertEqual(site_packages.name, "site-packages")
+        self.assertTrue(site_packages.is_relative_to(Path(sys.prefix).resolve()))
+
+
+def _git_repository(path: Path) -> tuple[Path, str]:
+    path.mkdir()
+    _git(path, "init", "--quiet")
+    _git(path, "config", "user.email", "acceptance@example.invalid")
+    _git(path, "config", "user.name", "Acceptance Test")
+    (path / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+    _git(path, "add", "tracked.txt")
+    _git(path, "commit", "--quiet", "-m", "fixture")
+    return path.resolve(), _git(path, "rev-parse", "HEAD")
+
+
+def _minimal_config(*, core: Path, workspace: Path) -> AcceptanceConfig:
+    pin = RepositoryPin("fixture", core, "0" * 40)
+    return AcceptanceConfig(
+        core=pin,
+        agentic_engine=pin,
+        memory=pin,
+        computer=pin,
+        python=Path(sys.executable),
+        dependency_wheelhouse=workspace / "dependency-wheelhouse",
+        ollama_base_url="http://127.0.0.1:11434",
+        source_embedding_model_id="qwen3-embedding:4b",
+        source_embedding_model_digest="d" * 64,
+        workspace=workspace,
+        memory_scope_id="memory.scope.default",
+    )
+
+
+def _git(repository: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=repository,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return completed.stdout.strip()
+
+
+def _composition_options(*, scope: str) -> dict[str, object]:
+    resource = str(uuid.UUID("12345678-1234-4234-9234-123456789abc"))
+    return {
+        "schema_id": "agent.run.sequential.composition_options.v1",
+        "agent_provider_id": AGENT_PROVIDER_ID,
+        "model_options": [
+            {
+                "model_provider_id": OLLAMA_INFERENCE_PROVIDER_ID,
+                "model_id": INFERENCE_MODEL_ID,
+            }
+        ],
+        "memory_bound_options": [
+            {
+                "memory_plugin_id": MEMORY_PLUGIN_ID,
+                "memory_recall_provider_id": MEMORY_RECALL_PROVIDER_ID,
+                "memory_observe_provider_id": MEMORY_OBSERVE_PROVIDER_ID,
+                "memory_scope_id": scope,
+            }
+        ],
+        "computer_options": [
+            {
+                "resource_reference": resource,
+                "descriptor": {
+                    "provider_id": COMPUTER_PROVIDER_ID,
+                    "principal_class": "current_user",
+                    "platform_family": "macos",
+                    "containment": "none",
+                },
+            }
+        ],
+    }
+
+
+def _runtime_projection(lock) -> dict[str, object]:
+    return {
+        "started": True,
+        "source_error_count": 0,
+        "source_conflict_count": 0,
+        "lifecycle_error": None,
+        "activation_error": None,
+        "failed_import_count": 0,
+        "failed_entrypoint_count": 0,
+        "failed_provider_validation_count": 0,
+        "provider_contract_sidecar_omitted_count": 0,
+        "activated_plugin_omitted_count": 0,
+        "activated_plugin_count": len(lock.plugins),
+        "provider_contract_sidecar_count": len(lock.provider_sidecars),
+        "activated_plugins": [
+            {
+                "plugin_id": item.plugin_id,
+                "manifest_digest": item.activated_manifest_digest,
+                "runtime_artifact_revision": item.runtime_artifact_revision,
+            }
+            for item in lock.plugins
+        ],
+        "provider_contract_sidecars": [item.public_mapping() for item in lock.provider_sidecars],
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

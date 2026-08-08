@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import http.client
-import importlib.util
 import json
 import math
 import tempfile
@@ -62,12 +61,14 @@ from tests.support.connections.fixtures import (
     initialized_home,
 )
 from tests.support.http.fakes import FakeHTTPResponse
+from tests.support.models.openai_runtime import (
+    load_openai_provider_module,
+    patched_snapshot_openai_transport,
+)
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 OPENAI_PLUGIN_DIRECTORY = PROJECT_ROOT / "plugins" / "provider.openai"
 OPENAI_MANIFEST_PATH = OPENAI_PLUGIN_DIRECTORY / "plugin.json"
-OPENAI_PROVIDER_MODULE_PATH = OPENAI_PLUGIN_DIRECTORY / "openai_provider.py"
-
 OPENAI_INFERENCE_PROVIDER_ID = "ai.branespace.provider.openai.default"
 OPENAI_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.openai.embedding"
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
@@ -86,7 +87,7 @@ class OpenAIEmbeddingManifestTests(unittest.TestCase):
     def test_manifest_adds_a_separate_high_risk_embedding_provider_contract(self) -> None:
         manifest = manifest_mapping()
 
-        self.assertEqual(manifest["version"], "0.1.5")
+        self.assertEqual(manifest["version"], "0.1.6")
         provided = manifest["capabilities"]["provides"]
         self.assertEqual(
             [(item["name"], item["risk_class"]) for item in provided],
@@ -498,9 +499,7 @@ class OpenAIEmbeddingTypedInvocationTests(unittest.TestCase):
                 actor_id="test-user",
             )
 
-            with patch(
-                "urllib.request.build_opener", return_value=RecordingOpenAIOpener(fake_http)
-            ):
+            with patched_snapshot_openai_transport(fake_http):
                 traced = invoke_model_embedding_with_trace(
                     home=environment.app_home,
                     caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
@@ -579,7 +578,7 @@ class OpenAIEmbeddingTypedInvocationTests(unittest.TestCase):
                 urllib.error.URLError(f"{provider_body}; Authorization: Bearer {secret}; {prompt}")
             )
 
-            with patch("urllib.request.build_opener", return_value=opener):
+            with patched_snapshot_openai_transport(opener.open):
                 traced = invoke_model_embedding_with_trace(
                     home=environment.app_home,
                     caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
@@ -650,18 +649,6 @@ class OpenAITransportSanitizationRegressionTests(unittest.TestCase):
 
 def manifest_mapping() -> dict[str, Any]:
     return json.loads(OPENAI_MANIFEST_PATH.read_text(encoding="utf-8"))
-
-
-def load_openai_provider_module():
-    spec = importlib.util.spec_from_file_location(
-        "test_openai_embedding_provider_runtime_module",
-        OPENAI_PROVIDER_MODULE_PATH,
-    )
-    if spec is None or spec.loader is None:
-        raise AssertionError("OpenAI provider module spec is unavailable")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def required_provider_callable(provider, name: str):

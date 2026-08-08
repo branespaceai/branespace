@@ -43,6 +43,7 @@ from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     SequentialRunChallengePreparationProjection,
     SequentialRunChallengePreparationState,
     SequentialRunCompositionOptionsProjection,
+    validate_memory_scope_id,
 )
 from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
     MAX_CANCEL_BYTES,
@@ -95,18 +96,26 @@ async def get_sequential_run_composition_options(
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    agent_provider_id = require_composition_options_query(request)
+    agent_provider_id, memory_scope_candidates = require_composition_options_query(request)
     endpoint = require_endpoint(services)
     try:
         projection = await endpoint.composition_options(
             authority_scope=authority_scope,
             agent_provider_id=agent_provider_id,
-            memory_scope_candidates=(),
+            memory_scope_candidates=memory_scope_candidates,
         )
         if (
             type(projection) is not SequentialRunCompositionOptionsProjection
             or projection.agent_provider_id != agent_provider_id
-            or projection.memory_bound_options != ()
+            or any(
+                (
+                    option.memory_recall_provider_id,
+                    option.memory_observe_provider_id,
+                    option.memory_scope_id,
+                )
+                not in memory_scope_candidates
+                for option in projection.memory_bound_options
+            )
         ):
             raise TypeError
         response = SequentialRunCompositionOptionsResponse.from_projection(projection)
@@ -834,27 +843,71 @@ def require_authority(services: HttpServices, authorization: list[str] | None) -
     return authority_scope
 
 
-def require_composition_options_query(request: Request) -> str:
+def require_composition_options_query(
+    request: Request,
+) -> tuple[str, tuple[tuple[str, str, str], ...]]:
     items = request.query_params.multi_items()
-    if (
-        type(items) is not list
-        or len(items) != 1
-        or items[0][0] != "agent_provider_id"
-        or type(items[0][1]) is not str
-    ):
-        raise_http_error(422, "Exactly one agent_provider_id query parameter is required.")
-    value = require_unpadded_request_string(
+    without_memory = ("agent_provider_id",)
+    with_memory = (
         "agent_provider_id",
-        items[0][1],
+        "memory_recall_provider_id",
+        "memory_observe_provider_id",
+        "memory_scope_id",
+    )
+    if type(items) is not list or tuple(name for name, _value in items) not in {
+        without_memory,
+        with_memory,
+    }:
+        raise_http_error(422, "Sequential composition-options query is invalid.")
+    if any(type(value) is not str for _name, value in items):
+        raise_http_error(422, "Sequential composition-options query is invalid.")
+
+    agent_provider_id = _composition_query_identifier("agent_provider_id", items[0][1])
+    if len(items) == 1:
+        return agent_provider_id, ()
+
+    memory_recall_provider_id = _composition_query_identifier(
+        "memory_recall_provider_id",
+        items[1][1],
+    )
+    memory_observe_provider_id = _composition_query_identifier(
+        "memory_observe_provider_id",
+        items[2][1],
+    )
+    try:
+        memory_scope_id = validate_memory_scope_id(
+            require_unpadded_request_string(
+                "memory_scope_id",
+                items[3][1],
+                headers=NO_STORE_HEADERS,
+            )
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise_http_error(422, "memory_scope_id is invalid.")
+    return agent_provider_id, (
+        (
+            memory_recall_provider_id,
+            memory_observe_provider_id,
+            memory_scope_id,
+        ),
+    )
+
+
+def _composition_query_identifier(field_name: str, value: str) -> str:
+    exact = require_unpadded_request_string(
+        field_name,
+        value,
         headers=NO_STORE_HEADERS,
     )
     try:
-        encoded = value.encode("utf-8")
+        encoded = exact.encode("utf-8")
     except UnicodeEncodeError:
-        raise_http_error(422, "agent_provider_id is invalid.")
-    if not 1 <= len(encoded) <= _AGENT_PROVIDER_ID_MAX_BYTES or "\x00" in value:
-        raise_http_error(422, "agent_provider_id is invalid.")
-    return value
+        raise_http_error(422, f"{field_name} is invalid.")
+    if not 1 <= len(encoded) <= _AGENT_PROVIDER_ID_MAX_BYTES or "\x00" in exact:
+        raise_http_error(422, f"{field_name} is invalid.")
+    return exact
 
 
 def require_endpoint(services: HttpServices) -> SequentialAgentRunsHttpEndpoint:

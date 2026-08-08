@@ -294,13 +294,30 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 "durable_quarantined_computer_resource_lock_ids",
                 return_value=(physical_lock_id,),
             ):
-                result = harness.custody.inspect_lifecycle_currentness(
+                lifecycle_result = harness.custody.inspect_lifecycle_currentness(
                     phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
                     job=harness.claim.job,
                     run=harness.claim.run,
                     delegation=harness.claim.delegation,
                 )
-            self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+                initial_result = harness.computer_proof.inspect_initial_computer_currentness(
+                    binding=harness.claim.binding,
+                    authority_scope=harness.claim.authority_scope,
+                    run_policy=harness.computer_resource.policy,
+                    run_limits=harness.computer_resource.limits,
+                    host_generation_id=harness.custody.host_generation_id,
+                )
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "mounted computer resources unavailable",
+                ):
+                    harness.custody.prepare_computer_operation(
+                        delegation=harness.claim.delegation,
+                        run_id=harness.claim.run.id,
+                        operation_id="40000000-0000-4000-8000-000000000004",
+                    )
+            self.assertIs(lifecycle_result, SEQUENTIAL_EXECUTION_CURRENT)
+            self.assertIs(initial_result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
             harness.runtime_scope.revoke()
             result = harness.custody.inspect_lifecycle_currentness(

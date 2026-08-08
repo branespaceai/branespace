@@ -21,9 +21,10 @@ from uuid import uuid4
 from branespace.app.runtime import computer_supervisor_process as _process
 from branespace.app.runtime.computer_supervisor_process import (
     _CURRENT_PROCESS_ID,
-    _WORKER_POLL_SECONDS,
+    COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
     _bounded_reap_exact_custody_group,
     _bounded_reap_exact_process,
+    _bounded_spawn_and_adopt_exact_process,
     _ExactChildCustody,
     _force_reap_exact_custody_group,
     _force_reap_exact_process,
@@ -744,16 +745,15 @@ def _launch_worker_with_fork_gate_held(
         process = _spawn_and_adopt_exact_process(
             launch_control=launch_control,
             custody=custody,
-            arguments=(
+            executable_arguments=(
                 sys.executable,
                 "-I",
                 "-m",
                 _WORKER_MODULE,
-                str(child_control.fileno()),
-                str(child_liveness.fileno()),
-                str(_CURRENT_PROCESS_ID()),
             ),
-            passed_descriptors=(child_control.fileno(), child_liveness.fileno()),
+            control_descriptor=child_control.fileno(),
+            liveness_descriptor=child_liveness.fileno(),
+            expected_parent_pid=_CURRENT_PROCESS_ID(),
         )
         process = None
         child_control.close()
@@ -867,66 +867,21 @@ def _spawn_and_adopt_exact_process(
     *,
     launch_control: _ComputerSupervisorInFlightLaunchControl,
     custody: _ExactChildCustody,
-    arguments: tuple[str, ...],
-    passed_descriptors: tuple[int, int],
+    executable_arguments: tuple[str, ...],
+    control_descriptor: int,
+    liveness_descriptor: int,
+    expected_parent_pid: int,
 ) -> subprocess.Popen[bytes]:
-    """Publish exact custody before an interruptible launch caller may continue."""
+    """Bound spawn and publish custody only after the caller claims it."""
 
-    abort_spawn = threading.Event()
-    complete = threading.Event()
-    release_spawn = threading.Event()
-    outcomes: list[tuple[str, object]] = []
-
-    def acquire() -> None:
-        try:
-            release_spawn.wait()
-            if abort_spawn.is_set():
-                outcomes.append(("aborted", None))
-                return
-            process = subprocess.Popen(
-                arguments,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                close_fds=True,
-                pass_fds=passed_descriptors,
-                env={"LANG": "C", "LC_ALL": "C"},
-                restore_signals=True,
-                start_new_session=True,
-            )
-            launch_control.retain_spawned_process(process)
-            custody.adopt_exact_process(process)
-            outcomes.append(("acquired", process))
-        except BaseException as exception:
-            outcomes.append(("failed", exception))
-        finally:
-            complete.set()
-
-    acquisition_thread = threading.Thread(
-        target=acquire,
-        name="branespace-computer-supervisor-spawn",
-        daemon=True,
+    return _bounded_spawn_and_adopt_exact_process(
+        custody=custody,
+        executable_arguments=executable_arguments,
+        control_descriptor=control_descriptor,
+        liveness_descriptor=liveness_descriptor,
+        expected_parent_pid=expected_parent_pid,
+        process_factory=subprocess.Popen,
+        retain_spawned_process=launch_control.retain_spawned_process,
+        cancellation_requested=launch_control.cancellation_requested,
+        timeout_seconds=COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
     )
-    interrupted = False
-    try:
-        acquisition_thread.start()
-    except BaseException as exception:
-        abort_spawn.set()
-        release_spawn.set()
-        raise RuntimeError("computer supervisor exact child acquisition failed.") from exception
-    while True:
-        try:
-            release_spawn.set()
-            if complete.is_set():
-                break
-            complete.wait(_WORKER_POLL_SECONDS)
-        except BaseException:
-            interrupted = True
-    if interrupted:
-        raise RuntimeError("computer supervisor exact child acquisition was interrupted.")
-    if len(outcomes) != 1 or outcomes[0][0] != "acquired":
-        raise RuntimeError("computer supervisor exact child acquisition failed.")
-    process = outcomes[0][1]
-    if not hasattr(process, "pid"):
-        raise RuntimeError("computer supervisor exact child acquisition failed.")
-    return process

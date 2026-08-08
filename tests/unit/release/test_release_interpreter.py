@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, call, patch
+
+from tools import release
+from tools.release_dependency_install import environment as install_environment
+from tools.release_support import build, environment, identity, non_live, smoke
+from tools.release_support.identity import REPOSITORY_ROOT
+
+
+class ReleaseInterpreterAuthorityTests(unittest.TestCase):
+    def test_qualified_release_command_rejects_an_ambient_interpreter(self) -> None:
+        completed = _run_release("-B")
+
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertIn("requires an interpreter launched with -I -S -B", completed.stderr)
+
+    def test_qualified_release_command_accepts_the_isolated_interpreter_boundary(self) -> None:
+        completed = _run_release("-I", "-S", "-B")
+
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertNotIn("requires an interpreter launched with -I -S -B", completed.stderr)
+        self.assertIn("release error:", completed.stderr)
+
+
+class QualifiedReleaseCommandTests(unittest.TestCase):
+    def test_dev_environment_reuses_one_wheelhouse_snapshot(self) -> None:
+        wheelhouse = Mock()
+        qualified = environment.QualifiedDevEnvironment(
+            python=Path("/qualified/python"),
+            environment={},
+            dependency_wheelhouse=Path("/qualified/wheels"),
+            dependency_lock_bytes=b"lock\n",
+            wheelhouse_snapshot=wheelhouse,
+        )
+        with (
+            patch.object(environment, "_dependency_lock_bytes", return_value=b"lock\n"),
+            patch.object(
+                environment,
+                "authenticate_python",
+                return_value=qualified.python,
+            ) as authenticate,
+        ):
+            qualified.require_current()
+
+        self.assertIs(authenticate.call_args.kwargs["locked_wheelhouse"], wheelhouse)
+        with (
+            patch.object(environment, "_dependency_lock_bytes", return_value=b"changed\n"),
+            self.assertRaisesRegex(release.ReleaseValidationError, "lock changed"),
+        ):
+            qualified.require_current()
+
+    def test_non_live_runs_exact_inventory_fast_and_extended_argv(self) -> None:
+        runtime_pin = "a" * 40
+        qualified = Mock(python=Path(sys.executable), environment={})
+        with (
+            patch.object(non_live, "validate_release_inputs") as validate,
+            patch.object(non_live, "run_command") as run,
+            patch.object(non_live, "qualified_dev_environment") as release_environment,
+        ):
+            release_environment.return_value.__enter__.return_value = qualified
+            non_live.run_non_live_release_tests(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/tmp/wheels"),
+            )
+
+        self.assertEqual(
+            [item.args[0] for item in run.call_args_list],
+            [
+                (sys.executable, "-B", "tools/test_tiers.py", "validate"),
+                (sys.executable, "-B", "tools/test_tiers.py", "run", "fast", "-v"),
+                (sys.executable, "-B", "tools/test_tiers.py", "run", "extended", "-v"),
+            ],
+        )
+        self.assertEqual(
+            validate.call_args_list,
+            [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+        )
+
+    def test_build_uses_runtime_snapshot_and_rechecks_before_publish(self) -> None:
+        runtime_pin = "a" * 40
+        snapshot = {"pyproject.toml": b"exact committed bytes"}
+        expected = Mock()
+        with (
+            patch.object(build, "validate_release_inputs") as validate,
+            patch.object(
+                build,
+                "release_source_payloads_from_git",
+                return_value=snapshot,
+            ) as load_snapshot,
+            patch.object(build, "qualified_dev_environment") as release_environment,
+            patch.object(build, "_build_artifacts", return_value=expected) as build_artifacts,
+        ):
+            release_environment.return_value.__enter__.return_value = Mock()
+            found = build.build_release_artifacts(
+                Path("/tmp/branespace-release-fixture"),
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/tmp/wheels"),
+            )
+            build_artifacts.call_args.kwargs["before_publish"]()
+
+        self.assertIs(found, expected)
+        load_snapshot.assert_called_once_with(runtime_pin)
+        self.assertEqual(
+            validate.call_args_list,
+            [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+        )
+        self.assertIs(build_artifacts.call_args.kwargs["source_payloads"], snapshot)
+
+    def test_qualified_builder_uses_isolated_exact_python(self) -> None:
+        qualified = Mock(
+            python=Path("/qualified/venv/bin/python"),
+            environment={"PATH": "/usr/bin:/bin"},
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary) / "work"
+            with (
+                patch.object(
+                    build,
+                    "stage_release_source",
+                    side_effect=lambda path, **kwargs: path.mkdir(),
+                ),
+                patch.object(build, "run_command") as run,
+                patch.object(build, "_select_and_validate_artifacts", return_value=Mock()),
+            ):
+                build._build_artifact_set(work, source_payloads={}, qualified=qualified)
+
+        self.assertEqual(
+            run.call_args.args[0][:5],
+            ("/qualified/venv/bin/python", "-I", "-B", "-m", "build"),
+        )
+        self.assertEqual(qualified.require_current.call_count, 2)
+
+    def test_build_rejects_output_inside_runtime_r(self) -> None:
+        with (
+            patch.object(build, "validate_release_inputs"),
+            self.assertRaisesRegex(
+                release.ReleaseValidationError,
+                "outside the runtime repository",
+            ),
+        ):
+            build.build_release_artifacts(
+                identity.REPOSITORY_ROOT / "dist/qualified",
+                runtime_pin="a" * 40,
+                dependency_wheelhouse=Path("/tmp/wheels"),
+            )
+
+    def test_artifact_publication_normalizes_every_file_to_private_mode(self) -> None:
+        def build_set(work: Path, **_kwargs: object) -> tuple[Path, Path]:
+            work.mkdir(parents=True)
+            wheel = work / f"branespace-{release.CORE_VERSION}-py3-none-any.whl"
+            sdist = work / f"branespace-{release.CORE_VERSION}.tar.gz"
+            wheel.write_bytes(b"wheel")
+            sdist.write_bytes(b"sdist")
+            wheel.chmod(0o644)
+            sdist.chmod(0o644)
+            return wheel, sdist
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary).resolve() / "artifacts"
+            with (
+                patch.object(build, "_validate_build_environment"),
+                patch.object(build, "_build_artifact_set", side_effect=build_set),
+                patch.object(build, "_require_reproducible_artifacts"),
+                patch.object(build, "_validate_artifact_output"),
+            ):
+                artifacts = build._build_artifacts(output, source_payloads={})
+
+            for path in (artifacts.wheel, artifacts.sdist, artifacts.checksums):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_smoke_rejects_artifacts_inside_runtime_r(self) -> None:
+        directory = identity.REPOSITORY_ROOT / "dist/qualified"
+        artifacts = identity.ReleaseArtifacts(
+            directory,
+            directory / "core.whl",
+            directory / "core.tar.gz",
+            directory / "SHA256SUMS",
+        )
+        with (
+            patch.object(smoke, "validate_release_inputs"),
+            self.assertRaisesRegex(
+                release.ReleaseValidationError,
+                "outside the runtime repository",
+            ),
+        ):
+            smoke.smoke_fresh_install(
+                artifacts,
+                runtime_pin="a" * 40,
+                dependency_wheelhouse=Path("/tmp/wheels"),
+            )
+
+    def test_qualified_smoke_uses_the_offline_server_installer(self) -> None:
+        runtime_pin = "a" * 40
+        artifacts = identity.ReleaseArtifacts(
+            Path("/private/tmp/artifacts"),
+            Path("/private/tmp/artifacts/core.whl"),
+            Path("/private/tmp/artifacts/core.tar.gz"),
+            Path("/private/tmp/artifacts/SHA256SUMS"),
+        )
+        qualified = Mock(
+            python=Path("/private/tmp/dev/bin/python"),
+            environment={"PATH": "/usr/bin:/bin"},
+        )
+        with (
+            patch.object(smoke, "validate_release_inputs"),
+            patch.object(
+                smoke,
+                "release_source_payloads_from_git",
+                return_value={"branespace/__init__.py": b"exact"},
+            ),
+            patch.object(smoke, "_validate_smoke_artifacts") as validate_artifacts,
+            patch.object(smoke, "qualified_dev_environment") as release_environment,
+            patch.object(smoke, "_create_without_pip_environment") as create_environment,
+            patch.object(smoke, "qualified_server_smoke_environment") as install,
+            patch.object(smoke, "_exercise_qualified_install") as exercise,
+        ):
+            release_environment.return_value.__enter__.return_value = qualified
+            install.return_value.__enter__.side_effect = lambda: install.call_args.kwargs["python"]
+            smoke.smoke_fresh_install(
+                artifacts,
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+            )
+
+        self.assertEqual(validate_artifacts.call_count, 2)
+        created = create_environment.call_args.args[0]
+        self.assertEqual(created.name, "venv")
+        install.assert_called_once_with(
+            runtime_pin=runtime_pin,
+            dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+            artifact_directory=artifacts.directory,
+            python=created / "bin/python",
+        )
+        self.assertEqual(exercise.call_args.kwargs["python"], created / "bin/python")
+
+    def test_qualified_smoke_creates_a_without_pip_private_environment(self) -> None:
+        qualified = Mock(
+            python=Path("/private/tmp/dev/bin/python"),
+            environment={"PATH": "/usr/bin:/bin"},
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            target = root / "venv"
+            base_python = Path("/qualified/base/python3.14")
+            with (
+                patch.object(
+                    smoke,
+                    "qualified_base_executable",
+                    return_value=base_python,
+                ) as base,
+                patch.object(smoke, "run_command") as run,
+            ):
+                smoke._create_without_pip_environment(
+                    target,
+                    cwd=root,
+                    qualified=qualified,
+                )
+
+        arguments = run.call_args.args[0]
+        self.assertEqual(arguments[:5], (str(base_python), "-I", "-S", "-B", "-c"))
+        self.assertIn("os.umask(0o077)", arguments[5])
+        self.assertIn("--without-pip", arguments[5])
+        self.assertEqual(arguments[6], str(target))
+        self.assertEqual(qualified.require_current.call_count, 2)
+        self.assertEqual(base.call_count, 2)
+
+    def test_pristine_environment_rejects_a_dev_launcher_creation_record(self) -> None:
+        candidate = Path("/private/tmp/server-venv")
+        reference = Path("/private/tmp/reference/server-venv")
+        identity_value = (1, 2, 0o100600, 3, 4, 1, 100, 5, 6, 0)
+        candidate_entry = install_environment._Entry(
+            "pyvenv.cfg",
+            "file",
+            identity_value,
+            (
+                f"command = /private/tmp/dev-venv/bin/python -m venv --without-pip {candidate}\n"
+            ).encode(),
+            (),
+        )
+        reference_entry = install_environment._Entry(
+            "pyvenv.cfg",
+            "file",
+            identity_value,
+            (
+                "command = /Library/Frameworks/Python.framework/Versions/3.14/bin/"
+                f"python3.14 -m venv --without-pip {reference}\n"
+            ).encode(),
+            (),
+        )
+
+        with self.assertRaisesRegex(release.ReleaseValidationError, "bytes are not pristine"):
+            install_environment._compare_fresh_entries(
+                (candidate_entry,),
+                (reference_entry,),
+                prefix=candidate,
+                reference=reference,
+            )
+
+
+def _run_release(*interpreter_flags: str) -> subprocess.CompletedProcess[str]:
+    environment = {
+        "LANG": "C",
+        "LC_ALL": "C",
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TMPDIR": "/tmp",
+    }
+    return subprocess.run(
+        (
+            sys.executable,
+            *interpreter_flags,
+            "tools/release.py",
+            "validate",
+            "--runtime-pin",
+            "a" * 40,
+        ),
+        cwd=REPOSITORY_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

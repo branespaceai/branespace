@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import sqlite3
+import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
+from uuid import UUID
 
-from branespace.app.services.computer_executions import commands
+from branespace.app.services.computer_executions import commands, persistence
+from branespace.app.services.computer_executions import execution_lifecycle as lifecycle
 from branespace.app.services.computer_executions.persistence import (
     ComputerExecutionT1PersistenceState,
 )
@@ -17,10 +22,25 @@ from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownState,
     PhysicalResourceGateOperationHandoff,
 )
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.computer_executions import SQLiteComputerExecutionStore
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
+    COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+    COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+)
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionDirectResultState,
 )
 from tests.support.computer.execution_service_fixtures import (
+    AUTHORITY_ID,
+    CHALLENGE_ID,
     OPERATION_ID,
     OUTPUT_MARKER,
     PROVIDER_EXCEPTION_MARKER,
@@ -31,6 +51,222 @@ from tests.support.computer.execution_service_harnesses import (
     _Harness,
     _RaiseAfterPhysicalAcquire,
 )
+
+
+class ComputerExecutionRealDiskFullTests(unittest.TestCase):
+    def test_sqlite_full_before_t1_commit_dispatches_no_provider_effect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            fixture = _fixture()
+            self._persist_approved_challenge(app_home=app_home, fixture=fixture)
+            self._install_real_full_disk_trigger(app_home)
+
+            harness = _Harness(fixture)
+            identities = iter((UUID(OPERATION_ID), UUID(AUTHORITY_ID)))
+            service = commands.DirectSupervisedComputerExecutionService(
+                app_home=app_home,
+                catalog=harness.catalog,
+                process_gates=harness.gates,
+                utc_clock=harness.utc_clock,
+                monotonic_ns=harness.monotonic_ns,
+                uuid_factory=lambda: next(identities),
+            )
+            harness.last_service = service
+
+            real_connect = persistence.connect_existing_database
+
+            def connect_with_full_disk_limit(path: Path):
+                connection = real_connect(path)
+                self._limit_connection_growth(connection, additional_pages=1)
+                return connection
+
+            with (
+                harness.installed(),
+                patch.object(lifecycle, "persist_t1", side_effect=persistence.persist_t1),
+                patch.object(
+                    persistence,
+                    "connect_existing_database",
+                    side_effect=connect_with_full_disk_limit,
+                ),
+            ):
+                result = service.execute_supervised(fixture.command)
+
+            self.assertIs(result.state, ComputerExecutionDirectResultState.UNAVAILABLE)
+            self.assertEqual(harness.handoff.invoke_count, 0)
+            self.assertNotIn("handoff.invoke", harness.events)
+            self.assertIn("handoff.close_pre_t1", harness.events)
+            self.assertIn("physical.close_pre_t1", harness.events)
+
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                store = SQLiteComputerExecutionStore(
+                    connection,
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                self.assertEqual(store.get_challenge(CHALLENGE_ID), fixture.approved_challenge)
+                self.assertIsNone(store.get_authority(AUTHORITY_ID))
+                self.assertIsNone(store.get_operation(OPERATION_ID))
+                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM command_idempotency").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM disk_pressure").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(connection.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_sqlite_full_during_t2_preserves_intent_and_never_retries_effect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            fixture = _fixture()
+            self._persist_approved_challenge(app_home=app_home, fixture=fixture)
+            self._install_terminal_event_full_disk_trigger(app_home)
+
+            harness = _Harness(fixture)
+            identities = iter((UUID(OPERATION_ID), UUID(AUTHORITY_ID)))
+            service = commands.DirectSupervisedComputerExecutionService(
+                app_home=app_home,
+                catalog=harness.catalog,
+                process_gates=harness.gates,
+                utc_clock=harness.utc_clock,
+                monotonic_ns=harness.monotonic_ns,
+                uuid_factory=lambda: next(identities),
+            )
+            harness.last_service = service
+
+            real_connect = persistence.connect_existing_database
+
+            def connect_with_terminal_write_headroom(path: Path):
+                connection = real_connect(path)
+                self._limit_connection_growth(connection, additional_pages=16)
+                return connection
+
+            with (
+                harness.installed(),
+                patch.object(lifecycle, "persist_t1", side_effect=persistence.persist_t1),
+                patch.object(lifecycle, "confirm_t1", side_effect=persistence.confirm_t1),
+                patch.object(lifecycle, "persist_t2", side_effect=persistence.persist_t2) as t2,
+                patch.object(lifecycle, "confirm_t2", side_effect=persistence.confirm_t2),
+                patch.object(
+                    persistence,
+                    "connect_existing_database",
+                    side_effect=connect_with_terminal_write_headroom,
+                ),
+            ):
+                result = service.execute_supervised(fixture.command)
+
+            self.assertIs(result.state, ComputerExecutionDirectResultState.OUTCOME_UNKNOWN)
+            self.assertEqual(result.operation_id, OPERATION_ID)
+            self.assertIsNone(result.provider_response)
+            self.assertEqual(harness.handoff.invoke_count, 1)
+            self.assertEqual(t2.call_count, 1)
+            self.assertIn("physical.quarantine", harness.events)
+            self.assertIn("catalog.retain_quarantine", harness.events)
+            self.assertIn("physical.abandon", harness.events)
+
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                store = SQLiteComputerExecutionStore(
+                    connection,
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                inspection = store.inspect_operation(OPERATION_ID)
+                self.assertIsNotNone(inspection)
+                assert inspection is not None
+                self.assertFalse(inspection.terminal_present)
+                self.assertIsNotNone(inspection.quarantine)
+                self.assertEqual(
+                    tuple(event.event_type for event in SQLiteEventStore(connection).list_events()),
+                    (COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,),
+                )
+                idempotency = connection.execute(
+                    "SELECT state, invocation_id FROM command_idempotency"
+                ).fetchone()
+                self.assertIsNotNone(idempotency)
+                assert idempotency is not None
+                self.assertEqual(tuple(idempotency), ("in_progress", OPERATION_ID))
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM disk_pressure").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(connection.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    @staticmethod
+    def _persist_approved_challenge(*, app_home: Path, fixture: object) -> None:
+        prepared = fixture.prepared_challenge
+        approved = fixture.approved_challenge
+        with closing(connect_existing_database(database_path(app_home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
+            with transactions.transaction() as scope:
+                receipt = store.prepare_challenge(
+                    scope=scope,
+                    challenge=prepared,
+                    now=prepared.issued_at,
+                )
+                if receipt.challenge != prepared:
+                    raise AssertionError("prepared challenge did not persist exactly")
+                persisted = store.compare_and_set_challenge(
+                    scope=scope,
+                    expected=prepared,
+                    replacement=approved,
+                )
+                if persisted != approved:
+                    raise AssertionError("approved challenge did not persist exactly")
+
+    @staticmethod
+    def _install_real_full_disk_trigger(app_home: Path) -> None:
+        with closing(connect_existing_database(database_path(app_home))) as connection:
+            connection.execute("CREATE TABLE disk_pressure (payload BLOB NOT NULL)")
+            connection.execute(
+                """
+                CREATE TRIGGER command_idempotency_disk_full
+                BEFORE INSERT ON command_idempotency
+                BEGIN
+                    INSERT INTO disk_pressure (payload) VALUES (zeroblob(1048576));
+                END
+                """
+            )
+            current_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
+            accepted_limit = int(
+                connection.execute(f"PRAGMA max_page_count = {current_pages + 1}").fetchone()[0]
+            )
+            if accepted_limit != current_pages + 1:
+                raise AssertionError("SQLite refused the deterministic full-disk limit")
+
+    @staticmethod
+    def _install_terminal_event_full_disk_trigger(app_home: Path) -> None:
+        with closing(connect_existing_database(database_path(app_home))) as connection:
+            connection.execute("CREATE TABLE disk_pressure (payload BLOB NOT NULL)")
+            connection.execute(
+                f"""
+                CREATE TRIGGER terminal_event_disk_full
+                BEFORE INSERT ON events
+                WHEN NEW.event_type = '{COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE}'
+                BEGIN
+                    INSERT INTO disk_pressure (payload) VALUES (zeroblob(1048576));
+                END
+                """
+            )
+
+    @staticmethod
+    def _limit_connection_growth(
+        connection: sqlite3.Connection,
+        *,
+        additional_pages: int,
+    ) -> None:
+        current_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
+        expected_limit = current_pages + additional_pages
+        accepted_limit = int(
+            connection.execute(f"PRAGMA max_page_count = {expected_limit}").fetchone()[0]
+        )
+        if accepted_limit != expected_limit:
+            connection.close()
+            raise AssertionError("SQLite refused the deterministic full-disk limit")
 
 
 class DirectSupervisedComputerExecutionServiceTests(unittest.TestCase):

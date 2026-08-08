@@ -155,7 +155,7 @@ class SequentialHttpChallengeCustodyManager:
         self._shutdown_wait_seconds = bounded_seconds(
             "shutdown_wait_seconds",
             shutdown_wait_seconds,
-            maximum=60.0,
+            maximum=SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
         )
         self._lock = Lock()
         self._admitting = True

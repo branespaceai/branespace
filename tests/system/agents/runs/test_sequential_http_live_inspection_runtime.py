@@ -4,13 +4,21 @@ import json
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing, suppress
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+from httpx import Response
+
 import branespace.app.services.agent_runs.sequential.model_callback_facts as model_facts
+from branespace.app.server.application import main as server_main
 from branespace.app.server.features.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
+)
+from branespace.app.services.agent_runs.sequential import (
+    initial_challenge_cli_approval as cli_approval,
 )
 from branespace.app.services.agent_runs.sequential.coordinator import (
     SequentialAgentRunCoordinator,
@@ -31,6 +39,9 @@ from branespace.app.services.agent_runs.sequential.http_live_inspection import (
 from branespace.app.services.agent_runs.sequential.http_production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
+from branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval import (
+    approve_sequential_run_challenge_from_local_controlling_terminal,
+)
 from branespace.app.services.agent_runs.sequential.inspection import (
     SequentialAgentRunInspection,
     SequentialAgentRunInspector,
@@ -47,12 +58,27 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
+from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
+    list_shared_quarantining_physical_resource_lock_ids,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    parse_sequential_run_prepare_result,
+)
+from branespace.kernel.domain.computer.resources.resource_descriptors import (
+    computer_resource_physical_lock_id,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agent_release_resilience import http_contention as c
+from tests.support.agents.sequential_runtime import (
+    AGENT_PROVIDER_ID,
+    sequential_runtime_fixture,
+)
+from tests.support.computer.runtime_mounts import _patched_host_facts
+from tests.support.models import provider_options as model_fixtures
 
 _MODEL_SENTINEL = "LIVE_MODEL_CONTENT_MUST_STAY_TRANSIENT"
 _COMPUTER_SENTINEL = "LIVE_COMPUTER_CONTENT_MUST_STAY_TRANSIENT"
@@ -243,6 +269,457 @@ class SequentialHttpLiveInspectionRuntimeSystemTests(unittest.TestCase):
             )
             self.assertNotIn(_MODEL_SENTINEL, serialized)
             self.assertNotIn(_COMPUTER_SENTINEL, serialized)
+
+
+class SequentialHttpPhysicalResourceContentionSystemTests(unittest.TestCase):
+    def test_two_alias_runs_contend_at_t1_through_authenticated_http(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            paths = c.ContentionPaths(root)
+            arranged = c.arrange_fixture(root, paths=paths)
+
+            with (
+                _patched_host_facts(),
+                patch.object(
+                    server_main,
+                    "_generate_http_command_authority_secret",
+                    return_value=c.AUTHORITY_TOKEN,
+                ),
+            ):
+                app = server_main.create_server_app(
+                    app_home=arranged.app_home,
+                    plugin_source_roots=(arranged.plugin_source_root,),
+                )
+                with TestClient(app) as client:
+                    self._run_contention_proof(
+                        client,
+                        arranged=arranged,
+                        paths=paths,
+                    )
+
+    def _run_contention_proof(
+        self,
+        client: TestClient,
+        *,
+        arranged: model_fixtures._OptionsFixture,
+        paths: c.ContentionPaths,
+    ) -> None:
+        resources = self._resource_references(client)
+        first_packet = self._prepare_and_approve(
+            client,
+            home=arranged.app_home,
+            resource_reference=resources[c.ALIAS_A_LABEL],
+            goal=c.FIRST_GOAL,
+        )
+
+        pool = ThreadPoolExecutor(max_workers=2)
+        first_future: Future[Response] | None = None
+        second_future: Future[Response] | None = None
+        try:
+            first_future = pool.submit(
+                c.start_run,
+                client,
+                packet=first_packet,
+                idempotency_key=c.FIRST_KEY,
+            )
+            c.wait_for_path(paths.first_agent_entered, future=first_future)
+            first = c.consumed_identity(
+                arranged.app_home,
+                challenge_id=first_packet["challenge_id"],
+            )
+
+            second_packet = self._prepare_and_approve(
+                client,
+                home=arranged.app_home,
+                resource_reference=resources[c.ALIAS_B_LABEL],
+                goal=c.SECOND_GOAL,
+            )
+            second_future = pool.submit(
+                c.start_run,
+                client,
+                packet=second_packet,
+                idempotency_key=c.SECOND_KEY,
+            )
+            c.wait_for_path(paths.second_agent_entered, future=second_future)
+            second = c.consumed_identity(
+                arranged.app_home,
+                challenge_id=second_packet["challenge_id"],
+            )
+            self._assert_two_consumed_runs_before_t1(
+                arranged.app_home,
+                first=first,
+                second=second,
+            )
+
+            c.release(paths.first_agent_release)
+            c.wait_for_path(paths.alias_a_dispatch_log, future=first_future)
+            ownership = self._assert_first_t1_and_second_pre_t1(
+                arranged.app_home,
+                first=first,
+                second=second,
+            )
+
+            c.release(paths.second_agent_release)
+            second_body = c.exact_start_result(
+                self,
+                second_future.result(timeout=c.WAIT_SECONDS),
+            )
+            self._assert_failed_second_http_result(second_body, identity=second)
+            self.assertFalse(first_future.done(), "first provider did not remain held after T1")
+            self._assert_second_failed_without_t1(
+                arranged.app_home,
+                first=first,
+                second=second,
+                ownership_before=ownership,
+                paths=paths,
+            )
+
+            c.release(paths.alias_a_provider_release)
+            first_body = c.exact_start_result(
+                self,
+                first_future.result(timeout=c.WAIT_SECONDS),
+            )
+            self._assert_successful_first_http_result(first_body, identity=first)
+            self._assert_settled_lifecycle(
+                arranged.app_home,
+                first=first,
+                second=second,
+                paths=paths,
+                model_provider_call_count=arranged.provider_call_count,
+            )
+            self._assert_second_quarantine_cleared(client, identity=second)
+
+            snapshot = c.logical_snapshot(arranged.app_home)
+            first_duplicate = c.exact_start_result(
+                self,
+                c.start_run(client, packet=first_packet, idempotency_key=c.FIRST_KEY),
+            )
+            second_duplicate = c.exact_start_result(
+                self,
+                c.start_run(client, packet=second_packet, idempotency_key=c.SECOND_KEY),
+            )
+            self._assert_completed_duplicate(first_duplicate, identity=first)
+            self._assert_failed_duplicate(second_duplicate)
+            self.assertEqual(c.logical_snapshot(arranged.app_home), snapshot)
+            self.assertEqual(c.call_count(paths.alias_a_dispatch_log), 1)
+            self.assertEqual(c.call_count(paths.alias_b_dispatch_log), 0)
+        finally:
+            c.release(paths.first_agent_release)
+            c.release(paths.second_agent_release)
+            c.release(paths.alias_a_provider_release)
+            for future in (first_future, second_future):
+                if future is not None:
+                    with suppress(Exception):
+                        future.result(timeout=c.WAIT_SECONDS)
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    def _resource_references(self, client: TestClient) -> dict[str, str]:
+        response = client.get(
+            c.OPTIONS_PATH,
+            params={"agent_provider_id": AGENT_PROVIDER_ID},
+            headers=c.authorization(),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        payload = response.json()
+        self.assertEqual(payload["execution_profile"], c.PROFILE)
+        self.assertEqual(payload["agent_provider_id"], AGENT_PROVIDER_ID)
+        self.assertTrue(payload["memory_disabled_available"])
+        self.assertEqual(payload["memory_bound_options"], [])
+        self.assertIn(
+            {
+                "model_provider_id": model_fixtures.PROVIDER_ID,
+                "model_id": model_fixtures.MODEL_ID,
+                "model_provider_class": "deterministic_test",
+                "model_data_egress_class": "none",
+            },
+            payload["model_options"],
+        )
+        resources = {
+            option["descriptor"]["display_label"]: option["resource_reference"]
+            for option in payload["computer_options"]
+            if option["descriptor"]["display_label"] in {c.ALIAS_A_LABEL, c.ALIAS_B_LABEL}
+        }
+        self.assertEqual(set(resources), {c.ALIAS_A_LABEL, c.ALIAS_B_LABEL})
+        self.assertNotEqual(resources[c.ALIAS_A_LABEL], resources[c.ALIAS_B_LABEL])
+        return resources
+
+    def _prepare_and_approve(
+        self,
+        client: TestClient,
+        *,
+        home: Path,
+        resource_reference: str,
+        goal: str,
+    ) -> dict[str, object]:
+        response = client.post(
+            c.PREPARE_PATH,
+            headers=c.authorization(),
+            json=c.prepare_request(resource_reference=resource_reference, goal=goal),
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        payload = response.json()
+        exact = parse_sequential_run_prepare_result(payload)
+        self.assertEqual(dict(exact.to_transport_payload()), payload)
+        packet = dict(payload["challenge_packet"])
+        terminal = c.ApprovalTerminal(packet)
+        with patch.object(
+            cli_approval,
+            "open_local_computer_execution_controlling_terminal",
+            return_value=terminal,
+        ):
+            approved = approve_sequential_run_challenge_from_local_controlling_terminal(home=home)
+        self.assertIsNotNone(approved)
+        assert approved is not None
+        self.assertEqual(approved.state.value, "approved")
+        self.assertEqual((terminal.read_calls, terminal.present_calls), (1, 1))
+        return packet
+
+    def _assert_two_consumed_runs_before_t1(
+        self,
+        home: Path,
+        *,
+        first: c.RunIdentity,
+        second: c.RunIdentity,
+    ) -> None:
+        self.assertNotEqual(first.resource_reference, second.resource_reference)
+        self.assertNotEqual(first.computer_binding_digest, second.computer_binding_digest)
+        expected_lock = computer_resource_physical_lock_id()
+        self.assertEqual(first.physical_resource_lock_id, expected_lock)
+        self.assertEqual(second.physical_resource_lock_id, expected_lock)
+        with closing(connect_existing_database(database_path(home))) as connection:
+            for identity in (first, second):
+                self.assertEqual(c.job_run_states(connection, identity), ("running", "running"))
+                self.assertEqual(
+                    c.delegation_state(connection, identity),
+                    ("active", 0, 1, None, None),
+                )
+                self.assertEqual(c.prefix_state(connection, identity), (0, None, None))
+                self.assertEqual(c.run_move_count(connection, identity), 0)
+                self.assertEqual(c.run_operation_count(connection, identity), 0)
+            self.assertEqual(c.reservation_rows(connection), ())
+            self.assertEqual(list_shared_quarantining_physical_resource_lock_ids(connection), ())
+            self.assertEqual(
+                c.idempotency_states(connection),
+                ((c.FIRST_KEY, "in_progress"), (c.SECOND_KEY, "in_progress")),
+            )
+
+    def _assert_first_t1_and_second_pre_t1(
+        self,
+        home: Path,
+        *,
+        first: c.RunIdentity,
+        second: c.RunIdentity,
+    ) -> tuple[object, ...]:
+        with closing(connect_existing_database(database_path(home))) as connection:
+            self.assertEqual(c.job_run_states(connection, first), ("running", "running"))
+            delegation = c.delegation_state(connection, first)
+            self.assertEqual(delegation[:3], ("exhausted", 1, 2))
+            self.assertIsNotNone(delegation[3])
+            self.assertIsNone(delegation[4])
+            prefix = c.prefix_state(connection, first)
+            self.assertEqual(prefix, (1, c.move_id(connection, first), "running"))
+            self.assertEqual(c.move_state(connection, first), "running")
+
+            ownership = c.t1_ownership(connection, first)
+            operation = ownership[1]
+            self.assertEqual(operation[0], "intent_recorded")
+            self.assertIsNone(operation[2])
+            self.assertIsNone(operation[3])
+            self.assertEqual(ownership[2][0], first.physical_resource_lock_id)
+            self.assertEqual(ownership[2][2], operation[1])
+            self.assertEqual(
+                list_shared_quarantining_physical_resource_lock_ids(connection),
+                (first.physical_resource_lock_id,),
+            )
+
+            self.assertEqual(c.job_run_states(connection, second), ("running", "running"))
+            self.assertEqual(
+                c.delegation_state(connection, second),
+                ("active", 0, 1, None, None),
+            )
+            self.assertEqual(c.prefix_state(connection, second), (0, None, None))
+            self.assertEqual(c.run_move_count(connection, second), 0)
+            self.assertEqual(c.run_operation_count(connection, second), 0)
+            self.assertEqual(c.computer_fact_counts(connection), (1, 0, 0))
+            return ownership
+
+    def _assert_failed_second_http_result(
+        self,
+        body: dict[str, object],
+        *,
+        identity: c.RunIdentity,
+    ) -> None:
+        self.assertEqual(body["state"], "failed")
+        self.assertIs(body["lifecycle_present"], True)
+        self.assertEqual(c.result_identity(body), identity.result_identity)
+        self.assertEqual(body["reason_code"], "computer_resource_unavailable")
+        self.assertIsNone(body["duplicate_state"])
+        self.assertIs(body["resource_quarantined"], True)
+        self.assertIsNone(body["response"])
+        self.assertEqual(body["observation_lane_state"], "disabled")
+
+    def _assert_second_failed_without_t1(
+        self,
+        home: Path,
+        *,
+        first: c.RunIdentity,
+        second: c.RunIdentity,
+        ownership_before: tuple[object, ...],
+        paths: c.ContentionPaths,
+    ) -> None:
+        self.assertEqual(c.call_count(paths.alias_a_dispatch_log), 1)
+        self.assertEqual(c.call_count(paths.alias_b_dispatch_log), 0)
+        with closing(connect_existing_database(database_path(home))) as connection:
+            self.assertEqual(c.job_run_states(connection, first), ("running", "running"))
+            self.assertEqual(c.t1_ownership(connection, first), ownership_before)
+            self.assertEqual(
+                list_shared_quarantining_physical_resource_lock_ids(connection),
+                (first.physical_resource_lock_id,),
+            )
+            self.assertEqual(c.job_run_states(connection, second), ("failed", "failed"))
+            self.assertEqual(
+                c.delegation_state(connection, second),
+                ("closed", 0, 1, None, "run_failed"),
+            )
+            self.assertEqual(c.prefix_state(connection, second), (0, None, None))
+            self.assertEqual(c.run_move_count(connection, second), 0)
+            self.assertEqual(c.run_operation_count(connection, second), 0)
+            self.assertEqual(c.computer_fact_counts(connection), (1, 0, 0))
+            self.assertEqual(
+                c.idempotency_states(connection),
+                ((c.FIRST_KEY, "in_progress"), (c.SECOND_KEY, "failed")),
+            )
+
+    def _assert_successful_first_http_result(
+        self,
+        body: dict[str, object],
+        *,
+        identity: c.RunIdentity,
+    ) -> None:
+        self.assertEqual(body["state"], "succeeded")
+        self.assertIs(body["lifecycle_present"], True)
+        self.assertEqual(c.result_identity(body), identity.result_identity)
+        self.assertIsNone(body["reason_code"])
+        self.assertIsNone(body["duplicate_state"])
+        self.assertIs(body["resource_quarantined"], False)
+        self.assertEqual(body["observation_lane_state"], "disabled")
+        response = body["response"]
+        self.assertIsInstance(response, dict)
+        assert isinstance(response, dict)
+        self.assertEqual(response["job_id"], identity.job_id)
+        self.assertEqual(response["run_id"], identity.run_id)
+        self.assertEqual(response["move_count"], 1)
+        self.assertIsNotNone(response["final_move_id"])
+        self.assertEqual(
+            response["output"],
+            [{"type": "text", "text": "contention-first-run-completed"}],
+        )
+
+    def _assert_settled_lifecycle(
+        self,
+        home: Path,
+        *,
+        first: c.RunIdentity,
+        second: c.RunIdentity,
+        paths: c.ContentionPaths,
+        model_provider_call_count: int,
+    ) -> None:
+        self.assertEqual(c.call_count(paths.alias_a_dispatch_log), 1)
+        self.assertEqual(c.call_count(paths.alias_b_dispatch_log), 0)
+        self.assertEqual(model_provider_call_count, 0)
+        with closing(connect_existing_database(database_path(home))) as connection:
+            self.assertEqual(c.job_run_states(connection, first), ("completed", "completed"))
+            self.assertEqual(
+                c.delegation_state(connection, first),
+                ("closed", 1, 2, None, "run_completed"),
+            )
+            prefix = c.prefix_state(connection, first)
+            self.assertEqual((prefix[0], prefix[2]), (1, "completed"))
+            self.assertEqual(c.move_state(connection, first), "completed")
+            operation = c.operation_state(connection, first)
+            self.assertEqual(operation[:2], ("terminal_recorded", "launch_failed"))
+            self.assertIsNotNone(operation[2])
+            self.assertEqual(c.job_run_states(connection, second), ("failed", "failed"))
+            self.assertEqual(c.run_move_count(connection, second), 0)
+            self.assertEqual(c.run_operation_count(connection, second), 0)
+            self.assertEqual(c.reservation_rows(connection), ())
+            self.assertEqual(list_shared_quarantining_physical_resource_lock_ids(connection), ())
+            self.assertEqual(c.computer_fact_counts(connection), (1, 1, 1))
+            self.assertEqual(
+                c.idempotency_records(connection),
+                (
+                    (c.FIRST_KEY, "completed", "", "", first.invocation_id),
+                    (
+                        c.SECOND_KEY,
+                        "failed",
+                        "agent_run_sequential_start",
+                        "failed",
+                        second.invocation_id,
+                    ),
+                ),
+            )
+            self.assertEqual(connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(
+                [row[0] for row in connection.execute("PRAGMA quick_check").fetchall()],
+                ["ok"],
+            )
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def _assert_second_quarantine_cleared(
+        self,
+        client: TestClient,
+        *,
+        identity: c.RunIdentity,
+    ) -> None:
+        response = client.get(
+            f"/api/v1/agent-runs/{identity.job_id}",
+            headers=c.authorization(),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        payload = response.json()
+        self.assertEqual(payload["classification"], "failed")
+        self.assertEqual(payload["reason_code"], "computer_resource_unavailable")
+        self.assertIs(payload["record"]["resource_quarantined"], False)
+
+    def _assert_completed_duplicate(
+        self,
+        body: dict[str, object],
+        *,
+        identity: c.RunIdentity,
+    ) -> None:
+        self.assertEqual(body["state"], "duplicate_completed")
+        self.assertIs(body["lifecycle_present"], True)
+        self.assertEqual(c.result_identity(body), identity.result_identity)
+        self.assertEqual(body["reason_code"], "duplicate_completed")
+        self.assertEqual(body["duplicate_state"], "completed")
+        self.assertIs(body["resource_quarantined"], False)
+        self.assertIsNone(body["response"])
+        self.assertEqual(body["observation_lane_state"], "disabled")
+
+    def _assert_failed_duplicate(self, body: dict[str, object]) -> None:
+        self.assertEqual(body["state"], "duplicate_failed")
+        self.assertIs(body["lifecycle_present"], False)
+        self.assertEqual(
+            tuple(
+                body[field]
+                for field in (
+                    "challenge_id",
+                    "invocation_id",
+                    "job_id",
+                    "run_id",
+                    "delegation_id",
+                )
+            ),
+            (None, None, None, None, None),
+        )
+        self.assertEqual(body["reason_code"], "duplicate_failed")
+        self.assertEqual(body["duplicate_state"], "failed")
+        self.assertIs(body["resource_quarantined"], False)
+        self.assertIsNone(body["response"])
+        self.assertIsNone(body["observation_lane_state"])
 
 
 class _PublicationLane:

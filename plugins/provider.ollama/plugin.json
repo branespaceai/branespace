@@ -1,13 +1,14 @@
 {
   "id": "ai.branespace.provider.ollama",
   "name": "Ollama Provider",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "provider",
   "entrypoints": {
     "python": "ollama_provider:register"
   },
   "runtime_artifacts": [
-    "ollama_provider.py"
+    "ollama_provider.py",
+    "branespace_ollama_http_transport.py"
   ],
   "capabilities": {
     "provides": [

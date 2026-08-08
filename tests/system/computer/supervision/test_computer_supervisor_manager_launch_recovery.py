@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import errno
+import os
+import signal
+import socket
 import threading
+import time
 import unittest
+from contextlib import suppress
 from typing import Any
 from unittest.mock import patch
 
@@ -16,6 +21,163 @@ from tests.support.computer.supervisor_lifecycle import (
 
 
 class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
+    def test_stalled_popen_returns_bounded_without_launch_and_late_child_is_reaped(
+        self,
+    ) -> None:
+        fixture = _SupervisorFixture()
+        manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
+        entered = threading.Event()
+        release = threading.Event()
+        late_reaped = threading.Event()
+        send_launch_calls: list[object] = []
+        failures: list[BaseException] = []
+
+        def stalled_popen(*args: object, **kwargs: object) -> _LateFakeProcess:
+            del args, kwargs
+            entered.set()
+            release.wait(timeout=2)
+            return _LateFakeProcess()
+
+        def launch() -> None:
+            try:
+                manager.launch(
+                    recipe=fixture.recipe,
+                    mounted_resource=fixture.mounted,
+                    binding=fixture.binding,
+                    declaration=fixture.declaration,
+                )
+            except BaseException as error:
+                failures.append(error)
+
+        launch_thread = threading.Thread(target=launch, daemon=True)
+        try:
+            with (
+                patch.object(supervisor_module, "COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS", 0.05),
+                patch.object(supervisor_module.subprocess, "Popen", side_effect=stalled_popen),
+                patch.object(
+                    supervisor_module,
+                    "_send_launch",
+                    side_effect=lambda *args, **kwargs: send_launch_calls.append((args, kwargs)),
+                ),
+                patch.object(
+                    supervisor_module._process,
+                    "_force_reap_exact_process",
+                    side_effect=lambda custody: late_reaped.set() or custody.snapshot(),
+                ),
+            ):
+                started = time.monotonic()
+                launch_thread.start()
+                self.assertTrue(entered.wait(1.0))
+                launch_thread.join(timeout=0.5)
+                elapsed = time.monotonic() - started
+                self.assertFalse(launch_thread.is_alive())
+                self.assertLess(elapsed, 0.5)
+                self.assertEqual(len(failures), 1)
+                self.assertIsInstance(failures[0], ComputerProviderSupervisorUnavailableError)
+                self.assertEqual(send_launch_calls, [])
+                self.assertEqual(object.__getattribute__(manager, "_proxies"), {})
+
+                manager.close()
+                self.assertTrue(object.__getattribute__(manager, "_close_complete").is_set())
+                release.set()
+                self.assertTrue(late_reaped.wait(1.0))
+        finally:
+            release.set()
+            launch_thread.join(timeout=2)
+            manager.close()
+            fixture.close()
+
+    def test_late_popen_owns_duplicate_fds_and_cannot_close_reused_caller_fd(self) -> None:
+        control_parent, control_child = socket.socketpair()
+        liveness_parent, liveness_child = socket.socketpair()
+        original_control_fd = control_child.fileno()
+        original_liveness_fd = liveness_child.fileno()
+        entered = threading.Event()
+        release = threading.Event()
+        late_reaped = threading.Event()
+        captured_arguments: list[tuple[str, ...]] = []
+        captured_pass_fds: list[tuple[int, ...]] = []
+        fake_process = _LateFakeProcess()
+        launch_control = _proxy._ComputerSupervisorInFlightLaunchControl()
+        custody = supervisor_module._ExactChildCustody()
+        self.assertTrue(launch_control.attach_exact_custody(custody))
+        reused_fd: int | None = None
+
+        def stalled_popen(
+            arguments: tuple[str, ...],
+            **kwargs: object,
+        ) -> _LateFakeProcess:
+            captured_arguments.append(tuple(arguments))
+            captured_pass_fds.append(tuple(kwargs["pass_fds"]))  # type: ignore[arg-type]
+            entered.set()
+            release.wait(timeout=2)
+            return fake_process
+
+        def reap_late(exact_custody: object) -> object:
+            self.assertEqual(exact_custody.exact_pid, fake_process.pid)  # type: ignore[attr-defined]
+            late_reaped.set()
+            return exact_custody.snapshot()  # type: ignore[attr-defined]
+
+        try:
+            with (
+                patch.object(supervisor_module, "COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS", 0.05),
+                patch.object(supervisor_module.subprocess, "Popen", side_effect=stalled_popen),
+                patch.object(
+                    supervisor_module._process,
+                    "_force_reap_exact_process",
+                    side_effect=reap_late,
+                ),
+                self.assertRaisesRegex(RuntimeError, "exact child acquisition failed"),
+            ):
+                supervisor_module._spawn_and_adopt_exact_process(
+                    launch_control=launch_control,
+                    custody=custody,
+                    executable_arguments=("python", "-I", "-m", "worker"),
+                    control_descriptor=original_control_fd,
+                    liveness_descriptor=original_liveness_fd,
+                    expected_parent_pid=os.getpid(),
+                )
+
+            self.assertTrue(entered.is_set())
+            self.assertEqual(len(captured_pass_fds), 1)
+            owned = captured_pass_fds[0]
+            self.assertEqual(len(owned), 2)
+            self.assertNotIn(original_control_fd, owned)
+            self.assertNotIn(original_liveness_fd, owned)
+            self.assertEqual(captured_arguments[0][-3:-1], tuple(map(str, owned)))
+            self.assertIsNone(object.__getattribute__(launch_control, "_spawn_process"))
+            self.assertEqual(custody.snapshot().state, "PENDING_SPAWN")
+
+            control_parent.close()
+            liveness_parent.close()
+            control_child.close()
+            replacement = os.open(os.devnull, os.O_RDONLY)
+            if replacement == original_control_fd:
+                reused_fd = replacement
+            else:
+                os.dup2(replacement, original_control_fd)
+                os.close(replacement)
+                reused_fd = original_control_fd
+            with patch.object(
+                supervisor_module._process,
+                "_force_reap_exact_process",
+                side_effect=reap_late,
+            ):
+                release.set()
+                self.assertTrue(late_reaped.wait(1.0))
+            os.fstat(reused_fd)
+            for descriptor in owned:
+                with self.assertRaises(OSError):
+                    os.fstat(descriptor)
+        finally:
+            release.set()
+            for endpoint in (control_parent, control_child, liveness_parent, liveness_child):
+                with suppress(OSError):
+                    endpoint.close()
+            if reused_fd is not None:
+                with suppress(OSError):
+                    os.close(reused_fd)
+
     def test_post_start_interruption_aborts_helper_before_popen(self) -> None:
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
@@ -54,6 +216,51 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         finally:
             manager.close()
             fixture.close()
+
+    def test_late_process_custody_failure_uses_exact_pid_kill_and_wait_fallback(
+        self,
+    ) -> None:
+        process = _LateFakeProcess()
+        wait_events: list[BaseException | tuple[int, int]] = [
+            OSError(errno.EINTR, "injected wait interruption"),
+            (0, 0),
+            (process.pid, 0),
+        ]
+        wait_calls: list[tuple[int, int]] = []
+        kill_calls: list[tuple[int, int]] = []
+
+        def waitpid(pid: int, options: int) -> tuple[int, int]:
+            wait_calls.append((pid, options))
+            event = wait_events.pop(0)
+            if isinstance(event, BaseException):
+                raise event
+            return event
+
+        with (
+            patch.object(
+                supervisor_module._process,
+                "_ExactChildCustody",
+                side_effect=MemoryError("injected late custody failure"),
+            ),
+            patch.object(supervisor_module._process, "_WAITPID", side_effect=waitpid),
+            patch.object(
+                supervisor_module._process,
+                "_KILL_EXACT_PROCESS",
+                side_effect=lambda pid, number: kill_calls.append((pid, number)),
+            ),
+        ):
+            supervisor_module._process._reap_late_process(process)
+
+        self.assertEqual(
+            wait_calls,
+            [
+                (process.pid, os.WNOHANG),
+                (process.pid, os.WNOHANG),
+                (process.pid, 0),
+            ],
+        )
+        self.assertEqual(kill_calls, [(process.pid, signal.SIGKILL)])
+        self.assertEqual(wait_events, [])
 
     def test_pre_spawn_custody_construction_failure_releases_empty_ticket(self) -> None:
         fixture = _SupervisorFixture()
@@ -395,6 +602,13 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         finally:
             manager.close()
             fixture.close()
+
+
+class _LateFakeProcess:
+    pid = 765_432
+
+    def __init__(self) -> None:
+        self._child_created = True
 
 
 if __name__ == "__main__":

@@ -1,13 +1,14 @@
 {
   "id": "ai.branespace.provider.openai",
   "name": "OpenAI Provider",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "provider",
   "entrypoints": {
     "python": "openai_provider:register"
   },
   "runtime_artifacts": [
-    "openai_provider.py"
+    "openai_provider.py",
+    "branespace_openai_http_transport.py"
   ],
   "capabilities": {
     "provides": [

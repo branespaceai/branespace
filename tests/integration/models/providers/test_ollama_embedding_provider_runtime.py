@@ -54,6 +54,7 @@ from tests.support.models.ollama_embedding_runtime import (
     manifest_mapping,
     only_call,
     only_runtime_item,
+    patched_snapshot_ollama_transport,
     required_provider_callable,
     translate,
     unit_vector,
@@ -77,7 +78,7 @@ class OllamaEmbeddingManifestAndRegistrationTests(unittest.TestCase):
     def test_manifest_adds_a_separate_high_risk_embedding_contract(self) -> None:
         manifest = manifest_mapping()
 
-        self.assertEqual(manifest["version"], "0.1.7")
+        self.assertEqual(manifest["version"], "0.1.8")
         provided = manifest["capabilities"]["provides"]
         self.assertEqual(
             [(item["name"], item["risk_class"]) for item in provided],
@@ -509,7 +510,7 @@ class OllamaEmbeddingAuthorityAndFailureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             environment = activated_ollama_embedding_environment(Path(tmpdir))
             http = MutableDigestOllamaHTTP(digest=DIGEST_A)
-            with patch("urllib.request.build_opener", return_value=http):
+            with patched_snapshot_ollama_transport(http.open):
                 grant = grant_model_embedding_authority(
                     home=environment.app_home,
                     caller_plugin_id=OLLAMA_CALLER_PLUGIN_ID,
@@ -557,10 +558,8 @@ class OllamaEmbeddingAuthorityAndFailureTests(unittest.TestCase):
                 connection_id=connection.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            with patch(
-                "urllib.request.build_opener",
-                return_value=RaisingOllamaOpener(urllib.error.URLError(sentinel)),
-            ):
+            opener = RaisingOllamaOpener(urllib.error.URLError(sentinel))
+            with patched_snapshot_ollama_transport(opener.open):
                 result = list_model_provider_options(
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,

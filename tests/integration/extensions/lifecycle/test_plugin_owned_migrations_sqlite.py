@@ -201,6 +201,76 @@ class PluginOwnedMigrationSQLiteTests(unittest.TestCase):
             self.assertEqual(tables, {PLUGIN_MIGRATION_TABLE, "plugin_notes"})
             self.assertEqual(len(migrations), 1)
 
+    def test_appended_plugin_release_preserves_rows_and_old_release_rejects_new_ledger(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_db_path = plugin_database_path(
+                app_home,
+                plugin_id="ai.branespace.fixture",
+            )
+            first = PluginMigration(
+                migration_path="migrations/0001_init.sql",
+                sql="CREATE TABLE plugin_notes (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+            )
+            second = PluginMigration(
+                migration_path="migrations/0002_metadata.sql",
+                sql="CREATE TABLE plugin_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+            )
+
+            with closing(connect_plugin_database(plugin_db_path)) as connection:
+                self.assertEqual(
+                    run_plugin_migrations(
+                        connection,
+                        plugin_id="ai.branespace.fixture",
+                        plugin_version="1.0.0",
+                        manifest_digest="sha256:v1",
+                        migrations=(first,),
+                    ),
+                    1,
+                )
+                connection.execute(
+                    "INSERT INTO plugin_notes (id, body) VALUES ('preserved', 'private row')"
+                )
+
+                self.assertEqual(
+                    run_plugin_migrations(
+                        connection,
+                        plugin_id="ai.branespace.fixture",
+                        plugin_version="2.0.0",
+                        manifest_digest="sha256:v2",
+                        migrations=(first, second),
+                    ),
+                    1,
+                )
+                self.assertEqual(
+                    tuple(connection.execute("SELECT id, body FROM plugin_notes").fetchone()),
+                    ("preserved", "private row"),
+                )
+                self.assertEqual(
+                    tuple(
+                        migration.migration_path
+                        for migration in applied_plugin_migrations(connection)
+                    ),
+                    ("migrations/0001_init.sql", "migrations/0002_metadata.sql"),
+                )
+
+                with self.assertRaisesRegex(
+                    PluginMigrationError,
+                    "longer than the declared migration history",
+                ):
+                    run_plugin_migrations(
+                        connection,
+                        plugin_id="ai.branespace.fixture",
+                        plugin_version="1.0.0",
+                        manifest_digest="sha256:v1",
+                        migrations=(first,),
+                    )
+
+                self.assertEqual(connection.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_plugin_migration_ledger_rejects_cross_plugin_owner(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

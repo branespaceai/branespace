@@ -21,6 +21,7 @@ from branespace.app.services.agent_runs.sequential.composition_option_values imp
     SequentialRunCompositionOptions,
     SequentialRunCompositionOptionsResult,
     SequentialRunCompositionOptionsState,
+    SequentialRunMemoryScopeCandidate,
 )
 from branespace.app.services.agent_runs.sequential.composition_options import (
     query_sequential_run_composition_options,
@@ -122,10 +123,11 @@ class AppSequentialAgentRunsHttpEndpoint:
         agent_provider_id: str,
         memory_scope_candidates: tuple[tuple[str, str, str], ...],
     ) -> SequentialRunCompositionOptionsProjection | None:
-        # The first public HTTP grammar has no Memory-scope candidate encoding.
-        # Bound Memory remains available through explicit challenge preparation,
-        # while this alpha projection deliberately advertises only disabled mode.
-        if not self._authority_matches(authority_scope) or memory_scope_candidates != ():
+        if not self._authority_matches(authority_scope):
+            return None
+        try:
+            candidates = _sequential_memory_scope_candidate_snapshot(memory_scope_candidates)
+        except Exception:
             return None
         result = await asyncio.to_thread(
             query_sequential_run_composition_options,
@@ -133,7 +135,7 @@ class AppSequentialAgentRunsHttpEndpoint:
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             agent_provider_id=agent_provider_id,
-            memory_scope_candidates=(),
+            memory_scope_candidates=candidates,
         )
         return sequential_run_composition_options_projection_from_result(result)
 
@@ -593,6 +595,27 @@ def sequential_run_composition_options_projection_from_result(
             for item in options.computer_options
         ),
     )
+
+
+def _sequential_memory_scope_candidate_snapshot(
+    value: object,
+) -> tuple[SequentialRunMemoryScopeCandidate, ...]:
+    """Validate the HTTP surface's optional one-candidate Memory probe."""
+
+    if type(value) is not tuple or len(value) > 1:
+        raise TypeError("sequential agent Run composition options are unavailable.")
+    candidates: list[SequentialRunMemoryScopeCandidate] = []
+    for raw in value:
+        if type(raw) is not tuple or len(raw) != 3 or any(type(item) is not str for item in raw):
+            raise TypeError("sequential agent Run composition options are unavailable.")
+        candidates.append(
+            SequentialRunMemoryScopeCandidate(
+                memory_recall_provider_id=raw[0],
+                memory_observe_provider_id=raw[1],
+                memory_scope_id=raw[2],
+            )
+        )
+    return tuple(candidates)
 
 
 def profile_aware_agent_run_inspection_projection_from_result(

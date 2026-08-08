@@ -3,14 +3,18 @@ from __future__ import annotations
 import http.client
 import importlib.util
 import json
+import sys
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
 import branespace.app.services.plugin_management.lifecycle.commands as plugin_commands
+from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+    RuntimeArtifactModuleLoader,
+)
 from branespace.app.services.connections import (
     create_connection,
     set_global_default_connection,
@@ -43,6 +47,10 @@ OPENAI_PROVIDER_ID = "ai.branespace.provider.openai.default"
 OPENAI_CALLER_PLUGIN_ID = "ai.branespace.fixture.openai_caller"
 
 OPENAI_PROVIDER_MODULE_PATH = PLUGIN_SOURCE_ROOTS[0] / "provider.openai" / "openai_provider.py"
+OPENAI_TRANSPORT_MODULE_NAME = "branespace_openai_http_transport"
+OPENAI_TRANSPORT_MODULE_PATH = (
+    PLUGIN_SOURCE_ROOTS[0] / "provider.openai" / "branespace_openai_http_transport.py"
+)
 
 
 def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> dict[str, object]:
@@ -232,7 +240,8 @@ def write_openai_caller_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
-def load_openai_provider_module():
+def load_openai_provider_module(*, use_process_transport: bool = False):
+    transport = _load_openai_transport_module()
     spec = importlib.util.spec_from_file_location(
         "test_openai_provider_runtime_openai_provider",
         OPENAI_PROVIDER_MODULE_PATH,
@@ -240,8 +249,93 @@ def load_openai_provider_module():
     if spec is None or spec.loader is None:
         raise AssertionError("OpenAI provider module spec is unavailable")
     module = importlib.util.module_from_spec(spec)
+    previous_transport = sys.modules.get(OPENAI_TRANSPORT_MODULE_NAME)
+    sys.modules[OPENAI_TRANSPORT_MODULE_NAME] = transport
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous_transport is None:
+            sys.modules.pop(OPENAI_TRANSPORT_MODULE_NAME, None)
+        else:
+            sys.modules[OPENAI_TRANSPORT_MODULE_NAME] = previous_transport
+    if not use_process_transport:
+        _install_in_process_openai_transport_test_double(module, transport)
+    return module
+
+
+def _load_openai_transport_module():
+    spec = importlib.util.spec_from_file_location(
+        OPENAI_TRANSPORT_MODULE_NAME,
+        OPENAI_TRANSPORT_MODULE_PATH,
+    )
+    if spec is None or spec.loader is None:
+        raise AssertionError("OpenAI transport module spec is unavailable")
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _install_in_process_openai_transport_test_double(module, transport) -> None:
+    class RejectRedirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, request, file_pointer, code, message, headers, new_url):
+            file_pointer.close()
+            raise module.OpenAIProviderRuntimeError("provider HTTP failure")
+
+    def run(request, *, timeout):
+        try:
+            opener = urllib.request.build_opener(RejectRedirects())
+            with opener.open(request, timeout=timeout) as response:
+                return module._read_openai_response_body(response)
+        except module.OpenAIProviderRuntimeError as exc:
+            raise transport.OpenAIHttpTransportError(str(exc)) from None
+        except TimeoutError as exc:
+            raise transport.OpenAIHttpTransportError("provider timeout") from exc
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.close()
+            finally:
+                raise transport.OpenAIHttpTransportError("provider HTTP failure") from exc
+        except urllib.error.URLError as exc:
+            message = (
+                "provider timeout"
+                if isinstance(exc.reason, TimeoutError)
+                else "provider network failure"
+            )
+            raise transport.OpenAIHttpTransportError(message) from exc
+        except (http.client.HTTPException, OSError) as exc:
+            raise transport.OpenAIHttpTransportError("provider network failure") from exc
+
+    module._RejectOpenAIRedirects = RejectRedirects
+    module._run_openai_http_transport_process = run
+
+
+@contextmanager
+def patched_snapshot_openai_transport(http: RecordingOpenAIHTTP):
+    """Replace only the verified helper's private runner in one integration test."""
+
+    original_exec_module = RuntimeArtifactModuleLoader.exec_module
+
+    def exec_module(loader, module) -> None:
+        original_exec_module(loader, module)
+        if module.__name__ != OPENAI_TRANSPORT_MODULE_NAME:
+            return
+
+        def run(request, *, timeout):
+            try:
+                with http(request, timeout=timeout) as response:
+                    return response.read(module.HTTP_MAX_RESPONSE_BYTES + 1)
+            except module.OpenAIHttpTransportError:
+                raise
+            except BaseException as error:
+                raise module.OpenAIHttpTransportError("provider network failure") from error
+
+        module.run_openai_http_transport_process = run
+
+    RuntimeArtifactModuleLoader.exec_module = exec_module
+    try:
+        yield
+    finally:
+        RuntimeArtifactModuleLoader.exec_module = original_exec_module
 
 
 class RecordingReadWriteVault:

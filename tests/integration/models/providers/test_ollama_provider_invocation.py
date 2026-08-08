@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-import urllib.error
-import urllib.request
 
 from branespace.app.services.connections import onboard_connection
 from branespace.app.services.models.inference import (
@@ -24,7 +22,6 @@ from tests.support.models.ollama_inference_runtime import (
     OLLAMA_PROVIDER_ID,
     FailingVault,
     RecordingOllamaHTTP,
-    RecordingOllamaOpener,
     activate_local_model_caller,
     assert_invocation_result_does_not_contain,
     assert_model_invocation_event_types,
@@ -32,6 +29,7 @@ from tests.support.models.ollama_inference_runtime import (
     assert_text_does_not_contain,
     model_invocation_events,
     onboard_ollama_default_connection,
+    patched_snapshot_ollama_transport,
 )
 from tests.support.models.ollama_runtime import (
     OLLAMA_CONNECTION_TYPE_ID,
@@ -53,56 +51,50 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 "done_reason": "stop",
             }
         )
-        original_build_opener = urllib.request.build_opener
-        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                vault = FailingVault()
-                activate_ollama_plugin(app_home)
-                activate_local_model_caller(app_home)
+        with patched_snapshot_ollama_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            vault = FailingVault()
+            activate_ollama_plugin(app_home)
+            activate_local_model_caller(app_home)
 
-                onboarded = onboard_connection(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
-                    display_name="Local Ollama",
-                    settings={
-                        "base_url": "http://localhost:11434",
-                        "temperature": 0.25,
-                        "top_p": 0.95,
-                    },
-                    secret_values={},
-                    explicit_secret_refs={},
-                    set_default=True,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    actor_id="test-user",
-                    vault=vault,
-                )
-                authority = grant_model_inference_authority(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    actor_id="test-user",
-                )
+            onboarded = onboard_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
+                display_name="Local Ollama",
+                settings={
+                    "base_url": "http://localhost:11434",
+                    "temperature": 0.25,
+                    "top_p": 0.95,
+                },
+                secret_values={},
+                explicit_secret_refs={},
+                set_default=True,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="test-user",
+                vault=vault,
+            )
+            authority = grant_model_inference_authority(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                actor_id="test-user",
+            )
 
-                result = invoke_local_model_inference(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    input_text="Hello local Ollama",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    vault=vault,
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.build_opener = original_build_opener
-
+            result = invoke_local_model_inference(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                input_text="Hello local Ollama",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                vault=vault,
+            )
+            events = model_invocation_events(app_home)
         self.assertEqual(onboarded.connection_type_id, OLLAMA_CONNECTION_TYPE_ID)
         self.assertEqual(onboarded.declaring_plugin_id, OLLAMA_PLUGIN_ID)
         self.assertEqual(onboarded.secret_refs, {})
@@ -176,38 +168,32 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
 
     def test_ollama_invocation_without_default_connection_fails_before_http(self) -> None:
         fake_http = RecordingOllamaHTTP({"response": "must not be called"})
-        original_build_opener = urllib.request.build_opener
-        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                vault = FailingVault()
-                activate_ollama_plugin(app_home)
-                activate_local_model_caller(app_home)
-                grant_model_inference_authority(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    actor_id="test-user",
-                )
+        with patched_snapshot_ollama_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            vault = FailingVault()
+            activate_ollama_plugin(app_home)
+            activate_local_model_caller(app_home)
+            grant_model_inference_authority(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                actor_id="test-user",
+            )
 
-                result = invoke_local_model_inference(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    input_text="No default connection",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    vault=vault,
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.build_opener = original_build_opener
-
+            result = invoke_local_model_inference(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                input_text="No default connection",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                vault=vault,
+            )
+            events = model_invocation_events(app_home)
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
         self.assertEqual(result.provider_error_reason, "provider handler raised an exception.")
@@ -230,43 +216,37 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
     def test_ollama_invalid_base_url_fails_before_http_and_sanitizes_failure(self) -> None:
         rejected_url = "https://ollama.com/api"
         fake_http = RecordingOllamaHTTP({"response": "must not be called"})
-        original_build_opener = urllib.request.build_opener
-        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                vault = FailingVault()
-                activate_ollama_plugin(app_home)
-                activate_local_model_caller(app_home)
-                onboard_ollama_default_connection(
-                    app_home,
-                    settings={"base_url": rejected_url},
-                    vault=vault,
-                )
-                grant_model_inference_authority(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    actor_id="test-user",
-                )
+        with patched_snapshot_ollama_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            vault = FailingVault()
+            activate_ollama_plugin(app_home)
+            activate_local_model_caller(app_home)
+            onboard_ollama_default_connection(
+                app_home,
+                settings={"base_url": rejected_url},
+                vault=vault,
+            )
+            grant_model_inference_authority(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                actor_id="test-user",
+            )
 
-                result = invoke_local_model_inference(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    input_text="Rejected URL prompt",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    vault=vault,
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.build_opener = original_build_opener
-
+            result = invoke_local_model_inference(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                input_text="Rejected URL prompt",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                vault=vault,
+            )
+            events = model_invocation_events(app_home)
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
         self.assertEqual(result.provider_error_reason, "provider handler raised an exception.")
@@ -313,40 +293,34 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 "done_reason": "stop",
             }
         )
-        original_build_opener = urllib.request.build_opener
-        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         prompt_text = "malformed response prompt"
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                vault = FailingVault()
-                activate_ollama_plugin(app_home)
-                activate_local_model_caller(app_home)
-                onboard_ollama_default_connection(app_home, settings={}, vault=vault)
-                grant_model_inference_authority(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    actor_id="test-user",
-                )
+        with patched_snapshot_ollama_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            vault = FailingVault()
+            activate_ollama_plugin(app_home)
+            activate_local_model_caller(app_home)
+            onboard_ollama_default_connection(app_home, settings={}, vault=vault)
+            grant_model_inference_authority(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                actor_id="test-user",
+            )
 
-                result = invoke_local_model_inference(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OLLAMA_PROVIDER_ID,
-                    model_id="llama3.2:test",
-                    input_text=prompt_text,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    vault=vault,
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.build_opener = original_build_opener
-
+            result = invoke_local_model_inference(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OLLAMA_PROVIDER_ID,
+                model_id="llama3.2:test",
+                input_text=prompt_text,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                vault=vault,
+            )
+            events = model_invocation_events(app_home)
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
         self.assertEqual(result.provider_error_reason, "provider handler raised an exception.")

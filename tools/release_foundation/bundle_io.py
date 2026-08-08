@@ -1,0 +1,229 @@
+"""Bounded filesystem and immutable Git-object I/O for release bundles."""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
+from typing import Protocol
+
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_foundation.process import run_captured_process_bytes
+from tools.release_foundation.repository import reject_git_alternates
+from tools.release_foundation.trusted_tools import (
+    trusted_git_environment,
+    trusted_git_executable,
+)
+
+MAX_PINNED_FILE_BYTES = 16 * 1024 * 1024
+MAX_RELEASE_INPUT_BYTES = 128 * 1024 * 1024
+
+
+class RepositoryCoordinate(Protocol):
+    role: str
+    root: Path
+    commit: str
+
+
+def read_pinned_file(repository: RepositoryCoordinate, relative: PurePosixPath) -> bytes:
+    """Read one bounded regular file directly from an exact Git object."""
+
+    safe = safe_relative(relative.as_posix())
+    tree = git_bytes(repository.root.resolve(), "ls-tree", "-z", repository.commit, "--", safe)
+    records = tuple(record for record in tree.split(b"\0") if record)
+    if len(records) != 1:
+        raise ReleaseValidationError("a declared bundle source is absent from its exact pin")
+    try:
+        metadata, encoded_path = records[0].split(b"\t", 1)
+        mode, kind, object_id = metadata.split(b" ", 2)
+        found_path = encoded_path.decode("utf-8")
+        object_name = object_id.decode("ascii")
+    except (UnicodeError, ValueError) as exc:
+        raise ReleaseValidationError("Git returned malformed bundle source metadata") from exc
+    if mode not in {b"100644", b"100755"} or kind != b"blob" or found_path != safe:
+        raise ReleaseValidationError("a declared bundle source is not a pinned regular file")
+    try:
+        size = int(git_text(repository.root.resolve(), "cat-file", "-s", object_name))
+    except ValueError as exc:
+        raise ReleaseValidationError("Git returned an invalid release blob size") from exc
+    if size < 0 or size > MAX_PINNED_FILE_BYTES:
+        raise ReleaseValidationError("a declared bundle source exceeds the release size limit")
+    contents = git_bytes(repository.root.resolve(), "cat-file", "blob", object_name)
+    if len(contents) != size:
+        raise ReleaseValidationError("Git returned a truncated release blob")
+    return contents
+
+
+def git_text(repository: Path, *arguments: str) -> str:
+    try:
+        return git_bytes(repository, *arguments).decode("utf-8").strip()
+    except UnicodeError as exc:
+        raise ReleaseValidationError("Git returned non-UTF-8 repository metadata") from exc
+
+
+def git_bytes(repository: Path, *arguments: str) -> bytes:
+    reject_git_alternates(repository)
+    contents = run_captured_process_bytes(
+        (
+            trusted_git_executable(),
+            "-C",
+            str(repository),
+            "--literal-pathspecs",
+            *arguments,
+        ),
+        cwd=repository,
+        environment=trusted_git_environment(),
+        timeout_seconds=30,
+        label="exact release Git object inspection",
+        maximum_bytes=MAX_PINNED_FILE_BYTES,
+    )
+    reject_git_alternates(repository)
+    return contents
+
+
+def read_regular_input(path: Path, *, label: str) -> bytes:
+    descriptor = -1
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_size < 0
+            or before.st_size > MAX_RELEASE_INPUT_BYTES
+        ):
+            raise ReleaseValidationError(f"{label} is not a private regular file")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            contents = stream.read(MAX_RELEASE_INPUT_BYTES + 1)
+        after = os.fstat(descriptor)
+        identity_before = (
+            before.st_dev,
+            before.st_ino,
+            before.st_mode,
+            before.st_nlink,
+            before.st_size,
+            before.st_mtime_ns,
+        )
+        identity_after = (
+            after.st_dev,
+            after.st_ino,
+            after.st_mode,
+            after.st_nlink,
+            after.st_size,
+            after.st_mtime_ns,
+        )
+        if len(contents) > MAX_RELEASE_INPUT_BYTES or identity_before != identity_after:
+            raise ReleaseValidationError(f"{label} changed while it was read")
+        return contents
+    except OSError as exc:
+        raise ReleaseValidationError(f"{label} is unavailable") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def canonical_absent_output(
+    path: Path,
+    *,
+    forbidden_roots: Sequence[Path] = (),
+) -> Path:
+    expanded = path.expanduser()
+    if expanded.name in {"", ".", ".."}:
+        raise ReleaseValidationError("release bundle output has an unsafe name")
+    try:
+        parent = expanded.parent.resolve(strict=True)
+    except OSError as exc:
+        raise ReleaseValidationError("release bundle output parent is unavailable") from exc
+    output = parent / expanded.name
+    if output.exists() or output.is_symlink():
+        raise ReleaseValidationError(f"release output already exists: {output}")
+    for forbidden in forbidden_roots:
+        try:
+            root = forbidden.expanduser().resolve(strict=True)
+        except OSError as exc:
+            raise ReleaseValidationError("a release source root is unavailable") from exc
+        if output == root or root in output.parents:
+            raise ReleaseValidationError("release output must be outside every source repository")
+    return output
+
+
+def canonical_existing_bundle_root(path: Path) -> Path:
+    expanded = path.expanduser()
+    if expanded.is_symlink() or not expanded.is_dir():
+        raise ReleaseValidationError("release bundle root is unavailable")
+    try:
+        resolved = expanded.resolve(strict=True)
+    except OSError as exc:
+        raise ReleaseValidationError("release bundle root is unavailable") from exc
+    if resolved != expanded.absolute():
+        raise ReleaseValidationError("release bundle root must be canonical")
+    return resolved
+
+
+def canonical_evidence_directory(path: Path) -> Path:
+    expanded = path.expanduser()
+    if expanded.is_symlink() or not expanded.is_dir():
+        raise ReleaseValidationError("acceptance evidence directory is unavailable")
+    try:
+        resolved = expanded.resolve(strict=True)
+    except OSError as exc:
+        raise ReleaseValidationError("acceptance evidence directory is unavailable") from exc
+    if resolved != expanded.absolute():
+        raise ReleaseValidationError("acceptance evidence directory must be canonical")
+    return resolved
+
+
+def canonical_external_input_directory(
+    path: Path,
+    *,
+    label: str,
+    forbidden_roots: Sequence[Path],
+) -> Path:
+    resolved = canonical_evidence_directory(path)
+    if any(resolved == root or root in resolved.parents for root in forbidden_roots):
+        raise ReleaseValidationError(f"{label} directory must be outside every source repository")
+    return resolved
+
+
+def safe_relative(value: object) -> str:
+    if type(value) is not str:
+        raise ReleaseValidationError("release bundle path must be text")
+    try:
+        value.encode("ascii")
+    except UnicodeError as exc:
+        raise ReleaseValidationError("release bundle path must be canonical ASCII") from exc
+    path = PurePosixPath(value)
+    if (
+        not value
+        or value != value.strip()
+        or "\0" in value
+        or "\\" in value
+        or path.is_absolute()
+        or value != path.as_posix()
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise ReleaseValidationError("release bundle path is unsafe")
+    return value
+
+
+def resolve_under(root: Path, relative: str) -> Path:
+    return root.joinpath(*PurePosixPath(relative).parts)
+
+
+def write_file(root: Path, relative: str, contents: bytes) -> None:
+    write_file_at(root, safe_relative(relative), contents)
+
+
+def write_file_at(root: Path, relative: str, contents: bytes) -> None:
+    target = resolve_under(root, relative)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        with target.open("xb") as stream:
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(target, 0o600, follow_symlinks=False)
+    except OSError as exc:
+        raise ReleaseValidationError("release bundle file staging failed") from exc

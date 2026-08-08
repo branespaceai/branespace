@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import base64
-import http.client
 import json
 import math
 import struct
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from time import monotonic
 from typing import Any
+
+from branespace_ollama_http_transport import (
+    HTTP_MAX_RESPONSE_BYTES as OLLAMA_MAX_RESPONSE_BYTES,
+)
+from branespace_ollama_http_transport import (
+    OllamaHttpTransportError,
+)
+from branespace_ollama_http_transport import (
+    run_ollama_http_transport_process as _run_ollama_http_transport_process,
+)
 
 from branespace.plugin_api.contracts.models.embed_v1 import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -47,7 +55,6 @@ OLLAMA_GENERATE_TIMEOUT_SECONDS = 180
 OLLAMA_EMBED_COLD_START_TIMEOUT_SECONDS = 120
 OLLAMA_METADATA_TIMEOUT_SECONDS = 10
 OLLAMA_OPTIONS_DISCOVERY_TIMEOUT_SECONDS = 30
-OLLAMA_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 OLLAMA_EMBEDDING_PREPROCESSING_ID = "ollama.embedding.raw_text.v1"
 MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
 _LOOPBACK_HOSTS = frozenset(("localhost", "127.0.0.1", "::1"))
@@ -58,12 +65,6 @@ _LOWER_HEX = frozenset("0123456789abcdef")
 
 class OllamaProviderRuntimeError(RuntimeError):
     """Raised for sanitized Ollama provider runtime failures."""
-
-
-class _RejectOllamaRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-        file_pointer.close()
-        raise OllamaProviderRuntimeError("provider HTTP failure")
 
 
 def handle_model_infer(request, context):
@@ -706,25 +707,9 @@ def _send_ollama_json_request(
     timeout: int | float,
 ) -> Mapping[str, object]:
     try:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}),
-            _RejectOllamaRedirects(),
-        )
-        with opener.open(request, timeout=timeout) as response:
-            raw_body = _read_ollama_response_body(response)
-    except TimeoutError as exc:
-        raise OllamaProviderRuntimeError("provider timeout") from exc
-    except urllib.error.HTTPError as exc:
-        try:
-            exc.close()
-        finally:
-            raise OllamaProviderRuntimeError("provider HTTP failure") from exc
-    except urllib.error.URLError as exc:
-        raise OllamaProviderRuntimeError("provider network failure") from exc
-    except http.client.HTTPException as exc:
-        raise OllamaProviderRuntimeError("provider network failure") from exc
-    except OSError as exc:
-        raise OllamaProviderRuntimeError("provider network failure") from exc
+        raw_body = _run_ollama_http_transport_process(request, timeout=timeout)
+    except OllamaHttpTransportError as exc:
+        raise OllamaProviderRuntimeError(str(exc)) from None
 
     try:
         decoded = json.loads(raw_body.decode("utf-8"))

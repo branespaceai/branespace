@@ -7,6 +7,15 @@ from concurrent.futures import Executor, ThreadPoolExecutor
 from functools import partial
 from typing import Protocol
 
+from branespace.app.runtime.computer_supervisor_process import (
+    COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
+    COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS,
+)
+from branespace.app.runtime.computer_supervisor_protocol import (
+    COMPUTER_SUPERVISOR_HANDSHAKE_CEILING_SECONDS,
+    COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS,
+    COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS,
+)
 from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
@@ -17,10 +26,23 @@ from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_EXECUTION_MAX_DEADLINE_MILLISECONDS,
+)
 
-# Internal process-composition budget for settling operation custody before the
-# mounted runtime tears down its exact provider supervisors.
-COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS = 5.0
+# Release-composition budget for settling direct operation custody before the
+# mounted runtime tears down its exact provider supervisors. These are host
+# protocol bounds, independent of any concrete resource-provider plugin.
+COMPUTER_EXECUTION_SERVER_SETTLEMENT_GRACE_SECONDS = 5.0
+COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS = (
+    COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS
+    + COMPUTER_SUPERVISOR_HANDSHAKE_CEILING_SECONDS
+    + COMPUTER_EXECUTION_MAX_DEADLINE_MILLISECONDS / 1_000
+    + COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS
+    + COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS
+    + COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS
+    + COMPUTER_EXECUTION_SERVER_SETTLEMENT_GRACE_SECONDS
+)
 
 _SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE = "sequential HTTP challenge custody shutdown is incomplete."
 _COMPUTER_EXECUTION_SHUTDOWN_INCOMPLETE = "computer execution process-gate shutdown is incomplete."
@@ -133,6 +155,7 @@ class AppServerLifespan:
 
     async def _stop_to_settlement(self, *, task_context: str) -> None:
         cancellation: asyncio.CancelledError | None = None
+        admission_fence_error: BaseException | None = None
 
         if not self._sequential_admission_fenced:
             try:
@@ -143,8 +166,21 @@ class AppServerLifespan:
                     self._sequential_http_execution_lanes.begin_shutdown()
                 custody.begin_shutdown()
             except BaseException as error:
-                _raise_stage_error(error=error, cancellation=cancellation)
-            self._sequential_admission_fenced = True
+                admission_fence_error = error
+            else:
+                self._sequential_admission_fenced = True
+
+        if not self._computer_admission_fenced:
+            try:
+                self._computer_executions.begin_shutdown()
+            except BaseException as error:
+                if admission_fence_error is None:
+                    admission_fence_error = error
+            else:
+                self._computer_admission_fenced = True
+
+        if admission_fence_error is not None:
+            _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
 
         if not self._presenter_registry_closed:
             try:
@@ -199,13 +235,6 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._memory_wake_stopped = True
-
-        if not self._computer_admission_fenced:
-            try:
-                self._computer_executions.begin_shutdown()
-            except BaseException as error:
-                _raise_stage_error(error=error, cancellation=cancellation)
-            self._computer_admission_fenced = True
 
         if not self._computer_custody_settled:
             try:

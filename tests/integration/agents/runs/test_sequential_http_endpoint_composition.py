@@ -8,6 +8,7 @@ from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.main import create_server_app
@@ -23,6 +24,9 @@ from branespace.app.services.agent_runs.core import (
     AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
+)
+from branespace.app.services.agent_runs.sequential.composition_option_values import (
+    SequentialRunMemoryScopeCandidate,
 )
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     SequentialHttpChallengePreparationResult,
@@ -146,6 +150,65 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.execution_lanes.close_after_custody_settlement()
+
+    def test_composition_options_converts_only_one_closed_memory_scope_probe(self) -> None:
+        endpoint = _endpoint(
+            custody=_Custody(),
+            commands=_Commands(),
+            execution_lanes=self.execution_lanes,
+        )
+        service_result = object()
+        with (
+            patch(
+                "branespace.app.server.features.agent_runs.sequential_composition."
+                "query_sequential_run_composition_options",
+                return_value=service_result,
+            ) as query,
+            patch(
+                "branespace.app.server.features.agent_runs.sequential_composition."
+                "sequential_run_composition_options_projection_from_result",
+                return_value=None,
+            ) as project,
+        ):
+            result = asyncio.run(
+                endpoint.composition_options(
+                    authority_scope=_AUTHORITY_SCOPE,
+                    agent_provider_id="agent.example",
+                    memory_scope_candidates=(("memory.recall", "memory.observe", "scope.one"),),
+                )
+            )
+
+        self.assertIsNone(result)
+        query.assert_called_once()
+        candidate = query.call_args.kwargs["memory_scope_candidates"]
+        self.assertEqual(
+            candidate,
+            (
+                SequentialRunMemoryScopeCandidate(
+                    memory_recall_provider_id="memory.recall",
+                    memory_observe_provider_id="memory.observe",
+                    memory_scope_id="scope.one",
+                ),
+            ),
+        )
+        project.assert_called_once_with(service_result)
+
+        with patch(
+            "branespace.app.server.features.agent_runs.sequential_composition."
+            "query_sequential_run_composition_options"
+        ) as rejected_query:
+            rejected = asyncio.run(
+                endpoint.composition_options(
+                    authority_scope=_AUTHORITY_SCOPE,
+                    agent_provider_id="agent.example",
+                    memory_scope_candidates=(
+                        ("memory.recall", "memory.observe", "scope.one"),
+                        ("memory.recall", "memory.observe", "scope.two"),
+                    ),
+                )
+            )
+        self.assertIsNone(rejected)
+        rejected_query.assert_not_called()
 
     def test_authority_and_origin_reject_before_body_parsing_or_owner_work(self) -> None:
         custody = _Custody()

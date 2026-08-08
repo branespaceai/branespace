@@ -27,6 +27,12 @@ from tests.support.architecture.adr_corpus import (
     legacy_records,
     markdown_section,
 )
+from tools.release import (
+    CORE_VERSION,
+    DEV_REQUIREMENTS,
+    SERVER_REQUIREMENTS,
+    validate_release_inputs,
+)
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
@@ -35,8 +41,19 @@ class ProjectMetadataTests(unittest.TestCase):
         return tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
     def test_project_requires_python_314(self) -> None:
-        pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('requires-python = ">=3.14,<3.15"', pyproject)
+        pyproject = self.load_pyproject()
+        project = pyproject["project"]
+        setuptools = pyproject["tool"]["setuptools"]
+
+        self.assertEqual(project["requires-python"], ">=3.14,<3.15")
+        self.assertEqual(project["dynamic"], ["version"])
+        self.assertNotIn("version", project)
+        self.assertEqual(
+            setuptools["dynamic"]["version"],
+            {"attr": "branespace.release_identity.__version__"},
+        )
+        self.assertEqual(CORE_VERSION, "0.1.0rc1")
+        validate_release_inputs(check_host=False, check_git=False)
 
     def test_dev_dependencies_include_ruff(self) -> None:
         pyproject = self.load_pyproject()
@@ -44,7 +61,7 @@ class ProjectMetadataTests(unittest.TestCase):
         project = pyproject["project"]
         dev_dependencies = project["optional-dependencies"]["dev"]
 
-        self.assertIn("ruff", dev_dependencies)
+        self.assertEqual(tuple(dev_dependencies), DEV_REQUIREMENTS)
 
     def test_http_server_dependencies_are_optional_and_testable_in_dev(self) -> None:
         pyproject = self.load_pyproject()
@@ -54,9 +71,8 @@ class ProjectMetadataTests(unittest.TestCase):
         server_dependencies = optional_dependencies["server"]
         dev_dependencies = optional_dependencies["dev"]
 
-        self.assertIn("fastapi", server_dependencies)
-        self.assertIn("uvicorn", server_dependencies)
-        self.assertIn("httpx2", dev_dependencies)
+        self.assertEqual(project["dependencies"], [])
+        self.assertEqual(tuple(server_dependencies), SERVER_REQUIREMENTS)
         for dependency in server_dependencies:
             self.assertIn(dependency, dev_dependencies)
 

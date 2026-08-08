@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from branespace import __version__
 from branespace.surfaces.http.application.services import (
     HttpServices,
     LifespanStartupService,
@@ -75,7 +76,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     lifespan_startup_service = services.lifespan_startup_service
     app = FastAPI(
         title="branespace local node",
-        version="0.0.0",
+        version=__version__,
         lifespan=lambda _app: branespace_lifespan(lifespan_startup_service),
     )
 

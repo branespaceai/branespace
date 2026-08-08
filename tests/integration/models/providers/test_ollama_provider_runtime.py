@@ -44,9 +44,12 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest_path = PLUGIN_SOURCE_ROOTS[0] / "provider.ollama" / "plugin.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
-        self.assertEqual(manifest["version"], "0.1.7")
+        self.assertEqual(manifest["version"], "0.1.8")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
-        self.assertEqual(manifest["runtime_artifacts"], ["ollama_provider.py"])
+        self.assertEqual(
+            manifest["runtime_artifacts"],
+            ["ollama_provider.py", "branespace_ollama_http_transport.py"],
+        )
         self.assertEqual(
             manifest["capabilities"],
             {

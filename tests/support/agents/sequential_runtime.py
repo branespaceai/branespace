@@ -731,6 +731,7 @@ def _write_computer_plugin(
     *,
     response_payload: Mapping[str, object],
     cancel_response_on_signal: bool = False,
+    call_log_path: Path | None = None,
 ) -> None:
     plugin = source_root / "sequential_computer"
     plugin.mkdir()
@@ -763,7 +764,15 @@ def _write_computer_plugin(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    execute_body = (
+    call_log_body = (
+        """    with open(CALL_LOG_PATH, "a", encoding="utf-8") as stream:
+        stream.write("computer.execute called\\n")
+        stream.flush()
+"""
+        if call_log_path is not None
+        else ""
+    )
+    execute_body = call_log_body + (
         """    while not context.cancellation_requested():
         time.sleep(0.002)
     return ComputerExecutionResponse.from_payload(
@@ -797,6 +806,8 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
+
+CALL_LOG_PATH = {None if call_log_path is None else str(call_log_path)!r}
 
 
 def resource():

@@ -36,7 +36,7 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                     "ai.branespace.provider.openai.default",
                     "ai.branespace.provider.openai.embedding",
                 ),
-                "0.1.5",
+                "0.1.6",
             ),
             (
                 "provider.ollama",
@@ -46,7 +46,7 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                     "ai.branespace.provider.ollama.local",
                     "ai.branespace.provider.ollama.embedding",
                 ),
-                "0.1.7",
+                "0.1.8",
             ),
         )
         for directory_name, plugin_id, provider_id, provider_ids, current_version in cases:

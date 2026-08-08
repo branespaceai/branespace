@@ -1,18 +1,26 @@
 from __future__ import annotations
 
+import errno
 import hashlib
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.bootstrap.adapters.object_store.local import store as object_store_module
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectIdValidationError,
     ObjectNotFoundError,
+    ObjectStoreIntegrityError,
     ObjectValidationError,
     StoredObject,
 )
+
+STORE_MODULE = "branespace.bootstrap.adapters.object_store.local.store"
 
 
 class ObjectIdTests(unittest.TestCase):
@@ -78,6 +86,465 @@ class LocalObjectStoreTests(unittest.TestCase):
             self.assertEqual(second, first)
             self.assertEqual(count_files(root), 1)
 
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires a POSIX host")
+    def test_first_object_persists_new_ancestors_before_file_publication(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = LocalObjectStore(root=root)
+            content = b"durable bytes"
+            digest = ObjectId.from_bytes(content).value
+            events: list[str] = []
+            real_replace = os.replace
+
+            def record_file_fsync(_descriptor: int) -> None:
+                events.append("file fsync")
+
+            def record_directory_fsync(descriptor: int) -> None:
+                events.append(
+                    "directory fsync:"
+                    + directory_label(
+                        descriptor,
+                        root=root,
+                        digest_prefix=digest[:2],
+                    )
+                )
+
+            def record_replace(
+                source: str,
+                target: str,
+                *,
+                src_dir_fd: int,
+                dst_dir_fd: int,
+            ) -> None:
+                events.append("replace")
+                real_replace(
+                    source,
+                    target,
+                    src_dir_fd=src_dir_fd,
+                    dst_dir_fd=dst_dir_fd,
+                )
+
+            with (
+                patch(f"{STORE_MODULE}.os.fsync", side_effect=record_file_fsync),
+                patch(
+                    f"{STORE_MODULE}._fsync_directory_descriptor",
+                    side_effect=record_directory_fsync,
+                ),
+                patch(f"{STORE_MODULE}.os.replace", side_effect=record_replace),
+            ):
+                stored_object = store.put(content)
+
+            self.assertEqual(
+                events,
+                [
+                    "directory fsync:.",
+                    "directory fsync:sha256",
+                    "file fsync",
+                    "replace",
+                    f"directory fsync:sha256/{digest[:2]}",
+                ],
+            )
+            self.assertEqual(store.get(stored_object.object_id), content)
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires a POSIX host")
+    def test_existing_prefix_reacknowledges_ancestors_and_new_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = LocalObjectStore(root=root)
+            store.put(b"same-prefix-15")
+            content = b"same-prefix-32"
+            digest = ObjectId.from_bytes(content).value
+            events: list[str] = []
+            real_replace = os.replace
+
+            def record_file_fsync(_descriptor: int) -> None:
+                events.append("file fsync")
+
+            def record_directory_fsync(descriptor: int) -> None:
+                events.append(
+                    "directory fsync:"
+                    + directory_label(
+                        descriptor,
+                        root=root,
+                        digest_prefix=digest[:2],
+                    )
+                )
+
+            def record_replace(
+                source: str,
+                target: str,
+                *,
+                src_dir_fd: int,
+                dst_dir_fd: int,
+            ) -> None:
+                events.append("replace")
+                real_replace(
+                    source,
+                    target,
+                    src_dir_fd=src_dir_fd,
+                    dst_dir_fd=dst_dir_fd,
+                )
+
+            with (
+                patch(f"{STORE_MODULE}.os.fsync", side_effect=record_file_fsync),
+                patch(
+                    f"{STORE_MODULE}._fsync_directory_descriptor",
+                    side_effect=record_directory_fsync,
+                ),
+                patch(f"{STORE_MODULE}.os.replace", side_effect=record_replace),
+            ):
+                stored_object = store.put(content)
+
+            self.assertEqual(
+                events,
+                [
+                    "directory fsync:.",
+                    "directory fsync:sha256",
+                    "file fsync",
+                    "replace",
+                    f"directory fsync:sha256/{digest[:2]}",
+                ],
+            )
+            self.assertEqual(digest[:2], ObjectId.from_bytes(b"same-prefix-15").value[:2])
+            self.assertEqual(store.get(stored_object.object_id), b"same-prefix-32")
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires a POSIX host")
+    def test_unsupported_directory_fsync_does_not_reject_published_object(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            content = b"portable durable bytes"
+            prepare_object_directory(root, content)
+            store = LocalObjectStore(root=root)
+            real_fsync = os.fsync
+
+            def reject_directory_fsync(descriptor: int) -> None:
+                if stat_is_directory(descriptor):
+                    raise OSError(errno.EINVAL, "directory fsync unsupported")
+                real_fsync(descriptor)
+
+            with patch(
+                f"{STORE_MODULE}.os.fsync",
+                side_effect=reject_directory_fsync,
+            ):
+                stored_object = store.put(content)
+
+            self.assertEqual(store.get(stored_object.object_id), content)
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires a POSIX host")
+    def test_directory_io_failure_is_reported_and_retry_observes_published_object(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            content = b"publication with uncertain directory durability"
+            prepare_object_directory(root, content)
+            store = LocalObjectStore(root=root)
+
+            with (
+                patch(
+                    f"{STORE_MODULE}._fsync_directory_descriptor",
+                    side_effect=(
+                        None,
+                        None,
+                        OSError(errno.EIO, "directory I/O failure"),
+                    ),
+                ),
+                self.assertRaises(OSError),
+            ):
+                store.put(content)
+
+            retry_events: list[str] = []
+            digest = ObjectId.from_bytes(content).value
+
+            def record_retry_file_fsync(_descriptor: int) -> None:
+                retry_events.append("file fsync")
+
+            def record_retry_directory_fsync(descriptor: int) -> None:
+                retry_events.append(
+                    "directory fsync:"
+                    + directory_label(
+                        descriptor,
+                        root=root,
+                        digest_prefix=digest[:2],
+                    )
+                )
+
+            with (
+                patch(
+                    f"{STORE_MODULE}.os.fsync",
+                    side_effect=record_retry_file_fsync,
+                ),
+                patch(
+                    f"{STORE_MODULE}._fsync_directory_descriptor",
+                    side_effect=record_retry_directory_fsync,
+                ),
+            ):
+                retried = store.put(content)
+
+            self.assertEqual(retried.object_id, ObjectId.from_bytes(content))
+            self.assertEqual(
+                retry_events,
+                [
+                    "directory fsync:.",
+                    "directory fsync:sha256",
+                    "file fsync",
+                    f"directory fsync:sha256/{digest[:2]}",
+                ],
+            )
+            self.assertEqual(store.get(retried.object_id), content)
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync requires a POSIX host")
+    def test_directory_fsync_error_without_errno_is_not_misclassified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            content = b"published but durability acknowledgement unavailable"
+            prepare_object_directory(root, content)
+            store = LocalObjectStore(root=root)
+
+            with (
+                patch(
+                    f"{STORE_MODULE}._fsync_directory_descriptor",
+                    side_effect=(None, None, OSError("directory fsync failed")),
+                ),
+                self.assertRaisesRegex(OSError, "directory fsync failed"),
+            ):
+                store.put(content)
+
+    def test_file_fsync_failure_removes_unpublished_temporary_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            content = b"not published"
+            prepare_object_directory(root, content)
+            store = LocalObjectStore(root=root)
+
+            with (
+                patch(f"{STORE_MODULE}._fsync_directory_descriptor"),
+                patch(
+                    f"{STORE_MODULE}.os.fsync",
+                    side_effect=OSError(errno.ENOSPC, "disk full"),
+                ),
+                self.assertRaises(OSError),
+            ):
+                store.put(content)
+
+            self.assertEqual(count_files(root), 0)
+
+    def test_duplicate_put_still_rejects_corrupt_content_address(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = LocalObjectStore(root=root)
+            content = b"expected bytes"
+            stored_object = store.put(content)
+            digest = stored_object.object_id.value
+            object_path = root / "sha256" / digest[:2] / digest
+            object_path.write_bytes(b"tampered bytes")
+
+            with self.assertRaises(ObjectStoreIntegrityError):
+                store.put(content)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
+    def test_put_rejects_symlinked_object_store_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            external = root / "external"
+            external.mkdir()
+            (root / "sha256").symlink_to(external, target_is_directory=True)
+
+            with self.assertRaises(NotADirectoryError):
+                LocalObjectStore(root=root).put(b"must stay inside the object store")
+
+            self.assertEqual(tuple(external.iterdir()), ())
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
+    def test_all_reads_reject_symlinked_sha256_or_prefix_ancestors(self) -> None:
+        content = b"must not escape descriptor custody"
+        object_id = ObjectId.from_bytes(content)
+        for ancestor in ("sha256", "prefix"):
+            with self.subTest(ancestor=ancestor), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                external = root / "external"
+                external.mkdir()
+                if ancestor == "sha256":
+                    (root / "sha256").symlink_to(external, target_is_directory=True)
+                    external_prefix = external / object_id.value[:2]
+                else:
+                    (root / "sha256").mkdir()
+                    (root / "sha256" / object_id.value[:2]).symlink_to(
+                        external,
+                        target_is_directory=True,
+                    )
+                    external_prefix = external
+                external_prefix.mkdir(exist_ok=True)
+                (external_prefix / object_id.value).write_bytes(content)
+                store = LocalObjectStore(root=root)
+
+                operations = (
+                    lambda store=store: store.put(content),
+                    lambda store=store: store.get(object_id),
+                    lambda store=store: store.get_bounded(
+                        object_id,
+                        max_bytes=len(content),
+                    ),
+                    lambda store=store: store.inspect(object_id),
+                    lambda store=store: store.inspect_metadata(object_id),
+                    lambda store=store: store.exists(object_id),
+                )
+                for operation in operations:
+                    with self.assertRaises(NotADirectoryError):
+                        operation()
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
+    def test_put_and_reads_reject_a_symlinked_object_store_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            parent = Path(tmpdir)
+            external = parent / "external"
+            external.mkdir()
+            content = b"root symlink escape"
+            external_store = LocalObjectStore(root=external)
+            stored = external_store.put(content)
+            linked_root = parent / "objects"
+            linked_root.symlink_to(external, target_is_directory=True)
+            store = LocalObjectStore(root=linked_root)
+
+            operations = (
+                lambda: store.put(content),
+                lambda: store.get(stored.object_id),
+                lambda: store.get_bounded(stored.object_id, max_bytes=len(content)),
+                lambda: store.inspect(stored.object_id),
+                lambda: store.inspect_metadata(stored.object_id),
+                lambda: store.exists(stored.object_id),
+            )
+            for operation in operations:
+                with self.assertRaises(NotADirectoryError):
+                    operation()
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
+    def test_put_and_reads_reject_a_symlinked_object_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            content = b"object-file symlink escape"
+            object_id = ObjectId.from_bytes(content)
+            prefix = prepare_object_directory(root, content)
+            external = root / "external-content"
+            external.write_bytes(content)
+            (prefix / object_id.value).symlink_to(external)
+            store = LocalObjectStore(root=root)
+
+            operations = (
+                lambda: store.put(content),
+                lambda: store.get(object_id),
+                lambda: store.get_bounded(object_id, max_bytes=len(content)),
+                lambda: store.inspect(object_id),
+                lambda: store.inspect_metadata(object_id),
+                lambda: store.exists(object_id),
+            )
+            for operation in operations:
+                with self.assertRaises(ObjectStoreIntegrityError):
+                    operation()
+
+    def test_put_rolls_back_publication_if_prefix_linkage_changes_after_rename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = Path(tmpdir)
+            root = workspace / "objects"
+            root.mkdir()
+            external = workspace / "external"
+            external.mkdir()
+            moved_prefix = external / "moved-prefix"
+            victim = external / "victim"
+            victim.mkdir()
+            content = b"publication must stay linked"
+            object_id = ObjectId.from_bytes(content)
+            prefix = root / "sha256" / object_id.value[:2]
+            real_replace = os.replace
+
+            def replace_then_detach_prefix(
+                source: str,
+                target: str,
+                *,
+                src_dir_fd: int,
+                dst_dir_fd: int,
+            ) -> None:
+                real_replace(
+                    source,
+                    target,
+                    src_dir_fd=src_dir_fd,
+                    dst_dir_fd=dst_dir_fd,
+                )
+                prefix.rename(moved_prefix)
+                prefix.symlink_to(victim, target_is_directory=True)
+
+            with (
+                patch(
+                    f"{STORE_MODULE}.os.replace",
+                    side_effect=replace_then_detach_prefix,
+                ),
+                self.assertRaisesRegex(ObjectStoreIntegrityError, "directory custody"),
+            ):
+                LocalObjectStore(root=root).put(content)
+
+            self.assertTrue(prefix.is_symlink())
+            self.assertFalse((moved_prefix / object_id.value).exists())
+            self.assertFalse((victim / object_id.value).exists())
+
+    def test_every_read_surface_rejects_a_prefix_detached_after_open(self) -> None:
+        operation_names = ("get", "get_bounded", "inspect", "inspect_metadata", "exists")
+        for operation_name in operation_names:
+            with self.subTest(operation=operation_name), tempfile.TemporaryDirectory() as tmpdir:
+                workspace = Path(tmpdir)
+                root = workspace / "objects"
+                root.mkdir()
+                content = b"read must remain linked"
+                store = LocalObjectStore(root=root)
+                stored = store.put(content)
+                prefix = root / "sha256" / stored.object_id.value[:2]
+                moved_prefix = workspace / "moved-prefix"
+                victim = workspace / "victim"
+                victim.mkdir()
+                real_validate = object_store_module._validate_object_file_custody
+                swapped = False
+
+                def detach_then_validate(
+                    custody: object,
+                    name: str,
+                    descriptor: int,
+                    prefix_to_move: Path = prefix,
+                    moved_destination: Path = moved_prefix,
+                    symlink_target: Path = victim,
+                    validate: object = real_validate,
+                ) -> None:
+                    nonlocal swapped
+                    if not swapped:
+                        prefix_to_move.rename(moved_destination)
+                        prefix_to_move.symlink_to(symlink_target, target_is_directory=True)
+                        swapped = True
+                    validate(custody, name, descriptor)  # type: ignore[operator]
+
+                object_id = stored.object_id
+                maximum_bytes = len(content)
+                operations = {
+                    "get": lambda store=store, object_id=object_id: store.get(object_id),
+                    "get_bounded": lambda store=store, object_id=object_id, maximum_bytes=maximum_bytes: (
+                        store.get_bounded(
+                            object_id,
+                            max_bytes=maximum_bytes,
+                        )
+                    ),
+                    "inspect": lambda store=store, object_id=object_id: store.inspect(object_id),
+                    "inspect_metadata": lambda store=store, object_id=object_id: (
+                        store.inspect_metadata(object_id)
+                    ),
+                    "exists": lambda store=store, object_id=object_id: store.exists(object_id),
+                }
+                with (
+                    patch(
+                        f"{STORE_MODULE}._validate_object_file_custody",
+                        side_effect=detach_then_validate,
+                    ),
+                    self.assertRaisesRegex(ObjectStoreIntegrityError, "directory custody"),
+                ):
+                    operations[operation_name]()
+
+                self.assertTrue(swapped)
+                self.assertTrue((moved_prefix / stored.object_id.value).is_file())
+
     def test_different_bytes_produce_different_object_ids(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             store = LocalObjectStore(root=Path(tmpdir))
@@ -116,6 +583,35 @@ class LocalObjectStoreTests(unittest.TestCase):
 
 def count_files(path: Path) -> int:
     return sum(1 for item in path.rglob("*") if item.is_file())
+
+
+def prepare_object_directory(root: Path, content: bytes) -> Path:
+    object_id = ObjectId.from_bytes(content)
+    directory = root / "sha256" / object_id.value[:2]
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def directory_label(descriptor: int, *, root: Path, digest_prefix: str) -> str:
+    descriptor_status = os.fstat(descriptor)
+    candidates = (
+        (root, "."),
+        (root / "sha256", "sha256"),
+        (root / "sha256" / digest_prefix, f"sha256/{digest_prefix}"),
+    )
+    for path, label in candidates:
+        if path.exists():
+            status = path.stat()
+            if (status.st_dev, status.st_ino) == (
+                descriptor_status.st_dev,
+                descriptor_status.st_ino,
+            ):
+                return label
+    raise AssertionError("directory descriptor is outside the expected object-store tree")
+
+
+def stat_is_directory(descriptor: int) -> bool:
+    return stat.S_ISDIR(os.fstat(descriptor).st_mode)
 
 
 if __name__ == "__main__":

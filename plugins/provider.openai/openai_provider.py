@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 import base64
-import http.client
 import json
 import math
 import struct
-import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
+
+from branespace_openai_http_transport import (
+    HTTP_MAX_RESPONSE_BYTES as OPENAI_MAX_RESPONSE_BYTES,
+)
+from branespace_openai_http_transport import (
+    OpenAIHttpTransportError,
+)
+from branespace_openai_http_transport import (
+    run_openai_http_transport_process as _run_openai_http_transport_process,
+)
 
 from branespace.plugin_api.contracts.models.embed_v1 import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -42,7 +51,6 @@ OPENAI_DATA_EGRESS_CLASS = "external_provider"
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
 OPENAI_TIMEOUT_SECONDS = 30
-OPENAI_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 OPENAI_EMBEDDING_PREPROCESSING_ID = "openai.embedding.raw_text.v1"
 OPENAI_EMBEDDING_MODELS = (
     ("text-embedding-3-small", 1_536),
@@ -56,12 +64,6 @@ _MODEL_PROVIDER_OPTIONS_MAX_OPTIONS = 256
 
 class OpenAIProviderRuntimeError(RuntimeError):
     """Raised for sanitized OpenAI provider runtime failures."""
-
-
-class _RejectOpenAIRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-        file_pointer.close()
-        raise OpenAIProviderRuntimeError("provider HTTP failure")
 
 
 def handle_model_infer(request, context):
@@ -285,6 +287,7 @@ def _post_openai_json(
     organization_id: str | None,
     timeout: int,
 ) -> Mapping[str, object]:
+    _require_openai_endpoint_url(url)
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
@@ -298,22 +301,9 @@ def _post_openai_json(
         method="POST",
     )
     try:
-        opener = urllib.request.build_opener(_RejectOpenAIRedirects())
-        with opener.open(request, timeout=timeout) as response:
-            raw_body = _read_openai_response_body(response)
-    except TimeoutError as exc:
-        raise OpenAIProviderRuntimeError("provider timeout") from exc
-    except urllib.error.HTTPError as exc:
-        try:
-            exc.close()
-        finally:
-            raise OpenAIProviderRuntimeError("provider HTTP failure") from exc
-    except urllib.error.URLError as exc:
-        raise OpenAIProviderRuntimeError("provider network failure") from exc
-    except http.client.HTTPException as exc:
-        raise OpenAIProviderRuntimeError("provider network failure") from exc
-    except OSError as exc:
-        raise OpenAIProviderRuntimeError("provider network failure") from exc
+        raw_body = _run_openai_http_transport_process(request, timeout=timeout)
+    except OpenAIHttpTransportError as exc:
+        raise OpenAIProviderRuntimeError(str(exc)) from None
 
     try:
         decoded = json.loads(raw_body.decode("utf-8"))
@@ -322,6 +312,22 @@ def _post_openai_json(
     if not isinstance(decoded, Mapping):
         raise OpenAIProviderRuntimeError("provider response was not an object")
     return decoded
+
+
+def _require_openai_endpoint_url(value: object) -> None:
+    if value not in (OPENAI_RESPONSES_URL, OPENAI_EMBEDDINGS_URL) or type(value) is not str:
+        raise OpenAIProviderRuntimeError("provider network failure")
+    parsed = urllib.parse.urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "api.openai.com"
+        or parsed.port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise OpenAIProviderRuntimeError("provider network failure")
 
 
 def _read_openai_response_body(

@@ -236,10 +236,16 @@ class SequentialFixtureComputerCurrentnessProof:
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         with self._lock:
+            # An unrelated shared quarantine is resource availability, not
+            # binding drift.  Ordinary lifecycle currentness leaves that exact
+            # classification to computer T1.  Cancellation must still exclude
+            # only this Run's coherently proven active operation and reject any
+            # other quarantine on the same physical lock.
             return self._inspect_mounted_resource(
                 delegation=delegation,
                 run_id=run_id,
                 owned_active_operation_id=cancellation_active_operation_id,
+                enforce_shared_quarantine=(cancellation_active_operation_id is not None),
             )
 
     def inspect_initial_computer_currentness(
@@ -263,7 +269,7 @@ class SequentialFixtureComputerCurrentnessProof:
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with self._lock:
-            return self._inspect_mounted_resource()
+            return self._inspect_mounted_resource(enforce_shared_quarantine=True)
 
     def prepare_computer_operation(
         self,
@@ -326,6 +332,7 @@ class SequentialFixtureComputerCurrentnessProof:
         delegation: SequentialRunDelegation | None = None,
         run_id: str | None = None,
         owned_active_operation_id: str | None = None,
+        enforce_shared_quarantine: bool,
     ) -> SequentialExecutionCurrentnessResult:
         prepared: PreparedComputerResource | None = None
         try:
@@ -367,13 +374,15 @@ class SequentialFixtureComputerCurrentnessProof:
                 ):
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
                 durable_quarantine_ids = (
-                    durable_quarantined_computer_resource_lock_ids(home=self._app_home)
-                    if owned_active_operation_id is None
-                    else self._cancellation_quarantine_snapshot(
+                    self._cancellation_quarantine_snapshot(
                         delegation=delegation,
                         run_id=run_id,
                         operation_id=owned_active_operation_id,
                     )
+                    if owned_active_operation_id is not None
+                    else durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+                    if enforce_shared_quarantine
+                    else ()
                 )
                 physical_lock_id = self._direct_binding.physical_resource_lock_id
                 if physical_lock_id in durable_quarantine_ids:
@@ -675,7 +684,7 @@ def _mint_sequential_fixture_computer_currentness_from_prepared_resource(
             facet_identity=_facet_identity(facet),
             runtime_artifact_paths=recipe.runtime_artifact_paths,
         )
-        initial = proof._inspect_mounted_resource()
+        initial = proof._inspect_mounted_resource(enforce_shared_quarantine=True)
         if initial is not SEQUENTIAL_EXECUTION_CURRENT:
             raise ValueError
         return proof

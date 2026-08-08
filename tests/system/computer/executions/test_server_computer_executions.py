@@ -7,7 +7,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.computer_supervisor_process import (
+    COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
+    COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS,
+)
+from branespace.app.runtime.computer_supervisor_protocol import (
+    COMPUTER_SUPERVISOR_HANDSHAKE_CEILING_SECONDS,
+    COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS,
+    COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS,
+)
 from branespace.app.server.application.lifespan import (
+    COMPUTER_EXECUTION_SERVER_SETTLEMENT_GRACE_SECONDS,
     COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS,
     AppServerLifespan,
 )
@@ -23,9 +33,13 @@ from branespace.app.services.computer_executions.dtos import (
     PrepareSupervisedComputerCommandState,
 )
 from branespace.app.services.computer_executions.process_gates import (
+    ComputerExecutionProcessGateError,
+    ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
+    PhysicalResourceGateAcquireState,
+    PhysicalResourceGateOperationHandoff,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.computer.executions.execution_results import (
@@ -35,10 +49,14 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
     COMPUTER_EXECUTION_DIRECT_RESULT_SCHEMA_ID,
     ComputerExecutionDirectResultState,
 )
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_EXECUTION_MAX_DEADLINE_MILLISECONDS,
+)
 from branespace.surfaces.http.features.computer_executions.contracts import (
     ComputerExecutionPreparationState,
 )
 from tests.support.computer.direct_http import _prepare_result
+from tests.support.computer.process_gates import _PHYSICAL_LOCK_A, _operation_id
 
 _AUTHORITY_SCOPE = "bearer:computer-execution-server-fixture"
 _IDEMPOTENCY_KEY = "computer-execution-server-request"
@@ -306,6 +324,93 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
+    async def test_release_shutdown_budget_is_derived_from_supervisor_protocol(self) -> None:
+        self.assertEqual(
+            COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS,
+            COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS
+            + COMPUTER_SUPERVISOR_HANDSHAKE_CEILING_SECONDS
+            + COMPUTER_EXECUTION_MAX_DEADLINE_MILLISECONDS / 1_000
+            + COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS
+            + COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS
+            + COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS
+            + COMPUTER_EXECUTION_SERVER_SETTLEMENT_GRACE_SECONDS,
+        )
+        self.assertEqual(COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS, 200.25)
+
+    async def test_direct_request_paused_before_physical_gate_is_fenced_before_drain(
+        self,
+    ) -> None:
+        events: list[str] = []
+        process_gates = ComputerExecutionProcessGates()
+        computer = _ProcessGateLifecycleComputerExecution(events, process_gates)
+        sequential_custody = _BlockingLifecycleSequentialHttpCustody(events)
+        accepted = threading.Event()
+        release_request = threading.Event()
+        request_done = threading.Event()
+        outcomes: list[object] = []
+        t1_writes: list[str] = []
+        provider_dispatches: list[str] = []
+
+        def accepted_request() -> None:
+            handoff = PhysicalResourceGateOperationHandoff()
+            accepted.set()
+            release_request.wait()
+            try:
+                result = process_gates.try_acquire_physical_resource(
+                    physical_resource_lock_id=_PHYSICAL_LOCK_A,
+                    operation_id=_operation_id(),
+                    handoff=handoff,
+                )
+                outcomes.append(result)
+                if result.state is PhysicalResourceGateAcquireState.ACQUIRED:
+                    handoff.claim()
+                    t1_writes.append("T1")
+                    provider_dispatches.append("dispatch")
+                    handoff.close_proven_pre_t1()
+            except BaseException as error:
+                outcomes.append(error)
+            finally:
+                request_done.set()
+
+        request_thread = threading.Thread(target=accepted_request, daemon=True)
+        request_thread.start()
+        self.assertTrue(accepted.wait(1.0))
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=None,
+            computer_executions=computer,
+            sequential_http_challenge_custody=sequential_custody,
+        )
+        self.addCleanup(sequential_custody.release.set)
+        self.addCleanup(release_request.set)
+
+        await lifespan.start()
+        stop_task = asyncio.create_task(lifespan.stop())
+        await _wait_for_thread_event(sequential_custody.entered)
+        self.assertEqual(
+            events[:4],
+            [
+                "runtime.start",
+                "sequential.begin_shutdown",
+                "computer.begin_shutdown",
+                "sequential.finish_shutdown",
+            ],
+        )
+
+        release_request.set()
+        await _wait_for_thread_event(request_done)
+        request_thread.join(timeout=1.0)
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], ComputerExecutionProcessGateError)
+        assert isinstance(outcomes[0], ComputerExecutionProcessGateError)
+        self.assertIs(outcomes[0].code, ComputerExecutionProcessGateErrorCode.SHUTTING_DOWN)
+        self.assertEqual(t1_writes, [])
+        self.assertEqual(provider_dispatches, [])
+
+        sequential_custody.release.set()
+        await asyncio.wait_for(stop_task, timeout=2.0)
+        self.assertEqual(events[-2:], ["computer.finish_shutdown", "runtime.stop"])
+
     async def test_lifespan_orders_runtime_wake_and_computer_shutdown(self) -> None:
         events: list[str] = []
         runtime = _LifecycleRuntime(events)
@@ -325,8 +430,8 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "wake.start",
-                "wake.stop",
                 "computer.begin_shutdown",
+                "wake.stop",
                 "computer.finish_shutdown",
                 "runtime.stop",
             ],
@@ -390,10 +495,10 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
                 "runtime.start",
                 "wake.start",
                 "sequential.begin_shutdown",
+                "computer.begin_shutdown",
                 "presenter.close",
                 "sequential.finish_shutdown",
                 "wake.stop",
-                "computer.begin_shutdown",
                 "computer.finish_shutdown",
                 "runtime.stop",
             ],
@@ -463,10 +568,10 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
                 "runtime.start",
                 "wake.start",
                 "sequential.begin_shutdown",
+                "computer.begin_shutdown",
                 "presenter.close",
                 "sequential.finish_shutdown",
                 "wake.stop",
-                "computer.begin_shutdown",
                 "computer.finish_shutdown",
                 "runtime.stop",
             ],
@@ -502,8 +607,8 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "wake.start",
-                "wake.stop",
                 "computer.begin_shutdown",
+                "wake.stop",
                 "computer.finish_shutdown",
                 "runtime.stop",
             ],
@@ -683,6 +788,41 @@ class _LifecycleSequentialHttpCustody:
     def finish_shutdown(self) -> SequentialHttpChallengeShutdownEvidence:
         self.events.append("sequential.finish_shutdown")
         return _complete_sequential_shutdown_evidence()
+
+
+class _BlockingLifecycleSequentialHttpCustody(_LifecycleSequentialHttpCustody):
+    def __init__(self, events: list[str]) -> None:
+        super().__init__(events)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def finish_shutdown(self) -> SequentialHttpChallengeShutdownEvidence:
+        self.events.append("sequential.finish_shutdown")
+        self.entered.set()
+        self.release.wait(timeout=2)
+        return _complete_sequential_shutdown_evidence()
+
+
+class _ProcessGateLifecycleComputerExecution:
+    def __init__(
+        self,
+        events: list[str],
+        process_gates: ComputerExecutionProcessGates,
+    ) -> None:
+        self.events = events
+        self.process_gates = process_gates
+
+    def begin_shutdown(self) -> None:
+        self.events.append("computer.begin_shutdown")
+        self.process_gates.begin_shutdown()
+
+    def finish_shutdown(
+        self,
+        *,
+        timeout_seconds: float,
+    ) -> ComputerExecutionProcessGateShutdownResult:
+        self.events.append("computer.finish_shutdown")
+        return self.process_gates.finish_shutdown(timeout_seconds=timeout_seconds)
 
 
 class _BlockingLifecycleComputerExecution(_LifecycleComputerExecution):

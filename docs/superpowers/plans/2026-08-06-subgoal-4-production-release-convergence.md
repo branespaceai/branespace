@@ -66,7 +66,9 @@ The initial release candidate is deliberately narrow:
 3. Define a closed machine-readable compatibility lock containing the release
    envelope, exact Core runtime commit, exact external repository commits,
    plugin and runtime identities, contract/sidecar digests, catalog hashes,
-   dependency-lock hashes, and qualified host/model coordinates.
+   dependency-lock hashes, qualified host/model coordinates, the fixed real
+   Ollama client path and exact executable digest, and exact hashes for the
+   R-pinned acceptance-procedure and release-receipt contracts.
 4. Commit a Web Shell integration contract covering both launch-fragment
    handoffs, one-use redemption, in-memory bearer/presenter custody, Origin
    rules, proof construction, idempotency, approvals, cancellation, restart
@@ -81,9 +83,15 @@ The initial release candidate is deliberately narrow:
    boundaries.
 2. Verify installation, activation, private migrations, exact contract and
    sidecar identities, settings, restart, Recall, Observe, and revectorization.
-3. Add Memory-scope discovery to the existing HTTP composition-options
-   projection so a Web Shell can select a valid provider/scope without hidden
-   provider knowledge.
+3. Bind the separate Web Shell build to the compatibility lock's one closed,
+   non-secret `memory_candidate_probe`, then use the existing HTTP
+   composition-options projection only to validate and echo that exact
+   candidate. The endpoint is not Memory discovery or enumeration, the shell
+   sends no plugin id in the query, and an empty or mismatched echo leaves
+   bound Memory unavailable without fallback. V1 supports only the locked
+   default scope. The echo proves mounted provider correlation and syntactic
+   scope shape, not scope existence, data, policy, authority, or active
+   generation; full challenge preparation may still fail closed.
 4. Commit a content-safe four-repository smoke harness and run:
 
    - an empty-scope seed Run whose terminal Observe retains a unique fact;
@@ -109,7 +117,8 @@ The initial release candidate is deliberately narrow:
    lock and smoke `--version`, `init`, `doctor`, and server startup/help.
 4. Build a release bundle containing the Core artifacts, persistent Core,
    Agentic Engine, Memory, and macOS-computer catalogs, compatibility lock,
-   installation/support material, and `SHA256SUMS`.
+   lock-pinned R operator documents, K's acceptance audit, every audit-pinned
+   sanitized evidence file, and `SHA256SUMS`.
 5. Add one authoritative local release command. Hosted CI, when a remote is
    configured, must invoke the same validation and test-tier entry points.
 
@@ -160,19 +169,54 @@ The initial release candidate is deliberately narrow:
 
 ## Work Package 6: Immutable Pins and Release Evidence
 
-The Git choreography avoids circular commit dependencies:
+The cycle-free closeout choreography is **R → L → E → A → K → B → T**:
 
-1. Finish all Core runtime, package, install, backup, and hardening changes.
-2. Commit that exact revision as the immutable **Core runtime pin**.
-3. Repin and commit Agentic Engine, Memory, and macOS computer provider to the
-   Core runtime pin; run every external suite from clean worktrees.
-4. Run the non-live full Core matrix and the opt-in live Ollama + Memory +
-   macOS-computer CLI and HTTP matrix on those exact pins.
-5. Add a closeout-only Core compatibility lock and acceptance audit that refer
-   to the final external commits. No runtime behavior may change after the
-   runtime pin.
-6. Build and verify artifacts from the runtime pin, attach closeout metadata,
-   and create the RC tags only after every source and artifact check passes.
+1. Finish all Core runtime, package, install, backup, schema, documentation, and
+   hardening changes; commit that exact revision as immutable runtime pin R.
+2. Repin and commit Agentic Engine, Memory, and macOS computer provider to R.
+3. Build Core artifacts from clean R outside every checkout, then freeze the
+   canonical compatibility-lock bytes L with exact artifact, catalog, plugin,
+   model, host, and R-operator-document hashes.
+4. Run every R-pinned procedure-registry gate against L on exact clean R/E/M/C,
+   emitting one sanitized canonical evidence file E per named gate. The Core
+   non-live gate runs the exact fast and extended tiers, excluding the separate
+   live test. The artifact gate fresh-rebuilds exact R after L and compares both
+   artifacts to L. Four-role-derived generic records hash the exact structured
+   CLI and HTTP evidence from which they are projected; they cannot be
+   fabricated as summary-only siblings. An authoritative runner executes every
+   direct procedure with its R-pinned timeout and writes its canonical evidence;
+   evidence is never hand-authored. Run the 36 non-final direct-generic gates
+   first, then one no-replace four-role transaction that publishes two
+   structured and seven derived records. The final clean-pin gate requires
+   those other 45 records, then revalidates current exact clean R/E/M/C. No
+   required gate may be skipped or aggregated away. Qualified child processes
+   use fixed `/usr/bin:/bin` PATH authority; the Ollama client is invoked by its
+   lock-pinned absolute path after current-user ownership, restrictive-mode,
+   and stable-byte checks.
+5. Create canonical acceptance audit A. A records L's digest and exact
+   R/E/M/C/host coordinates and hashes every E file, but contains neither K nor
+   a release tag.
+6. Commit exactly L and A once over R to obtain K. K is a single-parent direct
+   child whose sole parent is R; the R..K diff must contain only
+   `locks/compatibility-lock.json` and
+   `docs/release/0.1.0rc1-acceptance-audit.json`.
+7. From clean R, validate K and every external Git object; build and independently
+   verify bundle B from R artifacts/documents, external Git catalogs, K's L/A
+   blobs, and A-pinned E.
+8. Create annotated RC tag T on K only after B passes. Its canonical receipt
+   records K, L/A/checksum digests, the bundle-verification result, exact host,
+   and time. The qualified receipt verifier requires an annotated-tag object
+   targeting exact K, validates its canonical JSON message, correlates it to B,
+   and re-runs bundle verification. No source byte may change after K.
+
+The release gate uses two independent canonical Core clones, each with an
+in-tree `.git` directory; linked checkouts created by `git worktree add` are
+unsupported. The authoritative build and release tools execute in one clean
+detached checkout at R. L and A are prepared in the separate closeout checkout
+and become the only K changes. Artifacts, E, and B live outside both checkouts.
+Never copy L, A, or evidence into R: R must remain exactly clean, and those
+closeout files do not exist at that historical revision. A cannot claim post-K
+bundle verification; only T records that later result.
 
 ## Required Regression Matrix
 
@@ -193,8 +237,10 @@ fixture coverage:
 - Live four-role production CLI and authenticated HTTP proofs using exact clean
   repository pins.
 - SQLite integrity/foreign-key checks, object-hash verification, sensitive
-  content leak scans, fresh-process metadata-only inspection, and final clean
-  worktree verification.
+  content leak scans, fresh-process metadata-only inspection, and pre-closeout
+  clean R/E/M/C checkout verification.
+- Qualified K-bound bundle verification followed by the canonical annotated-tag
+  receipt; this is post-audit evidence and is never backfilled into A.
 
 ## Release Claim Rule
 

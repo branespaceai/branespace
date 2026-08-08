@@ -1,0 +1,78 @@
+name: Core regression (unqualified)
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "codex/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-regression-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-arm64-python314:
+    name: macOS arm64 / CPython 3.14 regression
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_INPUT: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install the exact regression Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: arm64
+
+      - name: Verify the target-compatible regression host
+        run: |
+          python - <<'PY'
+          import platform
+          import sys
+
+          assert sys.platform == "darwin", sys.platform
+          assert platform.machine() == "arm64", platform.machine()
+          assert sys.version_info[:3] == (3, 14, 5), sys.version
+          PY
+
+      - name: Bootstrap the exact installer
+        run: python -m pip install --upgrade pip==26.1.1
+
+      - name: Install the exact development and release lock
+        run: >-
+          python -m pip install
+          --no-deps
+          --only-binary=:all:
+          -r locks/pylock.dev-macos-arm64-py314.toml
+
+      - name: Install Core without resolving dependencies
+        run: python -m pip install --no-deps --no-build-isolation -e .
+
+      - name: Verify the development environment
+        run: python -m pip check
+
+      - name: Lint and verify formatting
+        run: |
+          python -m ruff check .
+          python -m ruff format --check .
+
+      - name: Validate the immutable test inventory
+        run: python tools/test_tiers.py validate
+
+      - name: Run all non-live regression lanes
+        run: |
+          python tools/test_tiers.py run fast
+          python tools/test_tiers.py run extended
+
+      - name: Run the unqualified artifact regression and discard its outputs
+        run: python tools/release.py regression

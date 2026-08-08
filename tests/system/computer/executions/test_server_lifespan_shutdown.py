@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,8 +25,17 @@ from branespace.app.server.features.agent_runs.sequential_execution_lanes import
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+    SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
+    SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS,
+    SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS,
+    SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS,
+    SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS,
+    SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS,
     SequentialHttpChallengeOwnerShutdownError,
     SequentialHttpChallengeShutdownEvidence,
+)
+from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+    SequentialHttpChallengeStartError,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownResult,
@@ -43,8 +53,20 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from tests.integration.agents.runs.test_sequential_http_challenge_custody import (
+    _Behavior,
+    _initial_command,
+    _manager,
+    _preparation,
+    _safe_close,
+    _start_preflight_and_reservation,
+)
 from tests.support.computer.resource_descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
+from tests.support.models.ollama_inference_runtime import load_ollama_provider_module
+from tests.support.models.openai_runtime import load_openai_provider_module
+
+_SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS + 0.75
 
 
 class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
@@ -75,6 +97,7 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
                 "runtime.start",
                 "wake.start",
                 "sequential.begin_shutdown",
+                "computer.begin_shutdown",
                 "presenter.close",
                 "sequential.finish_shutdown",
             ],
@@ -90,8 +113,8 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             events[-4:],
             [
+                "sequential.finish_shutdown",
                 "wake.stop",
-                "computer.begin_shutdown",
                 "computer.finish_shutdown",
                 "runtime.stop",
             ],
@@ -120,6 +143,7 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "sequential.begin_shutdown",
+                "computer.begin_shutdown",
                 "sequential.finish_shutdown",
             ],
         )
@@ -145,6 +169,7 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
                 "runtime.start",
                 "wake.start",
                 "sequential.begin_shutdown",
+                "computer.begin_shutdown",
                 "sequential.finish_shutdown",
             ],
         )
@@ -170,7 +195,7 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
 
         self.assertFalse(stop_task.done())
-        self.assertNotIn("computer.begin_shutdown", events)
+        self.assertIn("computer.begin_shutdown", events)
         self.assertNotIn("runtime.stop", events)
         sequential_custody.release.set()
         with self.assertRaises(asyncio.CancelledError):
@@ -181,8 +206,8 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "sequential.begin_shutdown",
-                "sequential.finish_shutdown",
                 "computer.begin_shutdown",
+                "sequential.finish_shutdown",
                 "computer.finish_shutdown",
                 "runtime.stop",
             ],
@@ -212,8 +237,8 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "wake.start",
-                "wake.stop",
                 "computer.begin_shutdown",
+                "wake.stop",
                 "computer.finish_shutdown",
             ],
         )
@@ -278,6 +303,120 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-2:], ["computer.finish_shutdown", "runtime.stop"])
 
 
+class SequentialHttpShutdownBudgetTests(unittest.TestCase):
+    def test_release_shutdown_budget_outlives_pinned_provider_timeout_and_cleanup(
+        self,
+    ) -> None:
+        ollama = load_ollama_provider_module()
+        openai = load_openai_provider_module()
+        ollama_inference_handler_ceiling = (
+            3 * ollama.OLLAMA_METADATA_TIMEOUT_SECONDS + ollama.OLLAMA_GENERATE_TIMEOUT_SECONDS
+        )
+        ollama_embedding_handler_ceiling = (
+            4 * ollama.OLLAMA_METADATA_TIMEOUT_SECONDS
+            + ollama.OLLAMA_EMBED_COLD_START_TIMEOUT_SECONDS
+        )
+
+        self.assertEqual(
+            max(ollama_inference_handler_ceiling, openai.OPENAI_TIMEOUT_SECONDS),
+            SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS,
+        )
+        self.assertEqual(
+            SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS,
+            ollama_inference_handler_ceiling,
+        )
+        self.assertEqual(
+            SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS,
+            ollama_embedding_handler_ceiling,
+        )
+        self.assertEqual(
+            SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS,
+            ollama_inference_handler_ceiling + ollama_embedding_handler_ceiling,
+        )
+        self.assertGreater(SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS, 0.0)
+        self.assertEqual(
+            SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
+            SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS
+            + SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS
+            + SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS,
+        )
+        self.assertGreater(
+            SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
+            ollama_inference_handler_ceiling,
+        )
+
+        manager = _manager(
+            _Behavior(_preparation(web=True)),
+            shutdown_wait_seconds=SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
+        )
+        self.assertTrue(manager.close().complete)
+
+        with self.assertRaisesRegex(ValueError, "shutdown_wait_seconds"):
+            _manager(
+                _Behavior(_preparation(web=True)),
+                shutdown_wait_seconds=(SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS + 0.001),
+            )
+
+    def test_shutdown_waits_for_stalled_provider_deadline_without_hard_cancellation(
+        self,
+    ) -> None:
+        provider_stall_seconds = 0.12
+        shutdown_wait_seconds = 0.30
+        preparation = _preparation(web=True)
+        behavior = _Behavior(
+            preparation,
+            block_start=True,
+            ignore_host_shutdown=True,
+        )
+        manager = _manager(
+            behavior,
+            shutdown_wait_seconds=shutdown_wait_seconds,
+        )
+        self.addCleanup(_safe_close, manager)
+        self.addCleanup(behavior.finish_start.set)
+        result = preparation.prepare_result
+        assert result is not None
+        manager.prepare(result.challenge_packet.prepare_request)
+        manager.decide_initial_approval(
+            challenge_id=result.challenge_packet.challenge_id,
+            command=_initial_command(result),
+        )
+        preflight, reservation = _start_preflight_and_reservation(
+            manager,
+            result,
+            idempotency_key="stalled-provider-start",
+        )
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            start = pool.submit(
+                manager.start_run,
+                preflight=preflight,
+                reservation=reservation,
+            )
+            self.assertTrue(behavior.start_entered.wait(1.0))
+            manager.begin_shutdown()
+            provider_deadline = threading.Timer(
+                provider_stall_seconds,
+                behavior.finish_start.set,
+            )
+            provider_deadline.start()
+            settlement_started = time.monotonic()
+            try:
+                evidence = manager.finish_shutdown()
+            finally:
+                provider_deadline.cancel()
+                provider_deadline.join(timeout=1.0)
+            elapsed = time.monotonic() - settlement_started
+
+            with self.assertRaises(SequentialHttpChallengeStartError):
+                start.result(timeout=1.0)
+
+        self.assertTrue(evidence.complete)
+        self.assertGreaterEqual(elapsed, provider_stall_seconds * 0.75)
+        self.assertLess(elapsed, shutdown_wait_seconds)
+        self.assertGreater(behavior.host_shutdown_count, 0)
+
+
 class ServerProcessSignalShutdownTests(unittest.TestCase):
     def test_one_sigterm_reaches_lifespan_with_blocking_shielded_start(self) -> None:
         context = multiprocessing.get_context("spawn")
@@ -289,7 +428,7 @@ class ServerProcessSignalShutdownTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             event_path = Path(tmpdir) / "server-lifecycle-events"
             process = context.Process(
-                target=_serve_blocking_start_fixture,
+                target=_serve_stalled_provider_fixture,
                 args=(port, tmpdir, str(event_path)),
             )
             process.start()
@@ -361,10 +500,11 @@ class ServerProcessSignalShutdownTests(unittest.TestCase):
                     "runtime.start",
                     "start.enter",
                     "sequential.begin_shutdown",
+                    "computer.begin_shutdown",
                     "sequential.finish_shutdown.enter",
+                    "provider.timeout",
                     "start.exit",
                     "sequential.finish_shutdown.exit",
-                    "computer.begin_shutdown",
                     "computer.finish_shutdown",
                     "runtime.stop",
                     "lifespan.stop.complete",
@@ -384,6 +524,10 @@ class ServerProcessSignalShutdownTests(unittest.TestCase):
                 self.assertLess(
                     signal_elapsed,
                     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS + 4.0,
+                )
+                self.assertGreaterEqual(
+                    signal_elapsed,
+                    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
                 )
             finally:
                 if process.is_alive():
@@ -570,7 +714,7 @@ def _complete_computer_shutdown_result() -> ComputerExecutionProcessGateShutdown
     )
 
 
-def _serve_blocking_start_fixture(
+def _serve_stalled_provider_fixture(
     port: int,
     app_home: str,
     event_path: str,
@@ -579,7 +723,6 @@ def _serve_blocking_start_fixture(
         start_max_workers=1,
         control_max_workers=1,
     )
-    release_start = threading.Event()
     start_finished = threading.Event()
     event_file = Path(event_path)
     event_lock = threading.Lock()
@@ -601,9 +744,8 @@ def _serve_blocking_start_fixture(
 
         def finish_shutdown(self) -> SequentialHttpChallengeShutdownEvidence:
             record("sequential.finish_shutdown.enter")
-            release_start.set()
             if not start_finished.wait(timeout=3.0):
-                raise RuntimeError("blocking start did not settle under host custody")
+                raise RuntimeError("stalled provider did not settle under host custody")
             record("sequential.finish_shutdown.exit")
             return SequentialHttpChallengeShutdownEvidence(
                 admission_fenced=True,
@@ -625,16 +767,19 @@ def _serve_blocking_start_fixture(
             record("computer.finish_shutdown")
             return _complete_computer_shutdown_result()
 
-    def blocking_start() -> None:
+    def stalled_provider_start() -> None:
         record("start.enter")
-        if not release_start.wait(timeout=6.0):
-            raise RuntimeError("host custody did not release blocking start")
+        # A synchronous provider call has no hard-cancellation primitive. This
+        # scales the pinned 180-second Ollama deadline down while keeping it
+        # longer than Uvicorn's request-drain window.
+        threading.Event().wait(_SCALED_STALLED_PROVIDER_SECONDS)
+        record("provider.timeout")
         record("start.exit")
         start_finished.set()
 
-    class BlockingSequentialEndpoint:
+    class StalledProviderSequentialEndpoint:
         async def start(self, **_kwargs: object) -> None:
-            await lanes.run_start(blocking_start)
+            await lanes.run_start(stalled_provider_start)
 
     custody = SequentialCustody()
     lifecycle = AppServerLifespan(
@@ -664,7 +809,7 @@ def _serve_blocking_start_fixture(
                 expected_token="local-secret",
                 authority_scope=f"app_home:{app_home}",
             ),
-            sequential_agent_runs_http_endpoint=BlockingSequentialEndpoint(),
+            sequential_agent_runs_http_endpoint=StalledProviderSequentialEndpoint(),
         )
     )
 

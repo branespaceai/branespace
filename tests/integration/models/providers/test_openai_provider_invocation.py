@@ -49,6 +49,7 @@ from tests.support.models.openai_runtime import (
     load_openai_provider_module,
     model_invocation_events,
     model_request,
+    patched_snapshot_openai_transport,
     write_openai_caller_fixture,
 )
 from tests.support.plugins.lifecycle import LOCAL_MODEL_CALLER_PLUGIN_ID
@@ -84,53 +85,47 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                 ],
             }
         )
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                vault = RecordingReadWriteVault()
-                activate_openai_plugin(app_home)
-                activate_local_model_caller(app_home)
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            vault = RecordingReadWriteVault()
+            activate_openai_plugin(app_home)
+            activate_local_model_caller(app_home)
 
-                onboarded = onboard_connection(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    display_name="OpenAI smoke",
-                    settings={},
-                    secret_values={"api_key": "sk-test-openai-key"},
-                    explicit_secret_refs={},
-                    set_default=True,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    actor_id="test-user",
-                    vault=vault,
-                )
-                authority = grant_model_inference_authority(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OPENAI_PROVIDER_ID,
-                    model_id="gpt-5.5",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    actor_id="test-user",
-                )
+            onboarded = onboard_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI smoke",
+                settings={},
+                secret_values={"api_key": "sk-test-openai-key"},
+                explicit_secret_refs={},
+                set_default=True,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="test-user",
+                vault=vault,
+            )
+            authority = grant_model_inference_authority(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OPENAI_PROVIDER_ID,
+                model_id="gpt-5.5",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                actor_id="test-user",
+            )
 
-                result = invoke_local_model_inference(
-                    home=app_home,
-                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=OPENAI_PROVIDER_ID,
-                    model_id="gpt-5.5",
-                    input_text="Hello OpenAI smoke path",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    vault=vault,
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            result = invoke_local_model_inference(
+                home=app_home,
+                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                provider_id=OPENAI_PROVIDER_ID,
+                model_id="gpt-5.5",
+                input_text="Hello OpenAI smoke path",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                vault=vault,
+            )
+            events = model_invocation_events(app_home)
         generated_ref = f"os:{onboarded.connection_id}.api_key"
         self.assertEqual(onboarded.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
         self.assertEqual(onboarded.declaring_plugin_id, OPENAI_PLUGIN_ID)
@@ -231,34 +226,28 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                 ],
             }
         )
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                current_app_home = app_home
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            current_app_home = app_home
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("do not persist this prompt", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("do not persist this prompt", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
+            events = model_invocation_events(app_home)
         self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
         self.assertEqual(observed_started_before_http, [True])
         self.assertEqual(
@@ -317,33 +306,27 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                 ],
             }
         )
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
-                vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=vault,
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=vault,
+            )
         invocation = traced.invocation_result
         self.assertEqual(invocation.invocation_state, "provider_failed")
         self.assertIsNone(invocation.response_envelope)
@@ -354,33 +337,27 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         fake_http = RecordingOpenAIHTTPReadFailure(
             http.client.IncompleteRead(b"partial-secret-provider-body", 42)
         )
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
-                vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=vault,
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=vault,
+            )
         invocation = traced.invocation_result
         self.assertEqual(invocation.invocation_state, "provider_failed")
         self.assertIsNone(invocation.response_envelope)
@@ -423,31 +400,25 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
     def test_openai_runtime_missing_default_connection_fails_without_http(self) -> None:
         fake_http = RecordingOpenAIHTTP({"output": []})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("no connection", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("no connection", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, [])
         assert_invocation_result_does_not_contain(
@@ -465,32 +436,26 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
     def test_openai_runtime_missing_secret_fails_without_http(self) -> None:
         fake_http = RecordingOpenAIHTTP({"output": []})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("no secret", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({}),
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("no secret", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({}),
+            )
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, [])
         assert_invocation_result_does_not_contain(
@@ -502,32 +467,26 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
     def test_openai_runtime_http_failure_is_sanitized(self) -> None:
         fake_http = RaisingHTTP(urllib.error.URLError("leaked sk-test-openai-key prompt text"))
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("secret prompt text", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("secret prompt text", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, 1)
         assert_invocation_result_does_not_contain(
@@ -545,33 +504,27 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
     def test_openai_runtime_records_failed_terminal_event_for_provider_failure(self) -> None:
         fake_http = RaisingHTTP(urllib.error.URLError("leaked prompt and sk-test-openai-key"))
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("failed prompt", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-                events = model_invocation_events(app_home)
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("failed prompt", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
+            events = model_invocation_events(app_home)
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(
             [event.event_type for event in events],
@@ -605,32 +558,26 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
     def test_openai_runtime_invalid_provider_json_is_sanitized(self) -> None:
         fake_http = InvalidJSONHTTP()
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("invalid json", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("invalid json", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, 1)
         assert_invocation_result_does_not_contain(
@@ -654,32 +601,26 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
     def test_openai_runtime_provider_response_without_text_is_sanitized(self) -> None:
         fake_http = RecordingOpenAIHTTP({"id": "resp_empty", "status": "completed", "output": []})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("empty output", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("empty output", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(len(fake_http.calls), 1)
         self.assertIsNone(traced.invocation_result.response_envelope)
@@ -722,32 +663,26 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                 ],
             }
         )
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                caller_plugin_source_root = root / "plugins"
-                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
-                activate_openai_plugin(app_home)
-                write_openai_caller_fixture(caller_plugin_source_root)
-                activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
-                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+        with patched_snapshot_openai_transport(fake_http), tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            caller_plugin_source_root = root / "plugins"
+            plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+            activate_openai_plugin(app_home)
+            write_openai_caller_fixture(caller_plugin_source_root)
+            activate_openai_caller_fixture(app_home, plugin_source_roots)
+            create_openai_connection_and_default(app_home)
+            grant_openai_model_infer(app_home, model_id="gpt-5.5")
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("secret leak", model_id="gpt-5.5"),
-                    provider_id=OPENAI_PROVIDER_ID,
-                    plugin_source_roots=plugin_source_roots,
-                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
-                )
-        finally:
-            urllib.request.urlopen = original_urlopen
-
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("secret leak", model_id="gpt-5.5"),
+                provider_id=OPENAI_PROVIDER_ID,
+                plugin_source_roots=plugin_source_roots,
+                vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+            )
         self.assertEqual(traced.invocation_result.invocation_state, "response_invalid")
         self.assertIsNone(traced.invocation_result.response_envelope)
         assert_invocation_result_does_not_contain(

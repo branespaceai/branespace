@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import json
+import sys
 import threading
 import unittest
 import urllib.error
@@ -13,6 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import branespace.app.services.plugin_management.lifecycle.commands as plugin_commands
+from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+    RuntimeArtifactModuleLoader,
+)
 from branespace.app.services.connections import onboard_connection
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
@@ -32,6 +37,10 @@ from tests.support.plugins.lifecycle import LOCAL_MODEL_CALLER_PLUGIN_ID
 OLLAMA_PROVIDER_ID = "ai.branespace.provider.ollama.local"
 
 OLLAMA_PROVIDER_MODULE_PATH = PLUGIN_SOURCE_ROOTS[0] / "provider.ollama" / "ollama_provider.py"
+OLLAMA_TRANSPORT_MODULE_NAME = "branespace_ollama_http_transport"
+OLLAMA_TRANSPORT_MODULE_PATH = (
+    PLUGIN_SOURCE_ROOTS[0] / "provider.ollama" / "branespace_ollama_http_transport.py"
+)
 
 
 def activate_local_model_caller(app_home: Path) -> None:
@@ -142,7 +151,8 @@ def assert_invocation_result_does_not_contain(
     )
 
 
-def load_ollama_provider_module():
+def load_ollama_provider_module(*, use_process_transport: bool = False):
+    transport = _load_ollama_transport_module()
     spec = importlib.util.spec_from_file_location(
         "branespace_test_ollama_provider",
         OLLAMA_PROVIDER_MODULE_PATH,
@@ -150,8 +160,101 @@ def load_ollama_provider_module():
     if spec is None or spec.loader is None:
         raise AssertionError("Unable to load Ollama provider runtime module.")
     module = importlib.util.module_from_spec(spec)
+    previous_transport = sys.modules.get(OLLAMA_TRANSPORT_MODULE_NAME)
+    sys.modules[OLLAMA_TRANSPORT_MODULE_NAME] = transport
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous_transport is None:
+            sys.modules.pop(OLLAMA_TRANSPORT_MODULE_NAME, None)
+        else:
+            sys.modules[OLLAMA_TRANSPORT_MODULE_NAME] = previous_transport
+    if not use_process_transport:
+        _install_in_process_ollama_transport_test_double(module, transport)
+    return module
+
+
+def _load_ollama_transport_module():
+    spec = importlib.util.spec_from_file_location(
+        OLLAMA_TRANSPORT_MODULE_NAME,
+        OLLAMA_TRANSPORT_MODULE_PATH,
+    )
+    if spec is None or spec.loader is None:
+        raise AssertionError("Unable to load Ollama transport runtime module.")
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _install_in_process_ollama_transport_test_double(module, transport) -> None:
+    class RejectRedirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, request, file_pointer, code, message, headers, new_url):
+            file_pointer.close()
+            raise module.OllamaProviderRuntimeError("provider HTTP failure")
+
+    def run(request, *, timeout):
+        try:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
+                RejectRedirects(),
+            )
+            with opener.open(request, timeout=timeout) as response:
+                return module._read_ollama_response_body(response)
+        except module.OllamaProviderRuntimeError as exc:
+            raise transport.OllamaHttpTransportError(str(exc)) from None
+        except TimeoutError as exc:
+            raise transport.OllamaHttpTransportError("provider timeout") from exc
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.close()
+            finally:
+                raise transport.OllamaHttpTransportError("provider HTTP failure") from exc
+        except urllib.error.URLError as exc:
+            message = (
+                "provider timeout"
+                if isinstance(exc.reason, TimeoutError)
+                else "provider network failure"
+            )
+            raise transport.OllamaHttpTransportError(message) from exc
+        except (http.client.HTTPException, OSError) as exc:
+            raise transport.OllamaHttpTransportError("provider network failure") from exc
+
+    module._RejectOllamaRedirects = RejectRedirects
+    module._run_ollama_http_transport_process = run
+
+
+@contextmanager
+def patched_snapshot_ollama_transport(http):
+    """Replace only the verified helper's private runner in one integration test."""
+
+    original_exec_module = RuntimeArtifactModuleLoader.exec_module
+
+    def exec_module(loader, module) -> None:
+        original_exec_module(loader, module)
+        if module.__name__ != OLLAMA_TRANSPORT_MODULE_NAME:
+            return
+
+        def run(request, *, timeout):
+            try:
+                with http(request, timeout=timeout) as response:
+                    return response.read(module.HTTP_MAX_RESPONSE_BYTES + 1)
+            except module.OllamaHttpTransportError:
+                raise
+            except TimeoutError as error:
+                raise module.OllamaHttpTransportError("provider timeout") from error
+            except urllib.error.HTTPError as error:
+                error.close()
+                raise module.OllamaHttpTransportError("provider HTTP failure") from error
+            except BaseException as error:
+                raise module.OllamaHttpTransportError("provider network failure") from error
+
+        module.run_ollama_http_transport_process = run
+
+    RuntimeArtifactModuleLoader.exec_module = exec_module
+    try:
+        yield
+    finally:
+        RuntimeArtifactModuleLoader.exec_module = original_exec_module
 
 
 class FakeModelInferRequest:

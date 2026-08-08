@@ -42,6 +42,10 @@ from tests.support.http.fakes import StaticStatusService
 PATH = "/api/v1/agent-runs/sequential/composition-options"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.sequential"
 AUTHORIZATION = "Bearer test-authority"
+MEMORY_RECALL_PROVIDER_ID = "ai.branespace.memory.local_vector.recall"
+MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.memory.local_vector.observe"
+MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
+MEMORY_SCOPE_ID = "agent.memory.scope.personal.v1"
 
 
 class SequentialHttpCompositionOptionsTests(unittest.TestCase):
@@ -126,7 +130,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
         self.assert_no_store(response)
         self.assertEqual(endpoint.calls, [])
 
-    def test_exact_query_returns_safe_mounted_options_and_forwards_empty_memory_set(self) -> None:
+    def test_exact_query_returns_safe_mounted_options_and_preserves_disabled_memory(self) -> None:
         projection = _ready_projection()
         endpoint = _Endpoint(projection)
 
@@ -171,17 +175,108 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             projection.computer_options[0].resource_reference,
         )
 
-    def test_query_is_exact_single_bounded_agent_provider_selector(self) -> None:
+    def test_exact_memory_candidate_is_validated_and_projected_without_authority(self) -> None:
+        projection = _ready_projection(memory_bound=True)
+        endpoint = _Endpoint(projection)
+        query = (
+            f"agent_provider_id={AGENT_PROVIDER_ID}"
+            f"&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+            f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+            f"&memory_scope_id={MEMORY_SCOPE_ID}"
+        )
+
+        response = self._client(endpoint).get(
+            f"{PATH}?{query}",
+            headers={"Authorization": AUTHORIZATION},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_no_store(response)
+        self.assertEqual(
+            endpoint.calls,
+            [
+                {
+                    "authority_scope": "app_home:/test",
+                    "agent_provider_id": AGENT_PROVIDER_ID,
+                    "memory_scope_candidates": (
+                        (
+                            MEMORY_RECALL_PROVIDER_ID,
+                            MEMORY_OBSERVE_PROVIDER_ID,
+                            MEMORY_SCOPE_ID,
+                        ),
+                    ),
+                }
+            ],
+        )
+        self.assertEqual(
+            response.json()["memory_bound_options"],
+            [
+                {
+                    "memory_recall_provider_id": MEMORY_RECALL_PROVIDER_ID,
+                    "memory_observe_provider_id": MEMORY_OBSERVE_PROVIDER_ID,
+                    "memory_plugin_id": MEMORY_PLUGIN_ID,
+                    "memory_scope_id": MEMORY_SCOPE_ID,
+                }
+            ],
+        )
+
+    def test_ineligible_memory_probe_keeps_disabled_mode_available(self) -> None:
+        endpoint = _Endpoint(_ready_projection())
+        query = (
+            f"agent_provider_id={AGENT_PROVIDER_ID}"
+            "&memory_recall_provider_id=memory.missing.recall"
+            "&memory_observe_provider_id=memory.missing.observe"
+            f"&memory_scope_id={MEMORY_SCOPE_ID}"
+        )
+
+        response = self._client(endpoint).get(
+            f"{PATH}?{query}",
+            headers={"Authorization": AUTHORIZATION},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_no_store(response)
+        self.assertTrue(response.json()["memory_disabled_available"])
+        self.assertEqual(response.json()["memory_bound_options"], [])
+
+    def test_query_rejects_partial_duplicate_unknown_overlong_and_reordered_inputs(self) -> None:
         endpoint = _Endpoint(_ready_projection())
         client = self._client(endpoint)
+        base = f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}"
         requests = (
             PATH,
-            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}&agent_provider_id=second",
-            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}&extra=value",
+            f"{base}&agent_provider_id=second",
+            f"{base}&extra=value",
             f"{PATH}?other={AGENT_PROVIDER_ID}",
             f"{PATH}?agent_provider_id=%20{AGENT_PROVIDER_ID}%20",
             f"{PATH}?agent_provider_id={'a' * 256}",
             f"{PATH}?agent_provider_id=agent%00provider",
+            f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}",
+            (
+                f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+            ),
+            (
+                f"{base}&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+                f"&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+                f"&memory_scope_id={MEMORY_SCOPE_ID}"
+            ),
+            (
+                f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+                f"&memory_recall_provider_id=second"
+                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+                f"&memory_scope_id={MEMORY_SCOPE_ID}"
+            ),
+            (
+                f"{base}&memory_recall_provider_id={'a' * 256}"
+                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+                f"&memory_scope_id={MEMORY_SCOPE_ID}"
+            ),
+            (
+                f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+                f"&memory_scope_id={'a.' + ('b' * 254)}"
+            ),
         )
 
         for request_path in requests:
@@ -306,7 +401,7 @@ class _Endpoint:
         return self.projection
 
 
-def _ready_projection() -> SequentialRunCompositionOptionsProjection:
+def _ready_projection(*, memory_bound: bool = False) -> SequentialRunCompositionOptionsProjection:
     descriptor = _descriptor()
     return SequentialRunCompositionOptionsProjection(
         execution_profile="agent.run.sequential.trusted_host.v1",
@@ -321,7 +416,18 @@ def _ready_projection() -> SequentialRunCompositionOptionsProjection:
             ),
         ),
         memory_disabled_available=True,
-        memory_bound_options=(),
+        memory_bound_options=(
+            (
+                SequentialRunMemoryBoundOptionProjection(
+                    memory_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+                    memory_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+                    memory_plugin_id=MEMORY_PLUGIN_ID,
+                    memory_scope_id=MEMORY_SCOPE_ID,
+                ),
+            )
+            if memory_bound
+            else ()
+        ),
         computer_options=(
             SequentialRunComputerOptionProjection(
                 resource_reference=descriptor.resource_reference,

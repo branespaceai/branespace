@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import unittest
 import urllib.error
@@ -27,6 +26,12 @@ from branespace.kernel.domain.models.model_embedding import (
     ModelEmbeddingVectorSpace,
 )
 from tests.support.connections.fixtures import PLUGIN_SOURCE_ROOTS, initialized_home
+from tests.support.models.ollama_inference_runtime import (
+    load_ollama_provider_module as load_ollama_provider_module,
+)
+from tests.support.models.ollama_inference_runtime import (
+    patched_snapshot_ollama_transport as patched_snapshot_ollama_transport,
+)
 from tests.support.models.ollama_runtime import (
     DIGEST_A,
     OLLAMA_CONNECTION_TYPE_ID,
@@ -44,8 +49,6 @@ from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 OLLAMA_PLUGIN_DIRECTORY = PROJECT_ROOT / "plugins" / "provider.ollama"
 
 OLLAMA_MANIFEST_PATH = OLLAMA_PLUGIN_DIRECTORY / "plugin.json"
-
-OLLAMA_PROVIDER_MODULE_PATH = OLLAMA_PLUGIN_DIRECTORY / "ollama_provider.py"
 
 OLLAMA_INFERENCE_PROVIDER_ID = "ai.branespace.provider.ollama.local"
 
@@ -66,18 +69,6 @@ DIGEST_B = "b" * 64
 
 def manifest_mapping() -> dict[str, Any]:
     return json.loads(OLLAMA_MANIFEST_PATH.read_text(encoding="utf-8"))
-
-
-def load_ollama_provider_module():
-    spec = importlib.util.spec_from_file_location(
-        "test_ollama_embedding_provider_runtime_module",
-        OLLAMA_PROVIDER_MODULE_PATH,
-    )
-    if spec is None or spec.loader is None:
-        raise AssertionError("Ollama provider module spec is unavailable")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def required_provider_callable(provider, name: str):
