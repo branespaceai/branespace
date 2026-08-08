@@ -44,6 +44,14 @@ _LAZY_EXPORTS = {
         "tools.release_support.gates",
         "run_direct_acceptance_gate",
     ),
+    "run_agentic_engine_test_suite": (
+        "tools.release_support.external_tests",
+        "run_agentic_engine_test_suite",
+    ),
+    "run_macos_computer_test_suite": (
+        "tools.release_support.external_tests",
+        "run_macos_computer_test_suite",
+    ),
     "run_non_live_release_tests": (
         "tools.release_support.non_live",
         "run_non_live_release_tests",

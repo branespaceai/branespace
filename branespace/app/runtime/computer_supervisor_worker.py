@@ -1,7 +1,7 @@
 """Clean-exec worker for one exact computer provider callback.
 
 The module intentionally has no public API.  It is entered only through
-``sys.executable -I -m`` by :mod:`computer_supervisor`.
+``sys.executable -I -B -m`` by :mod:`computer_supervisor`.
 """
 
 from __future__ import annotations

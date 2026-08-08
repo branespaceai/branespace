@@ -38,6 +38,8 @@ class ReleaseToolTests(unittest.TestCase):
                 "build",
                 "all",
                 "smoke",
+                "agentic-engine-tests",
+                "macos-computer-tests",
                 "verify-rebuild",
                 "install-dependencies",
                 "install-server",
@@ -110,6 +112,34 @@ class ReleaseToolTests(unittest.TestCase):
                 )
             ).command,
             "smoke",
+        )
+        self.assertEqual(
+            parser.parse_args(
+                (
+                    "agentic-engine-tests",
+                    "--runtime-pin",
+                    runtime_pin,
+                    "--dependency-wheelhouse",
+                    "/tmp/wheels",
+                    "--artifact-dir",
+                    "/tmp/release-artifacts",
+                )
+            ).command,
+            "agentic-engine-tests",
+        )
+        self.assertEqual(
+            parser.parse_args(
+                (
+                    "macos-computer-tests",
+                    "--runtime-pin",
+                    runtime_pin,
+                    "--dependency-wheelhouse",
+                    "/tmp/wheels",
+                    "--artifact-dir",
+                    "/tmp/release-artifacts",
+                )
+            ).command,
+            "macos-computer-tests",
         )
         self.assertEqual(
             parser.parse_args(

@@ -525,6 +525,7 @@ def launch_agent_run_sequential_worker(
             (
                 sys.executable,
                 "-I",
+                "-B",
                 "-m",
                 _WORKER_MODULE,
                 str(child_control.fileno()),

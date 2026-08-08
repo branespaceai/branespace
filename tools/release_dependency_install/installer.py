@@ -86,7 +86,7 @@ class _InputCustody:
 
 
 @dataclass(frozen=True, slots=True)
-class _ServerSmokePlan:
+class _QualifiedEnvironmentPlan:
     environment: FreshEnvironment
     custody: _InputCustody
     dependency_wheels: Mapping[str, LockedWheel]
@@ -269,7 +269,46 @@ def qualified_server_smoke_environment(
         _validate_server_smoke_plan_current(plan)
 
 
-def _validate_server_smoke_plan_current(plan: _ServerSmokePlan) -> None:
+@contextmanager
+def qualified_external_test_environment(
+    *,
+    runtime_pin: str,
+    dependency_wheelhouse: Path,
+    artifact_directory: Path,
+    python: Path,
+) -> Iterator[Path]:
+    """Yield an exact dev-lock environment with noneditable R-bound Core."""
+
+    plan = _prepare_external_test_environment(
+        runtime_pin=runtime_pin,
+        dependency_wheelhouse=dependency_wheelhouse,
+        artifact_directory=artifact_directory,
+        python=python,
+    )
+    installed = _install(
+        plan.environment,
+        custody=plan.custody,
+        dependency_wheels=plan.dependency_wheels,
+        core_archive=plan.core_archive,
+        expected_packages=plan.expected_packages,
+        installed_wheels=plan.installed_wheels,
+    )
+    try:
+        yield installed
+    except BaseException as primary:
+        try:
+            _validate_external_test_plan_current(plan)
+        except BaseException as secondary:
+            primary.add_note(
+                "final external test environment validation also failed: "
+                f"{type(secondary).__name__}: {secondary}"
+            )
+        raise
+    else:
+        _validate_external_test_plan_current(plan)
+
+
+def _validate_install_plan_current(plan: _QualifiedEnvironmentPlan) -> None:
     validate_installed_environment(
         plan.environment,
         expected_packages=plan.expected_packages,
@@ -283,13 +322,21 @@ def _validate_server_smoke_plan_current(plan: _ServerSmokePlan) -> None:
     )
 
 
+def _validate_server_smoke_plan_current(plan: _QualifiedEnvironmentPlan) -> None:
+    _validate_install_plan_current(plan)
+
+
+def _validate_external_test_plan_current(plan: _QualifiedEnvironmentPlan) -> None:
+    _validate_install_plan_current(plan)
+
+
 def _prepare_server_smoke_environment(
     *,
     runtime_pin: str,
     dependency_wheelhouse: Path,
     artifact_directory: Path,
     python: Path,
-) -> _ServerSmokePlan:
+) -> _QualifiedEnvironmentPlan:
 
     require_isolated_release_interpreter(context="server smoke environment installation")
     validate_release_inputs(runtime_pin=runtime_pin)
@@ -326,13 +373,69 @@ def _prepare_server_smoke_environment(
         "pip": QUALIFIED_PIP_VERSION,
         "branespace": CORE_VERSION,
     }
-    return _ServerSmokePlan(
+    return _QualifiedEnvironmentPlan(
         environment=environment,
         custody=_InputCustody(
             runtime_pin=runtime_pin,
             dev_lock_bytes=dev_lock_bytes,
             wheelhouse=wheelhouse,
             server_lock_bytes=server_lock_bytes,
+            artifacts=artifacts,
+        ),
+        dependency_wheels=selected,
+        core_archive=artifacts.wheel,
+        expected_packages=expected,
+        installed_wheels=installed_wheels,
+    )
+
+
+def _prepare_external_test_environment(
+    *,
+    runtime_pin: str,
+    dependency_wheelhouse: Path,
+    artifact_directory: Path,
+    python: Path,
+) -> _QualifiedEnvironmentPlan:
+    require_isolated_release_interpreter(context="external test environment installation")
+    validate_release_inputs(runtime_pin=runtime_pin)
+    dev_lock_bytes = _read_runtime_lock(DEV_LOCK)
+    wheelhouse = inspect_locked_wheelhouse(
+        dependency_wheelhouse,
+        dev_lock_bytes,
+        include_bundled_pip=True,
+    )
+    artifacts = inspect_core_artifacts(
+        artifact_directory,
+        runtime_pin=runtime_pin,
+        compatibility_lock=None,
+    )
+    environment = inspect_fresh_environment(python)
+    _require_separate_paths(
+        REPOSITORY_ROOT.resolve(),
+        wheelhouse.root,
+        artifacts.root,
+        environment.prefix,
+    )
+    selected = {name: wheelhouse[name] for name in (*DEV_LOCKED_VERSIONS, "pip")}
+    installed_wheels = _dependency_install_wheels(selected)
+    installed_wheels["branespace"] = LockedWheel(
+        filename=artifacts.wheel.name,
+        version=CORE_VERSION,
+        sha256=hashlib.sha256(artifacts.wheel_bytes).hexdigest(),
+        contents=artifacts.wheel_bytes,
+        source_url=artifacts.wheel.as_uri(),
+    )
+    expected = {
+        **DEV_LOCKED_VERSIONS,
+        "pip": QUALIFIED_PIP_VERSION,
+        "branespace": CORE_VERSION,
+    }
+    return _QualifiedEnvironmentPlan(
+        environment=environment,
+        custody=_InputCustody(
+            runtime_pin=runtime_pin,
+            dev_lock_bytes=dev_lock_bytes,
+            wheelhouse=wheelhouse,
             artifacts=artifacts,
         ),
         dependency_wheels=selected,
@@ -677,5 +780,6 @@ __all__ = (
     "install_dependencies",
     "install_server_environment",
     "install_server_smoke_environment",
+    "qualified_external_test_environment",
     "qualified_server_smoke_environment",
 )

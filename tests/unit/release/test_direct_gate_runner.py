@@ -283,6 +283,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             "verified_rebuild_directory": "/qualified/rebuild",
             "evidence_directory": "/qualified/evidence",
             "core_runtime": "/qualified/core",
+            "release_tool": "/qualified/core/tools/release.py",
             "agentic_engine_repository": "/qualified/agentic",
             "memory_repository": "/qualified/memory",
             "macos_computer_repository": "/qualified/computer",
@@ -298,7 +299,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                 expected_python=Path("/qualified/python"),
             )
             self.assertEqual(arguments[0], "/qualified/python", gate_id)
-            if "tools/release.py" in arguments:
+            if any(argument.endswith("tools/release.py") for argument in arguments):
                 self.assertEqual(arguments[1:4], ("-I", "-S", "-B"), gate_id)
             else:
                 self.assertEqual(arguments[1], "-B", gate_id)

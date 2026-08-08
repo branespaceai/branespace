@@ -8,6 +8,48 @@ from tools import release
 
 
 class ReleaseGateCliTests(unittest.TestCase):
+    def test_main_delegates_the_installed_agentic_engine_suite(self) -> None:
+        runtime_pin = "a" * 40
+        argv = (
+            "agentic-engine-tests",
+            "--runtime-pin",
+            runtime_pin,
+            "--dependency-wheelhouse",
+            "/private/tmp/wheelhouse",
+            "--artifact-dir",
+            "/private/tmp/artifacts",
+        )
+
+        with patch.object(release, "run_agentic_engine_test_suite") as run:
+            self.assertEqual(release.main(argv), 0)
+
+        run.assert_called_once_with(
+            runtime_pin=runtime_pin,
+            dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+            artifact_directory=Path("/private/tmp/artifacts"),
+        )
+
+    def test_main_delegates_the_installed_macos_computer_suite(self) -> None:
+        runtime_pin = "a" * 40
+        argv = (
+            "macos-computer-tests",
+            "--runtime-pin",
+            runtime_pin,
+            "--dependency-wheelhouse",
+            "/private/tmp/wheelhouse",
+            "--artifact-dir",
+            "/private/tmp/artifacts",
+        )
+
+        with patch.object(release, "run_macos_computer_test_suite") as run:
+            self.assertEqual(release.main(argv), 0)
+
+        run.assert_called_once_with(
+            runtime_pin=runtime_pin,
+            dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+            artifact_directory=Path("/private/tmp/artifacts"),
+        )
+
     def test_parser_exposes_the_closed_offline_install_surfaces(self) -> None:
         parser = release._build_parser()
         runtime_pin = "a" * 40

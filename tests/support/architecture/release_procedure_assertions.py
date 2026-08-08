@@ -16,6 +16,7 @@ from tools.compatibility_lock import (
 
 ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
 DEPENDENCY_WHEELHOUSE_GATES = {
+    "agentic_engine_test_suite",
     "artifact_install_smoke",
     "core_artifact_build",
     "core_non_live_test_suite",
@@ -23,6 +24,7 @@ DEPENDENCY_WHEELHOUSE_GATES = {
     "four_role_cli_live",
     "four_role_http_live",
     "installed_loopback_server_smoke",
+    "macos_computer_test_suite",
     "memory_revectorization_live",
     "ollama_embedding_source_live",
     "ollama_embedding_target_live",
@@ -41,10 +43,20 @@ FOUR_ROLE_GATES = (
     "sensitive_content_scan",
     "sqlite_integrity_foreign_keys",
 )
-EXTERNAL_SUITE_GATES = {
-    "agentic_engine_test_suite",
-    "macos_computer_test_suite",
-    "memory_test_suite",
+EXTERNAL_SUITE_TEMPLATES = {
+    "agentic_engine_test_suite": (
+        "{runtime_python} -I -S -B {release_tool} "
+        "agentic-engine-tests --runtime-pin {runtime_pin} "
+        "--dependency-wheelhouse {dependency_wheelhouse} "
+        "--artifact-dir {artifact_directory}"
+    ),
+    "macos_computer_test_suite": (
+        "{runtime_python} -I -S -B {release_tool} "
+        "macos-computer-tests --runtime-pin {runtime_pin} "
+        "--dependency-wheelhouse {dependency_wheelhouse} "
+        "--artifact-dir {artifact_directory}"
+    ),
+    "memory_test_suite": "{external_python} -B -m unittest discover -s tests -v",
 }
 
 
@@ -76,9 +88,10 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()
         if "tools/release.py" in procedure["command_template"]
+        or "{release_tool}" in procedure["command_template"]
         or "tools/four_role_acceptance.py" in procedure["command_template"]
     }
-    test.assertEqual(len(qualified_templates), 15)
+    test.assertEqual(len(qualified_templates), 17)
     for template in qualified_templates.values():
         test.assertIn(" -I -S -B ", template)
         test.assertNotIn("{runtime_python} -B tools/release.py", template)
@@ -102,10 +115,10 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         procedures["architecture_contracts"]["command_template"],
         "{runtime_python} -B tools/architecture_guard.py --check",
     )
-    for gate_id in EXTERNAL_SUITE_GATES:
+    for gate_id, expected_template in EXTERNAL_SUITE_TEMPLATES.items():
         test.assertEqual(
             procedures[gate_id]["command_template"],
-            "{external_python} -B -m unittest discover -s tests -v",
+            expected_template,
         )
     test.assertNotIn(" -I -S ", procedures["architecture_contracts"]["command_template"])
     test.assertIn("--no-cache", procedures["ruff_lint"]["command_template"])

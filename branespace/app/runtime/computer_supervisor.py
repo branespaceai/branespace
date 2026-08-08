@@ -748,6 +748,7 @@ def _launch_worker_with_fork_gate_held(
             executable_arguments=(
                 sys.executable,
                 "-I",
+                "-B",
                 "-m",
                 _WORKER_MODULE,
             ),

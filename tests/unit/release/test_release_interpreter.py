@@ -9,7 +9,14 @@ from unittest.mock import Mock, call, patch
 
 from tools import release
 from tools.release_dependency_install import environment as install_environment
-from tools.release_support import build, environment, identity, non_live, smoke
+from tools.release_support import (
+    build,
+    environment,
+    external_tests,
+    identity,
+    non_live,
+    smoke,
+)
 from tools.release_support.identity import REPOSITORY_ROOT
 
 
@@ -29,6 +36,81 @@ class ReleaseInterpreterAuthorityTests(unittest.TestCase):
 
 
 class QualifiedReleaseCommandTests(unittest.TestCase):
+    def test_external_suites_run_full_and_zero_skip_core_tests_in_installed_r(self) -> None:
+        runtime_pin = "a" * 40
+        cases = (
+            (
+                external_tests.run_agentic_engine_test_suite,
+                external_tests._AGENTIC_ENGINE_CORE_INTEGRATION_TESTS,
+                "Agentic Engine",
+            ),
+            (
+                external_tests.run_macos_computer_test_suite,
+                external_tests._MACOS_CORE_INTEGRATION_TESTS,
+                "macOS computer",
+            ),
+        )
+        for function, exact_tests, label in cases:
+            with self.subTest(label=label):
+                repository = Path("/private/tmp/external-repository")
+                qualified = Mock(environment={"PATH": "/usr/bin:/bin"})
+                with (
+                    patch.object(external_tests, "validate_release_inputs") as validate,
+                    patch.object(
+                        external_tests,
+                        "_canonical_external_repository",
+                        return_value=repository,
+                    ),
+                    patch.object(
+                        external_tests,
+                        "qualified_dev_environment",
+                    ) as release_environment,
+                    patch.object(external_tests, "_create_without_pip_environment"),
+                    patch.object(
+                        external_tests,
+                        "qualified_external_test_environment",
+                    ) as install,
+                    patch.object(external_tests, "run_command") as run,
+                ):
+                    release_environment.return_value.__enter__.return_value = qualified
+                    install.return_value.__enter__.side_effect = lambda: install.call_args.kwargs[
+                        "python"
+                    ]
+                    function(
+                        runtime_pin=runtime_pin,
+                        dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                        artifact_directory=Path("/private/tmp/artifacts"),
+                    )
+
+                self.assertEqual(
+                    validate.call_args_list,
+                    [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+                )
+                self.assertEqual(qualified.require_current.call_count, 3)
+                installed_python = install.call_args.kwargs["python"]
+                commands = [item.args[0] for item in run.call_args_list]
+                self.assertEqual(
+                    commands[0],
+                    (
+                        str(installed_python),
+                        "-B",
+                        "-m",
+                        "unittest",
+                        "discover",
+                        "-s",
+                        "tests",
+                        "-v",
+                    ),
+                )
+                self.assertEqual(commands[1][:3], (str(installed_python), "-B", "-c"))
+                self.assertEqual(commands[1][4:], exact_tests)
+                self.assertEqual(run.call_args_list[0].kwargs["cwd"], repository)
+                self.assertEqual(run.call_args_list[1].kwargs["cwd"], repository)
+                child_environment = run.call_args_list[0].kwargs["environment"]
+                exact_core = str(REPOSITORY_ROOT.resolve(strict=True))
+                self.assertEqual(child_environment["BRANESPACE_CORE_ROOT"], exact_core)
+                self.assertEqual(child_environment["BRANESPACE_REPO"], exact_core)
+
     def test_dev_environment_reuses_one_wheelhouse_snapshot(self) -> None:
         wheelhouse = Mock()
         qualified = environment.QualifiedDevEnvironment(

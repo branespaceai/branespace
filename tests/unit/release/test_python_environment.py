@@ -618,6 +618,129 @@ class DependencyInstallerTests(unittest.TestCase):
             raise RuntimeError("primary smoke failure")
         self.assertIn("final drift", "\n".join(caught.exception.__notes__))
 
+    def test_external_test_plan_installs_full_dev_lock_and_exact_core(self) -> None:
+        runtime_pin = "a" * 40
+        lock_bytes = b"exact development lock\n"
+        wheel_names = (*dependency_installer.DEV_LOCKED_VERSIONS, "pip")
+        wheels = {
+            name: _locked_wheel(
+                name,
+                (
+                    dependency_installer.QUALIFIED_PIP_VERSION
+                    if name == "pip"
+                    else dependency_installer.DEV_LOCKED_VERSIONS[name]
+                ),
+                f"{name} wheel".encode(),
+                source_url=f"https://example.invalid/{name}.whl",
+            )
+            for name in wheel_names
+        }
+        wheelhouse = mock.MagicMock(root=Path("/private/tmp/dev-wheelhouse"))
+        wheelhouse.__getitem__.side_effect = wheels.__getitem__
+        core_bytes = _core_wheel_bytes()
+        artifact_root = Path("/private/tmp/core-artifacts")
+        artifacts = mock.Mock(
+            root=artifact_root,
+            wheel=artifact_root / "branespace-0.1.0rc1-py3-none-any.whl",
+            wheel_bytes=core_bytes,
+        )
+        environment = _fresh_environment(self.root / "external-test-venv")
+        with (
+            mock.patch.object(dependency_installer, "require_isolated_release_interpreter"),
+            mock.patch.object(dependency_installer, "validate_release_inputs") as validate,
+            mock.patch.object(
+                dependency_installer,
+                "_read_runtime_lock",
+                return_value=lock_bytes,
+            ),
+            mock.patch.object(
+                dependency_installer,
+                "inspect_locked_wheelhouse",
+                return_value=wheelhouse,
+            ) as inspect_wheelhouse,
+            mock.patch.object(
+                dependency_installer,
+                "inspect_core_artifacts",
+                return_value=artifacts,
+            ) as inspect_artifacts,
+            mock.patch.object(
+                dependency_installer,
+                "inspect_fresh_environment",
+                return_value=environment,
+            ),
+            mock.patch.object(dependency_installer, "_require_separate_paths"),
+        ):
+            plan = dependency_installer._prepare_external_test_environment(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=wheelhouse.root,
+                artifact_directory=artifact_root,
+                python=environment.python,
+            )
+
+        validate.assert_called_once_with(runtime_pin=runtime_pin)
+        inspect_wheelhouse.assert_called_once_with(
+            wheelhouse.root,
+            lock_bytes,
+            include_bundled_pip=True,
+        )
+        inspect_artifacts.assert_called_once_with(
+            artifact_root,
+            runtime_pin=runtime_pin,
+            compatibility_lock=None,
+        )
+        self.assertEqual(set(plan.dependency_wheels), set(wheel_names))
+        self.assertEqual(
+            plan.expected_packages,
+            {
+                **dependency_installer.DEV_LOCKED_VERSIONS,
+                "pip": dependency_installer.QUALIFIED_PIP_VERSION,
+                "branespace": dependency_installer.CORE_VERSION,
+            },
+        )
+        self.assertEqual(set(plan.installed_wheels), {*wheel_names, "branespace"})
+        self.assertTrue(all(plan.installed_wheels[name].source_url is None for name in wheel_names))
+        installed_core = plan.installed_wheels["branespace"]
+        self.assertEqual(installed_core.contents, core_bytes)
+        self.assertEqual(installed_core.source_url, artifacts.wheel.as_uri())
+        self.assertIs(plan.custody.artifacts, artifacts)
+        self.assertIsNone(plan.custody.server_lock_bytes)
+
+    def test_external_test_context_preserves_primary_and_reports_final_drift(self) -> None:
+        plan = mock.Mock(
+            environment=mock.sentinel.environment,
+            custody=mock.sentinel.custody,
+            dependency_wheels={},
+            expected_packages={},
+            installed_wheels={},
+            core_archive=Path("/private/tmp/core.whl"),
+        )
+        with (
+            mock.patch.object(
+                dependency_installer,
+                "_prepare_external_test_environment",
+                return_value=plan,
+            ),
+            mock.patch.object(
+                dependency_installer,
+                "_install",
+                return_value=Path("/private/tmp/release-venv/bin/python"),
+            ),
+            mock.patch.object(
+                dependency_installer,
+                "_validate_external_test_plan_current",
+                side_effect=ReleaseValidationError("final artifact drift"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "primary external test failure") as caught,
+            dependency_installer.qualified_external_test_environment(
+                runtime_pin="0" * 40,
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                artifact_directory=Path("/private/tmp/artifacts"),
+                python=Path("/private/tmp/release-venv/bin/python"),
+            ),
+        ):
+            raise RuntimeError("primary external test failure")
+        self.assertIn("final artifact drift", "\n".join(caught.exception.__notes__))
+
 
 class _LateEntryIterator:
     def __init__(

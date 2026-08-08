@@ -101,6 +101,7 @@ FOUR_ROLE_DERIVED_GATES = frozenset(
 )
 DEPENDENCY_WHEELHOUSE_GATES = frozenset(
     {
+        "agentic_engine_test_suite",
         "artifact_install_smoke",
         "core_artifact_build",
         "core_non_live_test_suite",
@@ -108,6 +109,7 @@ DEPENDENCY_WHEELHOUSE_GATES = frozenset(
         "four_role_cli_live",
         "four_role_http_live",
         "installed_loopback_server_smoke",
+        "macos_computer_test_suite",
         "memory_revectorization_live",
         "ollama_embedding_source_live",
         "ollama_embedding_target_live",
@@ -255,7 +257,9 @@ def _validate_procedure_command(procedure: Mapping[str, object]) -> None:
     ):
         raise CompatibilityLockError("acceptance procedure command is not shell-free")
     release_positions = [
-        index for index, token in enumerate(arguments) if token.endswith("tools/release.py")
+        index
+        for index, token in enumerate(arguments)
+        if token == "{release_tool}" or token.endswith("tools/release.py")
     ]
     four_role_positions = [
         index
@@ -265,24 +269,35 @@ def _validate_procedure_command(procedure: Mapping[str, object]) -> None:
     if release_positions or four_role_positions:
         if release_positions and four_role_positions:
             raise CompatibilityLockError("acceptance procedure authority command is ambiguous")
-        expected = (
-            "{runtime_python}",
-            "-I",
-            "-S",
-            "-B",
-            "tools/release.py",
-        )
-        positions = release_positions
-        if four_role_positions:
-            expected = (
-                "{installed_python}",
+        expected_prefixes = {
+            (
+                "{runtime_python}",
                 "-I",
                 "-S",
                 "-B",
-                "{core_runtime}/tools/four_role_acceptance.py",
-            )
+                "tools/release.py",
+            ),
+            (
+                "{runtime_python}",
+                "-I",
+                "-S",
+                "-B",
+                "{release_tool}",
+            ),
+        }
+        positions = release_positions
+        if four_role_positions:
+            expected_prefixes = {
+                (
+                    "{installed_python}",
+                    "-I",
+                    "-S",
+                    "-B",
+                    "{core_runtime}/tools/four_role_acceptance.py",
+                )
+            }
             positions = four_role_positions
-        if positions != [4] or tuple(arguments[:5]) != expected:
+        if positions != [4] or tuple(arguments[:5]) not in expected_prefixes:
             raise CompatibilityLockError(
                 "acceptance authority procedure requires exact Python -I -S -B isolation"
             )

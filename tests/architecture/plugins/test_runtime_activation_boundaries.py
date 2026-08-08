@@ -60,6 +60,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertNotIn("importlib", parent_source)
         self.assertNotIn("runtime_import_scope", parent_source)
         self.assertIn('"-I"', parent_source)
+        self.assertIn('"-B"', parent_source)
 
         process_tree = ast.parse(process_path.read_text(encoding="utf-8"))
         direct_handler_calls = [

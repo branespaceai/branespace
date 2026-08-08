@@ -31,7 +31,9 @@ from tools.release_support import (  # noqa: E402 - direct-script path bootstrap
     create_tag_receipt,
     install_dependencies,
     install_server_environment,
+    run_agentic_engine_test_suite,
     run_direct_acceptance_gate,
+    run_macos_computer_test_suite,
     run_non_live_release_tests,
     run_regression_artifact_smoke,
     smoke_fresh_install,
@@ -115,6 +117,28 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_runtime_pin_argument(smoke)
     smoke.add_argument("--dependency-wheelhouse", required=True, type=Path)
     smoke.add_argument("artifact_dir", type=Path)
+    agentic_engine_tests = subparsers.add_parser(
+        "agentic-engine-tests",
+        help="run the Agentic Engine suite under an exact installed Core artifact",
+    )
+    _add_runtime_pin_argument(agentic_engine_tests)
+    agentic_engine_tests.add_argument(
+        "--dependency-wheelhouse",
+        required=True,
+        type=Path,
+    )
+    agentic_engine_tests.add_argument("--artifact-dir", required=True, type=Path)
+    macos_computer_tests = subparsers.add_parser(
+        "macos-computer-tests",
+        help="run the macOS provider suite under an exact installed Core artifact",
+    )
+    _add_runtime_pin_argument(macos_computer_tests)
+    macos_computer_tests.add_argument(
+        "--dependency-wheelhouse",
+        required=True,
+        type=Path,
+    )
+    macos_computer_tests.add_argument("--artifact-dir", required=True, type=Path)
     verify_rebuild = subparsers.add_parser(
         "verify-rebuild",
         help="rebuild exact R and compare both archives to the final lock",
@@ -261,6 +285,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dependency_wheelhouse=args.dependency_wheelhouse,
             )
             print(f"Fresh non-editable install smoke passed for {CORE_VERSION}.")
+            return 0
+        if args.command == "agentic-engine-tests":
+            run_agentic_engine_test_suite(
+                runtime_pin=args.runtime_pin,
+                dependency_wheelhouse=args.dependency_wheelhouse,
+                artifact_directory=args.artifact_dir,
+            )
+            print("Exact Agentic Engine test suite passed.")
+            return 0
+        if args.command == "macos-computer-tests":
+            run_macos_computer_test_suite(
+                runtime_pin=args.runtime_pin,
+                dependency_wheelhouse=args.dependency_wheelhouse,
+                artifact_directory=args.artifact_dir,
+            )
+            print("Exact macOS computer-resource test suite passed.")
             return 0
         if args.command == "verify-rebuild":
             artifacts = verify_rebuild_artifacts(

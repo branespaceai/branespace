@@ -309,8 +309,14 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                     declaration=fixture.declaration,
                 )
             self.assertEqual(
-                launched_arguments[0][:4],
-                (sys.executable, "-I", "-m", "branespace.app.runtime.computer_supervisor_worker"),
+                launched_arguments[0][:5],
+                (
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-m",
+                    "branespace.app.runtime.computer_supervisor_worker",
+                ),
             )
             self.assertFalse(hasattr(proxy, "_process"))
             self.assertTrue(
