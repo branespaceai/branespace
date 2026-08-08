@@ -643,18 +643,40 @@ class OllamaLockCaptureTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_capture_rejects_ambiguous_selected_model_inventory(self) -> None:
+        prefixed = self._inventory(INFERENCE_MODEL_ID, INFERENCE_MODEL_DIGEST)
+        prefixed["digest"] = f"sha256:{INFERENCE_MODEL_DIGEST}"
+        with self.assertRaisesRegex(ReleaseValidationError, "inventory identity"):
+            lock_creation_ollama._model_inventory({"models": [prefixed]})
+
+        wrong = lock_creation_ollama._model_inventory(
+            {"models": [self._inventory(INFERENCE_MODEL_ID, "0" * 64)]}
+        )
+        with (
+            patch.object(lock_creation_ollama, "_request_json") as request,
+            self.assertRaisesRegex(ReleaseValidationError, "digest is not qualified"),
+        ):
+            lock_creation_ollama._capture_model(
+                "http://127.0.0.1:11434",
+                inventory=wrong,
+                model_id=INFERENCE_MODEL_ID,
+                capability="completion",
+                expected_digest=INFERENCE_MODEL_DIGEST,
+                dimensions_required=False,
+            )
+        request.assert_not_called()
+
         executable = self._executable()
         inventory = {
             "models": [
                 {
                     "name": INFERENCE_MODEL_ID,
                     "model": INFERENCE_MODEL_ID,
-                    "digest": f"sha256:{INFERENCE_MODEL_DIGEST}",
+                    "digest": INFERENCE_MODEL_DIGEST,
                 },
                 {
                     "name": "qualified-alias:latest",
                     "model": INFERENCE_MODEL_ID,
-                    "digest": f"sha256:{INFERENCE_MODEL_DIGEST}",
+                    "digest": INFERENCE_MODEL_DIGEST,
                 },
             ]
         }
@@ -772,7 +794,7 @@ class OllamaLockCaptureTests(unittest.TestCase):
 
     @staticmethod
     def _inventory(model_id: str, digest: str) -> dict[str, object]:
-        return {"name": model_id, "model": model_id, "digest": f"sha256:{digest}"}
+        return {"name": model_id, "model": model_id, "digest": digest}
 
     @staticmethod
     def _executable() -> lock_creation_ollama._ExecutableCapture:

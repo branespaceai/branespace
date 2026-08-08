@@ -35,7 +35,7 @@ MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 MAX_HTTP_BYTES = 8 * 1024 * 1024
 MAX_MODEL_INVENTORY = 4096
 VERSION_PATTERN = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
-SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+API_DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +78,7 @@ def capture_ollama(
         inventory=inventory,
         model_id=inference_model_id,
         capability="completion",
-        expected_digest=f"sha256:{INFERENCE_MODEL_DIGEST}",
+        expected_digest=INFERENCE_MODEL_DIGEST,
         dimensions_required=False,
     )
     source, source_show_digest = _capture_model(
@@ -86,7 +86,7 @@ def capture_ollama(
         inventory=inventory,
         model_id=embedding_source_model_id,
         capability="embedding",
-        expected_digest=f"sha256:{SOURCE_EMBEDDING_MODEL_DIGEST}",
+        expected_digest=SOURCE_EMBEDDING_MODEL_DIGEST,
         dimensions_required=True,
     )
     target, target_show_digest = _capture_model(
@@ -94,7 +94,7 @@ def capture_ollama(
         inventory=inventory,
         model_id=embedding_target_model_id,
         capability="embedding",
-        expected_digest=f"sha256:{TARGET_EMBEDDING_MODEL_DIGEST}",
+        expected_digest=TARGET_EMBEDDING_MODEL_DIGEST,
         dimensions_required=True,
     )
     if target["dimensions"] != TARGET_EMBEDDING_DIMENSIONS:
@@ -171,7 +171,10 @@ def _capture_model(
         or capability not in capabilities
     ):
         raise ReleaseValidationError("a selected Ollama model lacks its required capability")
-    result: dict[str, object] = {"model_id": model_id, "manifest_sha256": digest}
+    result: dict[str, object] = {
+        "model_id": model_id,
+        "manifest_sha256": f"sha256:{digest}",
+    }
     if dimensions_required:
         result["dimensions"] = _embedding_dimensions(show)
     return result, show_digest
@@ -197,7 +200,7 @@ def _model_inventory(value: object) -> tuple[dict[str, object], ...]:
             or type(digest) is not str
             or not name
             or name in seen_names
-            or SHA256_PATTERN.fullmatch(digest) is None
+            or API_DIGEST_PATTERN.fullmatch(digest) is None
         ):
             raise ReleaseValidationError("Ollama model inventory identity is invalid")
         seen_names.add(name)
