@@ -41,6 +41,11 @@ FOUR_ROLE_GATES = (
     "sensitive_content_scan",
     "sqlite_integrity_foreign_keys",
 )
+EXTERNAL_SUITE_GATES = {
+    "agentic_engine_test_suite",
+    "macos_computer_test_suite",
+    "memory_test_suite",
+}
 
 
 def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
@@ -97,6 +102,11 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         procedures["architecture_contracts"]["command_template"],
         "{runtime_python} -B tools/architecture_guard.py --check",
     )
+    for gate_id in EXTERNAL_SUITE_GATES:
+        test.assertEqual(
+            procedures[gate_id]["command_template"],
+            "{external_python} -B -m unittest discover -s tests -v",
+        )
     test.assertNotIn(" -I -S ", procedures["architecture_contracts"]["command_template"])
     test.assertIn("--no-cache", procedures["ruff_lint"]["command_template"])
     test.assertIn("--no-cache", procedures["ruff_format"]["command_template"])
