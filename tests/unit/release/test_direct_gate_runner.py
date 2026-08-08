@@ -50,6 +50,7 @@ from tools.repository_paths import REPOSITORY_ROOT
 PIN = "a" * 40
 OTHER_PINS = ("b" * 40, "c" * 40, "d" * 40)
 GATE_ID = "adr_corpus"
+ARTIFACT_GATE_ID = "artifact_install_smoke"
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
 
 
@@ -226,6 +227,84 @@ class DirectGateRunnerTests(unittest.TestCase):
                 self.assertRaisesRegex(ReleaseValidationError, "optional placeholder"),
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
+
+    def test_artifact_consumer_is_lock_bound_through_evidence_publication(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = _RunnerFixture(Path(temporary), gate_id=ARTIFACT_GATE_ID)
+            artifacts = fixture.root / "artifacts"
+            artifacts.mkdir()
+            fixture.arguments["artifact_directory"] = artifacts
+            artifact_snapshot = Mock()
+            current = Mock()
+            with (
+                _patched_runner(fixture.snapshot, run_process=Mock()),
+                patch(
+                    "tools.release_support.gates.inspect_core_artifacts",
+                    return_value=artifact_snapshot,
+                ) as inspect,
+                patch(
+                    "tools.release_support.gates.validate_core_artifacts_current",
+                    current,
+                ),
+            ):
+                run_direct_acceptance_gate(**fixture.arguments)
+
+            inspect.assert_called_once_with(
+                artifacts,
+                runtime_pin=PIN,
+                compatibility_lock=fixture.snapshot.lock,
+            )
+            self.assertGreaterEqual(current.call_count, 4)
+            for artifact_call in current.call_args_list:
+                self.assertIs(artifact_call.args[0], artifact_snapshot)
+                self.assertEqual(artifact_call.kwargs["runtime_pin"], PIN)
+                self.assertEqual(
+                    artifact_call.kwargs["compatibility_lock"],
+                    fixture.snapshot.lock,
+                )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = _RunnerFixture(Path(temporary), gate_id=ARTIFACT_GATE_ID)
+            artifacts = fixture.root / "artifacts"
+            artifacts.mkdir()
+            fixture.arguments["artifact_directory"] = artifacts
+            run = Mock()
+            with (
+                _patched_runner(fixture.snapshot, run_process=run),
+                patch(
+                    "tools.release_support.gates.inspect_core_artifacts",
+                    side_effect=ReleaseValidationError("artifact differs from L"),
+                ),
+                self.assertRaisesRegex(ReleaseValidationError, "differs from L"),
+            ):
+                run_direct_acceptance_gate(**fixture.arguments)
+            run.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = _RunnerFixture(Path(temporary), gate_id=ARTIFACT_GATE_ID)
+            artifacts = fixture.root / "artifacts"
+            artifacts.mkdir()
+            fixture.arguments["artifact_directory"] = artifacts
+            pending = fixture.evidence / pending_name_for(ARTIFACT_GATE_ID)
+            pending.write_bytes(_evidence_contents(fixture.snapshot, gate_id=ARTIFACT_GATE_ID))
+            os.chmod(pending, 0o600)
+            run = Mock()
+            with (
+                _patched_runner(fixture.snapshot, run_process=run),
+                patch(
+                    "tools.release_support.gates.inspect_core_artifacts",
+                    return_value=Mock(),
+                ),
+                patch(
+                    "tools.release_support.gates.validate_core_artifacts_current",
+                    side_effect=ReleaseValidationError("artifact changed during recovery"),
+                ),
+                self.assertRaisesRegex(ReleaseValidationError, "during recovery"),
+            ):
+                run_direct_acceptance_gate(**fixture.arguments)
+            run.assert_not_called()
+            self.assertTrue(pending.exists())
+            self.assertFalse((fixture.evidence / target_name_for(ARTIFACT_GATE_ID)).exists())
 
 
 class DirectGateCoordinatesTests(unittest.TestCase):
@@ -623,6 +702,7 @@ class DirectGatePublicationTests(unittest.TestCase):
                         lock=snapshot.lock,
                         procedures=snapshot.procedures,
                         final_inventory=None,
+                        require_current=lambda _: None,
                     )
                 finally:
                     os.close(descriptor)
@@ -633,6 +713,49 @@ class DirectGatePublicationTests(unittest.TestCase):
                     (root / target_name_for(GATE_ID)).stat().st_nlink,
                     1,
                 )
+
+        for linked, fail_at in ((False, 2), (False, 3), (True, 2)):
+            with (
+                self.subTest(linked=linked, fail_at=fail_at),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary).resolve() / "evidence"
+                root.mkdir(mode=0o700)
+                snapshot = _snapshot(GATE_ID)
+                contents = _evidence_contents(snapshot, gate_id=GATE_ID)
+                pending = root / pending_name_for(GATE_ID)
+                target = root / target_name_for(GATE_ID)
+                pending.write_bytes(contents)
+                os.chmod(pending, 0o600)
+                if linked:
+                    os.link(pending, target)
+                calls = 0
+
+                def fail_current(_: frozenset[str], fail_on: int = fail_at) -> None:
+                    nonlocal calls
+                    calls += 1
+                    if calls == fail_on:
+                        raise ReleaseValidationError("currentness failed during recovery")
+
+                opened, descriptor = open_private_evidence_directory(root)
+                try:
+                    with self.assertRaisesRegex(ReleaseValidationError, "currentness failed"):
+                        recover_existing_record(
+                            opened,
+                            descriptor,
+                            gate_id=GATE_ID,
+                            lock=snapshot.lock,
+                            procedures=snapshot.procedures,
+                            final_inventory=None,
+                            require_current=fail_current,
+                        )
+                finally:
+                    os.close(descriptor)
+                self.assertEqual(calls, fail_at)
+                self.assertTrue(pending.exists())
+                self.assertFalse(target.exists())
+                self.assertEqual(pending.read_bytes(), contents)
+                self.assertEqual(pending.stat().st_nlink, 1)
 
     def test_stage_race_rolls_back_owned_files_without_leaks(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -835,6 +958,12 @@ def _procedures_fixture(
             "--agentic-engine-repository {agentic_engine_repository} "
             "--memory-repository {memory_repository} "
             "--macos-computer-repository {macos_computer_repository}"
+        )
+    elif gate_id == ARTIFACT_GATE_ID:
+        command = (
+            "{runtime_python} -I -S -B tools/release.py smoke "
+            "--runtime-pin {runtime_pin} "
+            "--dependency-wheelhouse {dependency_wheelhouse} {artifact_directory}"
         )
     return {
         "procedures": {

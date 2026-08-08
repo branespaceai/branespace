@@ -8,6 +8,11 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tools.release_dependency_install.artifacts import (
+    CoreArtifactSnapshot,
+    inspect_core_artifacts,
+    validate_core_artifacts_current,
+)
 from tools.release_foundation.python_environment import (
     LockedWheelhouseSnapshot,
     inspect_locked_wheelhouse,
@@ -147,6 +152,15 @@ def _run_with_custody(
         name="verified_rebuild_directory",
         value=verified_rebuild_directory,
     )
+    artifact_snapshot = (
+        inspect_core_artifacts(
+            artifact_directory,
+            runtime_pin=runtime_pin,
+            compatibility_lock=initial.lock,
+        )
+        if artifact_directory is not None
+        else None
+    )
     dependency_lock_bytes = _dependency_lock_bytes(initial.lock)
     wheelhouse_snapshot = inspect_locked_wheelhouse(
         dependency_wheelhouse,
@@ -197,6 +211,30 @@ def _run_with_custody(
         lock=initial.lock,
         procedures=initial.procedures,
     )
+
+    def require_recovery_current(allowed_final_names: frozenset[str]) -> None:
+        _require_inputs_current(
+            root,
+            directory_descriptor,
+            allowed_final_names=allowed_final_names,
+            lock_path=lock_path,
+            initial=initial,
+            roles=roles,
+            runtime_pin=runtime_pin,
+            pinned_roles=pinned_roles,
+            environment=environment,
+            final_inventory=final_inventory,
+            artifact_snapshot=artifact_snapshot,
+        )
+        _require_python_current(
+            runtime_executable,
+            lock=initial.lock,
+            environment=environment,
+            dependency_wheelhouse=dependency_wheelhouse,
+            dependency_lock_bytes=dependency_lock_bytes,
+            wheelhouse_snapshot=wheelhouse_snapshot,
+        )
+
     recovered = recover_existing_record(
         root,
         directory_descriptor,
@@ -204,6 +242,7 @@ def _run_with_custody(
         lock=initial.lock,
         procedures=initial.procedures,
         final_inventory=final_inventory,
+        require_current=require_recovery_current,
     )
     if recovered is not None:
         _require_inputs_current(
@@ -217,6 +256,7 @@ def _run_with_custody(
             pinned_roles=pinned_roles,
             environment=environment,
             final_inventory=final_inventory,
+            artifact_snapshot=artifact_snapshot,
         )
         _require_python_current(
             runtime_executable,
@@ -260,6 +300,12 @@ def _run_with_custody(
             runtime_executable if working_role == "core_runtime" else external_executable
         ),
     )
+    if artifact_snapshot is not None:
+        validate_core_artifacts_current(
+            artifact_snapshot,
+            runtime_pin=runtime_pin,
+            compatibility_lock=initial.lock,
+        )
     started_at_utc = _utc_now()
     run_gate_process(
         arguments,
@@ -282,6 +328,7 @@ def _run_with_custody(
         final_inventory=final_inventory,
         execution_repository=working_directory if execution_pin is not None else None,
         execution_pin=execution_pin,
+        artifact_snapshot=artifact_snapshot,
     )
     _require_python_current(
         runtime_executable,
@@ -321,6 +368,7 @@ def _run_with_custody(
             final_inventory=final_inventory,
             execution_repository=working_directory if execution_pin is not None else None,
             execution_pin=execution_pin,
+            artifact_snapshot=artifact_snapshot,
         )
         _require_python_current(
             runtime_executable,
@@ -357,6 +405,7 @@ def _require_inputs_current(
     final_inventory: FinalInventory | None,
     execution_repository: Path | None = None,
     execution_pin: str | None = None,
+    artifact_snapshot: CoreArtifactSnapshot | None = None,
 ) -> None:
     require_directory_current(root, directory_descriptor)
     current = load_input_snapshot(lock_path)
@@ -386,6 +435,12 @@ def _require_inputs_current(
             execution_repository,
             expected=execution_pin,
             environment=environment,
+        )
+    if artifact_snapshot is not None:
+        validate_core_artifacts_current(
+            artifact_snapshot,
+            runtime_pin=runtime_pin,
+            compatibility_lock=current.lock,
         )
 
 

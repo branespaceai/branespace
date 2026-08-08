@@ -148,7 +148,8 @@ def _zero_skip_runner(expected_tests: int) -> str:
         "suite=loader.loadTestsFromNames(sys.argv[1:]);"
         "result=unittest.TextTestRunner(verbosity=2).run(suite);"
         "raise SystemExit(0 if result.wasSuccessful() and "
-        f"result.testsRun=={expected_tests} and not result.skipped else 1)"
+        f"result.testsRun=={expected_tests} and not result.skipped and "
+        "not result.expectedFailures and not result.unexpectedSuccesses else 1)"
     )
 
 

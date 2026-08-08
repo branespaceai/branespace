@@ -36,6 +36,36 @@ class ReleaseInterpreterAuthorityTests(unittest.TestCase):
 
 
 class QualifiedReleaseCommandTests(unittest.TestCase):
+    def test_external_exact_runner_rejects_expected_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary).resolve()
+            tests = repository / "tests"
+            tests.mkdir()
+            (tests / "test_expected.py").write_text(
+                "import unittest\n"
+                "class ExactTests(unittest.TestCase):\n"
+                "    @unittest.expectedFailure\n"
+                "    def test_expected(self):\n"
+                "        self.fail('must remain a failure')\n",
+                encoding="utf-8",
+            )
+            completed = subprocess.run(
+                (
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    external_tests._zero_skip_runner(1),
+                    "test_expected.ExactTests.test_expected",
+                ),
+                cwd=repository,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertIn("expected failures=1", completed.stderr)
+
     def test_external_suites_run_full_and_zero_skip_core_tests_in_installed_r(self) -> None:
         runtime_pin = "a" * 40
         cases = (

@@ -149,6 +149,7 @@ def recover_existing_record(
     lock: Mapping[str, object],
     procedures: Mapping[str, object],
     final_inventory: FinalInventory | None,
+    require_current: Callable[[frozenset[str]], None],
 ) -> Path | None:
     """Finish a durable pending record or recognize an already-published one."""
 
@@ -194,26 +195,65 @@ def recover_existing_record(
             _discard_invalid_pending(directory_descriptor, pending_name)
             return None
     if target is not None:
+        allowed_names = frozenset(
+            {target_name, pending_name} if pending is not None else {target_name}
+        )
+        require_current(allowed_names)
         if pending is not None:
             if pending.identity != target.identity or pending.contents != target.contents:
                 raise ReleaseValidationError("direct acceptance pending record is foreign")
-            _unlink_owned_name(
+            try:
+                _unlink_owned_name(
+                    directory_descriptor,
+                    name=pending.name,
+                    identity=pending.identity,
+                )
+                os.fsync(directory_descriptor)
+                _require_named_record(
+                    directory_descriptor,
+                    name=target_name,
+                    identity=target.identity,
+                    contents=target.contents,
+                    expected_links=1,
+                )
+                require_current(frozenset({target_name}))
+            except BaseException:
+                _restore_pending_only(
+                    directory_descriptor,
+                    pending_name=pending_name,
+                    target_name=target_name,
+                    identity=target.identity,
+                    contents=target.contents,
+                )
+                raise
+        else:
+            _require_named_record(
                 directory_descriptor,
-                name=pending.name,
-                identity=pending.identity,
+                name=target_name,
+                identity=target.identity,
+                contents=target.contents,
+                expected_links=1,
             )
-            os.fsync(directory_descriptor)
-        _require_named_record(
-            directory_descriptor,
-            name=target_name,
-            identity=target.identity,
-            contents=target.contents,
-            expected_links=1,
+        _validate_owned_contents(
+            target.contents,
+            gate_id=gate_id,
+            lock=lock,
+            procedures=procedures,
+            final_inventory=final_inventory,
         )
         os.fsync(directory_descriptor)
         return root / target_name
     if pending is None or pending.links != 1:
         raise ReleaseValidationError("direct acceptance pending record is unsafe")
+    require_current(frozenset({pending_name}))
+    _require_named_record(
+        directory_descriptor,
+        name=pending_name,
+        identity=pending.identity,
+        contents=pending.contents,
+        expected_links=1,
+    )
+    linked = False
     try:
         os.link(
             pending.name,
@@ -222,32 +262,61 @@ def recover_existing_record(
             dst_dir_fd=directory_descriptor,
             follow_symlinks=False,
         )
+        linked = True
     except FileExistsError as exc:
         raise ReleaseValidationError("direct acceptance evidence target is foreign") from exc
     except OSError as exc:
         raise ReleaseValidationError("direct acceptance evidence recovery failed") from exc
-    _require_named_record(
-        directory_descriptor,
-        name=target_name,
-        identity=pending.identity,
-        contents=pending.contents,
-        expected_links=2,
-    )
-    os.fsync(directory_descriptor)
-    _unlink_owned_name(
-        directory_descriptor,
-        name=pending.name,
-        identity=pending.identity,
-    )
-    os.fsync(directory_descriptor)
-    _require_named_record(
-        directory_descriptor,
-        name=target_name,
-        identity=pending.identity,
-        contents=pending.contents,
-        expected_links=1,
-    )
-    return root / target_name
+    try:
+        _require_named_record(
+            directory_descriptor,
+            name=target_name,
+            identity=pending.identity,
+            contents=pending.contents,
+            expected_links=2,
+        )
+        os.fsync(directory_descriptor)
+        require_current(frozenset({pending_name, target_name}))
+        _validate_owned_contents(
+            pending.contents,
+            gate_id=gate_id,
+            lock=lock,
+            procedures=procedures,
+            final_inventory=final_inventory,
+        )
+        _unlink_owned_name(
+            directory_descriptor,
+            name=pending.name,
+            identity=pending.identity,
+        )
+        os.fsync(directory_descriptor)
+        _require_named_record(
+            directory_descriptor,
+            name=target_name,
+            identity=pending.identity,
+            contents=pending.contents,
+            expected_links=1,
+        )
+        require_current(frozenset({target_name}))
+        _validate_owned_contents(
+            pending.contents,
+            gate_id=gate_id,
+            lock=lock,
+            procedures=procedures,
+            final_inventory=final_inventory,
+        )
+        os.fsync(directory_descriptor)
+        return root / target_name
+    except BaseException:
+        if linked:
+            _restore_pending_only(
+                directory_descriptor,
+                pending_name=pending_name,
+                target_name=target_name,
+                identity=pending.identity,
+                contents=pending.contents,
+            )
+        raise
 
 
 def direct_evidence_bytes(
@@ -615,6 +684,73 @@ def _unlink_owned_name(
         pass
     except OSError:
         pass
+
+
+def _restore_pending_only(
+    directory_descriptor: int,
+    *,
+    pending_name: str,
+    target_name: str,
+    identity: tuple[int, int],
+    contents: bytes,
+) -> None:
+    """Roll an interrupted recovery back to its durable pending state."""
+
+    names = _directory_names(directory_descriptor)
+    pending_present = pending_name in names
+    target_present = target_name in names
+    if not pending_present and not target_present:
+        raise ReleaseValidationError("direct acceptance recovery lost its owned record")
+    if target_present:
+        expected_links = 2 if pending_present else 1
+        _require_named_record(
+            directory_descriptor,
+            name=target_name,
+            identity=identity,
+            contents=contents,
+            expected_links=expected_links,
+        )
+    if pending_present:
+        expected_links = 2 if target_present else 1
+        _require_named_record(
+            directory_descriptor,
+            name=pending_name,
+            identity=identity,
+            contents=contents,
+            expected_links=expected_links,
+        )
+    elif target_present:
+        try:
+            os.link(
+                target_name,
+                pending_name,
+                src_dir_fd=directory_descriptor,
+                dst_dir_fd=directory_descriptor,
+                follow_symlinks=False,
+            )
+        except OSError as exc:
+            raise ReleaseValidationError("direct acceptance recovery rollback failed") from exc
+        _require_named_record(
+            directory_descriptor,
+            name=pending_name,
+            identity=identity,
+            contents=contents,
+            expected_links=2,
+        )
+    if target_present:
+        _unlink_owned_name(
+            directory_descriptor,
+            name=target_name,
+            identity=identity,
+        )
+    os.fsync(directory_descriptor)
+    _require_named_record(
+        directory_descriptor,
+        name=pending_name,
+        identity=identity,
+        contents=contents,
+        expected_links=1,
+    )
 
 
 def _directory_names(directory_descriptor: int) -> frozenset[str]:
