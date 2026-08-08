@@ -156,7 +156,7 @@ def _capture_lock_snapshot(
         forbidden_roots=source_roots,
     )
     with tempfile.TemporaryDirectory(prefix="branespace-lock-catalog-") as temporary:
-        workspace = Path(temporary)
+        workspace = Path(temporary).resolve(strict=True)
         os.chmod(workspace, 0o700)
         catalogs = capture_catalogs(repositories, workspace=workspace)
     artifact_records, artifact_currentness = _capture_artifacts(

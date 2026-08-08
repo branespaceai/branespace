@@ -12,8 +12,9 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.support.http.raw_stall_server import RawHTTPStallServer
 from tests.unit.release import test_compatibility_lock as compatibility_fixtures
@@ -33,6 +34,7 @@ from tools.release_lock_creation import git_capture as lock_creation_git
 from tools.release_lock_creation import ollama_capture as lock_creation_ollama
 from tools.release_lock_creation import orchestration as lock_creation
 from tools.release_lock_creation import publication as lock_publication
+from tools.release_support import bundle as release_bundle
 from tools.release_support.identity import ReleaseValidationError
 
 
@@ -86,6 +88,77 @@ class _RawResponseServer:
 
 
 class CompatibilityLockCreationTests(unittest.TestCase):
+    def test_catalog_workspaces_resolve_a_noncanonical_temporary_alias(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            canonical = root / "canonical"
+            canonical.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(canonical, target_is_directory=True)
+            repositories = {
+                role: lock_creation_git.ExactRepository(
+                    role,
+                    role,
+                    root / role,
+                    character * 40,
+                )
+                for role, character in (
+                    ("core", "a"),
+                    ("agentic_engine", "b"),
+                    ("memory", "c"),
+                    ("macos_computer_resource", "d"),
+                )
+            }
+            with (
+                patch.object(
+                    lock_creation.tempfile,
+                    "TemporaryDirectory",
+                    return_value=nullcontext(str(alias)),
+                ),
+                patch.object(
+                    lock_creation,
+                    "_capture_repositories",
+                    return_value=repositories,
+                ),
+                patch.object(lock_creation, "validate_release_inputs"),
+                patch.object(
+                    lock_creation,
+                    "_canonical_artifact_directory",
+                    return_value=root / "artifacts",
+                ),
+                patch.object(
+                    lock_creation,
+                    "capture_catalogs",
+                    side_effect=ReleaseValidationError("stop after catalog capture"),
+                ) as capture,
+                self.assertRaisesRegex(ReleaseValidationError, "stop after catalog"),
+            ):
+                self._capture_snapshot(root)
+            self.assertEqual(capture.call_args.kwargs["workspace"], canonical)
+
+            with (
+                patch.object(
+                    release_bundle.tempfile,
+                    "TemporaryDirectory",
+                    return_value=nullcontext(str(alias)),
+                ),
+                patch.object(release_bundle, "_verify_dependency_lock_sources"),
+                patch.object(release_bundle, "_verify_operator_document_sources"),
+                patch.object(release_bundle, "_verify_closeout_audit_source"),
+                patch.object(
+                    release_bundle,
+                    "_stage_catalogs",
+                    side_effect=ReleaseValidationError("stop after bundle catalog capture"),
+                ) as stage,
+                self.assertRaisesRegex(ReleaseValidationError, "stop after bundle catalog"),
+            ):
+                release_bundle._verify_bundle_sources(
+                    root,
+                    lock={},
+                    repositories={"core": Mock(), "closeout": Mock()},
+                )
+            self.assertEqual(stage.call_args.args[0], canonical)
+
     def test_create_lock_runs_both_real_loaders_on_stage_and_final(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -427,6 +500,23 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             macos_computer_repository=Path("/unused/computer"),
             macos_computer_pin="d" * 40,
             artifact_directory=Path("/unused/artifacts"),
+            ollama_base_url="http://127.0.0.1:11434",
+            inference_model_id=INFERENCE_MODEL_ID,
+            embedding_source_model_id=SOURCE_EMBEDDING_MODEL_ID,
+            embedding_target_model_id=TARGET_EMBEDDING_MODEL_ID,
+        )
+
+    @staticmethod
+    def _capture_snapshot(root: Path) -> lock_creation.LockSnapshot:
+        return lock_creation._capture_lock_snapshot(
+            runtime_pin="a" * 40,
+            agentic_engine_repository=root / "agentic",
+            agentic_engine_pin="b" * 40,
+            memory_repository=root / "memory",
+            memory_pin="c" * 40,
+            macos_computer_repository=root / "computer",
+            macos_computer_pin="d" * 40,
+            artifact_directory=root / "artifacts",
             ollama_base_url="http://127.0.0.1:11434",
             inference_model_id=INFERENCE_MODEL_ID,
             embedding_source_model_id=SOURCE_EMBEDDING_MODEL_ID,

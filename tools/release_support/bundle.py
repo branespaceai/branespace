@@ -335,7 +335,7 @@ def _verify_bundle_sources(
     _verify_operator_document_sources(root, lock=lock, repositories=repositories)
     _verify_closeout_audit_source(root, closeout=repositories["closeout"])
     with tempfile.TemporaryDirectory(prefix="branespace-bundle-source-proof-") as temporary:
-        proof = Path(temporary)
+        proof = Path(temporary).resolve(strict=True)
         _stage_catalogs(proof, lock=lock, repositories=repositories)
         _verify_core_archives(root, proof=proof, lock=lock)
 

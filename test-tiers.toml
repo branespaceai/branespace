@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 5571
-test_id_sha256 = "3971f97bb0559a36038eed4e1d363bdf4b863c5e0a23bc5ca6642aa4d22bde0e"
+test_count = 5572
+test_id_sha256 = "ba790b2b346dec6992ecea556e9d8ea0d6928cc2caf6f89ba4c5b36075a4d1a9"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 772
-test_id_sha256 = "2be3bfd10add33fb4e89f16034e1768aeb5b8c83bb72190c53f2785962cccff1"
+test_count = 773
+test_id_sha256 = "821c596d9510f4c86337054335ab9d2dd6f4257a873dcd271b76530ff46d8372"
 
 [lanes.contract]
 test_count = 419
@@ -16,8 +16,8 @@ test_count = 356
 test_id_sha256 = "5605cb02359712fd1694e625f84c2fdd7813ac69b52c560942b1f11579c6d6bb"
 
 [lanes.fast]
-test_count = 1547
-test_id_sha256 = "4b29bb6e95449cf709c2b9c76f8ac78d76cfb7ff86dc28c19726cdd4b4eb3aec"
+test_count = 1548
+test_id_sha256 = "8e35d1fd2b48f7c3a2cfae3637de611812b296da38c01730119b47ec364bcf9c"
 
 [lanes.integration]
 test_count = 3392
