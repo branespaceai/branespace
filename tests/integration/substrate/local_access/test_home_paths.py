@@ -61,6 +61,7 @@ class HomePathPermissionTests(unittest.TestCase):
             external = root / "external-data"
             app_home.mkdir(mode=PRIVATE_DIRECTORY_MODE)
             external.mkdir(mode=0o755)
+            external.chmod(0o755)
             (app_home / "data").symlink_to(external, target_is_directory=True)
 
             with self.assertRaises(NotADirectoryError):
