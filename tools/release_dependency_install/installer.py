@@ -8,7 +8,7 @@ import stat
 import tomllib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from tools.compatibility_lock import validate_compatibility_lock_bytes
@@ -93,6 +93,17 @@ class _QualifiedEnvironmentPlan:
     expected_packages: Mapping[str, str]
     installed_wheels: Mapping[str, LockedWheel]
     core_archive: Path
+
+
+@dataclass(frozen=True, slots=True)
+class QualifiedExternalTestEnvironment:
+    """Installed test Python plus exact site/input currentness custody."""
+
+    python: Path
+    _plan: _QualifiedEnvironmentPlan = field(repr=False)
+
+    def require_current(self) -> None:
+        _validate_external_test_plan_current(self._plan)
 
 
 def install_dependencies(
@@ -276,7 +287,7 @@ def qualified_external_test_environment(
     dependency_wheelhouse: Path,
     artifact_directory: Path,
     python: Path,
-) -> Iterator[Path]:
+) -> Iterator[QualifiedExternalTestEnvironment]:
     """Yield an exact dev-lock environment with noneditable R-bound Core."""
 
     plan = _prepare_external_test_environment(
@@ -294,7 +305,7 @@ def qualified_external_test_environment(
         installed_wheels=plan.installed_wheels,
     )
     try:
-        yield installed
+        yield QualifiedExternalTestEnvironment(installed, plan)
     except BaseException as primary:
         try:
             _validate_external_test_plan_current(plan)
@@ -777,6 +788,7 @@ def _identity(status: os.stat_result) -> tuple[int, ...]:
 
 
 __all__ = (
+    "QualifiedExternalTestEnvironment",
     "install_dependencies",
     "install_server_environment",
     "install_server_smoke_environment",

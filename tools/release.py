@@ -96,6 +96,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_runtime_pin_argument(non_live)
     non_live.add_argument("--dependency-wheelhouse", required=True, type=Path)
+    non_live.add_argument("--artifact-dir", required=True, type=Path)
     subparsers.add_parser(
         "regression",
         help="run an unqualified artifact regression and discard its outputs",
@@ -274,6 +275,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_non_live_release_tests(
                 runtime_pin=args.runtime_pin,
                 dependency_wheelhouse=args.dependency_wheelhouse,
+                artifact_directory=args.artifact_dir,
             )
             print("Exact Core fast and extended non-live test lanes passed.")
             return 0

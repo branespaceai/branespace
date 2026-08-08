@@ -33,6 +33,7 @@ _ALLOWED_PLACEHOLDERS = frozenset(
     {
         "runtime_python",
         "external_python",
+        "installed_python",
         "runtime_pin",
         "compatibility_lock",
         "dependency_wheelhouse",
@@ -269,6 +270,16 @@ def render_command(
     return tuple(arguments)
 
 
+def uses_installed_python(command_template: str) -> bool:
+    """Return whether an exact procedure selects runner-owned installed Core."""
+
+    try:
+        arguments = shlex.split(command_template, posix=True)
+    except ValueError as exc:
+        raise ReleaseValidationError("direct gate command template is malformed") from exc
+    return bool(arguments) and arguments[0] == "{installed_python}"
+
+
 def placeholder_values(
     *,
     roles: RolePaths,
@@ -278,12 +289,14 @@ def placeholder_values(
     runtime_pin: str,
     runtime_python: Path,
     external_python: Path,
+    installed_python: Path | None,
     artifact_directory: Path | None,
     verified_rebuild_directory: Path | None,
 ) -> Mapping[str, str | None]:
     return {
         "runtime_python": str(runtime_python),
         "external_python": str(external_python),
+        "installed_python": None if installed_python is None else str(installed_python),
         "runtime_pin": runtime_pin,
         "compatibility_lock": str(compatibility_lock),
         "dependency_wheelhouse": str(dependency_wheelhouse),
@@ -423,4 +436,5 @@ __all__ = [
     "require_runtime_pin",
     "required_string",
     "role_paths",
+    "uses_installed_python",
 ]

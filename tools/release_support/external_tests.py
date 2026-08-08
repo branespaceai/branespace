@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import stat
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
-from tools.release_dependency_install import qualified_external_test_environment
+from tools.release_dependency_install import (
+    QualifiedExternalTestEnvironment,
+    qualified_external_test_environment,
+)
 from tools.release_support.build import run_command
 from tools.release_support.environment import (
     QualifiedDevEnvironment,
@@ -33,6 +37,50 @@ _MACOS_CORE_INTEGRATION_TESTS = (
     "test_macos_provider_core_integration.MacOSProviderCoreIntegrationTests."
     "test_real_mounted_execution_dies_with_supervisor_parent",
 )
+
+
+@contextmanager
+def qualified_artifact_dev_environment(
+    *,
+    runtime_pin: str,
+    dependency_wheelhouse: Path,
+    artifact_directory: Path,
+    root: Path,
+    qualified: QualifiedDevEnvironment,
+) -> Iterator[QualifiedExternalTestEnvironment]:
+    """Yield one fresh dev-lock environment with exact noneditable Core."""
+
+    environment = root / "artifact-dev-venv"
+    _create_without_pip_environment(
+        environment,
+        cwd=root,
+        qualified=qualified,
+    )
+    expected_python = environment / "bin/python"
+    try:
+        with qualified_external_test_environment(
+            runtime_pin=runtime_pin,
+            dependency_wheelhouse=dependency_wheelhouse,
+            artifact_directory=artifact_directory,
+            python=expected_python,
+        ) as installed:
+            if installed.python != expected_python:
+                raise ReleaseValidationError(
+                    "artifact development environment returned a foreign Python"
+                )
+            qualified.require_current()
+            yield installed
+    except BaseException as primary:
+        try:
+            qualified.require_current()
+        except BaseException as secondary:
+            primary.add_note(
+                "final release environment validation also failed: "
+                f"{type(secondary).__name__}: {secondary}"
+            )
+        raise
+    else:
+        qualified.require_current()
 
 
 def run_agentic_engine_test_suite(
@@ -85,28 +133,17 @@ def _run_installed_core_external_suite(
             prefix=f"branespace-{repository_label.lower().replace(' ', '-')}-suite-"
         ) as temporary:
             root = Path(temporary).resolve()
-            environment = root / "venv"
-            _create_without_pip_environment(
-                environment,
-                cwd=root,
-                qualified=qualified,
-            )
-            expected_python = environment / "bin/python"
-            with qualified_external_test_environment(
+            with qualified_artifact_dev_environment(
                 runtime_pin=runtime_pin,
                 dependency_wheelhouse=dependency_wheelhouse,
                 artifact_directory=artifact_directory,
-                python=expected_python,
-            ) as installed_python:
-                if installed_python != expected_python:
-                    raise ReleaseValidationError(
-                        f"{repository_label} suite received a foreign installed Python"
-                    )
-                qualified.require_current()
+                root=root,
+                qualified=qualified,
+            ) as installed:
                 child_environment = _external_suite_environment(qualified)
-                run_command(
+                commands = (
                     (
-                        str(installed_python),
+                        str(installed.python),
                         "-B",
                         "-m",
                         "unittest",
@@ -115,21 +152,24 @@ def _run_installed_core_external_suite(
                         "tests",
                         "-v",
                     ),
-                    cwd=repository,
-                    environment=child_environment,
-                )
-                run_command(
                     (
-                        str(installed_python),
+                        str(installed.python),
                         "-B",
                         "-c",
                         _zero_skip_runner(len(exact_integration_tests)),
                         *exact_integration_tests,
                     ),
-                    cwd=repository,
-                    environment=child_environment,
                 )
-                qualified.require_current()
+                for arguments in commands:
+                    qualified.require_current()
+                    installed.require_current()
+                    run_command(
+                        arguments,
+                        cwd=repository,
+                        environment=child_environment,
+                    )
+                    installed.require_current()
+                    qualified.require_current()
     validate_release_inputs(runtime_pin=runtime_pin)
 
 
@@ -185,4 +225,8 @@ def _canonical_external_repository(path: Path, *, label: str) -> Path:
     return resolved
 
 
-__all__ = ["run_agentic_engine_test_suite", "run_macos_computer_test_suite"]
+__all__ = [
+    "qualified_artifact_dev_environment",
+    "run_agentic_engine_test_suite",
+    "run_macos_computer_test_suite",
+]

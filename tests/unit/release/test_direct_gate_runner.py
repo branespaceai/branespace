@@ -355,6 +355,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
         values = {
             "runtime_python": "/qualified/python",
             "external_python": "/qualified/python",
+            "installed_python": "/qualified/installed-python",
             "runtime_pin": PIN,
             "compatibility_lock": "/qualified/compatibility-lock.json",
             "dependency_wheelhouse": "/qualified/wheelhouse",
@@ -372,12 +373,13 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             if procedure["details_kind"] != "generic" or procedure["evidence_source"] != "direct":
                 continue
             direct += 1
+            python_key = procedure["command_template"].split(" ", 1)[0][1:-1]
             arguments = render_command(
                 procedure["command_template"],
                 placeholders=values,
-                expected_python=Path("/qualified/python"),
+                expected_python=Path(str(values[python_key])),
             )
-            self.assertEqual(arguments[0], "/qualified/python", gate_id)
+            self.assertEqual(arguments[0], values[python_key], gate_id)
             if any(argument.endswith("tools/release.py") for argument in arguments):
                 self.assertEqual(arguments[1:4], ("-I", "-S", "-B"), gate_id)
             else:

@@ -99,10 +99,22 @@ FOUR_ROLE_DERIVED_GATES = frozenset(
         "sensitive_content_scan",
     }
 )
+INSTALLED_CORE_DIRECT_GATES = frozenset(
+    {
+        "cli_control_matrix",
+        "cli_sigint",
+        "computer_t1_process_crash",
+        "computer_two_run_contention",
+        "http_control_matrix",
+        "metadata_only_fresh_process",
+        "restart_no_resumption_matrix",
+    }
+)
 DEPENDENCY_WHEELHOUSE_GATES = frozenset(
     {
         "agentic_engine_test_suite",
         "artifact_install_smoke",
+        *INSTALLED_CORE_DIRECT_GATES,
         "core_artifact_build",
         "core_non_live_test_suite",
         "external_clean_pins",
@@ -221,6 +233,7 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
     four_role_gates: set[str] = set()
     derived_gates: set[str] = set()
     dependency_wheelhouse_gates: set[str] = set()
+    installed_core_direct_gates: set[str] = set()
     for gate_id in acceptance_gate_names():
         procedure = _mapping(procedures[gate_id], path=f"acceptance procedures.{gate_id}")
         expected_id = f"branespace.release.gate.{gate_id}.v1"
@@ -232,12 +245,20 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
         if procedure["evidence_source"] == "four_role_derived":
             derived_gates.add(gate_id)
         _validate_procedure_command(procedure)
+        if (
+            procedure["details_kind"] == "generic"
+            and procedure["evidence_source"] == "direct"
+            and _procedure_uses_installed_python(procedure)
+        ):
+            installed_core_direct_gates.add(gate_id)
         if _procedure_uses_dependency_wheelhouse(procedure):
             dependency_wheelhouse_gates.add(gate_id)
     if four_role_gates != {"four_role_cli_live", "four_role_http_live"}:
         raise CompatibilityLockError("acceptance four-role procedure inventory is invalid")
     if derived_gates != FOUR_ROLE_DERIVED_GATES:
         raise CompatibilityLockError("derived acceptance procedure inventory is invalid")
+    if installed_core_direct_gates != INSTALLED_CORE_DIRECT_GATES:
+        raise CompatibilityLockError("installed-Core direct procedure inventory is invalid")
     if dependency_wheelhouse_gates != DEPENDENCY_WHEELHOUSE_GATES:
         raise CompatibilityLockError(
             "acceptance dependency wheelhouse procedure inventory is invalid"
@@ -266,6 +287,9 @@ def _validate_procedure_command(procedure: Mapping[str, object]) -> None:
         for index, token in enumerate(arguments)
         if token.endswith("tools/four_role_acceptance.py")
     ]
+    direct_generic = (
+        procedure["details_kind"] == "generic" and procedure["evidence_source"] == "direct"
+    )
     if release_positions or four_role_positions:
         if release_positions and four_role_positions:
             raise CompatibilityLockError("acceptance procedure authority command is ambiguous")
@@ -303,7 +327,7 @@ def _validate_procedure_command(procedure: Mapping[str, object]) -> None:
             )
     elif arguments[0] in {"{runtime_python}", "{external_python}", "{installed_python}"}:
         if (
-            arguments[0] == "{installed_python}"
+            (arguments[0] == "{installed_python}" and not direct_generic)
             or len(arguments) < 3
             or arguments[1] != "-B"
             or "-I" in arguments[2:]
@@ -312,11 +336,16 @@ def _validate_procedure_command(procedure: Mapping[str, object]) -> None:
             raise CompatibilityLockError(
                 "ordinary acceptance Python procedure requires the exact -B prefix"
             )
-    direct_generic = (
-        procedure["details_kind"] == "generic" and procedure["evidence_source"] == "direct"
-    )
     if direct_generic != ("timeout_seconds" in procedure):
         raise CompatibilityLockError("acceptance procedure timeout authority is invalid")
+
+
+def _procedure_uses_installed_python(procedure: Mapping[str, object]) -> bool:
+    try:
+        arguments = shlex.split(str(procedure["command_template"]), posix=True)
+    except ValueError as exc:
+        raise CompatibilityLockError("acceptance procedure command is malformed") from exc
+    return bool(arguments) and arguments[0] == "{installed_python}"
 
 
 def _procedure_uses_dependency_wheelhouse(procedure: Mapping[str, object]) -> bool:
@@ -329,7 +358,11 @@ def _procedure_uses_dependency_wheelhouse(procedure: Mapping[str, object]) -> bo
         index for index, token in enumerate(arguments) if token == "{dependency_wheelhouse}"
     ]
     if not flags and not placeholders:
-        return False
+        return (
+            procedure["details_kind"] == "generic"
+            and procedure["evidence_source"] == "direct"
+            and _procedure_uses_installed_python(procedure)
+        )
     if len(flags) != 1 or placeholders != [flags[0] + 1]:
         raise CompatibilityLockError("acceptance dependency wheelhouse coordinate is invalid")
     return True

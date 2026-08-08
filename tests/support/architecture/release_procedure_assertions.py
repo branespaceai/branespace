@@ -18,17 +18,24 @@ ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PRO
 DEPENDENCY_WHEELHOUSE_GATES = {
     "agentic_engine_test_suite",
     "artifact_install_smoke",
+    "cli_control_matrix",
+    "cli_sigint",
+    "computer_t1_process_crash",
+    "computer_two_run_contention",
     "core_artifact_build",
     "core_non_live_test_suite",
     "external_clean_pins",
     "four_role_cli_live",
     "four_role_http_live",
+    "http_control_matrix",
     "installed_loopback_server_smoke",
     "macos_computer_test_suite",
+    "metadata_only_fresh_process",
     "memory_revectorization_live",
     "ollama_embedding_source_live",
     "ollama_embedding_target_live",
     "ollama_inference_live",
+    "restart_no_resumption_matrix",
     "sensitive_content_scan",
     "sqlite_integrity_foreign_keys",
 }
@@ -82,7 +89,8 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         procedures["core_non_live_test_suite"]["command_template"],
         "{runtime_python} -I -S -B tools/release.py non-live-tests "
         "--runtime-pin {runtime_pin} "
-        "--dependency-wheelhouse {dependency_wheelhouse}",
+        "--dependency-wheelhouse {dependency_wheelhouse} "
+        "--artifact-dir {artifact_directory}",
     )
     qualified_templates = {
         gate_id: procedure["command_template"]
@@ -103,6 +111,7 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()
         if "{dependency_wheelhouse}" in procedure["command_template"]
+        or procedure["command_template"].startswith("{installed_python} -B ")
     }
     test.assertEqual(set(dependency_templates), DEPENDENCY_WHEELHOUSE_GATES)
     for gate_id in FOUR_ROLE_GATES:
@@ -162,32 +171,42 @@ def assert_dependency_wheelhouse_mutations_fail(test: unittest.TestCase) -> None
             "core_non_live_test_suite",
             " --dependency-wheelhouse {dependency_wheelhouse}",
             "",
+            "wheelhouse",
         ),
         (
             "four_role_cli_live",
             " --dependency-wheelhouse {dependency_wheelhouse}",
             "",
+            "wheelhouse",
         ),
         (
             "architecture_contracts",
             " --check",
             " --check --dependency-wheelhouse {dependency_wheelhouse}",
+            "wheelhouse",
         ),
         (
             "artifact_install_smoke",
             "--dependency-wheelhouse {dependency_wheelhouse}",
             "--dependency-wheelhouse {runtime_pin}",
+            "wheelhouse",
+        ),
+        (
+            "cli_control_matrix",
+            "{installed_python}",
+            "{runtime_python}",
+            "installed-Core",
         ),
     )
 
-    for gate_id, expected, replacement in mutations:
+    for gate_id, expected, replacement, diagnostic in mutations:
         with test.subTest(gate_id=gate_id):
             mutated = copy.deepcopy(registry)
             procedure = mutated["procedures"][gate_id]
             procedure["command_template"] = procedure["command_template"].replace(
                 expected, replacement, 1
             )
-            with test.assertRaisesRegex(CompatibilityLockError, "wheelhouse"):
+            with test.assertRaisesRegex(CompatibilityLockError, diagnostic):
                 compatibility_tool.validate_acceptance_procedures_bytes(
                     canonical_json_bytes(mutated)
                 )

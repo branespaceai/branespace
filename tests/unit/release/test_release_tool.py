@@ -67,6 +67,8 @@ class ReleaseToolTests(unittest.TestCase):
                     runtime_pin,
                     "--dependency-wheelhouse",
                     "/tmp/wheels",
+                    "--artifact-dir",
+                    "/tmp/artifacts",
                 )
             ).command,
             "non-live-tests",

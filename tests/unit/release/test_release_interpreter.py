@@ -84,6 +84,23 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             with self.subTest(label=label):
                 repository = Path("/private/tmp/external-repository")
                 qualified = Mock(environment={"PATH": "/usr/bin:/bin"})
+                events: list[str] = []
+                installed_environments: list[Mock] = []
+                qualified.require_current.side_effect = lambda event_log=events: event_log.append(
+                    "qualified"
+                )
+
+                def installed_environment(
+                    event_log: list[str] = events,
+                    environments: list[Mock] = installed_environments,
+                ) -> Mock:
+                    installed = Mock(python=install.call_args.kwargs["python"])
+                    installed.require_current.side_effect = lambda log=event_log: log.append(
+                        "installed"
+                    )
+                    environments.append(installed)
+                    return installed
+
                 with (
                     patch.object(external_tests, "validate_release_inputs") as validate,
                     patch.object(
@@ -103,9 +120,10 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     patch.object(external_tests, "run_command") as run,
                 ):
                     release_environment.return_value.__enter__.return_value = qualified
-                    install.return_value.__enter__.side_effect = lambda: install.call_args.kwargs[
-                        "python"
-                    ]
+                    install.return_value.__enter__.side_effect = installed_environment
+                    run.side_effect = lambda *_args, event_log=events, **_kwargs: event_log.append(
+                        "run"
+                    )
                     function(
                         runtime_pin=runtime_pin,
                         dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
@@ -116,7 +134,28 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     validate.call_args_list,
                     [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
                 )
-                self.assertEqual(qualified.require_current.call_count, 3)
+                self.assertEqual(qualified.require_current.call_count, 7)
+                self.assertEqual(len(installed_environments), 1)
+                installed = installed_environments[0]
+                self.assertEqual(installed.require_current.call_count, 4)
+                self.assertEqual(
+                    events,
+                    [
+                        "qualified",
+                        "qualified",
+                        "qualified",
+                        "installed",
+                        "run",
+                        "installed",
+                        "qualified",
+                        "qualified",
+                        "installed",
+                        "run",
+                        "installed",
+                        "qualified",
+                        "qualified",
+                    ],
+                )
                 installed_python = install.call_args.kwargs["python"]
                 commands = [item.args[0] for item in run.call_args_list]
                 self.assertEqual(
@@ -170,28 +209,68 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
     def test_non_live_runs_exact_inventory_fast_and_extended_argv(self) -> None:
         runtime_pin = "a" * 40
         qualified = Mock(python=Path(sys.executable), environment={})
+        installed = Mock(python=Path("/qualified/artifact-dev/bin/python"))
+        events: list[str] = []
+        qualified.require_current.side_effect = lambda: events.append("qualified")
+        installed.require_current.side_effect = lambda: events.append("installed")
         with (
             patch.object(non_live, "validate_release_inputs") as validate,
             patch.object(non_live, "run_command") as run,
             patch.object(non_live, "qualified_dev_environment") as release_environment,
+            patch.object(
+                non_live,
+                "qualified_artifact_dev_environment",
+            ) as artifact_environment,
         ):
             release_environment.return_value.__enter__.return_value = qualified
+            artifact_environment.return_value.__enter__.return_value = installed
+            run.side_effect = lambda *_args, **_kwargs: events.append("run")
             non_live.run_non_live_release_tests(
                 runtime_pin=runtime_pin,
                 dependency_wheelhouse=Path("/tmp/wheels"),
+                artifact_directory=Path("/tmp/artifacts"),
             )
 
         self.assertEqual(
             [item.args[0] for item in run.call_args_list],
             [
-                (sys.executable, "-B", "tools/test_tiers.py", "validate"),
-                (sys.executable, "-B", "tools/test_tiers.py", "run", "fast", "-v"),
-                (sys.executable, "-B", "tools/test_tiers.py", "run", "extended", "-v"),
+                (str(installed.python), "-B", "tools/test_tiers.py", "validate"),
+                (str(installed.python), "-B", "tools/test_tiers.py", "run", "fast", "-v"),
+                (
+                    str(installed.python),
+                    "-B",
+                    "tools/test_tiers.py",
+                    "run",
+                    "extended",
+                    "-v",
+                ),
             ],
         )
         self.assertEqual(
             validate.call_args_list,
             [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+        )
+        self.assertEqual(qualified.require_current.call_count, 6)
+        self.assertEqual(installed.require_current.call_count, 6)
+        self.assertEqual(
+            events,
+            [
+                "qualified",
+                "installed",
+                "run",
+                "installed",
+                "qualified",
+                "qualified",
+                "installed",
+                "run",
+                "installed",
+                "qualified",
+                "qualified",
+                "installed",
+                "run",
+                "installed",
+                "qualified",
+            ],
         )
 
     def test_build_uses_runtime_snapshot_and_rechecks_before_publish(self) -> None:

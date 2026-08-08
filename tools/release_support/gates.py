@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from tools.release_gate_runner.coordinates import (
     require_runtime_pin,
     required_string,
     role_paths,
+    uses_installed_python,
 )
 from tools.release_gate_runner.execution import (
     authenticate_python,
@@ -57,6 +59,8 @@ from tools.release_gate_runner.publication import (
     target_name_for,
     validate_direct_contents,
 )
+from tools.release_support.environment import qualified_dev_environment
+from tools.release_support.external_tests import qualified_artifact_dev_environment
 from tools.release_support.identity import (
     DEV_LOCK,
     DEV_LOCK_SHA256,
@@ -142,10 +146,12 @@ def _run_with_custody(
     procedure = direct_procedure(initial.procedures, gate_id)
     require_runtime_pin(initial.lock, runtime_pin)
     command_template = required_string(procedure, "command_template")
+    requires_installed_core = uses_installed_python(command_template)
     _require_optional_placeholder_exact(
         command_template,
         name="artifact_directory",
         value=artifact_directory,
+        implicitly_required=requires_installed_core,
     )
     _require_optional_placeholder_exact(
         command_template,
@@ -283,78 +289,107 @@ def _run_with_custody(
             workspace=Path(environment["HOME"]),
             environment=environment,
         )
-    arguments = render_command(
-        command_template,
-        placeholders=placeholder_values(
-            roles=roles,
-            compatibility_lock=lock_path,
-            dependency_wheelhouse=dependency_wheelhouse,
-            evidence_directory=root,
-            runtime_pin=runtime_pin,
-            runtime_python=runtime_executable,
-            external_python=external_executable,
-            artifact_directory=artifact_directory,
-            verified_rebuild_directory=verified_rebuild_directory,
-        ),
-        expected_python=(
+    with ExitStack() as installed_stack:
+        installed_environment = None
+        installed_executable: Path | None = None
+        if requires_installed_core:
+            if artifact_directory is None:
+                raise ReleaseValidationError("installed-Core direct gate has no artifact directory")
+            qualified = installed_stack.enter_context(
+                qualified_dev_environment(dependency_wheelhouse)
+            )
+            if qualified.python != runtime_executable:
+                raise ReleaseValidationError(
+                    "installed-Core direct gate has a foreign authority Python"
+                )
+            installed_environment = installed_stack.enter_context(
+                qualified_artifact_dev_environment(
+                    runtime_pin=runtime_pin,
+                    dependency_wheelhouse=dependency_wheelhouse,
+                    artifact_directory=artifact_directory,
+                    root=Path(environment["HOME"]),
+                    qualified=qualified,
+                )
+            )
+            installed_executable = installed_environment.python
+        expected_executable = installed_executable or (
             runtime_executable if working_role == "core_runtime" else external_executable
-        ),
-    )
-    if artifact_snapshot is not None:
-        validate_core_artifacts_current(
-            artifact_snapshot,
-            runtime_pin=runtime_pin,
-            compatibility_lock=initial.lock,
         )
-    started_at_utc = _utc_now()
-    run_gate_process(
-        arguments,
-        cwd=working_directory,
-        environment=process_environment,
-        timeout_seconds=procedure_timeout(procedure),
-        gate_id=gate_id,
-    )
-    completed_at_utc = _utc_now()
-    _require_inputs_current(
-        root,
-        directory_descriptor,
-        allowed_final_names=frozenset(),
-        lock_path=lock_path,
-        initial=initial,
-        roles=roles,
-        runtime_pin=runtime_pin,
-        pinned_roles=pinned_roles,
-        environment=environment,
-        final_inventory=final_inventory,
-        execution_repository=working_directory if execution_pin is not None else None,
-        execution_pin=execution_pin,
-        artifact_snapshot=artifact_snapshot,
-    )
-    _require_python_current(
-        runtime_executable,
-        lock=initial.lock,
-        environment=environment,
-        dependency_wheelhouse=dependency_wheelhouse,
-        dependency_lock_bytes=dependency_lock_bytes,
-        wheelhouse_snapshot=wheelhouse_snapshot,
-    )
-    contents = direct_evidence_bytes(
-        gate_id=gate_id,
-        procedure=procedure,
-        lock=initial.lock,
-        started_at_utc=started_at_utc,
-        completed_at_utc=completed_at_utc,
-        final_inventory=final_inventory,
-    )
-    validate_direct_contents(
-        contents,
-        gate_id=gate_id,
-        lock=initial.lock,
-        procedures=initial.procedures,
-        final_inventory=final_inventory,
-    )
+        arguments = render_command(
+            command_template,
+            placeholders=placeholder_values(
+                roles=roles,
+                compatibility_lock=lock_path,
+                dependency_wheelhouse=dependency_wheelhouse,
+                evidence_directory=root,
+                runtime_pin=runtime_pin,
+                runtime_python=runtime_executable,
+                external_python=external_executable,
+                installed_python=installed_executable,
+                artifact_directory=artifact_directory,
+                verified_rebuild_directory=verified_rebuild_directory,
+            ),
+            expected_python=expected_executable,
+        )
+        if artifact_snapshot is not None:
+            validate_core_artifacts_current(
+                artifact_snapshot,
+                runtime_pin=runtime_pin,
+                compatibility_lock=initial.lock,
+            )
+        started_at_utc = _utc_now()
+        run_gate_process(
+            arguments,
+            cwd=working_directory,
+            environment=process_environment,
+            timeout_seconds=procedure_timeout(procedure),
+            gate_id=gate_id,
+        )
+        completed_at_utc = _utc_now()
+        if installed_environment is not None:
+            installed_environment.require_current()
+        _require_inputs_current(
+            root,
+            directory_descriptor,
+            allowed_final_names=frozenset(),
+            lock_path=lock_path,
+            initial=initial,
+            roles=roles,
+            runtime_pin=runtime_pin,
+            pinned_roles=pinned_roles,
+            environment=environment,
+            final_inventory=final_inventory,
+            execution_repository=working_directory if execution_pin is not None else None,
+            execution_pin=execution_pin,
+            artifact_snapshot=artifact_snapshot,
+        )
+        _require_python_current(
+            runtime_executable,
+            lock=initial.lock,
+            environment=environment,
+            dependency_wheelhouse=dependency_wheelhouse,
+            dependency_lock_bytes=dependency_lock_bytes,
+            wheelhouse_snapshot=wheelhouse_snapshot,
+        )
+        contents = direct_evidence_bytes(
+            gate_id=gate_id,
+            procedure=procedure,
+            lock=initial.lock,
+            started_at_utc=started_at_utc,
+            completed_at_utc=completed_at_utc,
+            final_inventory=final_inventory,
+        )
+        validate_direct_contents(
+            contents,
+            gate_id=gate_id,
+            lock=initial.lock,
+            procedures=initial.procedures,
+            final_inventory=final_inventory,
+        )
 
     def require_current(allowed_final_names: frozenset[str]) -> None:
+        if installed_environment is not None:
+            installed_environment.require_current()
         _require_inputs_current(
             root,
             directory_descriptor,
@@ -379,6 +414,7 @@ def _run_with_custody(
             wheelhouse_snapshot=wheelhouse_snapshot,
         )
 
+    require_current(frozenset())
     return publish_record(
         root,
         directory_descriptor,
@@ -551,8 +587,9 @@ def _require_optional_placeholder_exact(
     *,
     name: str,
     value: Path | None,
+    implicitly_required: bool = False,
 ) -> None:
-    referenced = f"{{{name}}}" in command_template
+    referenced = f"{{{name}}}" in command_template or implicitly_required
     if referenced != (value is not None):
         raise ReleaseValidationError("direct gate optional placeholder input is not exact")
 
