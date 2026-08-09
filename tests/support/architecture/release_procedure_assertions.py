@@ -92,6 +92,10 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         "--dependency-wheelhouse {dependency_wheelhouse} "
         "--artifact-dir {artifact_directory}",
     )
+    test.assertEqual(
+        procedures["core_non_live_test_suite"]["timeout_seconds"],
+        14400,
+    )
     qualified_templates = {
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()

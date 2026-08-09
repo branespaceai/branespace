@@ -343,12 +343,13 @@ def run_command(
     cwd: Path,
     environment: Mapping[str, str] | None = None,
     child_umask: int | None = None,
+    timeout_seconds: int = 3600,
 ) -> str:
     completed = run_captured_process_result(
         command,
         cwd=cwd,
         environment=(sanitized_release_environment() if environment is None else environment),
-        timeout_seconds=3600,
+        timeout_seconds=timeout_seconds,
         label="release build command",
         maximum_stdout_bytes=8 * 1024 * 1024,
         maximum_stderr_bytes=8 * 1024 * 1024,

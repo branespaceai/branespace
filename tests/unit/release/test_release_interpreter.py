@@ -299,6 +299,10 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             [item.kwargs["child_umask"] for item in run.call_args_list],
             [0o022] * 3,
         )
+        self.assertEqual(
+            [item.kwargs["timeout_seconds"] for item in run.call_args_list],
+            [900, 1800, 10800],
+        )
         self.assertNotIn("GIT_NO_REPLACE_OBJECTS", expected_environment)
         self.assertNotIn("OPENAI_API_KEY", expected_environment)
         self.assertNotIn("PYTHONPATH", expected_environment)

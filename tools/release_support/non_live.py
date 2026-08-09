@@ -29,6 +29,11 @@ _TEST_CHILD_PRIVATE_PATHS = {
     "XDG_DATA_HOME": ".local/share",
 }
 _TEST_CHILD_UMASK = 0o022
+_TEST_PHASES = (
+    (("validate",), 900),
+    (("run", "fast", "-v"), 1800),
+    (("run", "extended", "-v"), 10800),
+)
 
 
 def run_non_live_release_tests(
@@ -52,11 +57,7 @@ def run_non_live_release_tests(
         ) as installed,
     ):
         child_environment = _test_child_environment(qualified.environment)
-        for arguments in (
-            ("validate",),
-            ("run", "fast", "-v"),
-            ("run", "extended", "-v"),
-        ):
+        for arguments, timeout_seconds in _TEST_PHASES:
             qualified.require_current()
             installed.require_current()
             run_command(
@@ -64,6 +65,7 @@ def run_non_live_release_tests(
                 cwd=REPOSITORY_ROOT,
                 environment=child_environment,
                 child_umask=_TEST_CHILD_UMASK,
+                timeout_seconds=timeout_seconds,
             )
             installed.require_current()
             qualified.require_current()
