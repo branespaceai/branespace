@@ -39,6 +39,17 @@ _STALL_SCENARIOS: tuple[RawHTTPStallScenario, ...] = (
 )
 
 
+def _provider_source_bytecode_inventory() -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            path.relative_to(PLUGIN_SOURCE_ROOTS[0]).as_posix()
+            for source_root in (_OLLAMA_TRANSPORT_PATH.parent, _OPENAI_TRANSPORT_PATH.parent)
+            for path in source_root.rglob("*")
+            if path.name == "__pycache__" or path.suffix == ".pyc"
+        )
+    )
+
+
 def _load_transport_module(*, path: Path, name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
@@ -472,6 +483,15 @@ runner(request, timeout=30)
 
 class ProviderHTTPTransportParentDeathTests(unittest.TestCase):
     def test_transport_children_exit_when_their_parent_is_killed(self) -> None:
+        initial_bytecode_inventory = _provider_source_bytecode_inventory()
+
+        def assert_source_bytecode_inventory_unchanged() -> None:
+            self.assertEqual(
+                _provider_source_bytecode_inventory(),
+                initial_bytecode_inventory,
+            )
+
+        self.addCleanup(assert_source_bytecode_inventory_unchanged)
         cases = (
             ("ollama", _OLLAMA_TRANSPORT_PATH, "/api/generate"),
             ("openai", _OPENAI_TRANSPORT_PATH, "/v1/responses"),
@@ -482,17 +502,23 @@ class ProviderHTTPTransportParentDeathTests(unittest.TestCase):
                 with server, tempfile.TemporaryDirectory() as tmpdir:
                     url = server.url(request_path)
                     pid_path = Path(tmpdir) / "transport-child.pid"
+                    parent_command = (
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        _HARD_CRASH_PARENT_PROGRAM,
+                        str(transport_path),
+                        kind,
+                        url,
+                        str(pid_path),
+                    )
+                    self.assertEqual(
+                        parent_command[:4],
+                        (sys.executable, "-I", "-B", "-c"),
+                    )
                     with subprocess.Popen(
-                        (
-                            sys.executable,
-                            "-I",
-                            "-c",
-                            _HARD_CRASH_PARENT_PROGRAM,
-                            str(transport_path),
-                            kind,
-                            url,
-                            str(pid_path),
-                        ),
+                        parent_command,
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.PIPE,

@@ -435,11 +435,32 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             local_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
                 non_regular_paths = ["directory", "fifo"]
+                socket_bound = False
+                directory_flags = (
+                    os.O_RDONLY
+                    | getattr(os, "O_DIRECTORY", 0)
+                    | getattr(os, "O_CLOEXEC", 0)
+                    | getattr(os, "O_NOFOLLOW", 0)
+                )
+                original_directory = os.open(".", directory_flags)
                 try:
-                    local_socket.bind(str(socket_path))
-                except PermissionError:
-                    pass
-                else:
+                    source_directory = os.open(source, directory_flags)
+                    try:
+                        os.fchdir(source_directory)
+                        try:
+                            try:
+                                local_socket.bind(socket_path.name)
+                            except PermissionError:
+                                pass
+                            else:
+                                socket_bound = True
+                        finally:
+                            os.fchdir(original_directory)
+                    finally:
+                        os.close(source_directory)
+                finally:
+                    os.close(original_directory)
+                if socket_bound:
                     non_regular_paths.append("socket")
                 for path in non_regular_paths:
                     with (
