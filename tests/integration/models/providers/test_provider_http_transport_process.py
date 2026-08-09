@@ -144,6 +144,10 @@ class ProviderHTTPTransportAbsoluteDeadlineTests(unittest.TestCase):
                     server.assert_clean()
 
         self.assertEqual(len(processes), len(_STALL_SCENARIOS))
+        self.assertEqual(
+            [process.args[:4] for process in processes],
+            [(sys.executable, "-I", "-B", "-c")] * len(_STALL_SCENARIOS),
+        )
         self.assertTrue(all(process.poll() is not None for process in processes))
         after_fds = _open_file_descriptor_count()
         if before_fds is not None and after_fds is not None:
@@ -167,6 +171,10 @@ class ProviderHTTPTransportAbsoluteDeadlineTests(unittest.TestCase):
                     server.assert_clean()
 
         self.assertEqual(len(processes), len(_STALL_SCENARIOS))
+        self.assertEqual(
+            [process.args[:4] for process in processes],
+            [(sys.executable, "-I", "-B", "-c")] * len(_STALL_SCENARIOS),
+        )
         self.assertTrue(all(process.poll() is not None for process in processes))
         after_fds = _open_file_descriptor_count()
         if before_fds is not None and after_fds is not None:

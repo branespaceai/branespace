@@ -213,6 +213,7 @@ def _spawn_transport_process(custody_read_fd: int) -> subprocess.Popen[bytes]:
         (
             sys.executable,
             "-I",
+            "-B",
             "-c",
             _HTTP_TRANSPORT_CHILD_PROGRAM,
             str(custody_read_fd),

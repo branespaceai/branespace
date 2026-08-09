@@ -30,6 +30,7 @@ def _spawn_exact_child(*, exit_code: int, delay_seconds: float) -> tuple[object,
         (
             sys.executable,
             "-I",
+            "-B",
             "-c",
             (f"import os,time;time.sleep({delay_seconds!r});os._exit({exit_code!r})"),
         ),
@@ -46,7 +47,16 @@ def _spawn_exact_child(*, exit_code: int, delay_seconds: float) -> tuple[object,
 
 class ComputerSupervisorExactChildCustodyTests(unittest.TestCase):
     def test_only_exact_waitpid_status_can_prove_a_clean_exit(self) -> None:
-        custody, _ = _spawn_exact_child(exit_code=0, delay_seconds=0.01)
+        exact_popen = subprocess.Popen
+        launched_argument_prefixes: list[tuple[str, ...]] = []
+
+        def launch_and_capture(*args, **kwargs):
+            process = exact_popen(*args, **kwargs)
+            launched_argument_prefixes.append(process.args[:4])
+            return process
+
+        with patch.object(subprocess, "Popen", side_effect=launch_and_capture):
+            custody, _ = _spawn_exact_child(exit_code=0, delay_seconds=0.01)
 
         observation = supervisor_module._process._wait_for_exact_terminal(
             custody,
@@ -56,6 +66,10 @@ class ComputerSupervisorExactChildCustodyTests(unittest.TestCase):
         self.assertEqual(observation.state, "EXACT_EXITED")
         self.assertTrue(observation.was_host_reaped)
         self.assertTrue(observation.is_clean_exit)
+        self.assertEqual(
+            launched_argument_prefixes,
+            [(sys.executable, "-I", "-B", "-c")],
+        )
 
     def test_exact_nonzero_exit_is_reaped_but_never_clean(self) -> None:
         custody, _ = _spawn_exact_child(exit_code=9, delay_seconds=0.01)
