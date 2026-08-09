@@ -6,6 +6,7 @@ import os
 import selectors
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -49,6 +50,7 @@ def run_captured_process_result(
     maximum_stdout_bytes: int = DEFAULT_MAX_CAPTURE_BYTES,
     maximum_stderr_bytes: int = DEFAULT_MAX_CAPTURE_BYTES,
     input_bytes: bytes | None = None,
+    child_umask: int | None = None,
 ) -> CapturedProcessResult:
     """Capture both streams under one deadline and retain no unbounded output."""
 
@@ -58,6 +60,10 @@ def run_captured_process_result(
         or not 0 < maximum_stderr_bytes <= 64 * 1024 * 1024
         or (input_bytes is not None and type(input_bytes) is not bytes)
         or (input_bytes is not None and len(input_bytes) > MAX_INPUT_BYTES)
+        or (
+            child_umask is not None
+            and (type(child_umask) is not int or not 0 <= child_umask <= 0o777)
+        )
     ):
         raise ReleaseValidationError(f"{label} process bounds are invalid")
     _validate_process_request(arguments, cwd=cwd, label=label)
@@ -80,6 +86,7 @@ def run_captured_process_result(
                 owned_stdin=input_descriptor,
                 deadline=deadline,
                 label=label,
+                child_umask=child_umask,
             )
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
@@ -506,18 +513,49 @@ def _terminate_process_group(
     leader_reaped: bool,
     label: str,
 ) -> None:
-    with suppress(ProcessLookupError):
+    signalled = False
+    try:
         os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError as exc:
+        raise ReleaseValidationError(f"{label} process group custody was lost") from exc
+    else:
+        signalled = True
     if not leader_reaped:
         try:
             process.wait(timeout=PROCESS_REAP_SECONDS)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ReleaseValidationError(f"{label} process leader could not be reaped") from exc
+    if not signalled:
+        return
     deadline = time.monotonic() + PROCESS_REAP_SECONDS
-    while _process_group_exists(process.pid, label=label):
+    while _signalled_process_group_may_remain(process.pid, label=label):
         if time.monotonic() >= deadline:
             raise ReleaseValidationError(f"{label} descendant process group did not drain")
         time.sleep(0.01)
+
+
+def _signalled_process_group_may_remain(
+    process_group_id: int,
+    *,
+    label: str,
+) -> bool:
+    """Poll a numeric group coordinate after its SIGKILL call succeeded."""
+
+    try:
+        os.killpg(process_group_id, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError as exc:
+        if sys.platform != "darwin":
+            raise ReleaseValidationError(f"{label} process group custody was lost") from exc
+        # Darwin rejects the preceding group SIGKILL if any then-current member
+        # is foreign.  Its success committed every original member to termination;
+        # EPERM at this later coordinate is not evidence of an unsignalled original
+        # descendant and may be immediate numeric-PGID reuse.
+        return False
+    return True
 
 
 def _process_group_exists(process_group_id: int, *, label: str) -> bool:

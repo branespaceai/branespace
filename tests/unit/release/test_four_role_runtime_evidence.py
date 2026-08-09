@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -14,7 +15,7 @@ import unittest
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from tests.support.http.raw_stall_server import RawHTTPStallServer
 from tests.unit.release.test_four_role_acceptance import (
@@ -45,6 +46,7 @@ from tools.four_role_acceptance_support.evidence import (
     assert_private_content_boundary,
 )
 from tools.release_foundation import process as foundation_process
+from tools.release_foundation.errors import ReleaseValidationError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -173,6 +175,102 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
                 label="descendant custody probe",
             )
         self.assertLess(time.monotonic() - started, 5)
+
+        process = Mock(pid=991_337)
+        with (
+            patch.object(
+                foundation_process.os,
+                "killpg",
+                side_effect=PermissionError("foreign group"),
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "custody was lost"),
+        ):
+            foundation_process._process_group_exists(process.pid, label="strict probe")
+        with (
+            patch.object(
+                foundation_process.os,
+                "killpg",
+                side_effect=PermissionError("foreign group"),
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "custody was lost"),
+        ):
+            foundation_process._terminate_process_group(
+                process,
+                leader_reaped=True,
+                label="strict kill",
+            )
+
+        completed = Mock(pid=991_339)
+        completed.wait.return_value = 0
+        with (
+            patch.object(foundation_process.sys, "platform", "darwin"),
+            patch.object(
+                foundation_process,
+                "_acquire_process",
+                return_value=completed,
+            ),
+            patch.object(
+                foundation_process.os,
+                "killpg",
+                side_effect=(None, None, PermissionError("recycled group")),
+            ) as recycled,
+            self.assertRaisesRegex(ReleaseValidationError, "left a descendant process"),
+        ):
+            foundation_process.run_process_no_output(
+                ("/qualified/program",),
+                cwd=PROJECT_ROOT,
+                environment={},
+                timeout_seconds=1,
+                label="recycled coordinate",
+            )
+        self.assertEqual(
+            recycled.call_args_list,
+            [
+                call(completed.pid, 0),
+                call(completed.pid, signal.SIGKILL),
+                call(completed.pid, 0),
+            ],
+        )
+
+        with (
+            patch.object(foundation_process.sys, "platform", "linux"),
+            patch.object(
+                foundation_process.os,
+                "killpg",
+                side_effect=(None, PermissionError("foreign original group")),
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "custody was lost"),
+        ):
+            foundation_process._terminate_process_group(
+                process,
+                leader_reaped=True,
+                label="portable strict drain",
+            )
+
+        with (
+            patch.object(foundation_process.os, "killpg", return_value=None),
+            patch.object(foundation_process, "PROCESS_REAP_SECONDS", 0),
+            self.assertRaisesRegex(ReleaseValidationError, "did not drain"),
+        ):
+            foundation_process._terminate_process_group(
+                process,
+                leader_reaped=True,
+                label="same-user recycled coordinate",
+            )
+
+        unreaped = Mock(pid=991_338)
+        with patch.object(
+            foundation_process.os,
+            "killpg",
+            side_effect=ProcessLookupError("group already absent"),
+        ) as absent:
+            foundation_process._terminate_process_group(
+                unreaped,
+                leader_reaped=False,
+                label="already absent coordinate",
+            )
+        absent.assert_called_once_with(unreaped.pid, signal.SIGKILL)
+        unreaped.wait.assert_called_once_with(timeout=foundation_process.PROCESS_REAP_SECONDS)
 
     def test_subprocess_environment_disables_local_git_fsmonitor_and_hooks(self) -> None:
         environment = subprocess_env()

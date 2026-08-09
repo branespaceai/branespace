@@ -28,7 +28,10 @@ from tools.four_role_acceptance_support.base import (
     TARGET_EMBEDDING_MODEL_ID,
 )
 from tools.release_foundation.loopback_http import request_loopback_json
-from tools.release_foundation.process import run_captured_process_bytes
+from tools.release_foundation.process import (
+    run_captured_process_bytes,
+    run_captured_process_result,
+)
 from tools.release_foundation.trusted_tools import sanitized_release_environment
 from tools.release_lock_creation import git_capture as lock_creation_git
 from tools.release_lock_creation import ollama_capture as lock_creation_ollama
@@ -537,7 +540,54 @@ class ReleaseFoundationCustodyTests(unittest.TestCase):
                     label="invalid capture",
                     input_bytes=b"private input",
                 )
+        for invalid_mask in (-1, 0o1000, True):
+            with self.assertRaisesRegex(ReleaseValidationError, "bounds"):
+                run_captured_process_result(
+                    (sys.executable, "-B", "-c", "raise SystemExit(0)"),
+                    cwd=Path.cwd().resolve(),
+                    environment={"PATH": "/usr/bin:/bin"},
+                    timeout_seconds=1,
+                    label="invalid result capture",
+                    input_bytes=b"private input",
+                    child_umask=invalid_mask,
+                )
         self.assertEqual(len(os.listdir("/dev/fd")), before)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            os.chmod(root, 0o700)
+            created = root / "child-created"
+            previous_mask = os.umask(0o077)
+            try:
+                captured = run_captured_process_result(
+                    (
+                        sys.executable,
+                        "-B",
+                        "-c",
+                        (
+                            "import os,pathlib,sys;"
+                            "mask=os.umask(0o077);os.umask(mask);"
+                            "pathlib.Path(sys.argv[1]).write_bytes(b'x');"
+                            "print(f'{mask:03o}')"
+                        ),
+                        str(created),
+                    ),
+                    cwd=root,
+                    environment={"PATH": "/usr/bin:/bin"},
+                    timeout_seconds=5,
+                    label="child umask capture",
+                    child_umask=0o022,
+                )
+                self.assertEqual(os.umask(0o077), 0o077)
+            finally:
+                os.umask(previous_mask)
+            root_mode = root.stat().st_mode & 0o777
+            created_mode = created.stat().st_mode & 0o777
+        self.assertEqual(captured.returncode, 0)
+        self.assertEqual(captured.stdout, b"022\n")
+        self.assertEqual(captured.stderr, b"")
+        self.assertEqual(root_mode, 0o700)
+        self.assertEqual(created_mode, 0o644)
 
     def test_loopback_transport_accepts_one_strict_closed_json_response(self) -> None:
         response = (

@@ -3,13 +3,32 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from tools.release_support.build import run_command
 from tools.release_support.environment import qualified_dev_environment
 from tools.release_support.external_tests import qualified_artifact_dev_environment
-from tools.release_support.identity import REPOSITORY_ROOT
+from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationError
 from tools.release_support.inputs import validate_release_inputs
+
+_TEST_CHILD_FIXED_ENVIRONMENT = {
+    "LANG": "C",
+    "LC_ALL": "C",
+    "PATH": "/usr/bin:/bin",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONHASHSEED": "0",
+    "PYTHONNOUSERSITE": "1",
+    "RUFF_NO_CACHE": "1",
+}
+_TEST_CHILD_PRIVATE_PATHS = {
+    "TMPDIR": "tmp",
+    "XDG_CACHE_HOME": ".cache",
+    "XDG_CONFIG_HOME": ".config",
+    "XDG_DATA_HOME": ".local/share",
+}
+_TEST_CHILD_UMASK = 0o022
 
 
 def run_non_live_release_tests(
@@ -32,6 +51,7 @@ def run_non_live_release_tests(
             qualified=qualified,
         ) as installed,
     ):
+        child_environment = _test_child_environment(qualified.environment)
         for arguments in (
             ("validate",),
             ("run", "fast", "-v"),
@@ -42,8 +62,32 @@ def run_non_live_release_tests(
             run_command(
                 (str(installed.python), "-B", "tools/test_tiers.py", *arguments),
                 cwd=REPOSITORY_ROOT,
-                environment=qualified.environment,
+                environment=child_environment,
+                child_umask=_TEST_CHILD_UMASK,
             )
             installed.require_current()
             qualified.require_current()
     validate_release_inputs(runtime_pin=runtime_pin)
+
+
+def _test_child_environment(environment: Mapping[str, str]) -> dict[str, str]:
+    """Remove release authority controls at the explicit test-child boundary."""
+
+    if any(environment.get(key) != value for key, value in _TEST_CHILD_FIXED_ENVIRONMENT.items()):
+        raise ReleaseValidationError("qualified test environment has invalid fixed values")
+    home_value = environment.get("HOME")
+    if not isinstance(home_value, str) or not home_value:
+        raise ReleaseValidationError("qualified test environment has no private home")
+    home = Path(home_value)
+    if not home.is_absolute() or home != home.resolve(strict=False):
+        raise ReleaseValidationError("qualified test environment home is not canonical")
+    private_paths = {
+        key: str(home / relative) for key, relative in _TEST_CHILD_PRIVATE_PATHS.items()
+    }
+    if any(environment.get(key) != value for key, value in private_paths.items()):
+        raise ReleaseValidationError("qualified test environment has invalid private paths")
+    return {
+        "HOME": home_value,
+        **_TEST_CHILD_FIXED_ENVIRONMENT,
+        **private_paths,
+    }

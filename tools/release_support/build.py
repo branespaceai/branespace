@@ -342,6 +342,7 @@ def run_command(
     *,
     cwd: Path,
     environment: Mapping[str, str] | None = None,
+    child_umask: int | None = None,
 ) -> str:
     completed = run_captured_process_result(
         command,
@@ -351,6 +352,7 @@ def run_command(
         label="release build command",
         maximum_stdout_bytes=8 * 1024 * 1024,
         maximum_stderr_bytes=8 * 1024 * 1024,
+        child_umask=child_umask,
     )
     try:
         output = (completed.stdout + completed.stderr).decode("utf-8")

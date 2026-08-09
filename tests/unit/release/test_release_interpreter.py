@@ -213,7 +213,29 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
 
     def test_non_live_runs_exact_inventory_fast_and_extended_argv(self) -> None:
         runtime_pin = "a" * 40
-        qualified = Mock(python=Path(sys.executable), environment={})
+        private_home = Path("/private/tmp/qualified-non-live-home")
+        qualified_environment = {
+            "HOME": str(private_home),
+            "LANG": "C",
+            "LC_ALL": "C",
+            "PATH": "/usr/bin:/bin",
+            "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONHASHSEED": "0",
+            "PYTHONNOUSERSITE": "1",
+            "RUFF_NO_CACHE": "1",
+            "TMPDIR": str(private_home / "tmp"),
+            "XDG_CACHE_HOME": str(private_home / ".cache"),
+            "XDG_CONFIG_HOME": str(private_home / ".config"),
+            "XDG_DATA_HOME": str(private_home / ".local/share"),
+            "GIT_CONFIG_COUNT": "5",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "OPENAI_API_KEY": "must-not-cross-test-boundary",
+            "PYTHONPATH": "/private/tmp/ambient-source",
+            "VIRTUAL_ENV": "/private/tmp/ambient-venv",
+            "BRANESPACE_RUN_LIVE_TESTS": "1",
+        }
+        qualified = Mock(python=Path(sys.executable), environment=qualified_environment)
         installed = Mock(python=Path("/qualified/artifact-dev/bin/python"))
         events: list[str] = []
         qualified.require_current.side_effect = lambda: events.append("qualified")
@@ -251,6 +273,37 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 ),
             ],
         )
+        expected_environment = {
+            key: qualified_environment[key]
+            for key in (
+                "HOME",
+                "LANG",
+                "LC_ALL",
+                "PATH",
+                "PIP_DISABLE_PIP_VERSION_CHECK",
+                "PYTHONDONTWRITEBYTECODE",
+                "PYTHONHASHSEED",
+                "PYTHONNOUSERSITE",
+                "RUFF_NO_CACHE",
+                "TMPDIR",
+                "XDG_CACHE_HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+            )
+        }
+        self.assertEqual(
+            [item.kwargs["environment"] for item in run.call_args_list],
+            [expected_environment] * 3,
+        )
+        self.assertEqual(
+            [item.kwargs["child_umask"] for item in run.call_args_list],
+            [0o022] * 3,
+        )
+        self.assertNotIn("GIT_NO_REPLACE_OBJECTS", expected_environment)
+        self.assertNotIn("OPENAI_API_KEY", expected_environment)
+        self.assertNotIn("PYTHONPATH", expected_environment)
+        self.assertNotIn("VIRTUAL_ENV", expected_environment)
+        self.assertNotIn("BRANESPACE_RUN_LIVE_TESTS", expected_environment)
         self.assertEqual(
             validate.call_args_list,
             [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
