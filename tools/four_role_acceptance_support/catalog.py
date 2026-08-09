@@ -46,6 +46,10 @@ from tools.release_foundation.trusted_tools import trusted_git_executable
 
 OLLAMA_CLIENT_EXECUTABLE = Path("/Applications/Ollama.app/Contents/Resources/ollama")
 MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
+# Git applies the launcher umask to materialized worktree entries. The checkout
+# is enclosed by the private acceptance workspace, so normalize only the Git
+# children while retaining the operator's restrictive parent umask.
+_MATERIALIZATION_CHILD_UMASK = 0o022
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,11 +133,13 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
             ],
             cwd=config.workspace,
             label=f"{pin.role} clean checkout materialization",
+            child_umask=_MATERIALIZATION_CHILD_UMASK,
         )
         run_process(
             [git, "checkout", "--quiet", "--detach", pin.expected_commit],
             cwd=destination,
             label=f"{pin.role} exact checkout materialization",
+            child_umask=_MATERIALIZATION_CHILD_UMASK,
         )
         replacements[field_name] = RepositoryPin(pin.role, destination, pin.expected_commit)
     qualified = replace(

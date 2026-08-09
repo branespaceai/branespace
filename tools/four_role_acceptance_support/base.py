@@ -312,6 +312,7 @@ def run_process(
     stdin: str | None = None,
     expected_returncodes: tuple[int, ...] = (0,),
     environment: Mapping[str, str] | None = None,
+    child_umask: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
         result = run_captured_process_result(
@@ -323,6 +324,7 @@ def run_process(
             label=label,
             maximum_stdout_bytes=MAX_CAPTURE_BYTES,
             maximum_stderr_bytes=MAX_CAPTURE_BYTES,
+            child_umask=child_umask,
         )
         stdout = result.stdout.decode("utf-8")
         stderr = result.stderr.decode("utf-8")

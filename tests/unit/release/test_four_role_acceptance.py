@@ -272,7 +272,12 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 materialize_clean_checkouts(config)
             idea.unlink()
             idea.parent.rmdir()
-            qualified = materialize_clean_checkouts(config)
+            previous_umask = os.umask(0o077)
+            try:
+                qualified = materialize_clean_checkouts(config)
+                self.assertEqual(os.umask(0o077), 0o077)
+            finally:
+                os.umask(previous_umask)
 
             verify_all_repository_pins(qualified)
             self.assertFalse(fsmonitor_marker.exists())
@@ -285,6 +290,10 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 qualified.computer,
             ):
                 self.assertTrue(pin.repository.is_relative_to(workspace / "checkouts"))
+                self.assertEqual(
+                    stat.S_IMODE((pin.repository / "tracked.txt").stat().st_mode),
+                    0o644,
+                )
                 self.assertEqual(_git(pin.repository, "status", "--porcelain=v1"), "")
                 self.assertEqual(_git(pin.repository, "branch", "--show-current"), "")
 
