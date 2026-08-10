@@ -31,7 +31,6 @@ from tools.four_role_acceptance_support.acceptance_lock import (
 )
 from tools.four_role_acceptance_support.base import (
     AGENT_PROVIDER_ID,
-    COMPUTER_PROVIDER_ID,
     INFERENCE_MODEL_ID,
     MEMORY_OBSERVE_PROVIDER_ID,
     MEMORY_PLUGIN_ID,
@@ -59,6 +58,10 @@ from tools.four_role_acceptance_support.http_surface import (
     assert_http_composition_options,
     assert_runtime_matches_lock,
     composition_options_url,
+)
+from tools.four_role_acceptance_support.resource_selection import (
+    has_complete_cli_resource_frame,
+    safe_resource_reference_from_cli_transcript,
 )
 from tools.release_foundation.python_environment import LockedWheel, LockedWheelhouseSnapshot
 
@@ -370,6 +373,100 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         )
 
         self.assertEqual(resource, body["computer_options"][0]["resource_reference"])
+        descriptor = body["computer_options"][0]["descriptor"]
+        self.assertNotIn("provider_id", descriptor)
+        self.assertNotIn("provider_plugin_id", descriptor)
+        self.assertEqual(
+            safe_resource_reference_from_cli_transcript(
+                _cli_resource_transcript(body, execution_ready=True, unavailable_code=None)
+            ),
+            resource,
+        )
+
+        drifted = _composition_options(scope=scope)
+        drifted["computer_options"][0]["descriptor"]["contract_digest"] = _digest(b"drift")
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "descriptor"):
+            assert_http_composition_options(
+                drifted,
+                status=200,
+                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
+                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+                expected_memory_scope_id=scope,
+            )
+
+        for private_field in ("provider_id", "provider_plugin_id"):
+            with self.subTest(private_field=private_field):
+                leaked = _composition_options(scope=scope)
+                leaked["computer_options"][0]["descriptor"][private_field] = "private.provider"
+                with self.assertRaisesRegex(FourRoleAcceptanceError, "descriptor"):
+                    assert_http_composition_options(
+                        leaked,
+                        status=200,
+                        expected_memory_plugin_id=MEMORY_PLUGIN_ID,
+                        expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+                        expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+                        expected_memory_scope_id=scope,
+                    )
+
+        multiple = _composition_options(scope=scope)
+        multiple["computer_options"].append(multiple["computer_options"][0].copy())
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "one exact macOS resource"):
+            assert_http_composition_options(
+                multiple,
+                status=200,
+                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
+                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+                expected_memory_scope_id=scope,
+            )
+
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
+            safe_resource_reference_from_cli_transcript(
+                _cli_resource_transcript(
+                    body,
+                    execution_ready=False,
+                    unavailable_code="supervisor_unavailable",
+                )
+            )
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
+            safe_resource_reference_from_cli_transcript(
+                _cli_resource_transcript(
+                    body,
+                    execution_ready=True,
+                    unavailable_code=None,
+                    multiplicity=2,
+                )
+            )
+        framed = _cli_resource_transcript(
+            body,
+            execution_ready=True,
+            unavailable_code=None,
+        )
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
+            safe_resource_reference_from_cli_transcript(framed.splitlines()[1] + b"\n")
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
+            safe_resource_reference_from_cli_transcript(framed + b"\r\n" + framed)
+        prompt_substring_prelude = (
+            b"echoed Type exactly: select <resource_reference> before production\r\n"
+        )
+        self.assertFalse(has_complete_cli_resource_frame(prompt_substring_prelude))
+        self.assertTrue(has_complete_cli_resource_frame(prompt_substring_prelude + framed))
+        self.assertEqual(
+            safe_resource_reference_from_cli_transcript(prompt_substring_prelude + framed),
+            resource,
+        )
+        unterminated_prompt = framed.removesuffix(b"\r\n")
+        self.assertFalse(has_complete_cli_resource_frame(unterminated_prompt))
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
+            safe_resource_reference_from_cli_transcript(unterminated_prompt)
+        self.assertFalse(has_complete_cli_resource_frame(unterminated_prompt[:-1]))
+        self.assertTrue(has_complete_cli_resource_frame(unterminated_prompt + b"\n"))
+        self.assertEqual(
+            safe_resource_reference_from_cli_transcript(unterminated_prompt + b"\n"),
+            resource,
+        )
+
         body["memory_bound_options"][0]["memory_scope_id"] = "memory.scope.fallback"
         with self.assertRaisesRegex(FourRoleAcceptanceError, "explicit Memory selection"):
             assert_http_composition_options(
@@ -748,6 +845,66 @@ def _git(repository: Path, *args: str) -> str:
 
 def _composition_options(*, scope: str) -> dict[str, object]:
     resource = str(uuid.UUID("12345678-1234-4234-9234-123456789abc"))
+    descriptor_semantic = {
+        "schema_id": "computer.resource.descriptor.trusted_host.v1",
+        "display_label": "Local macOS computer",
+        "target_kind": "local_current_host",
+        "platform_family": "macos",
+        "platform_release": "26.5.2",
+        "platform_build": "25F84",
+        "architecture": "arm64",
+        "contract_steward_plugin_id": "ai.branespace.core.computer_resources",
+        "contract_id": "computer.execute.trusted_host.posix_argv.v1",
+        "contract_digest": (
+            "sha256:5f3e7cc852e6b57e0b670d3bb3b52aaac0d50364a1ef3c06c7618f07617c267c"
+        ),
+        "argument_transport_id": "posix_argv",
+        "shell_profiles": [
+            {
+                "shell_profile_id": "shell.posix.sh.v1",
+                "executable": "/bin/sh",
+                "executable_revision": "sha256:" + "2" * 64,
+                "dialect_id": "shell.posix.v1",
+            }
+        ],
+        "principal_class": "current_user",
+        "trust_class": "trusted_host",
+        "containment": "none",
+        "affordances": {
+            "filesystem": "ambient",
+            "network": "ambient",
+            "persistence": "ambient",
+            "stdin": "eof",
+            "pty": "unsupported",
+            "streaming": "buffered",
+            "background": "unsupported",
+            "descendant_lifetime": "unmanaged",
+        },
+        "limits": {
+            "schema_id": "computer.execute.limits.direct_supervised.v1",
+            "deadline_milliseconds": 120_000,
+            "stdout_bytes": 786_432,
+            "stderr_bytes": 786_432,
+            "argument_count": 128,
+            "argument_bytes": 8_192,
+            "aggregate_argument_bytes": 65_536,
+            "command_line_limit": None,
+            "command_line_unit": "none",
+            "concurrency": 1,
+        },
+    }
+    descriptor_digest = (
+        "sha256:"
+        + hashlib.sha256(
+            canonical_json_bytes(
+                {
+                    "canonical_json_protocol": "branespace.canonical_json.v1",
+                    "digest_protocol": "computer.resource.descriptor_digest.v1",
+                    "descriptor": descriptor_semantic,
+                }
+            )
+        ).hexdigest()
+    )
     return {
         "schema_id": "agent.run.sequential.composition_options.v1",
         "agent_provider_id": AGENT_PROVIDER_ID,
@@ -769,14 +926,41 @@ def _composition_options(*, scope: str) -> dict[str, object]:
             {
                 "resource_reference": resource,
                 "descriptor": {
-                    "provider_id": COMPUTER_PROVIDER_ID,
-                    "principal_class": "current_user",
-                    "platform_family": "macos",
-                    "containment": "none",
+                    **descriptor_semantic,
+                    "resource_reference": resource,
+                    "descriptor_revision": descriptor_digest,
+                    "descriptor_digest": descriptor_digest,
                 },
             }
         ],
     }
+
+
+def _cli_resource_transcript(
+    options: dict[str, object],
+    *,
+    execution_ready: bool,
+    unavailable_code: str | None,
+    multiplicity: int = 1,
+) -> bytes:
+    descriptor = options["computer_options"][0]["descriptor"]
+    record = {
+        "schema_id": "computer.resource.inspect_record.v1",
+        "descriptor": descriptor,
+        "execution_ready": execution_ready,
+        "unavailable_code": unavailable_code,
+    }
+    projection = [record for _ in range(multiplicity)]
+    return (
+        b"\r\n".join(
+            (
+                b"Available computer resources:",
+                canonical_json_bytes(projection),
+                b"Type exactly: select <resource_reference>",
+            )
+        )
+        + b"\r\n"
+    )
 
 
 def _runtime_projection(lock) -> dict[str, object]:

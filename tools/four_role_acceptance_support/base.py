@@ -65,7 +65,6 @@ UUID_PATTERN: Final = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
 APPROVAL_PATTERN: Final = re.compile(r"approval_phrase: (run [0-9a-f]{16})(?:\r?\n)")
-RESOURCE_PATTERN: Final = re.compile(r'"resource_reference":"([0-9a-f-]{36})"')
 
 CORE_PLUGIN_DIRECTORIES: Final = (
     "core.models",

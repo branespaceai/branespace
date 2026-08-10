@@ -18,7 +18,6 @@ from tools.four_role_acceptance_support.acceptance_lock import (
 )
 from tools.four_role_acceptance_support.base import (
     AGENT_PROVIDER_ID,
-    COMPUTER_PROVIDER_ID,
     EXACT_EXECUTABLE,
     HTTP_TIMEOUT_SECONDS,
     INFERENCE_MODEL_ID,
@@ -38,7 +37,6 @@ from tools.four_role_acceptance_support.base import (
     require_no_store,
     require_unpadded_identifier,
     required_mapping,
-    required_uuid,
     sanitize_server_line,
     source_root_args,
     subprocess_env,
@@ -48,6 +46,9 @@ from tools.four_role_acceptance_support.cli import (
     assert_inspection_payload,
     assert_successful_sequential_result,
     run_pty_dialog,
+)
+from tools.four_role_acceptance_support.resource_selection import (
+    safe_resource_reference_from_http_options,
 )
 
 
@@ -419,24 +420,7 @@ def assert_http_composition_options(
     if type(memory_options) is not list or memory_options != [expected_memory]:
         raise FourRoleAcceptanceError("HTTP composition omitted the explicit Memory selection.")
     computer_options = body.get("computer_options")
-    if type(computer_options) is not list:
-        raise FourRoleAcceptanceError("HTTP computer composition is invalid.")
-    matching: list[str] = []
-    for option in computer_options:
-        if type(option) is not dict:
-            continue
-        descriptor = option.get("descriptor")
-        if (
-            type(descriptor) is dict
-            and descriptor.get("provider_id") == COMPUTER_PROVIDER_ID
-            and descriptor.get("principal_class") == "current_user"
-            and descriptor.get("platform_family") == "macos"
-            and descriptor.get("containment") == "none"
-        ):
-            matching.append(required_uuid(option.get("resource_reference"), label="resource"))
-    if len(matching) != 1:
-        raise FourRoleAcceptanceError("HTTP composition did not expose one exact macOS resource.")
-    return matching[0]
+    return safe_resource_reference_from_http_options(computer_options)
 
 
 def http_prepare_request(

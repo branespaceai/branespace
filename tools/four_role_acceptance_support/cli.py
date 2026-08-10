@@ -18,7 +18,6 @@ from tools.four_role_acceptance_support.base import (
     AGENTIC_PLUGIN_ID,
     APPROVAL_PATTERN,
     COMPUTER_PLUGIN_ID,
-    COMPUTER_PROVIDER_ID,
     EXACT_EXECUTABLE,
     INFERENCE_MODEL_ID,
     MAX_CAPTURE_BYTES,
@@ -28,7 +27,6 @@ from tools.four_role_acceptance_support.base import (
     OLLAMA_INFERENCE_PROVIDER_ID,
     OLLAMA_PLUGIN_ID,
     PTY_TIMEOUT_SECONDS,
-    RESOURCE_PATTERN,
     TARGET_EMBEDDING_MODEL_ID,
     AcceptanceConfig,
     FourRoleAcceptanceError,
@@ -44,6 +42,10 @@ from tools.four_role_acceptance_support.base import (
     suppress_child_lookup,
     suppress_os_error,
     suppress_process_lookup,
+)
+from tools.four_role_acceptance_support.resource_selection import (
+    has_complete_cli_resource_frame,
+    safe_resource_reference_from_cli_transcript,
 )
 
 
@@ -327,18 +329,10 @@ def run_pty_dialog(
                 if (
                     goal is not None
                     and not resource_sent
-                    and ("Type exactly: select <resource_reference>" in text)
+                    and has_complete_cli_resource_frame(transcript)
                 ):
-                    references = set(RESOURCE_PATTERN.findall(text))
-                    if (
-                        len(references) != 1
-                        or COMPUTER_PROVIDER_ID not in text
-                        or '"execution_ready":true' not in text
-                    ):
-                        raise FourRoleAcceptanceError(
-                            "The exact current-user computer resource was not selectable."
-                        )
-                    pty_write(master, f"select {references.pop()}\n".encode("ascii"))
+                    resource_reference = safe_resource_reference_from_cli_transcript(transcript)
+                    pty_write(master, f"select {resource_reference}\n".encode("ascii"))
                     resource_sent = True
                 if not approval_sent:
                     phrases = APPROVAL_PATTERN.findall(text)
