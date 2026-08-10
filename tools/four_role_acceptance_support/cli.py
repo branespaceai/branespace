@@ -8,8 +8,10 @@ import os
 import pty
 import select
 import signal
+import sys
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from tools.four_role_acceptance_support.acceptance_lock import LockedPlugin
@@ -39,14 +41,26 @@ from tools.four_role_acceptance_support.base import (
     single_json_object,
     source_root_args,
     subprocess_env,
-    suppress_child_lookup,
     suppress_os_error,
-    suppress_process_lookup,
 )
 from tools.four_role_acceptance_support.resource_selection import (
     has_complete_cli_resource_frame,
     safe_resource_reference_from_cli_transcript,
 )
+
+_PTY_INTERRUPT_GRACE_SECONDS = 45.0
+_PTY_HARD_REAP_SECONDS = 10.0
+_PTY_CLEANUP_POLL_SECONDS = 0.01
+_PTY_CUSTODY_ERROR = "PTY exceptional cleanup custody failed."
+
+
+@dataclass(frozen=True, slots=True)
+class _PtyLeaderState:
+    terminal: bool
+    reaped: bool
+    degraded: bool
+    ownership_lost: bool
+    exit_code: int | None = None
 
 
 def initialize_live_home(
@@ -311,7 +325,7 @@ def run_pty_dialog(
     resource_sent = False
     approval_sent = False
     packet_sent = False
-    process_status: int | None = None
+    cleanup_allowed = True
     deadline = time.monotonic() + PTY_TIMEOUT_SECONDS
     try:
         os.set_blocking(master, False)
@@ -339,37 +353,44 @@ def run_pty_dialog(
                     if phrase is not None:
                         pty_write(master, phrase.encode("ascii") + b"\n")
                         approval_sent = True
-            waited, status = os.waitpid(pid, os.WNOHANG)
-            if waited == pid:
-                process_status = status
+            leader = _observe_pty_leader(pid, allow_reap=False)
+            if leader.ownership_lost or leader.reaped:
+                cleanup_allowed = False
+                raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
+            if leader.degraded:
+                raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
+            if leader.terminal:
                 _drain_pty_to_eof(master, transcript)
-                break
+                final_phrase = _approval_phrase_from_pty_transcript(
+                    transcript.decode("utf-8", errors="replace")
+                )
+                if leader.exit_code != 0:
+                    raise FourRoleAcceptanceError("PTY production command did not succeed.")
+                if goal is not None and not resource_sent:
+                    raise FourRoleAcceptanceError("PTY resource selection did not occur.")
+                if not approval_sent or final_phrase is None:
+                    raise FourRoleAcceptanceError("PTY approval did not occur.")
+                payload = extract_schema_payload(
+                    transcript,
+                    schema_id=expected_schema_id,
+                )
+                cleanup_allowed = False
+                try:
+                    status = _reap_pty_leader_exact(pid)
+                except BaseException:
+                    raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR) from None
+                if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+                    raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
+                return payload
         else:
             raise FourRoleAcceptanceError("PTY production command timed out.")
     except BaseException:
-        with suppress_process_lookup():
-            os.kill(pid, signal.SIGKILL)
-        with suppress_child_lookup():
-            os.waitpid(pid, 0)
+        if cleanup_allowed:
+            _settle_failed_pty_process(pid=pid, master=master)
         raise
     finally:
         with suppress_os_error():
             os.close(master)
-
-    final_phrase = _approval_phrase_from_pty_transcript(
-        transcript.decode("utf-8", errors="replace")
-    )
-    if (
-        process_status is None
-        or not os.WIFEXITED(process_status)
-        or os.WEXITSTATUS(process_status) != 0
-    ):
-        raise FourRoleAcceptanceError("PTY production command did not succeed.")
-    if goal is not None and not resource_sent:
-        raise FourRoleAcceptanceError("PTY resource selection did not occur.")
-    if not approval_sent or final_phrase is None:
-        raise FourRoleAcceptanceError("PTY approval did not occur.")
-    return extract_schema_payload(transcript, schema_id=expected_schema_id)
 
 
 def _approval_phrase_from_pty_transcript(text: str) -> str | None:
@@ -379,6 +400,251 @@ def _approval_phrase_from_pty_transcript(text: str) -> str | None:
     if len(phrases) != 1:
         raise FourRoleAcceptanceError("PTY approval phrase was ambiguous.")
     return phrases[0]
+
+
+def _settle_failed_pty_process(*, pid: int, master: int) -> None:
+    """Settle one unreaped PTY group without releasing its numeric custody early."""
+
+    try:
+        _settle_failed_pty_process_exact(pid=pid, master=master)
+    except BaseException:
+        raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR) from None
+
+
+def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
+    state = _observe_pty_leader(pid, allow_reap=False)
+    if state.ownership_lost or state.reaped:
+        raise RuntimeError("PTY leader ownership was lost")
+
+    custody_lost = state.degraded
+    initially_terminal = state.terminal
+    graceful_opportunity = state.terminal
+    if not state.terminal and not state.degraded:
+        try:
+            os.killpg(pid, signal.SIGINT)
+        except OSError:
+            state = _observe_pty_leader(pid, allow_reap=False)
+            if state.ownership_lost or state.reaped:
+                raise RuntimeError("PTY leader ownership was lost") from None
+            custody_lost = custody_lost or state.degraded
+            if state.terminal:
+                graceful_opportunity = True
+            elif not state.degraded:
+                try:
+                    os.kill(pid, signal.SIGINT)
+                except OSError:
+                    state = _observe_pty_leader(pid, allow_reap=False)
+                    if state.ownership_lost or state.reaped:
+                        raise RuntimeError("PTY leader ownership was lost") from None
+                    custody_lost = custody_lost or state.degraded
+                    graceful_opportunity = state.terminal
+                else:
+                    graceful_opportunity = True
+        else:
+            graceful_opportunity = True
+
+    if graceful_opportunity and not state.terminal and not state.degraded:
+        grace_deadline = time.monotonic() + _PTY_INTERRUPT_GRACE_SECONDS
+        while not state.terminal:
+            if not _discard_pty_output_once(master):
+                custody_lost = True
+            state = _observe_pty_leader(pid, allow_reap=False)
+            if state.ownership_lost or state.reaped:
+                raise RuntimeError("PTY leader ownership was lost")
+            custody_lost = custody_lost or state.degraded
+            if state.terminal or state.degraded:
+                break
+            if time.monotonic() >= grace_deadline:
+                break
+            time.sleep(_PTY_CLEANUP_POLL_SECONDS)
+
+    if not initially_terminal and not graceful_opportunity:
+        custody_lost = True
+
+    hard_fence_succeeded = False
+    hard_fence_absent = False
+    terminal_darwin_permission = False
+    exact_pid_kill_needed = False
+    hard_deadline = time.monotonic() + _PTY_HARD_REAP_SECONDS
+    if state.ownership_lost or state.reaped:
+        raise RuntimeError("PTY leader ownership was lost")
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        state = _observe_pty_leader(pid, allow_reap=False)
+        if state.ownership_lost or state.reaped:
+            raise RuntimeError("PTY leader ownership was lost") from None
+        custody_lost = custody_lost or state.degraded
+        if state.terminal and not state.degraded:
+            hard_fence_absent = True
+        else:
+            custody_lost = True
+            exact_pid_kill_needed = not state.terminal
+    except PermissionError:
+        state = _observe_pty_leader(pid, allow_reap=False)
+        if state.ownership_lost or state.reaped:
+            raise RuntimeError("PTY leader ownership was lost") from None
+        custody_lost = custody_lost or state.degraded
+        if state.terminal and not state.degraded and sys.platform == "darwin":
+            terminal_darwin_permission = True
+        else:
+            custody_lost = True
+            exact_pid_kill_needed = not state.terminal
+    except OSError:
+        custody_lost = True
+        exact_pid_kill_needed = not state.terminal
+    else:
+        hard_fence_succeeded = True
+
+    if exact_pid_kill_needed:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            custody_lost = True
+
+    while not state.terminal and not state.reaped:
+        if not _discard_pty_output_once(master):
+            custody_lost = True
+        state = _observe_pty_leader(pid, allow_reap=True)
+        custody_lost = custody_lost or state.degraded or state.ownership_lost
+        if state.terminal or state.reaped or state.ownership_lost:
+            break
+        if time.monotonic() >= hard_deadline:
+            custody_lost = True
+            break
+        time.sleep(_PTY_CLEANUP_POLL_SECONDS)
+
+    if state.terminal and not state.reaped:
+        try:
+            _reap_pty_leader_exact(pid)
+        except BaseException:
+            custody_lost = True
+        else:
+            state = _PtyLeaderState(
+                terminal=True,
+                reaped=True,
+                degraded=state.degraded,
+                ownership_lost=False,
+                exit_code=state.exit_code,
+            )
+
+    if state.reaped and hard_fence_succeeded:
+        try:
+            while _pty_group_may_remain_after_hard_fence(pid):
+                if time.monotonic() >= hard_deadline:
+                    custody_lost = True
+                    break
+                time.sleep(_PTY_CLEANUP_POLL_SECONDS)
+        except OSError:
+            custody_lost = True
+    elif state.reaped and (hard_fence_absent or terminal_darwin_permission):
+        while not _pty_group_is_strictly_absent(pid):
+            if time.monotonic() >= hard_deadline:
+                custody_lost = True
+                break
+            time.sleep(_PTY_CLEANUP_POLL_SECONDS)
+    else:
+        custody_lost = True
+
+    if custody_lost:
+        raise RuntimeError("PTY custody proof failed")
+
+
+def _observe_pty_leader(pid: int, *, allow_reap: bool) -> _PtyLeaderState:
+    waitid_degraded = False
+    while True:
+        try:
+            result = os.waitid(
+                os.P_PID,
+                pid,
+                os.WEXITED | os.WNOHANG | os.WNOWAIT,
+            )
+        except InterruptedError:
+            continue
+        except AttributeError:
+            waitid_degraded = True
+            break
+        except ChildProcessError:
+            return _PtyLeaderState(False, False, False, True)
+        except OSError as exc:
+            if exc.errno == errno.ECHILD:
+                return _PtyLeaderState(False, False, False, True)
+            waitid_degraded = True
+            break
+        if result is None:
+            return _PtyLeaderState(False, False, False, False)
+        if result.si_pid != pid:
+            return _PtyLeaderState(False, False, False, True)
+        exit_code = result.si_status if result.si_code == getattr(os, "CLD_EXITED", 1) else None
+        return _PtyLeaderState(True, False, False, False, exit_code)
+
+    if not allow_reap:
+        return _PtyLeaderState(False, False, waitid_degraded, False)
+
+    while True:
+        try:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+        except InterruptedError:
+            continue
+        except ChildProcessError:
+            return _PtyLeaderState(False, False, waitid_degraded, True)
+        except OSError as exc:
+            if exc.errno == errno.ECHILD:
+                return _PtyLeaderState(False, False, waitid_degraded, True)
+            return _PtyLeaderState(False, False, True, False)
+        if waited == 0:
+            return _PtyLeaderState(False, False, True, False)
+        if waited == pid:
+            exit_code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else None
+            return _PtyLeaderState(True, True, True, False, exit_code)
+        return _PtyLeaderState(False, False, True, True)
+
+
+def _reap_pty_leader_exact(pid: int) -> int:
+    while True:
+        try:
+            waited, status = os.waitpid(pid, 0)
+        except InterruptedError:
+            continue
+        if waited != pid:
+            raise RuntimeError("PTY leader custody was lost")
+        return status
+
+
+def _discard_pty_output_once(master: int) -> bool:
+    try:
+        readable, _, _ = select.select((master,), (), (), 0)
+        if readable:
+            os.read(master, 65_536)
+    except BlockingIOError:
+        return True
+    except OSError as exc:
+        return exc.errno == errno.EIO
+    except ValueError:
+        return False
+    return True
+
+
+def _pty_group_may_remain_after_hard_fence(process_group_id: int) -> bool:
+    try:
+        os.killpg(process_group_id, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        if sys.platform == "darwin":
+            return False
+        raise
+    return True
+
+
+def _pty_group_is_strictly_absent(process_group_id: int) -> bool:
+    try:
+        os.killpg(process_group_id, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
 
 
 def _drain_pty_once(master: int, transcript: bytearray) -> None:
