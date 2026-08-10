@@ -1,15 +1,36 @@
-"""Shared canonical compatibility-lock fixtures for four-role release tests."""
+"""Shared compatibility-lock and PTY fixtures for four-role release tests."""
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import errno
 import hashlib
+import os
+import pty
+import select
+import signal
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+    render_trusted_presenter_field,
+)
+from tools.compatibility_lock import canonical_json_bytes
+from tools.four_role_acceptance_support import cli as live_cli
 from tools.four_role_acceptance_support.base import (
     COMPUTER_PROVIDER_ID,
     MEMORY_OBSERVE_PROVIDER_ID,
     MEMORY_RECALL_PROVIDER_ID,
     OLLAMA_INFERENCE_PROVIDER_ID,
+    FourRoleAcceptanceError,
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def lock_fixture() -> dict[str, object]:
@@ -208,4 +229,643 @@ def commit(label: str) -> str:
     return hashlib.sha1(label.encode(), usedforsecurity=False).hexdigest()
 
 
-__all__ = ("digest", "lock_fixture")
+def _cli_resource_transcript(
+    options: dict[str, object],
+    *,
+    execution_ready: bool,
+    unavailable_code: str | None,
+    multiplicity: int = 1,
+) -> bytes:
+    descriptor = options["computer_options"][0]["descriptor"]
+    record = {
+        "schema_id": "computer.resource.inspect_record.v1",
+        "descriptor": descriptor,
+        "execution_ready": execution_ready,
+        "unavailable_code": unavailable_code,
+    }
+    projection = [record for _ in range(multiplicity)]
+    return (
+        b"\r\n".join(
+            (
+                b"Available computer resources:",
+                canonical_json_bytes(projection),
+                b"Type exactly: select <resource_reference>",
+            )
+        )
+        + b"\r\n"
+    )
+
+
+def _runtime_projection(lock) -> dict[str, object]:
+    return {
+        "started": True,
+        "source_error_count": 0,
+        "source_conflict_count": 0,
+        "lifecycle_error": None,
+        "activation_error": None,
+        "failed_import_count": 0,
+        "failed_entrypoint_count": 0,
+        "failed_provider_validation_count": 0,
+        "provider_contract_sidecar_omitted_count": 0,
+        "activated_plugin_omitted_count": 0,
+        "activated_plugin_count": len(lock.plugins),
+        "provider_contract_sidecar_count": len(lock.provider_sidecars),
+        "activated_plugins": [
+            {
+                "plugin_id": item.plugin_id,
+                "manifest_digest": item.activated_manifest_digest,
+                "runtime_artifact_revision": item.runtime_artifact_revision,
+            }
+            for item in lock.plugins
+        ],
+        "provider_contract_sidecars": [item.public_mapping() for item in lock.provider_sidecars],
+    }
+
+
+def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
+    pid = 31_415
+    terminal = argparse.Namespace(
+        si_pid=pid,
+        si_code=getattr(os, "CLD_EXITED", 1),
+        si_status=0,
+    )
+    wrong_terminal = argparse.Namespace(
+        si_pid=pid + 1,
+        si_code=getattr(os, "CLD_EXITED", 1),
+        si_status=0,
+    )
+
+    def group_signal(process_group_id: int, signal_number: int) -> None:
+        test.assertEqual(process_group_id, pid)
+        group_signals.append(signal_number)
+        if signal_number == 0:
+            raise ProcessLookupError
+
+    group_signals: list[int] = []
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=group_signal),
+        patch.object(live_cli.os, "waitid", return_value=terminal) as waitid,
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        patch.object(live_cli.select, "select", return_value=((), (), ())),
+    ):
+        live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
+    test.assertEqual(group_signals, [signal.SIGKILL, 0])
+    test.assertEqual(waitid.call_count, 1)
+    waitpid.assert_called_once_with(pid, 0)
+
+    group_signals.clear()
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=group_signal),
+        patch.object(
+            live_cli.os,
+            "waitid",
+            side_effect=(None, None, terminal),
+        ) as waitid,
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        patch.object(live_cli.select, "select", return_value=((), (), ())),
+        patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
+    ):
+        live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
+    test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
+    test.assertEqual(waitid.call_count, 3)
+    waitpid.assert_called_once_with(pid, 0)
+
+    for hard_error in (ProcessLookupError(), PermissionError()):
+        group_signals.clear()
+
+        def racing_group_signal(
+            process_group_id: int,
+            signal_number: int,
+            error: BaseException = hard_error,
+        ) -> None:
+            test.assertEqual(process_group_id, pid)
+            group_signals.append(signal_number)
+            if signal_number == signal.SIGKILL:
+                raise error
+            if signal_number == 0:
+                raise ProcessLookupError
+
+        with (
+            test.subTest(hard_error=type(hard_error).__name__),
+            patch.object(live_cli.os, "killpg", side_effect=racing_group_signal),
+            patch.object(
+                live_cli.os,
+                "waitid",
+                side_effect=(None, None, terminal),
+            ) as waitid,
+            patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+            patch.object(live_cli.select, "select", return_value=((), (), ())),
+            patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
+            patch.object(live_cli.sys, "platform", "darwin"),
+        ):
+            live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
+        test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
+        test.assertEqual(waitid.call_count, 3)
+        waitpid.assert_called_once_with(pid, 0)
+
+    group_signals.clear()
+    exact_signals: list[int] = []
+
+    def failed_group_interrupt(process_group_id: int, signal_number: int) -> None:
+        test.assertEqual(process_group_id, pid)
+        group_signals.append(signal_number)
+        if signal_number == signal.SIGINT:
+            raise PermissionError
+        if signal_number == 0:
+            raise ProcessLookupError
+
+    def exact_signal(process_id: int, signal_number: int) -> None:
+        test.assertEqual(process_id, pid)
+        exact_signals.append(signal_number)
+
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=failed_group_interrupt),
+        patch.object(live_cli.os, "kill", side_effect=exact_signal),
+        patch.object(
+            live_cli.os,
+            "waitid",
+            side_effect=(None, None, terminal),
+        ),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli.select, "select", return_value=((), (), ())),
+    ):
+        live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
+    test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
+    test.assertEqual(exact_signals, [signal.SIGINT])
+
+    group_signals.clear()
+    exact_signals.clear()
+
+    def failed_exact_signal(process_id: int, signal_number: int) -> None:
+        exact_signal(process_id, signal_number)
+        raise PermissionError
+
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=failed_group_interrupt),
+        patch.object(live_cli.os, "kill", side_effect=failed_exact_signal),
+        patch.object(
+            live_cli.os,
+            "waitid",
+            side_effect=(None, None, None, terminal),
+        ),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli.select, "select", return_value=((), (), ())),
+        patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli._settle_failed_pty_process(pid=pid, master=99)
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
+    test.assertEqual(exact_signals, [signal.SIGINT])
+
+    group_signals.clear()
+
+    def non_darwin_permission(
+        process_group_id: int,
+        signal_number: int,
+    ) -> None:
+        test.assertEqual(process_group_id, pid)
+        group_signals.append(signal_number)
+        if signal_number == signal.SIGKILL:
+            raise PermissionError
+
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=non_darwin_permission),
+        patch.object(live_cli.os, "waitid", side_effect=(terminal, terminal)),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli.sys, "platform", "linux"),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli._settle_failed_pty_process(pid=pid, master=99)
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    test.assertEqual(group_signals, [signal.SIGKILL])
+
+    group_signals.clear()
+
+    def darwin_post_fence_permission(
+        process_group_id: int,
+        signal_number: int,
+    ) -> None:
+        test.assertEqual(process_group_id, pid)
+        group_signals.append(signal_number)
+        if signal_number == 0:
+            raise PermissionError
+
+    with (
+        patch.object(
+            live_cli.os,
+            "killpg",
+            side_effect=darwin_post_fence_permission,
+        ),
+        patch.object(live_cli.os, "waitid", return_value=terminal),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli.sys, "platform", "darwin"),
+    ):
+        live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
+    test.assertEqual(group_signals, [signal.SIGKILL, 0])
+
+    group_signals.clear()
+
+    def darwin_strict_absence_permission(
+        process_group_id: int,
+        signal_number: int,
+    ) -> None:
+        test.assertEqual(process_group_id, pid)
+        group_signals.append(signal_number)
+        raise PermissionError
+
+    with (
+        patch.object(
+            live_cli.os,
+            "killpg",
+            side_effect=darwin_strict_absence_permission,
+        ),
+        patch.object(live_cli.os, "waitid", side_effect=(terminal, terminal)),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli.sys, "platform", "darwin"),
+        patch.object(live_cli, "_PTY_HARD_REAP_SECONDS", -1.0),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli._settle_failed_pty_process(pid=pid, master=99)
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    test.assertEqual(group_signals, [signal.SIGKILL, 0])
+
+    for hard_error in (ProcessLookupError(), PermissionError()):
+        group_signals.clear()
+        exact_signals.clear()
+
+        def nonterminal_hard_failure(
+            process_group_id: int,
+            signal_number: int,
+            error: BaseException = hard_error,
+        ) -> None:
+            test.assertEqual(process_group_id, pid)
+            group_signals.append(signal_number)
+            if signal_number == signal.SIGKILL:
+                raise error
+
+        with (
+            test.subTest(nonterminal_hard_error=type(hard_error).__name__),
+            patch.object(
+                live_cli.os,
+                "killpg",
+                side_effect=nonterminal_hard_failure,
+            ),
+            patch.object(live_cli.os, "kill", side_effect=exact_signal),
+            patch.object(
+                live_cli.os,
+                "waitid",
+                side_effect=(None, None, None, terminal),
+            ),
+            patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+            patch.object(live_cli.select, "select", return_value=((), (), ())),
+            patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
+            patch.object(live_cli.sys, "platform", "linux"),
+            test.assertRaises(FourRoleAcceptanceError) as caught,
+        ):
+            live_cli._settle_failed_pty_process(pid=pid, master=99)
+        test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL])
+        test.assertEqual(exact_signals, [signal.SIGKILL])
+
+    group_signals.clear()
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=group_signal),
+        patch.object(live_cli.os, "waitid", side_effect=AttributeError),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        patch.object(live_cli.select, "select", return_value=((), (), ())),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli._settle_failed_pty_process(pid=pid, master=99)
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    test.assertEqual(group_signals, [signal.SIGKILL, 0])
+    waitpid.assert_called_once_with(pid, os.WNOHANG)
+
+    for ownership_loss in (ChildProcessError(), wrong_terminal):
+        with (
+            test.subTest(ownership_loss=type(ownership_loss).__name__),
+            patch.object(
+                live_cli.os,
+                "waitid",
+                side_effect=ownership_loss if isinstance(ownership_loss, BaseException) else None,
+                return_value=None if isinstance(ownership_loss, BaseException) else ownership_loss,
+            ),
+            patch.object(live_cli.os, "killpg") as killpg,
+            patch.object(live_cli.os, "kill") as kill,
+            patch.object(live_cli.os, "waitpid") as waitpid,
+            test.assertRaises(FourRoleAcceptanceError) as caught,
+        ):
+            live_cli._settle_failed_pty_process(pid=pid, master=99)
+        test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        killpg.assert_not_called()
+        kill.assert_not_called()
+        waitpid.assert_not_called()
+
+    group_signals.clear()
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=group_signal),
+        patch.object(
+            live_cli.os,
+            "waitid",
+            side_effect=(None, None, terminal),
+        ),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli.select, "select", return_value=((99,), (), ())),
+        patch.object(
+            live_cli.os,
+            "read",
+            return_value=b"x" * (live_cli.MAX_CAPTURE_BYTES + 1),
+        ),
+        patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
+    ):
+        live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
+    test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
+
+    group_signals.clear()
+
+    def group_never_drains(process_group_id: int, signal_number: int) -> None:
+        test.assertEqual(process_group_id, pid)
+        group_signals.append(signal_number)
+
+    with (
+        patch.object(live_cli.os, "killpg", side_effect=group_never_drains),
+        patch.object(live_cli.os, "waitid", return_value=terminal),
+        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        patch.object(live_cli, "_PTY_HARD_REAP_SECONDS", -1.0),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli._settle_failed_pty_process(pid=pid, master=99)
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    test.assertEqual(group_signals, [signal.SIGKILL, 0])
+
+    private_error = PermissionError("private process detail")
+    with (
+        patch.object(
+            live_cli,
+            "_settle_failed_pty_process_exact",
+            side_effect=private_error,
+        ),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli._settle_failed_pty_process(pid=pid, master=99)
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    test.assertNotIn("private process detail", str(caught.exception))
+    test.assertIsNone(caught.exception.__cause__)
+    test.assertTrue(caught.exception.__suppress_context__)
+
+    sentinel = FourRoleAcceptanceError("sentinel PTY failure")
+    ordering: list[str] = []
+
+    def settle_before_close(*, pid: int, master: int) -> None:
+        test.assertEqual((pid, master), (31_415, 99))
+        ordering.append("settle")
+
+    def close_after_settlement(master: int) -> None:
+        test.assertEqual(master, 99)
+        ordering.append("close")
+
+    with (
+        patch.object(live_cli.pty, "fork", return_value=(pid, 99)),
+        patch.object(live_cli.os, "set_blocking"),
+        patch.object(live_cli, "pty_write", side_effect=sentinel),
+        patch.object(
+            live_cli,
+            "_settle_failed_pty_process",
+            side_effect=settle_before_close,
+        ),
+        patch.object(live_cli.os, "close", side_effect=close_after_settlement),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli.run_pty_dialog(
+            command=(sys.executable, "-c", "raise SystemExit"),
+            cwd=PROJECT_ROOT,
+            goal="fixture goal",
+            hidden_packet=None,
+            expected_schema_id="fixture.v1",
+        )
+    test.assertIs(caught.exception, sentinel)
+    test.assertEqual(ordering, ["settle", "close"])
+
+    approval_line = (
+        render_trusted_presenter_field(
+            "approval_phrase",
+            "run 0123456789abcdef",
+        )
+        + b"\n"
+    )
+
+    def append_approval(_master: int, transcript: bytearray) -> None:
+        transcript.extend(approval_line)
+
+    validation_error = FourRoleAcceptanceError("sentinel validation failure")
+    with (
+        patch.object(live_cli.pty, "fork", return_value=(pid, 99)),
+        patch.object(live_cli.os, "set_blocking"),
+        patch.object(live_cli.time, "sleep"),
+        patch.object(live_cli, "pty_write"),
+        patch.object(live_cli.select, "select", return_value=((99,), (), ())),
+        patch.object(live_cli, "_drain_pty_once", side_effect=append_approval),
+        patch.object(live_cli, "_drain_pty_to_eof"),
+        patch.object(
+            live_cli,
+            "_observe_pty_leader",
+            return_value=live_cli._PtyLeaderState(True, False, False, False, 0),
+        ),
+        patch.object(
+            live_cli,
+            "extract_schema_payload",
+            side_effect=validation_error,
+        ),
+        patch.object(live_cli, "_reap_pty_leader_exact") as reap,
+        patch.object(live_cli, "_settle_failed_pty_process") as settle,
+        patch.object(live_cli.os, "close"),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli.run_pty_dialog(
+            command=(sys.executable, "-c", "raise SystemExit"),
+            cwd=PROJECT_ROOT,
+            goal=None,
+            hidden_packet={"fixture": True},
+            expected_schema_id="fixture.v1",
+        )
+    test.assertIs(caught.exception, validation_error)
+    settle.assert_called_once_with(pid=pid, master=99)
+    reap.assert_not_called()
+
+    with (
+        patch.object(live_cli.pty, "fork", return_value=(pid, 99)),
+        patch.object(live_cli.os, "set_blocking"),
+        patch.object(live_cli.time, "sleep"),
+        patch.object(live_cli, "pty_write"),
+        patch.object(live_cli.select, "select", return_value=((99,), (), ())),
+        patch.object(live_cli, "_drain_pty_once", side_effect=append_approval),
+        patch.object(live_cli, "_drain_pty_to_eof"),
+        patch.object(
+            live_cli,
+            "_observe_pty_leader",
+            return_value=live_cli._PtyLeaderState(True, False, False, False, 0),
+        ),
+        patch.object(live_cli, "extract_schema_payload", return_value={}),
+        patch.object(live_cli, "_reap_pty_leader_exact", return_value=1 << 8),
+        patch.object(live_cli, "_settle_failed_pty_process") as settle,
+        patch.object(live_cli.os, "close"),
+        test.assertRaises(FourRoleAcceptanceError) as caught,
+    ):
+        live_cli.run_pty_dialog(
+            command=(sys.executable, "-c", "raise SystemExit"),
+            cwd=PROJECT_ROOT,
+            goal=None,
+            hidden_packet={"fixture": True},
+            expected_schema_id="fixture.v1",
+        )
+    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+    settle.assert_not_called()
+
+
+def _assert_native_pty_cleanup_contract(test: unittest.TestCase) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        for cooperative in (True, False):
+            with test.subTest(cooperative=cooperative):
+                marker = root / ("graceful" if cooperative else "forced")
+                source = _pty_cleanup_fixture_source(
+                    marker=marker,
+                    cooperative=cooperative,
+                )
+                pid, master = pty.fork()
+                if pid == 0:  # pragma: no cover - native child fixture
+                    try:
+                        os.execv(
+                            sys.executable,
+                            (sys.executable, "-I", "-S", "-B", "-c", source),
+                        )
+                    except BaseException:
+                        os._exit(127)
+                settled = False
+                child_pid: int | None = None
+                try:
+                    os.set_blocking(master, False)
+                    child_pid = _wait_for_pty_fixture_ready(master)
+                    with (
+                        patch.object(
+                            live_cli,
+                            "_PTY_INTERRUPT_GRACE_SECONDS",
+                            2.0 if cooperative else 0.05,
+                        ),
+                        patch.object(live_cli, "_PTY_HARD_REAP_SECONDS", 2.0),
+                    ):
+                        live_cli._settle_failed_pty_process_exact(
+                            pid=pid,
+                            master=master,
+                        )
+                    with test.assertRaises(ChildProcessError):
+                        os.waitpid(pid, os.WNOHANG)
+                    with test.assertRaises(ProcessLookupError):
+                        os.killpg(pid, 0)
+                    _wait_for_process_absence(child_pid)
+                    settled = True
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.close(master)
+                    if not settled:
+                        state = live_cli._observe_pty_leader(pid, allow_reap=False)
+                        if not (state.ownership_lost or state.reaped or state.degraded):
+                            group_signaled = False
+                            try:
+                                os.killpg(pid, signal.SIGKILL)
+                            except OSError:
+                                pass
+                            else:
+                                group_signaled = True
+                            if group_signaled or state.terminal:
+                                with contextlib.suppress(ChildProcessError):
+                                    os.waitpid(pid, 0)
+                    if child_pid is not None:
+                        _wait_for_process_absence(child_pid)
+                test.assertEqual(marker.exists(), cooperative)
+                if cooperative:
+                    test.assertEqual(marker.read_text(encoding="ascii"), str(child_pid))
+
+
+def _pty_cleanup_fixture_source(*, marker: Path, cooperative: bool) -> str:
+    detached_child_setup = "    os.setsid()\n" if cooperative else ""
+    behavior = (
+        """
+def stop(_signal_number, _frame):
+    os.kill(child, signal.SIGTERM)
+    os.waitpid(child, 0)
+    with open(marker, "w", encoding="ascii") as stream:
+        stream.write(str(child))
+    raise SystemExit(0)
+signal.signal(signal.SIGINT, stop)
+"""
+        if cooperative
+        else "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+    )
+    return f"""
+import os
+import signal
+import time
+marker = {str(marker)!r}
+ready_read, ready_write = os.pipe()
+child = os.fork()
+if child == 0:
+    os.close(ready_read)
+{detached_child_setup}    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    original_parent = os.getppid()
+    parent_loss_deadline = time.monotonic() + 10.0
+    os.write(ready_write, b"1")
+    os.close(ready_write)
+    while os.getppid() == original_parent and time.monotonic() < parent_loss_deadline:
+        time.sleep(0.05)
+    raise SystemExit(0)
+os.close(ready_write)
+if os.read(ready_read, 1) != b"1":
+    raise SystemExit(2)
+os.close(ready_read)
+{behavior}
+print(f"READY {{child}}", flush=True)
+while True:
+    signal.pause()
+"""
+
+
+def _wait_for_pty_fixture_ready(master: int) -> int:
+    deadline = time.monotonic() + 5.0
+    output = bytearray()
+    while time.monotonic() < deadline:
+        readable, _, _ = select.select((master,), (), (), 0.05)
+        if not readable:
+            continue
+        try:
+            output.extend(os.read(master, 65_536))
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                break
+            raise
+        for line in output.replace(b"\r", b"").split(b"\n"):
+            if line.startswith(b"READY "):
+                return int(line.removeprefix(b"READY "))
+    raise AssertionError("PTY cleanup fixture did not become ready")
+
+
+def _wait_for_process_absence(process_id: int) -> None:
+    deadline = time.monotonic() + 2.0
+    while True:
+        try:
+            os.kill(process_id, 0)
+        except ProcessLookupError:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError("PTY cleanup fixture child did not settle")
+        time.sleep(0.01)
+
+
+__all__ = (
+    "_assert_mocked_pty_cleanup_contract",
+    "_assert_native_pty_cleanup_contract",
+    "_cli_resource_transcript",
+    "_runtime_projection",
+    "digest",
+    "lock_fixture",
+)
