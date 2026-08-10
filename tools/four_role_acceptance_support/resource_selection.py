@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import json
 
-from branespace.kernel.domain.computer.resources.resource_descriptors import (
-    parse_computer_resource_descriptor,
-    parse_computer_resource_inspection_record,
-)
 from tools.four_role_acceptance_support.base import (
     FourRoleAcceptanceError,
     required_mapping,
@@ -69,8 +65,8 @@ def safe_resource_reference_from_cli_transcript(
             "The exact current-user computer resource was not selectable."
         )
     try:
-        record = parse_computer_resource_inspection_record(projection[0])
-    except (TypeError, ValueError) as exc:
+        record = _parse_computer_resource_inspection_record(projection[0])
+    except (ImportError, TypeError, ValueError) as exc:
         raise FourRoleAcceptanceError(
             "The exact current-user computer resource was not selectable."
         ) from exc
@@ -98,8 +94,8 @@ def safe_resource_reference_from_http_options(options: object) -> str:
 
 def _safe_descriptor_resource_reference(value: object) -> str:
     try:
-        descriptor = parse_computer_resource_descriptor(value)
-    except (TypeError, ValueError) as exc:
+        descriptor = _parse_computer_resource_descriptor(value)
+    except (ImportError, TypeError, ValueError) as exc:
         raise FourRoleAcceptanceError("Safe computer resource descriptor is invalid.") from exc
     if any(
         getattr(descriptor, field) != expected
@@ -121,6 +117,22 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _complete_cli_lines(transcript: bytes | bytearray) -> tuple[bytes, ...]:
     parts = bytes(transcript).split(b"\n")
     return tuple(part[:-1] if part.endswith(b"\r") else part for part in parts[:-1])
+
+
+def _parse_computer_resource_descriptor(value: object) -> object:
+    from branespace.kernel.domain.computer.resources.resource_descriptors import (
+        parse_computer_resource_descriptor,
+    )
+
+    return parse_computer_resource_descriptor(value)
+
+
+def _parse_computer_resource_inspection_record(value: object) -> object:
+    from branespace.kernel.domain.computer.resources.resource_descriptors import (
+        parse_computer_resource_inspection_record,
+    )
+
+    return parse_computer_resource_inspection_record(value)
 
 
 __all__ = (
