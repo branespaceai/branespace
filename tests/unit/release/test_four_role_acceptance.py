@@ -14,6 +14,12 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
+from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+    render_trusted_presenter_field,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    sequential_run_cli_approval_phrase,
+)
 from tests.unit.release.four_role_fixtures import (
     digest as _digest,
 )
@@ -51,6 +57,7 @@ from tools.four_role_acceptance_support.catalog import (
     verify_repository_pin,
 )
 from tools.four_role_acceptance_support.cli import (
+    _approval_phrase_from_pty_transcript,
     assert_activation_matches_lock,
     assert_successful_sequential_result,
 )
@@ -133,6 +140,29 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         self.assertEqual(completed.stderr, "")
 
     def test_direct_live_authority_requires_isolated_no_site_bytecode_flags(self) -> None:
+        phrase = sequential_run_cli_approval_phrase("hmac-sha256:0123456789abcdef" + "0" * 48)
+        production_line = render_trusted_presenter_field("approval_phrase", phrase)
+        self.assertEqual(production_line, f'approval_phrase = "{phrase}"'.encode("ascii"))
+        for accepted in (production_line + b"\n", production_line + b"\r\n"):
+            with self.subTest(accepted=accepted):
+                self.assertEqual(
+                    _approval_phrase_from_pty_transcript(accepted.decode("ascii")),
+                    phrase,
+                )
+        for rejected in (
+            f"approval_phrase: {phrase}\r\n",
+            f"approval_phrase = {phrase}\r\n",
+            f'approval_phrase = "{phrase}"',
+            f'xapproval_phrase = "{phrase}"\r\n',
+            f'approval_phrase = "{phrase}" spoof\r\n',
+            'approval_phrase = "run 0123456789abc"\r\n',
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertIsNone(_approval_phrase_from_pty_transcript(rejected))
+        replay = (production_line + b"\n") * 2
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "ambiguous"):
+            _approval_phrase_from_pty_transcript(replay.decode("ascii"))
+
         with tempfile.TemporaryDirectory() as temporary:
             evidence = Path(temporary) / "evidence"
             evidence.mkdir(mode=0o700)

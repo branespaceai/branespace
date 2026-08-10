@@ -64,7 +64,10 @@ PREFIXED_SHA256_PATTERN: Final = re.compile(r"sha256:[0-9a-f]{64}")
 UUID_PATTERN: Final = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
-APPROVAL_PATTERN: Final = re.compile(r"approval_phrase: (run [0-9a-f]{16})(?:\r?\n)")
+APPROVAL_PATTERN: Final = re.compile(
+    r'^approval_phrase = "(run [0-9a-f]{16})"\r?\n',
+    re.MULTILINE,
+)
 
 CORE_PLUGIN_DIRECTORIES: Final = (
     "core.models",

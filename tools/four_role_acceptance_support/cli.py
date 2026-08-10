@@ -335,11 +335,9 @@ def run_pty_dialog(
                     pty_write(master, f"select {resource_reference}\n".encode("ascii"))
                     resource_sent = True
                 if not approval_sent:
-                    phrases = APPROVAL_PATTERN.findall(text)
-                    if phrases:
-                        if len(set(phrases)) != 1:
-                            raise FourRoleAcceptanceError("PTY approval phrase was ambiguous.")
-                        pty_write(master, phrases[-1].encode("ascii") + b"\n")
+                    phrase = _approval_phrase_from_pty_transcript(text)
+                    if phrase is not None:
+                        pty_write(master, phrase.encode("ascii") + b"\n")
                         approval_sent = True
             waited, status = os.waitpid(pid, os.WNOHANG)
             if waited == pid:
@@ -358,6 +356,9 @@ def run_pty_dialog(
         with suppress_os_error():
             os.close(master)
 
+    final_phrase = _approval_phrase_from_pty_transcript(
+        transcript.decode("utf-8", errors="replace")
+    )
     if (
         process_status is None
         or not os.WIFEXITED(process_status)
@@ -366,9 +367,18 @@ def run_pty_dialog(
         raise FourRoleAcceptanceError("PTY production command did not succeed.")
     if goal is not None and not resource_sent:
         raise FourRoleAcceptanceError("PTY resource selection did not occur.")
-    if not approval_sent:
+    if not approval_sent or final_phrase is None:
         raise FourRoleAcceptanceError("PTY approval did not occur.")
     return extract_schema_payload(transcript, schema_id=expected_schema_id)
+
+
+def _approval_phrase_from_pty_transcript(text: str) -> str | None:
+    phrases = APPROVAL_PATTERN.findall(text)
+    if not phrases:
+        return None
+    if len(phrases) != 1:
+        raise FourRoleAcceptanceError("PTY approval phrase was ambiguous.")
+    return phrases[0]
 
 
 def _drain_pty_once(master: int, transcript: bytearray) -> None:
