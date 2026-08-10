@@ -24,6 +24,7 @@ _SAFE_DESCRIPTOR_VALUES = {
 }
 _CLI_RESOURCE_HEADER = b"Available computer resources:"
 _CLI_RESOURCE_PROMPT = b"Type exactly: select <resource_reference>"
+_CLI_GOAL_EOF_ECHO_PREFIX = b"^D\b\b"
 
 
 def has_complete_cli_resource_frame(transcript: bytes | bytearray) -> bool:
@@ -116,7 +117,11 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _complete_cli_lines(transcript: bytes | bytearray) -> tuple[bytes, ...]:
     parts = bytes(transcript).split(b"\n")
-    return tuple(part[:-1] if part.endswith(b"\r") else part for part in parts[:-1])
+    lines = tuple(part[:-1] if part.endswith(b"\r") else part for part in parts[:-1])
+    return tuple(
+        _CLI_RESOURCE_HEADER if line == _CLI_GOAL_EOF_ECHO_PREFIX + _CLI_RESOURCE_HEADER else line
+        for line in lines
+    )
 
 
 def _parse_computer_resource_descriptor(value: object) -> object:

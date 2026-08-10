@@ -283,6 +283,7 @@ def _runtime_projection(lock) -> dict[str, object]:
 
 
 def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
+    test.assertEqual(live_cli._PTY_PRESENTER_HANDOFF_SECONDS, 0.2)
     pid = 31_415
     terminal = argparse.Namespace(
         si_pid=pid,
@@ -646,6 +647,31 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     test.assertIs(caught.exception, sentinel)
     test.assertEqual(ordering, ["settle", "close"])
 
+    handoff_events: list[tuple[str, object]] = []
+
+    def record_handoff_sleep(seconds: float) -> None:
+        handoff_events.append(("sleep", seconds))
+
+    def record_handoff_write(descriptor: int, data: bytes) -> None:
+        test.assertEqual(descriptor, 99)
+        handoff_events.append(("write", data))
+
+    with (
+        patch.object(live_cli.time, "sleep", side_effect=record_handoff_sleep),
+        patch.object(live_cli, "pty_write", side_effect=record_handoff_write),
+    ):
+        live_cli._write_after_presenter_handoff(99, b"select resource-reference\n")
+        live_cli._write_after_presenter_handoff(99, b"run 0123456789abcdef\n")
+    test.assertEqual(
+        handoff_events,
+        [
+            ("sleep", live_cli._PTY_PRESENTER_HANDOFF_SECONDS),
+            ("write", b"select resource-reference\n"),
+            ("sleep", live_cli._PTY_PRESENTER_HANDOFF_SECONDS),
+            ("write", b"run 0123456789abcdef\n"),
+        ],
+    )
+
     approval_line = (
         render_trusted_presenter_field(
             "approval_phrase",
@@ -661,11 +687,12 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     with (
         patch.object(live_cli.pty, "fork", return_value=(pid, 99)),
         patch.object(live_cli.os, "set_blocking"),
-        patch.object(live_cli.time, "sleep"),
-        patch.object(live_cli, "pty_write"),
+        patch.object(live_cli.time, "sleep") as hidden_sleep,
+        patch.object(live_cli, "pty_write") as packet_write,
         patch.object(live_cli.select, "select", return_value=((99,), (), ())),
         patch.object(live_cli, "_drain_pty_once", side_effect=append_approval),
         patch.object(live_cli, "_drain_pty_to_eof"),
+        patch.object(live_cli, "_write_after_presenter_handoff") as handoff,
         patch.object(
             live_cli,
             "_observe_pty_leader",
@@ -689,6 +716,9 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
             expected_schema_id="fixture.v1",
         )
     test.assertIs(caught.exception, validation_error)
+    hidden_sleep.assert_called_once_with(0.10)
+    packet_write.assert_called_once_with(99, b'{"fixture":true}\n')
+    handoff.assert_called_once_with(99, b"run 0123456789abcdef\n")
     settle.assert_called_once_with(pid=pid, master=99)
     reap.assert_not_called()
 
@@ -723,6 +753,7 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
 
 
 def _assert_native_pty_cleanup_contract(test: unittest.TestCase) -> None:
+    _assert_native_pty_presenter_handoff(test)
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         for cooperative in (True, False):
@@ -785,6 +816,65 @@ def _assert_native_pty_cleanup_contract(test: unittest.TestCase) -> None:
                 test.assertEqual(marker.exists(), cooperative)
                 if cooperative:
                     test.assertEqual(marker.read_text(encoding="ascii"), str(child_pid))
+
+
+def _assert_native_pty_presenter_handoff(test: unittest.TestCase) -> None:
+    resource_reference = "12345678-1234-4234-9234-123456789abc"
+    approval_phrase = "run 0123456789abcdef"
+    source = f"""
+import array
+import fcntl
+import sys
+import termios
+import time
+
+def answer_after_purge(display):
+    sys.stdout.buffer.write(display)
+    sys.stdout.buffer.flush()
+    descriptor = sys.stdin.fileno()
+    deadline = time.monotonic() + 0.1
+    while time.monotonic() < deadline:
+        queued = array.array("i", [0])
+        fcntl.ioctl(descriptor, termios.FIONREAD, queued, True)
+        if queued[0] != 0:
+            break
+        time.sleep(0.001)
+    termios.tcflush(descriptor, termios.TCIFLUSH)
+    return sys.stdin.buffer.readline()
+
+if sys.stdin.buffer.read() != b"fixture goal\\n":
+    raise SystemExit(2)
+selection = answer_after_purge(
+    b"Available computer resources:\\n[]\\n"
+    b"Type exactly: select <resource_reference>\\n"
+)
+if selection != b"select {resource_reference}\\n":
+    raise SystemExit(3)
+approval = answer_after_purge(b'approval_phrase = "{approval_phrase}"\\n')
+if approval != b"{approval_phrase}\\n":
+    raise SystemExit(4)
+sys.stdout.write('{{"schema_id":"fixture.presenter_handoff.v1","state":"passed"}}\\n')
+sys.stdout.flush()
+"""
+    with (
+        patch.object(
+            live_cli,
+            "safe_resource_reference_from_cli_transcript",
+            return_value=resource_reference,
+        ),
+        patch.object(live_cli, "PTY_TIMEOUT_SECONDS", 3.0),
+    ):
+        payload = live_cli.run_pty_dialog(
+            command=(sys.executable, "-I", "-S", "-B", "-c", source),
+            cwd=PROJECT_ROOT,
+            goal="fixture goal",
+            hidden_packet=None,
+            expected_schema_id="fixture.presenter_handoff.v1",
+        )
+    test.assertEqual(
+        payload,
+        {"schema_id": "fixture.presenter_handoff.v1", "state": "passed"},
+    )
 
 
 def _pty_cleanup_fixture_source(*, marker: Path, cooperative: bool) -> str:

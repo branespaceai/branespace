@@ -51,6 +51,7 @@ from tools.four_role_acceptance_support.resource_selection import (
 _PTY_INTERRUPT_GRACE_SECONDS = 45.0
 _PTY_HARD_REAP_SECONDS = 10.0
 _PTY_CLEANUP_POLL_SECONDS = 0.01
+_PTY_PRESENTER_HANDOFF_SECONDS = 0.2
 _PTY_CUSTODY_ERROR = "PTY exceptional cleanup custody failed."
 
 
@@ -346,12 +347,18 @@ def run_pty_dialog(
                     and has_complete_cli_resource_frame(transcript)
                 ):
                     resource_reference = safe_resource_reference_from_cli_transcript(transcript)
-                    pty_write(master, f"select {resource_reference}\n".encode("ascii"))
+                    _write_after_presenter_handoff(
+                        master,
+                        f"select {resource_reference}\n".encode("ascii"),
+                    )
                     resource_sent = True
                 if not approval_sent:
                     phrase = _approval_phrase_from_pty_transcript(text)
                     if phrase is not None:
-                        pty_write(master, phrase.encode("ascii") + b"\n")
+                        _write_after_presenter_handoff(
+                            master,
+                            phrase.encode("ascii") + b"\n",
+                        )
                         approval_sent = True
             leader = _observe_pty_leader(pid, allow_reap=False)
             if leader.ownership_lost or leader.reaped:
@@ -682,6 +689,13 @@ def pty_write(descriptor: int, data: bytes) -> None:
         if written <= 0:
             raise FourRoleAcceptanceError("PTY input could not be delivered.")
         view = view[written:]
+
+
+def _write_after_presenter_handoff(descriptor: int, data: bytes) -> None:
+    """Answer only after the trusted presenter finishes its input purge."""
+
+    time.sleep(_PTY_PRESENTER_HANDOFF_SECONDS)
+    pty_write(descriptor, data)
 
 
 def extract_schema_payload(

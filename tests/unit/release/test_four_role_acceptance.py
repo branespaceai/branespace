@@ -495,6 +495,25 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             safe_resource_reference_from_cli_transcript(prompt_substring_prelude + framed),
             resource,
         )
+        eof_echo_frame = b"^D\b\b" + framed
+        self.assertTrue(has_complete_cli_resource_frame(eof_echo_frame))
+        self.assertEqual(safe_resource_reference_from_cli_transcript(eof_echo_frame), resource)
+        for invalid_header in (
+            b"^D\bAvailable computer resources:",
+            b"x^D\b\bAvailable computer resources:",
+            b"^D\b\bAvailable computer resources:x",
+        ):
+            with self.subTest(invalid_header=invalid_header):
+                invalid_frame = framed.replace(
+                    b"Available computer resources:",
+                    invalid_header,
+                    1,
+                )
+                self.assertFalse(has_complete_cli_resource_frame(invalid_frame))
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
+            safe_resource_reference_from_cli_transcript(
+                b"^D\b\bAvailable computer resources:\r\n" + framed
+            )
         unterminated_prompt = framed.removesuffix(b"\r\n")
         self.assertFalse(has_complete_cli_resource_frame(unterminated_prompt))
         with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
