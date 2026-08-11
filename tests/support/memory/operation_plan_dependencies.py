@@ -21,10 +21,13 @@ from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
 )
+from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadingResult,
     handler_ready_active_capabilities,
     load_plugin_runtime_providers,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_CONTRACT_DIGEST,
@@ -43,6 +46,7 @@ from tests.support.memory.operation_plans import (
     _profiles,
     _provider_id,
 )
+from tests.support.memory.plugin import model_selector_schema
 from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID as MODEL_ID,
 )
@@ -75,6 +79,8 @@ def _build_dependency_fixture(
     model_output_text: str | None = None,
     with_memory_provider_database: bool = False,
     synchronous_memory_handlers: bool = False,
+    with_retention_settings: bool = False,
+    memory_observe_calls_retention: bool = False,
 ) -> tuple[_Fixture, Path]:
     if model_behavior not in {"fixed", "echo_last_input"}:
         raise ValueError("fixture model behavior is invalid")
@@ -88,16 +94,31 @@ def _build_dependency_fixture(
         raise TypeError("fixture Memory-provider database flag is invalid")
     if type(synchronous_memory_handlers) is not bool:
         raise TypeError("fixture synchronous Memory-handler flag is invalid")
+    if type(with_retention_settings) is not bool:
+        raise TypeError("fixture retention-settings flag is invalid")
+    if type(memory_observe_calls_retention) is not bool:
+        raise TypeError("fixture Observe-retention flag is invalid")
+    if memory_observe_calls_retention and not with_retention_settings:
+        raise ValueError("fixture Observe retention requires exact settings")
     provider_database_enabled = with_memory_provider_database or bool(memory_recall_items)
+
+    def configure_source(source_root: Path) -> None:
+        _copy_contract_steward(source_root)
+        _add_model_requirements_to_memory_provider(
+            source_root,
+            with_retention_settings=with_retention_settings,
+        )
+        if memory_observe_calls_retention:
+            _make_memory_observe_call_retention(source_root)
+
     fixture = _build_fixture(
         root,
         with_provider_databases=provider_database_enabled,
         recall_items=memory_recall_items,
         synchronous_handlers=synchronous_memory_handlers,
         observe_commits=provider_database_enabled,
+        configure_source_before_activation=configure_source,
     )
-    _copy_contract_steward(fixture.source_root)
-    _add_model_requirements_to_memory_provider(fixture.source_root)
     model_call_log = root / "memory-dependency-model-calls.log"
     _write_provider_plugin(
         fixture.source_root,
@@ -130,6 +151,21 @@ def _build_dependency_fixture(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
     )
+    if with_retention_settings:
+        replace_plugin_settings(
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            settings={
+                "retention_target": {
+                    "provider_id": MODEL_INFER_PROVIDER_ID,
+                    "model_id": RETENTION_MODEL_ID,
+                }
+            },
+            expected_revision=None,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            runtime_snapshot=runtime,
+        )
     return replace(fixture, runtime=runtime), model_call_log
 
 
@@ -174,31 +210,45 @@ def _dependent_selections(
 
 
 def _retention_dependency(fixture: _Fixture) -> MemoryRetentionInferenceDependency:
-    owner = _activation(fixture, PROVIDER_ONE_PLUGIN_ID)
+    return _retention_dependency_from_runtime(fixture.runtime)
+
+
+def _retention_dependency_from_runtime(
+    runtime: PluginRuntimeLoadingResult,
+) -> MemoryRetentionInferenceDependency:
+    owner = next(
+        item
+        for item in runtime.activated_manifest_digests
+        if item.plugin_id == PROVIDER_ONE_PLUGIN_ID
+    )
     provider = next(
         item
-        for item in fixture.runtime.active_capabilities.descriptors_for(MODEL_INFER_CAPABILITY_NAME)
+        for item in runtime.active_capabilities.descriptors_for(MODEL_INFER_CAPABILITY_NAME)
         if item.provider_id == MODEL_INFER_PROVIDER_ID
     )
-    provider_activation = _activation(fixture, MODEL_PROVIDER_PLUGIN_ID)
+    provider_activation = next(
+        item
+        for item in runtime.activated_manifest_digests
+        if item.plugin_id == MODEL_PROVIDER_PLUGIN_ID
+    )
     provider_contract = next(
         item
-        for item in fixture.runtime.provider_contract_sidecars
+        for item in runtime.provider_contract_sidecars
         if item.provider_id == MODEL_INFER_PROVIDER_ID
     )
     authority = next(
         item
-        for item in fixture.runtime.model_inference_authorities
+        for item in runtime.model_inference_authorities
         if item.provider_id == MODEL_INFER_PROVIDER_ID
     )
     plan = plan_model_inference_provider_bindings(
         active_capabilities=handler_ready_active_capabilities(
-            fixture.runtime,
+            runtime,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
         ),
         primary_provider_id=MODEL_INFER_PROVIDER_ID,
         downstream_provider_id=None,
-        downstream_requirements=fixture.runtime.model_inference_downstream_requirements,
+        downstream_requirements=runtime.model_inference_downstream_requirements,
     )
     binding_context = model_inference_provider_binding_context_from_plan(plan)
     if binding_context is None:
@@ -221,7 +271,11 @@ def _retention_dependency(fixture: _Fixture) -> MemoryRetentionInferenceDependen
     )
 
 
-def _add_model_requirements_to_memory_provider(source_root: Path) -> None:
+def _add_model_requirements_to_memory_provider(
+    source_root: Path,
+    *,
+    with_retention_settings: bool,
+) -> None:
     manifest_path = source_root / "memory_plan_provider_1" / "plugin.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     capabilities = manifest["capabilities"]
@@ -236,10 +290,31 @@ def _add_model_requirements_to_memory_provider(source_root: Path) -> None:
             "accepts": [_model_embed_contract_reference()],
         },
     ]
+    if with_retention_settings:
+        manifest["settings_schema"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"retention_target": model_selector_schema(MODEL_INFER_CAPABILITY_NAME)},
+            "required": ["retention_target"],
+        }
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+
+
+def _make_memory_observe_call_retention(source_root: Path) -> None:
+    runtime_path = source_root / "memory_plan_provider_1" / "runtime.py"
+    source = runtime_path.read_text(encoding="utf-8")
+    marker = '    return {"schema_version": 1, "disposition": "declined"}'
+    if source.count(marker) != 1:
+        raise AssertionError("Memory Observe fixture return changed")
+    source = source.replace(
+        marker,
+        "    context.infer_retention(text_inputs=request.text_inputs)\n" + marker,
+        1,
+    )
+    runtime_path.write_text(source, encoding="utf-8")
 
 
 def _write_model_provider(

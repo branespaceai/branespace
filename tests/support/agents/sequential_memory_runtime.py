@@ -67,6 +67,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from tests.support.memory.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
+    _retention_dependency_from_runtime,
 )
 from tests.support.memory.operation_plans import (
     _provider_id,
@@ -154,7 +155,7 @@ def prepare_sequential_bound_memory_admission(
         participant_ordinal=0,
         participant_required=True,
         dependency_id=_MEMORY_OBSERVE_DEPENDENCY_ID,
-        retention_inference=None,
+        retention_inference=_retention_dependency_from_runtime(mounted_runtime.loading_result),
         **profiles,
     )
     recall_selections = (recall_selection,)

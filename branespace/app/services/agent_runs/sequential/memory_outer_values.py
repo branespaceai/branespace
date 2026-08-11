@@ -48,7 +48,6 @@ def _validate_sequential_selection_pair(
         or recall.limits.limits_id != "agent.memory_limits.bounded.v1"
         or recall.dependency_id != "agent.memory_dependency.recall.v1"
         or observe.dependency_id != "agent.memory_dependency.observe.v1"
-        or observe.retention_inference is not None
     ):
         raise ValueError
 

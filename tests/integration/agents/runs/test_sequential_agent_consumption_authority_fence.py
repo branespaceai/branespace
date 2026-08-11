@@ -170,6 +170,13 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
                     "memory.observe.authority_scope.v1",
                     SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
                 ),
+                (
+                    PROVIDER_ONE_PLUGIN_ID,
+                    "model.infer",
+                    "high",
+                    "model.infer.authority_scope.v1",
+                    SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
+                ),
             },
         )
 

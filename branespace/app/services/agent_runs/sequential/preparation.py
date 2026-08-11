@@ -24,6 +24,9 @@ from branespace.app.services.agent_runs.sequential.computer_resource_profile imp
 from branespace.app.services.agent_runs.sequential.currentness import (
     _runtime_scope_belongs_to_mounted_runtime,
 )
+from branespace.app.services.agent_runs.sequential.host_custody import (
+    _sequential_exact_host_loading_result,
+)
 from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
     _prepare_local_http_sequential_run_initial_challenge,
 )
@@ -297,7 +300,6 @@ def _prepare_sequential_run(
         if type(surface) is not _SequentialPreparationSurface:
             raise TypeError
         exact_vault = _require_secret_vault(vault)
-        selectors = _bound_memory_selections(memory_selectors)
         app_home = resolve_home(home)
         authority_scope_name = _surface_authority_scope(surface, app_home=app_home)
         source_roots = _canonical_source_roots(plugin_source_roots)
@@ -311,9 +313,22 @@ def _prepare_sequential_run(
             )
         ):
             raise ValueError
-        runtime = mounted_runtime.loading_result
-        if type(runtime) is not PluginRuntimeLoadingResult:
+        runtime = _sequential_exact_host_loading_result(
+            mounted_runtime=mounted_runtime,
+            app_home=app_home,
+            source_roots=source_roots,
+        )
+        if (
+            type(runtime) is not PluginRuntimeLoadingResult
+            or runtime is not mounted_runtime.loading_result
+        ):
             raise ValueError
+        selectors = _bound_memory_selections(
+            memory_selectors,
+            app_home=app_home,
+            source_roots=source_roots,
+            runtime_snapshot=runtime,
+        )
         issued = _current_utc_second()
         challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
         provisional_delegation_expires = issued + timedelta(seconds=delegation_lifetime_seconds)

@@ -53,10 +53,16 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
 )
+from branespace.app.services.memory.operation_coordination.plans.retention_dependencies import (
+    _resolve_memory_retention_dependency_from_settings,
+)
 from branespace.app.services.memory.operation_invocations.profile_coordination import (
     _prepare_sequential_memory_profile_plan_coordinations,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.plugin_runtime.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
@@ -270,6 +276,10 @@ class _SequentialBoundMemoryPreparation:
 
 def _bound_memory_selections(
     values: tuple[object, object, object] | None,
+    *,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> tuple[_MemoryRecallPrebindingSelection, _MemoryObservePrebindingSelection] | None:
     if values is None:
         return None
@@ -280,6 +290,12 @@ def _bound_memory_selections(
     ):
         raise ValueError
     recall_provider_id, observe_provider_id, memory_scope_id = values
+    retention_inference = _resolve_memory_retention_dependency_from_settings(
+        home=app_home,
+        plugin_source_roots=source_roots,
+        runtime_snapshot=runtime_snapshot,
+        memory_observe_provider_id=observe_provider_id,
+    )
     profiles = {
         "memory_scope": MemoryScopeProfile(memory_scope_id),
         "recipient": MemoryRecipientProfile(_MEMORY_RECIPIENT_ID),
@@ -300,7 +316,7 @@ def _bound_memory_selections(
             participant_ordinal=0,
             participant_required=True,
             dependency_id=_MEMORY_OBSERVE_DEPENDENCY_ID,
-            retention_inference=None,
+            retention_inference=retention_inference,
             **profiles,
         ),
     )

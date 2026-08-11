@@ -46,8 +46,6 @@ from branespace.app.services.agent_runs.sequential.memory_observation import (
     SequentialMemoryObservationResult,
 )
 from branespace.app.services.agent_runs.sequential.preparation import (
-    prepare_memory_bound_local_cli_sequential_run,
-    prepare_memory_disabled_local_cli_sequential_run,
     present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
@@ -76,6 +74,10 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
+from tests.support.agents.sequential_public_preparation import (
+    prepare_bound_fixture,
+    prepare_disabled_fixture,
+)
 from tests.support.agents.sequential_runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -87,7 +89,6 @@ from tests.support.memory.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
 
 _PRIVATE_GOAL = "public-preparation-private-goal-860d1cf2"
 _HANDLER_SOURCE = (
@@ -607,6 +608,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 Path(temporary),
                 handler_source=_HANDLER_SOURCE,
                 goal_text=_PRIVATE_GOAL,
+                memory_mode="bound",
             ) as fixture,
         ):
             prepared = _prepare_bound(fixture).prepared
@@ -899,33 +901,12 @@ def _prepare(
     computer_allowance: int = 2,
     vault: object | None = None,
 ):
-    return prepare_memory_disabled_local_cli_sequential_run(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        mounted_runtime=fixture.mounted_runtime,
-        runtime_scope=fixture.runtime_scope,
-        vault=RecordingReadWriteVault() if vault is None else vault,
+    return prepare_disabled_fixture(
+        fixture,
+        goal_text=_PRIVATE_GOAL,
         agent_provider_id=agent_provider_id,
-        model_provider_id=MODEL_INFER_PROVIDER_ID,
-        model_id=RETENTION_MODEL_ID,
-        resource_reference=fixture.binding.computer_binding["resource_reference"],
-        computer_cwd="/tmp",
-        computer_predicates=(
-            {
-                "schema_id": "computer.execute.predicate.run_delegated.v1",
-                "schema_version": 1,
-                "predicate_ordinal": 1,
-                "approval_requirement": "run_delegated",
-                "predicate_kind": "exact_executable",
-                "executable": "/bin/printf",
-            },
-        ),
         computer_allowance=computer_allowance,
-        delegation_lifetime_seconds=60,
-        request_payload={
-            "schema_version": 1,
-            "goal": [{"type": "text", "text": _PRIVATE_GOAL}],
-        },
+        vault=vault,
     )
 
 
@@ -934,36 +915,10 @@ def _prepare_bound(
     *,
     vault: object | None = None,
 ):
-    return prepare_memory_bound_local_cli_sequential_run(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        mounted_runtime=fixture.mounted_runtime,
-        runtime_scope=fixture.runtime_scope,
-        vault=RecordingReadWriteVault() if vault is None else vault,
-        agent_provider_id=AGENT_PROVIDER_ID,
-        model_provider_id=MODEL_INFER_PROVIDER_ID,
-        model_id=RETENTION_MODEL_ID,
-        memory_recall_provider_id="ai.branespace.fixture.memory_plan_1.recall",
-        memory_observe_provider_id="ai.branespace.fixture.memory_plan_1.observe",
-        memory_scope_id="fixture.memory.scope.sequential.v1",
-        resource_reference=fixture.binding.computer_binding["resource_reference"],
-        computer_cwd="/tmp",
-        computer_predicates=(
-            {
-                "schema_id": "computer.execute.predicate.run_delegated.v1",
-                "schema_version": 1,
-                "predicate_ordinal": 1,
-                "approval_requirement": "run_delegated",
-                "predicate_kind": "exact_executable",
-                "executable": "/bin/printf",
-            },
-        ),
-        computer_allowance=2,
-        delegation_lifetime_seconds=60,
-        request_payload={
-            "schema_version": 1,
-            "goal": [{"type": "text", "text": _PRIVATE_GOAL}],
-        },
+    return prepare_bound_fixture(
+        fixture,
+        goal_text=_PRIVATE_GOAL,
+        vault=vault,
     )
 
 

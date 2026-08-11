@@ -167,6 +167,7 @@ def sequential_runtime_fixture(
     goal_text: str = "goal",
     memory_mode: str = "disabled",
     memory_recall_items: tuple[str, ...] = (),
+    memory_observe_calls_retention: bool = False,
     model_echo_last_input: bool = False,
     model_output_text: str | None = None,
     computer_allowance: int = 1,
@@ -189,6 +190,10 @@ def sequential_runtime_fixture(
         raise ValueError("sequential runtime fixture Recall items are invalid")
     if memory_mode == "disabled" and memory_recall_items:
         raise ValueError("disabled sequential Memory cannot supply Recall items")
+    if type(memory_observe_calls_retention) is not bool:
+        raise TypeError("sequential Memory Observe-retention flag is invalid")
+    if memory_observe_calls_retention and memory_mode != "bound":
+        raise ValueError("sequential Memory Observe retention requires bound mode")
     if type(model_echo_last_input) is not bool:
         raise TypeError("sequential runtime fixture model echo flag is invalid")
     if model_output_text is not None and (
@@ -232,6 +237,8 @@ def sequential_runtime_fixture(
         model_output_text=model_output_text,
         with_memory_provider_database=memory_mode == "bound",
         synchronous_memory_handlers=memory_mode == "bound",
+        with_retention_settings=memory_mode == "bound",
+        memory_observe_calls_retention=memory_observe_calls_retention,
     )
     _copy_contract_stewards(base.source_root)
     _write_agent_plugin(
@@ -275,6 +282,17 @@ def sequential_runtime_fixture(
         data_egress_class="none",
         connection_type_id=None,
     )
+    if memory_mode == "bound":
+        grant_scoped_model_infer(
+            fixture.app_home,
+            caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            provider_id=MODEL_INFER_PROVIDER_ID,
+            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            model_id=RETENTION_MODEL_ID,
+            provider_class="deterministic_test",
+            data_egress_class="none",
+            connection_type_id=None,
+        )
 
     mounted = mount_plugin_runtime(
         home=fixture.app_home,

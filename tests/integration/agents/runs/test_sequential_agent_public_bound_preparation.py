@@ -8,9 +8,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.agent_runs.sequential.foreground_execution as foreground
+import branespace.app.services.agent_runs.sequential.memory_bound_preparation as memory_bound_preparation
 import branespace.app.services.agent_runs.sequential.memory_callback_adr121 as memory_recall
 import branespace.app.services.agent_runs.sequential.memory_observation_adapter as memory_observe
 import branespace.app.services.agent_runs.sequential.model_callback_facts as model_facts
+import branespace.app.services.memory.operation_invocations.observe_context as observe_context
 from branespace.app.services.agent_runs.sequential.foreground_execution import (
     create_sequential_agent_run_live_cancellation,
     invoke_prepared_memory_bound_local_cli_sequential_run,
@@ -24,8 +26,6 @@ from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengeState,
 )
 from branespace.app.services.agent_runs.sequential.preparation import (
-    prepare_memory_bound_local_cli_sequential_run,
-    prepare_memory_disabled_local_cli_sequential_run,
     present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
@@ -48,8 +48,14 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
+from tests.support.agents.sequential_public_preparation import (
+    _BoundDecisionTerminal,
+    _InterruptingBoundTerminal,
+    _LiveCustodyHookFailure,
+    prepare_bound_fixture,
+    prepare_disabled_fixture,
+)
 from tests.support.agents.sequential_runtime import (
-    AGENT_PROVIDER_ID,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
@@ -75,52 +81,6 @@ _HANDLER_SOURCE = (
 )
 
 
-class _BoundDecisionTerminal:
-    def __init__(self, *, approved: bool) -> None:
-        self._approved = approved
-
-    def __enter__(self) -> _BoundDecisionTerminal:
-        return self
-
-    def __exit__(self, *_values: object) -> None:
-        return None
-
-    def present_and_confirm_prepared(
-        self,
-        *,
-        display_bytes: bytes,
-        expected_phrase: bytes,
-    ) -> bool:
-        if b"Memory: bound" not in display_bytes or not expected_phrase.startswith(b"run "):
-            raise AssertionError("bound-Memory initial Run plan was not presented exactly")
-        return self._approved
-
-
-class _InterruptingBoundTerminal:
-    def __init__(self) -> None:
-        self.restored = False
-
-    def __enter__(self) -> _InterruptingBoundTerminal:
-        return self
-
-    def __exit__(self, *_values: object) -> None:
-        self.restored = True
-
-    def present_and_confirm_prepared(
-        self,
-        *,
-        display_bytes: bytes,
-        expected_phrase: bytes,
-    ) -> bool:
-        if b"Memory: bound" not in display_bytes or not expected_phrase.startswith(b"run "):
-            raise AssertionError("bound-Memory interrupt plan was not presented exactly")
-        raise KeyboardInterrupt
-
-
-class _LiveCustodyHookFailure(BaseException):
-    pass
-
-
 class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
     def test_bound_foreground_runs_recall_model_observe_with_one_borrowed_vault(
         self,
@@ -142,6 +102,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 goal_text=_PRIVATE_GOAL,
                 memory_mode="bound",
                 memory_recall_items=(_RECALLED_CONTEXT,),
+                memory_observe_calls_retention=True,
                 model_echo_last_input=True,
             ) as fixture,
         ):
@@ -154,6 +115,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             exact_model = model_facts._prepared_child_invocation
             exact_recall = memory_recall._invoke_memory_recall_profile_participant
             exact_observe = memory_observe._invoke_memory_observe_profile_participant
+            exact_retention = observe_context._invoke_presealed_model_inference
 
             def capture_model(*args, **kwargs):
                 seen.append(("model", kwargs["vault"]))
@@ -165,6 +127,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
 
             def capture_observe(*args, **kwargs):
                 seen.append(("observe", kwargs["vault"]))
+                self.assertIsNotNone(kwargs["participant"].selection.dependency.retention_inference)
                 return exact_observe(*args, **kwargs)
 
             try:
@@ -193,6 +156,11 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         "_invoke_memory_observe_profile_participant",
                         capture_observe,
                     ),
+                    patch.object(
+                        observe_context,
+                        "_invoke_presealed_model_inference",
+                        wraps=exact_retention,
+                    ) as invoke_retention,
                     patch(
                         "branespace.app.services.capabilities.invocations.queries."
                         "default_secret_vault_registry",
@@ -218,6 +186,34 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 self.assertEqual(
                     tuple(name for name, _vault in seen),
                     ("recall", "model", "observe"),
+                )
+                self.assertEqual(
+                    fixture.model_call_log.read_text(encoding="utf-8").splitlines(),
+                    ["model.infer called", "model.infer called"],
+                )
+                invoke_retention.assert_called_once()
+                retention_child = invoke_retention.call_args.kwargs["child"]
+                memory_activation = next(
+                    activation
+                    for activation in fixture.mounted_runtime.loading_result.activated_manifest_digests
+                    if activation.plugin_id == PROVIDER_ONE_PLUGIN_ID
+                )
+                self.assertEqual(retention_child.caller_activation, memory_activation)
+                self.assertEqual(
+                    retention_child.caller_activation.plugin_id,
+                    PROVIDER_ONE_PLUGIN_ID,
+                )
+                self.assertNotEqual(
+                    retention_child.caller_activation,
+                    fixture.model_child.caller_activation,
+                )
+                self.assertEqual(
+                    retention_child.provider.provider_id,
+                    MODEL_INFER_PROVIDER_ID,
+                )
+                self.assertEqual(
+                    retention_child.authority_scope.payload["model"]["model_id"],
+                    RETENTION_MODEL_ID,
                 )
                 self.assertTrue(all(exact is vault for _name, exact in seen))
                 self.assertTrue(fixture.runtime_scope.active)
@@ -786,6 +782,32 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                             live_before,
                         )
                 publish.assert_not_called()
+            with (
+                patch.object(
+                    type(fixture.mounted_runtime),
+                    "loading_result_for_host",
+                    return_value=object(),
+                ) as exact_host,
+                patch.object(
+                    memory_bound_preparation,
+                    "_resolve_memory_retention_dependency_from_settings",
+                    side_effect=AssertionError("retention resolution must remain unreachable"),
+                ) as resolve_retention,
+                patch.object(type(catalog), "prepare_resource_for_challenge") as publish,
+            ):
+                result = _prepare_bound(fixture)
+
+            self.assertIs(
+                result.state,
+                SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            )
+            self.assertIsNone(result.prepared)
+            exact_host.assert_called_once_with(
+                app_home=fixture.app_home,
+                source_roots=(fixture.source_root.resolve(),),
+            )
+            resolve_retention.assert_not_called()
+            publish.assert_not_called()
             _assert_memory_fence_released(self, fixture)
 
     def test_both_public_preparations_reject_a_non_vault_before_publication(self) -> None:
@@ -899,33 +921,10 @@ def _prepare_disabled(
     *,
     vault: object | None = None,
 ):
-    return prepare_memory_disabled_local_cli_sequential_run(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        mounted_runtime=fixture.mounted_runtime,
-        runtime_scope=fixture.runtime_scope,
-        vault=RecordingReadWriteVault() if vault is None else vault,
-        agent_provider_id=AGENT_PROVIDER_ID,
-        model_provider_id=MODEL_INFER_PROVIDER_ID,
-        model_id=RETENTION_MODEL_ID,
-        resource_reference=fixture.binding.computer_binding["resource_reference"],
-        computer_cwd="/tmp",
-        computer_predicates=(
-            {
-                "schema_id": "computer.execute.predicate.run_delegated.v1",
-                "schema_version": 1,
-                "predicate_ordinal": 1,
-                "approval_requirement": "run_delegated",
-                "predicate_kind": "exact_executable",
-                "executable": "/bin/printf",
-            },
-        ),
-        computer_allowance=2,
-        delegation_lifetime_seconds=60,
-        request_payload={
-            "schema_version": 1,
-            "goal": [{"type": "text", "text": _PRIVATE_GOAL}],
-        },
+    return prepare_disabled_fixture(
+        fixture,
+        goal_text=_PRIVATE_GOAL,
+        vault=vault,
     )
 
 
@@ -936,36 +935,12 @@ def _prepare_bound(
     computer_allowance: int = 2,
     vault: object | None = None,
 ):
-    return prepare_memory_bound_local_cli_sequential_run(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        mounted_runtime=fixture.mounted_runtime,
-        runtime_scope=fixture.runtime_scope,
-        vault=RecordingReadWriteVault() if vault is None else vault,
-        agent_provider_id=AGENT_PROVIDER_ID,
-        model_provider_id=MODEL_INFER_PROVIDER_ID,
-        model_id=RETENTION_MODEL_ID,
-        memory_recall_provider_id=_MEMORY_RECALL_PROVIDER_ID,
+    return prepare_bound_fixture(
+        fixture,
+        goal_text=_PRIVATE_GOAL,
         memory_observe_provider_id=memory_observe_provider_id,
-        memory_scope_id=_MEMORY_SCOPE_ID,
-        resource_reference=fixture.binding.computer_binding["resource_reference"],
-        computer_cwd="/tmp",
-        computer_predicates=(
-            {
-                "schema_id": "computer.execute.predicate.run_delegated.v1",
-                "schema_version": 1,
-                "predicate_ordinal": 1,
-                "approval_requirement": "run_delegated",
-                "predicate_kind": "exact_executable",
-                "executable": "/bin/printf",
-            },
-        ),
         computer_allowance=computer_allowance,
-        delegation_lifetime_seconds=60,
-        request_payload={
-            "schema_version": 1,
-            "goal": [{"type": "text", "text": _PRIVATE_GOAL}],
-        },
+        vault=vault,
     )
 
 

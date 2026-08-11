@@ -19,6 +19,9 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     _MemoryObservePrebindingSelection,
     _MemoryRecallPrebindingSelection,
 )
+from branespace.app.services.memory.operation_contracts.bindings import (
+    MemoryRetentionInferenceDependency,
+)
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
@@ -26,6 +29,9 @@ from branespace.app.services.plugin_runtime import (
 from branespace.data_layer.sqlite.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
     acquire_memory_active_generation_shared_scope_fence,
+)
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
 )
 
 
@@ -82,6 +88,19 @@ def _acquire_sequential_memory_generation_fence(
     )
     if recall_activation is not observe_activation:
         raise RuntimeError("sequential Memory activation pair unavailable")
+    retention_inference = observe_selections[0].retention_inference
+    requires_retention_inference = runtime.active_capabilities.plugin_requires(
+        provider_plugin_id,
+        MODEL_INFER_CAPABILITY_NAME,
+    )
+    if (retention_inference is not None) is not requires_retention_inference:
+        raise RuntimeError("sequential Memory retention dependency unavailable")
+    if retention_inference is not None:
+        if type(retention_inference) is not MemoryRetentionInferenceDependency:
+            raise RuntimeError("sequential Memory retention dependency unavailable")
+        retention_inference.__post_init__()
+        if retention_inference.caller_activation is not recall_activation:
+            raise RuntimeError("sequential Memory retention dependency unavailable")
     custody = acquire_memory_active_generation_shared_scope_fence(
         app_home=app_home,
         provider_plugin_id=provider_plugin_id,

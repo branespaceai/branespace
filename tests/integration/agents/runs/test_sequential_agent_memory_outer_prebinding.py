@@ -97,8 +97,14 @@ from tests.support.memory.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
+    _retention_dependency,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
+from tests.support.memory.operation_plans import (
+    PROVIDER_ONE_PLUGIN_ID,
+    PROVIDER_TWO_PLUGIN_ID,
+    _activation,
+    _provider_id,
+)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
@@ -257,6 +263,8 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
 
     def test_invalid_pair_matrix_has_zero_caller_or_plan_preflight(self) -> None:
         recall, observe = self._selections()
+        retention = observe.retention_inference
+        assert retention is not None
         wrong_recipient = MemoryRecipientProfile("fixture.other.recipient.v1")
         wrong_flow = MemoryDownstreamFlowProfile("fixture.other.flow.v1")
         wrong_policy = MemoryPolicyProfile("fixture.other.policy.v1")
@@ -316,6 +324,29 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 (recall,),
                 (replace(observe, provider_id=_provider_id(2, "observe")),),
             ),
+            "missing_required_retention_dependency": (
+                (recall,),
+                (replace(observe, retention_inference=None),),
+            ),
+            "foreign_retention_caller": (
+                (recall,),
+                (
+                    replace(
+                        observe,
+                        retention_inference=replace(
+                            retention,
+                            caller_activation=_activation(
+                                self.fixture,
+                                PROVIDER_TWO_PLUGIN_ID,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            "unexpected_retention_dependency": (
+                (replace(recall, provider_id=_provider_id(2, "recall")),),
+                (replace(observe, provider_id=_provider_id(2, "observe")),),
+            ),
         }
         for label, (recall_selections, observe_selections) in cases.items():
             with self.subTest(case=label):
@@ -337,6 +368,10 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                         plan_admission_module,
                         "_admit_memory_observe_profile_participant",
                     ) as observe_preflight,
+                    patch.object(
+                        generation_fence_module,
+                        "acquire_memory_active_generation_shared_scope_fence",
+                    ) as shared_fence,
                     self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable),
                 ):
                     _begin_sequential_memory_profile_caller_construction_pair(
@@ -348,6 +383,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 plan_preflight.assert_not_called()
                 recall_preflight.assert_not_called()
                 observe_preflight.assert_not_called()
+                shared_fence.assert_not_called()
                 with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
                     outer._revalidate_currentness()
 
@@ -681,8 +717,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
         payload["model_id"] = "fixture.memory.retention.other.v1"
         payload["model_authority_scope_digest"] = scope.digest
 
-    @staticmethod
-    def _selections():
+    def _selections(self):
         profiles = {
             "memory_scope": MemoryScopeProfile("fixture.memory.scope.sequential.v1"),
             "recipient": MemoryRecipientProfile("agent.memory_recipient.sequential_agent.v1"),
@@ -705,7 +740,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 participant_ordinal=0,
                 participant_required=True,
                 dependency_id="agent.memory_dependency.observe.v1",
-                retention_inference=None,
+                retention_inference=_retention_dependency(self.fixture),
                 **profiles,
             ),
         )
