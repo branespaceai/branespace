@@ -13,12 +13,156 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.execution import sanitized_environment
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
+from tools.release_support import audit as release_audit
 from tools.release_support import identity, inputs
 
 _GIT = "/usr/bin/git"
 
 
 class ExactReleaseRepositoryTests(unittest.TestCase):
+    def test_audit_registry_input_mode_and_stability_contract(self) -> None:
+        runtime_pin = "a" * 40
+        procedure_path = identity.REPOSITORY_ROOT / release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+        procedure_bytes = procedure_path.read_bytes()
+        lock = {
+            "source_pins": {"core": {"commit": runtime_pin}},
+            "operator_documents": {
+                "acceptance_procedure_registry": {
+                    "bundle_path": release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+                    "sha256": release_audit._digest(procedure_bytes),
+                }
+            },
+        }
+        self.assertEqual(stat.S_IMODE(procedure_path.stat().st_mode), 0o644)
+        with (
+            patch.object(release_audit, "validate_release_inputs"),
+            patch.object(
+                release_audit,
+                "_read_private_file",
+                return_value=release_audit.canonical_json_bytes(lock),
+            ),
+            patch.object(release_audit, "_load_exact_lock", return_value=lock),
+            patch.object(
+                release_audit,
+                "validate_acceptance_procedures_bytes",
+                side_effect=ReleaseValidationError("stop after registry validation"),
+            ) as validate,
+            self.assertRaisesRegex(ReleaseValidationError, "stop after registry validation"),
+        ):
+            release_audit.create_acceptance_audit(
+                Path("/tmp/acceptance-audit.json"),
+                compatibility_lock=Path("/tmp/compatibility-lock.json"),
+                evidence_directory=Path("/tmp/evidence"),
+                runtime_pin=runtime_pin,
+                agentic_engine_repository=Path("/tmp/engine"),
+                memory_repository=Path("/tmp/memory"),
+                macos_computer_repository=Path("/tmp/computer"),
+            )
+        validate.assert_called_once_with(procedure_bytes)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for mode in (0o600, 0o664, 0o755):
+                with self.subTest(mode=oct(mode)):
+                    registry = root / f"registry-{mode:o}.json"
+                    registry.write_bytes(b"{}")
+                    registry.chmod(mode)
+                    with self.assertRaisesRegex(
+                        ReleaseValidationError,
+                        "canonical tracked regular file",
+                    ):
+                        release_audit._read_tracked_registry_file(registry)
+            directory = root / "registry-directory"
+            directory.mkdir(mode=0o755)
+            with self.assertRaisesRegex(ReleaseValidationError, "canonical tracked regular file"):
+                release_audit._read_tracked_registry_file(directory)
+
+            registry = root / "registry.json"
+            registry.write_bytes(b"{}")
+            registry.chmod(0o644)
+            with (
+                patch.object(release_audit.os, "geteuid", return_value=os.geteuid() + 1),
+                self.assertRaisesRegex(
+                    ReleaseValidationError,
+                    "canonical tracked regular file",
+                ),
+            ):
+                release_audit._read_tracked_registry_file(registry)
+            symlink = root / "registry-symlink.json"
+            symlink.symlink_to(registry)
+            with self.assertRaisesRegex(ReleaseValidationError, "registry is unavailable"):
+                release_audit._read_tracked_registry_file(symlink)
+            os.link(registry, root / "registry-hardlink.json")
+            with self.assertRaisesRegex(ReleaseValidationError, "canonical tracked regular file"):
+                release_audit._read_tracked_registry_file(registry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            registry = Path(temporary) / "registry.json"
+            registry.write_bytes(b"{}")
+            registry.chmod(0o644)
+            real_fstat = release_audit.os.fstat
+            calls = 0
+
+            def fstat_then_change_mode(descriptor: int) -> os.stat_result:
+                nonlocal calls
+                status = real_fstat(descriptor)
+                calls += 1
+                if calls == 1:
+                    registry.chmod(0o600)
+                return status
+
+            with (
+                patch.object(release_audit.os, "fstat", side_effect=fstat_then_change_mode),
+                self.assertRaisesRegex(ReleaseValidationError, "changed while it was read"),
+            ):
+                release_audit._read_tracked_registry_file(registry)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            private_lock = Path(temporary) / "compatibility-lock.json"
+            private_lock.write_bytes(b"{}")
+            private_lock.chmod(0o644)
+            with self.assertRaisesRegex(ReleaseValidationError, "private regular file"):
+                release_audit._read_private_file(
+                    private_lock,
+                    label="compatibility lock",
+                )
+
+        mismatched_lock = {
+            **lock,
+            "operator_documents": {
+                "acceptance_procedure_registry": {
+                    "bundle_path": release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+                    "sha256": "sha256:" + "0" * 64,
+                }
+            },
+        }
+        with (
+            patch.object(release_audit, "validate_release_inputs"),
+            patch.object(
+                release_audit,
+                "_read_private_file",
+                return_value=release_audit.canonical_json_bytes(mismatched_lock),
+            ),
+            patch.object(release_audit, "_load_exact_lock", return_value=mismatched_lock),
+            patch.object(release_audit, "validate_acceptance_procedures_bytes") as validate,
+            patch.object(release_audit, "publish_durable_record") as publish,
+            self.assertRaisesRegex(
+                ReleaseValidationError,
+                "runtime procedure registry differs from the final lock",
+            ),
+        ):
+            release_audit.create_acceptance_audit(
+                Path("/tmp/acceptance-audit.json"),
+                compatibility_lock=Path("/tmp/compatibility-lock.json"),
+                evidence_directory=Path("/tmp/evidence"),
+                runtime_pin=runtime_pin,
+                agentic_engine_repository=Path("/tmp/engine"),
+                memory_repository=Path("/tmp/memory"),
+                macos_computer_repository=Path("/tmp/computer"),
+            )
+        validate.assert_not_called()
+        publish.assert_not_called()
+
     def test_qualified_core_gate_delegates_to_the_exact_scanner(self) -> None:
         runtime_pin = "a" * 40
         error = ReleaseValidationError("Core runtime worktree contains undeclared material")

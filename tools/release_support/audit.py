@@ -14,10 +14,10 @@ from tools.compatibility_lock import (
     CompatibilityLockError,
     acceptance_gate_names,
     canonical_json_bytes,
-    load_acceptance_procedures,
     load_compatibility_lock,
     validate_acceptance_audit_bytes,
     validate_acceptance_evidence_bytes,
+    validate_acceptance_procedures_bytes,
 )
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
@@ -59,11 +59,11 @@ def create_acceptance_audit(
     ):
         raise ReleaseValidationError("compatibility lock procedure registry path is invalid")
     procedure_path = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
-    procedure_bytes = _read_private_file(procedure_path, label="acceptance procedure registry")
+    procedure_bytes = _read_tracked_registry_file(procedure_path)
     if procedure_record["sha256"] != _digest(procedure_bytes):
         raise ReleaseValidationError("runtime procedure registry differs from the final lock")
     try:
-        procedures = load_acceptance_procedures(procedure_path)
+        procedures = validate_acceptance_procedures_bytes(procedure_bytes)
     except CompatibilityLockError as exc:
         raise ReleaseValidationError(f"acceptance procedure registry is invalid: {exc}") from exc
     gates = acceptance_gate_names()
@@ -245,6 +245,30 @@ def _canonical_absent_output(path: Path, *, evidence_root: Path) -> Path:
 
 
 def _read_private_file(path: Path, *, label: str) -> bytes:
+    return _read_stable_regular_file(
+        path,
+        label=label,
+        required_mode=0o600,
+        mode_description="private",
+    )
+
+
+def _read_tracked_registry_file(path: Path) -> bytes:
+    return _read_stable_regular_file(
+        path,
+        label="acceptance procedure registry",
+        required_mode=0o644,
+        mode_description="canonical tracked",
+    )
+
+
+def _read_stable_regular_file(
+    path: Path,
+    *,
+    label: str,
+    required_mode: int,
+    mode_description: str,
+) -> bytes:
     descriptor = -1
     try:
         flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -254,31 +278,15 @@ def _read_private_file(path: Path, *, label: str) -> bytes:
             not stat.S_ISREG(before.st_mode)
             or before.st_nlink != 1
             or before.st_uid != os.geteuid()
-            or stat.S_IMODE(before.st_mode) != 0o600
+            or stat.S_IMODE(before.st_mode) != required_mode
             or before.st_size < 0
             or before.st_size > MAX_EVIDENCE_BYTES
         ):
-            raise ReleaseValidationError(f"{label} is not a private regular file")
+            raise ReleaseValidationError(f"{label} is not a {mode_description} regular file")
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             contents = stream.read(MAX_EVIDENCE_BYTES + 1)
         after = os.fstat(descriptor)
-        identity_before = (
-            before.st_dev,
-            before.st_ino,
-            before.st_mode,
-            before.st_nlink,
-            before.st_size,
-            before.st_mtime_ns,
-        )
-        identity_after = (
-            after.st_dev,
-            after.st_ino,
-            after.st_mode,
-            after.st_nlink,
-            after.st_size,
-            after.st_mtime_ns,
-        )
-        if len(contents) > MAX_EVIDENCE_BYTES or identity_before != identity_after:
+        if len(contents) > MAX_EVIDENCE_BYTES or _file_identity(before) != _file_identity(after):
             raise ReleaseValidationError(f"{label} changed while it was read")
         return contents
     except OSError as exc:
@@ -286,6 +294,20 @@ def _read_private_file(path: Path, *, label: str) -> bytes:
     finally:
         if descriptor >= 0:
             os.close(descriptor)
+
+
+def _file_identity(status: os.stat_result) -> tuple[int, ...]:
+    return (
+        status.st_dev,
+        status.st_ino,
+        status.st_mode,
+        status.st_uid,
+        status.st_gid,
+        status.st_nlink,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+    )
 
 
 def _digest(contents: bytes) -> str:
