@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 import shutil
 import signal
@@ -43,6 +44,7 @@ from tools.four_role_acceptance_support.catalog import (
 from tools.four_role_acceptance_support.cli import (
     _ollama_acceptance_connection_settings,
     assert_inspection_payload,
+    assert_successful_sequential_result,
 )
 from tools.four_role_acceptance_support.evidence import (
     assert_core_lifecycle_rows,
@@ -130,6 +132,72 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             _ollama_acceptance_connection_settings("http://127.0.0.1:11434"),
             {"base_url": "http://127.0.0.1:11434", "temperature": 0.0},
         )
+
+    def test_live_recall_proves_exact_decoded_terminal_computer_stdout(self) -> None:
+        marker = "Cobalt Finch 0123456789abcdef"
+        terminal_response = {
+            "schema_id": "agent.run.sequential.computer_callback_result.v1",
+            "schema_version": 1,
+            "allowance_ordinal": 2,
+            "allowance_remaining": 0,
+            "delegation_state": "exhausted",
+            "response": {
+                "schema_version": 1,
+                "outcome": "completed",
+                "termination": {"kind": "exit_code", "code": 0},
+                "stdout": {
+                    "data_base64": base64.b64encode(marker.encode()).decode("ascii"),
+                    "byte_count": len(marker.encode()),
+                    "complete": True,
+                },
+                "stderr": {"data_base64": "", "byte_count": 0, "complete": True},
+            },
+        }
+        job_id = str(uuid.uuid4())
+        run_id = str(uuid.uuid4())
+        payload = {
+            "schema_id": "agent.run.sequential.command_result.v1",
+            "schema_version": 1,
+            "state": "succeeded",
+            "lifecycle_present": True,
+            "reason_code": None,
+            "observation_lane_state": "succeeded",
+            "job_id": job_id,
+            "run_id": run_id,
+            "response": {
+                "job_id": job_id,
+                "run_id": run_id,
+                "move_count": len(WORKFLOW_MOVE_TYPES),
+                "output": [
+                    {
+                        "type": "text",
+                        "text": live_base.canonical_json(terminal_response),
+                    }
+                ],
+            },
+        }
+
+        identity = assert_successful_sequential_result(
+            payload,
+            expected_move_types=WORKFLOW_MOVE_TYPES,
+            expected_marker=marker,
+        )
+        self.assertEqual(identity.job_id, job_id)
+
+        terminal_response["response"]["stdout"] = {  # type: ignore[index]
+            "data_base64": base64.b64encode(f"{marker}x".encode()).decode("ascii"),
+            "byte_count": len(f"{marker}x".encode()),
+            "complete": True,
+        }
+        payload["response"]["output"] = [  # type: ignore[index]
+            {"type": "text", "text": live_base.canonical_json(terminal_response)}
+        ]
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "did not reproduce"):
+            assert_successful_sequential_result(
+                payload,
+                expected_move_types=WORKFLOW_MOVE_TYPES,
+                expected_marker=marker,
+            )
 
     def test_process_capture_preserves_bounded_nonzero_stdout_and_stderr(self) -> None:
         completed = run_process(
