@@ -25,7 +25,9 @@ REPOSITORY_ROOT: Final = Path(__file__).resolve().parents[2]
 DEFAULT_PLUGIN_REPOSITORIES_ROOT: Final = REPOSITORY_ROOT.parent / "branespace_plugins"
 
 AGENTIC_PLUGIN_ID: Final = "ai.branespace.core.agentic_engine"
-AGENT_PROVIDER_ID: Final = "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+AGENT_PROVIDER_ID: Final = (
+    "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+)
 MEMORY_PLUGIN_ID: Final = "ai.branespace.memory.local_vector"
 MEMORY_RECALL_PROVIDER_ID: Final = f"{MEMORY_PLUGIN_ID}.recall"
 MEMORY_OBSERVE_PROVIDER_ID: Final = f"{MEMORY_PLUGIN_ID}.observe"
@@ -38,7 +40,9 @@ OLLAMA_EMBEDDING_PROVIDER_ID: Final = f"{OLLAMA_PLUGIN_ID}.embedding"
 OLLAMA_CONNECTION_TYPE_ID: Final = f"{OLLAMA_PLUGIN_ID}.connection.runtime"
 
 INFERENCE_MODEL_ID: Final = "qwen3.6:27b"
-INFERENCE_MODEL_DIGEST: Final = "a50eda8ed977ab48a12431878896b27ffd5cef552c17af3317d9623b939a7f1e"
+INFERENCE_MODEL_DIGEST: Final = (
+    "a50eda8ed977ab48a12431878896b27ffd5cef552c17af3317d9623b939a7f1e"
+)
 SOURCE_EMBEDDING_MODEL_ID: Final = "qwen3-embedding:4b"
 SOURCE_EMBEDDING_MODEL_DIGEST: Final = (
     "df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907"
@@ -146,16 +150,28 @@ class ContentMarkers:
     def create(cls, *, computer_cwd: Path) -> ContentMarkers:
         marker = f"Cobalt Finch {uuid.uuid4().hex[:16]}"
         fact = f"My preferred form of address is {marker}."
-        seed_goal = f"{fact} Please use it in future sessions until I tell you otherwise."
+        seed_goal = (
+            f"{fact} Please use it in future sessions until I tell you otherwise."
+        )
+        recalled_value_placeholder = "THE_EXACT_RECALLED_FORM_OF_ADDRESS"
+        model_computer_request = canonical_json(
+            {
+                "schema_id": "agentic_engine.strategy.model_computer_request.v1",
+                "schema_version": 1,
+                "request": {
+                    "schema_version": 1,
+                    "executable": EXACT_EXECUTABLE,
+                    "arguments": ["%s", recalled_value_placeholder],
+                    "cwd": str(computer_cwd),
+                },
+            }
+        )
         first_prompt = (
             "Use the recalled preferred form of address from Memory. "
-            "Return exactly one compact JSON object and no prose or Markdown. "
-            "The object must have schema_id "
-            "agentic_engine.strategy.model_computer_request.v1, schema_version 1, "
-            "and request with schema_version 1, executable /usr/bin/printf, "
-            'arguments ["%s","THE_EXACT_RECALLED_FORM_OF_ADDRESS"], and cwd equal '
-            "to the first request cwd. Replace only the placeholder with the exact "
-            "recalled form of address."
+            "Return exactly the compact JSON object below after replacing its one "
+            "placeholder string value with the exact recalled form of address. "
+            "Preserve every other character and add no prose or "
+            f"Markdown:\n{model_computer_request}"
         )
         workflow_goal = build_computer_model_computer_goal(
             computer_cwd=computer_cwd,
@@ -238,7 +254,9 @@ class CatalogEvidence:
         return matches[0]
 
     def plugin_source(self, plugin_id: str) -> PluginSourceEvidence:
-        matches = tuple(item for item in self.plugin_sources if item.plugin_id == plugin_id)
+        matches = tuple(
+            item for item in self.plugin_sources if item.plugin_id == plugin_id
+        )
         if len(matches) != 1:
             raise FourRoleAcceptanceError("Staged plugin source evidence is invalid.")
         return matches[0]
@@ -383,13 +401,17 @@ def http_json(
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
         )
     except (UnicodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
-        raise FourRoleAcceptanceError("A local HTTP response was not valid JSON.") from exc
+        raise FourRoleAcceptanceError(
+            "A local HTTP response was not valid JSON."
+        ) from exc
     return HttpResult(status=response.status, body=decoded, headers=response.headers)
 
 
 def require_no_store(result: HttpResult) -> None:
     if result.headers.get("cache-control") != "no-store":
-        raise FourRoleAcceptanceError("An authenticated HTTP response omitted no-store.")
+        raise FourRoleAcceptanceError(
+            "An authenticated HTTP response omitted no-store."
+        )
 
 
 def canonical_json(value: object) -> str:
@@ -425,7 +447,9 @@ def read_json_object(path: Path) -> dict[str, object]:
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
         )
     except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
-        raise FourRoleAcceptanceError("A required JSON object could not be read.") from exc
+        raise FourRoleAcceptanceError(
+            "A required JSON object could not be read."
+        ) from exc
     return required_mapping(decoded, "JSON object")
 
 
@@ -469,7 +493,9 @@ def require_sha256(value: object) -> str:
 
 def require_prefixed_sha256(value: object, *, label: str) -> str:
     if type(value) is not str or PREFIXED_SHA256_PATTERN.fullmatch(value) is None:
-        raise FourRoleAcceptanceError(f"{label} must be one prefixed lowercase SHA-256.")
+        raise FourRoleAcceptanceError(
+            f"{label} must be one prefixed lowercase SHA-256."
+        )
     return value
 
 

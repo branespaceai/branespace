@@ -105,7 +105,8 @@ def _static_http_response(response: bytes):
 
 class FourRoleRuntimeEvidenceTests(unittest.TestCase):
     def test_live_memory_seed_is_a_stable_user_fact(self) -> None:
-        markers = ContentMarkers.create(computer_cwd=Path("/private/tmp/computer"))
+        computer_cwd = Path("/private/tmp/computer")
+        markers = ContentMarkers.create(computer_cwd=computer_cwd)
 
         self.assertRegex(markers.marker, r"\ACobalt Finch [0-9a-f]{16}\Z")
         self.assertEqual(
@@ -117,6 +118,27 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             f"{markers.fact} Please use it in future sessions until I tell you otherwise.",
         )
         self.assertIn("preferred form of address", markers.first_computer_prompt)
+        expected_model_computer_request = live_base.canonical_json(
+            {
+                "schema_id": "agentic_engine.strategy.model_computer_request.v1",
+                "schema_version": 1,
+                "request": {
+                    "schema_version": 1,
+                    "executable": "/usr/bin/printf",
+                    "arguments": ["%s", "THE_EXACT_RECALLED_FORM_OF_ADDRESS"],
+                    "cwd": str(computer_cwd),
+                },
+            }
+        )
+        self.assertTrue(
+            markers.first_computer_prompt.endswith(
+                f"Markdown:\n{expected_model_computer_request}"
+            )
+        )
+        self.assertEqual(
+            markers.first_computer_prompt.count("THE_EXACT_RECALLED_FORM_OF_ADDRESS"),
+            1,
+        )
         self.assertIn("future sessions", markers.seed_goal)
         for release_fixture_term in (
             "BRANESPACE_RC",
@@ -222,7 +244,10 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
     ) -> None:
         marker = "PRIVATE_STREAM_MARKER"
         for stream in ("stdout", "stderr"):
-            with self.subTest(stream=stream), patch.object(live_base, "MAX_CAPTURE_BYTES", 64):
+            with (
+                self.subTest(stream=stream),
+                patch.object(live_base, "MAX_CAPTURE_BYTES", 64),
+            ):
                 code = f"import sys;sys.{stream}.write({marker!r} * 65);sys.{stream}.flush()"
                 with self.assertRaises(FourRoleAcceptanceError) as raised:
                     run_process(
@@ -256,7 +281,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             patch.object(live_base, "COMMAND_TIMEOUT_SECONDS", 0.05),
         ):
             with self.assertRaisesRegex(FourRoleAcceptanceError, "could not complete"):
-                run_process(("/qualified/program",), cwd=PROJECT_ROOT, label="late spawn")
+                run_process(
+                    ("/qualified/program",), cwd=PROJECT_ROOT, label="late spawn"
+                )
             self.assertTrue(entered.is_set())
             release.set()
             self.assertTrue(cleaned.wait(2))
@@ -371,13 +398,19 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
                 label="already absent coordinate",
             )
         absent.assert_called_once_with(unreaped.pid, signal.SIGKILL)
-        unreaped.wait.assert_called_once_with(timeout=foundation_process.PROCESS_REAP_SECONDS)
+        unreaped.wait.assert_called_once_with(
+            timeout=foundation_process.PROCESS_REAP_SECONDS
+        )
 
-    def test_subprocess_environment_disables_local_git_fsmonitor_and_hooks(self) -> None:
+    def test_subprocess_environment_disables_local_git_fsmonitor_and_hooks(
+        self,
+    ) -> None:
         environment = subprocess_env()
         count = int(environment["GIT_CONFIG_COUNT"])
         settings = {
-            environment[f"GIT_CONFIG_KEY_{index}"]: environment[f"GIT_CONFIG_VALUE_{index}"]
+            environment[f"GIT_CONFIG_KEY_{index}"]: environment[
+                f"GIT_CONFIG_VALUE_{index}"
+            ]
             for index in range(count)
         }
 
@@ -386,7 +419,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
         self.assertEqual(settings["core.fsmonitor"], "false")
         self.assertEqual(settings["core.hooksPath"], "/dev/null")
 
-    def test_ollama_client_receives_a_private_home_outside_source_checkouts(self) -> None:
+    def test_ollama_client_receives_a_private_home_outside_source_checkouts(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             core = root / "core"
@@ -438,7 +473,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
         self.assertEqual(result.body, {"error": "denied"})
         self.assertEqual(result.headers["cache-control"], "no-store")
 
-    def test_http_transport_rejects_non_numeric_or_credentialed_authorities(self) -> None:
+    def test_http_transport_rejects_non_numeric_or_credentialed_authorities(
+        self,
+    ) -> None:
         for url in (
             "http://localhost:8765/probe",
             "http://user:secret@127.0.0.1:8765/probe",
@@ -471,10 +508,14 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             with (
                 self.subTest(scenario=scenario),
                 server,
-                patch.object(foundation_process.subprocess, "Popen", side_effect=launch),
+                patch.object(
+                    foundation_process.subprocess, "Popen", side_effect=launch
+                ),
             ):
                 started = time.monotonic()
-                with self.assertRaisesRegex(FourRoleAcceptanceError, "local HTTP request failed"):
+                with self.assertRaisesRegex(
+                    FourRoleAcceptanceError, "local HTTP request failed"
+                ):
                     http_json("GET", server.url("/probe"), timeout=0.4)  # type: ignore[arg-type]
                 self.assertLess(time.monotonic() - started, 1.5)
                 self.assertTrue(server.wait_for_request())
@@ -513,7 +554,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             with self.assertRaises(sqlite3.ProgrammingError):
                 connection.execute("SELECT 1")
 
-    def test_direct_help_does_not_dirty_a_clean_runtime_tree_with_bytecode(self) -> None:
+    def test_direct_help_does_not_dirty_a_clean_runtime_tree_with_bytecode(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
             (root / "tools").mkdir(parents=True)
@@ -619,10 +662,14 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(Exception, "not exactly clean"):
                 verify_repository_pin(RepositoryPin("fixture", repository, commit))
 
-    def test_repository_pin_ignores_replace_refs_and_requires_raw_commit_bytes(self) -> None:
+    def test_repository_pin_ignores_replace_refs_and_requires_raw_commit_bytes(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repository, original = _git_repository(Path(temporary) / "repository")
-            (repository / "tracked.txt").write_text("replacement tree\n", encoding="utf-8")
+            (repository / "tracked.txt").write_text(
+                "replacement tree\n", encoding="utf-8"
+            )
             _git(repository, "add", "tracked.txt")
             _git(repository, "commit", "--quiet", "-m", "replacement")
             replacement = _git(repository, "rev-parse", "HEAD")
@@ -670,7 +717,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
                 expected_move_types=WORKFLOW_MOVE_TYPES,
             )
 
-    def test_durable_lifecycle_requires_exact_moves_and_terminal_computer_rows(self) -> None:
+    def test_durable_lifecycle_requires_exact_moves_and_terminal_computer_rows(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             config = _minimal_config(core=workspace, workspace=workspace)
@@ -737,7 +786,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             config = _minimal_config(core=workspace, workspace=workspace)
-            memory = config.home / ("data/plugins/ai.branespace.memory.local_vector/plugin.sqlite3")
+            memory = config.home / (
+                "data/plugins/ai.branespace.memory.local_vector/plugin.sqlite3"
+            )
             memory.parent.mkdir(parents=True)
             with closing(sqlite3.connect(memory)) as connection, connection:
                 for table in (
@@ -783,7 +834,9 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             )
 
             leak = config.home / "digest-leak.bin"
-            leak.write_text(hashlib.sha256(secret.encode()).hexdigest(), encoding="ascii")
+            leak.write_text(
+                hashlib.sha256(secret.encode()).hexdigest(), encoding="ascii"
+            )
             with self.assertRaisesRegex(Exception, "Private Memory content escaped"):
                 assert_private_content_boundary(
                     config,
