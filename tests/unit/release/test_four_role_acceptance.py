@@ -24,6 +24,7 @@ from tests.unit.release.four_role_fixtures import (
     _assert_mocked_pty_cleanup_contract,
     _assert_native_pty_cleanup_contract,
     _cli_resource_transcript,
+    _invalid_runtime_sidecar_projections,
     _runtime_projection,
 )
 from tests.unit.release.four_role_fixtures import (
@@ -542,22 +543,23 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             path.write_bytes(canonical_json_bytes(_lock_fixture()))
             lock = load_four_role_lock(path)
         body = _runtime_projection(lock)
-
         assert_runtime_matches_lock(
             body,
             status=200,
             locked_plugins=lock.plugins,
             locked_sidecars=lock.provider_sidecars,
         )
-
-        body["provider_contract_sidecars"][0]["contract_digest"] = _digest(b"drift")
-        with self.assertRaisesRegex(FourRoleAcceptanceError, "sidecars"):
-            assert_runtime_matches_lock(
-                body,
-                status=200,
-                locked_plugins=lock.plugins,
-                locked_sidecars=lock.provider_sidecars,
-            )
+        for candidate in _invalid_runtime_sidecar_projections(lock):
+            with (
+                self.subTest(candidate=candidate),
+                self.assertRaisesRegex(FourRoleAcceptanceError, "sidecar"),
+            ):
+                assert_runtime_matches_lock(
+                    candidate,
+                    status=200,
+                    locked_plugins=lock.plugins,
+                    locked_sidecars=lock.provider_sidecars,
+                )
 
     def test_activation_and_subprocess_failures_never_echo_private_content(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

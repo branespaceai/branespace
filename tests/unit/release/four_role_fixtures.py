@@ -257,6 +257,23 @@ def _cli_resource_transcript(
 
 
 def _runtime_projection(lock) -> dict[str, object]:
+    agentic_plugin = next(item for item in lock.plugins if item.role == "agentic_engine")
+    model_contract = next(
+        item for item in lock.provider_sidecars if item.capability_name == "model.infer"
+    )
+    provider_sidecars = [item.public_mapping() for item in lock.provider_sidecars]
+    provider_sidecars.append(
+        {
+            "provider_id": "ai.branespace.core.agentic_engine.default",
+            "provider_plugin_id": agentic_plugin.plugin_id,
+            "capability_name": "model.infer",
+            "activated_manifest_digest": agentic_plugin.activated_manifest_digest,
+            "runtime_artifact_revision": agentic_plugin.runtime_artifact_revision,
+            "steward_plugin_id": model_contract.steward_plugin_id,
+            "contract_id": model_contract.contract_id,
+            "contract_digest": model_contract.contract_digest,
+        }
+    )
     return {
         "started": True,
         "source_error_count": 0,
@@ -269,7 +286,7 @@ def _runtime_projection(lock) -> dict[str, object]:
         "provider_contract_sidecar_omitted_count": 0,
         "activated_plugin_omitted_count": 0,
         "activated_plugin_count": len(lock.plugins),
-        "provider_contract_sidecar_count": len(lock.provider_sidecars),
+        "provider_contract_sidecar_count": len(provider_sidecars),
         "activated_plugins": [
             {
                 "plugin_id": item.plugin_id,
@@ -278,8 +295,25 @@ def _runtime_projection(lock) -> dict[str, object]:
             }
             for item in lock.plugins
         ],
-        "provider_contract_sidecars": [item.public_mapping() for item in lock.provider_sidecars],
+        "provider_contract_sidecars": provider_sidecars,
     }
+
+
+def _invalid_runtime_sidecar_projections(lock) -> tuple[dict[str, object], ...]:
+    variants = [_runtime_projection(lock) for _ in range(7)]
+    sidecars = [item["provider_contract_sidecars"] for item in variants]
+    sidecars[0].pop(0)
+    variants[0]["provider_contract_sidecar_count"] -= 1
+    sidecars[1][0]["contract_digest"] = digest(b"drift")
+    sidecars[2][-1]["provider_plugin_id"] = "plugin.foreign"
+    sidecars[3][-1]["runtime_artifact_revision"] = digest(b"drift")
+    duplicate = dict(sidecars[4][-1])
+    duplicate["capability_name"] = "model.embed"
+    sidecars[4].append(duplicate)
+    variants[4]["provider_contract_sidecar_count"] += 1
+    variants[5]["provider_contract_sidecar_count"] -= 1
+    sidecars[6][-1]["unexpected"] = "value"
+    return tuple(variants)
 
 
 def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:

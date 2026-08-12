@@ -353,16 +353,56 @@ def assert_runtime_matches_lock(
         raise FourRoleAcceptanceError("Activated plugins do not match the lock.")
 
     expected_sidecars = {canonical_json(item.public_mapping()) for item in locked_sidecars}
+    locked_plugin_coordinates = {
+        (
+            item.plugin_id,
+            item.activated_manifest_digest,
+            item.runtime_artifact_revision,
+        )
+        for item in locked_plugins
+    }
+    sidecar_fields = {
+        "provider_id",
+        "provider_plugin_id",
+        "capability_name",
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "steward_plugin_id",
+        "contract_id",
+        "contract_digest",
+    }
     actual_sidecar_values = body.get("provider_contract_sidecars")
     if type(actual_sidecar_values) is not list or any(
-        type(item) is not dict for item in actual_sidecar_values
+        type(item) is not dict
+        or set(item) != sidecar_fields
+        or any(type(value) is not str or not value for value in item.values())
+        for item in actual_sidecar_values
     ):
         raise FourRoleAcceptanceError("Provider sidecar inspection is invalid.")
     actual_sidecars = {canonical_json(item) for item in actual_sidecar_values}
+    actual_sidecar_identities = {
+        (
+            item["provider_id"],
+            item["steward_plugin_id"],
+            item["contract_id"],
+            item["contract_digest"],
+        )
+        for item in actual_sidecar_values
+    }
     if (
         len(actual_sidecars) != len(actual_sidecar_values)
-        or actual_sidecars != expected_sidecars
-        or body.get("provider_contract_sidecar_count") != len(expected_sidecars)
+        or len(actual_sidecar_identities) != len(actual_sidecar_values)
+        or body.get("provider_contract_sidecar_count") != len(actual_sidecar_values)
+        or not expected_sidecars.issubset(actual_sidecars)
+        or any(
+            (
+                item["provider_plugin_id"],
+                item["activated_manifest_digest"],
+                item["runtime_artifact_revision"],
+            )
+            not in locked_plugin_coordinates
+            for item in actual_sidecar_values
+        )
     ):
         raise FourRoleAcceptanceError("Provider sidecars do not match the lock.")
 
