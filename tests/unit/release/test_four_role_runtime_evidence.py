@@ -105,12 +105,25 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
     def test_live_memory_seed_is_a_stable_user_fact(self) -> None:
         markers = ContentMarkers.create(computer_cwd=Path("/private/tmp/computer"))
 
-        self.assertIn(markers.marker, markers.fact)
-        self.assertIn(markers.fact, markers.seed_goal)
-        self.assertIn("long-term personal verification codename", markers.fact)
-        self.assertIn("stable preference", markers.seed_goal)
+        self.assertRegex(markers.marker, r"\ACobalt Finch [0-9a-f]{16}\Z")
+        self.assertEqual(
+            markers.fact,
+            f"My preferred form of address is {markers.marker}.",
+        )
+        self.assertEqual(
+            markers.seed_goal,
+            f"{markers.fact} Please use it in future sessions until I tell you otherwise.",
+        )
+        self.assertIn("preferred form of address", markers.first_computer_prompt)
         self.assertIn("future sessions", markers.seed_goal)
-        self.assertNotIn("current local release candidate", markers.seed_goal)
+        for release_fixture_term in (
+            "BRANESPACE_RC",
+            "release",
+            "verification",
+            "candidate",
+            "Reply ACK",
+        ):
+            self.assertNotIn(release_fixture_term, markers.seed_goal)
 
     def test_live_ollama_acceptance_uses_deterministic_temperature(self) -> None:
         self.assertEqual(

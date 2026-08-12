@@ -144,22 +144,18 @@ class ContentMarkers:
 
     @classmethod
     def create(cls, *, computer_cwd: Path) -> ContentMarkers:
-        nonce = uuid.uuid4().hex + uuid.uuid4().hex
-        marker = f"BRANESPACE_RC_{nonce}"
-        fact = f"The user's long-term personal verification codename is {marker}."
-        seed_goal = (
-            f"{fact} This stable preference applies to future sessions until the user "
-            "changes it. Reply ACK."
-        )
+        marker = f"Cobalt Finch {uuid.uuid4().hex[:16]}"
+        fact = f"My preferred form of address is {marker}."
+        seed_goal = f"{fact} Please use it in future sessions until I tell you otherwise."
         first_prompt = (
-            "Use the recalled durable release verification codename from Memory. "
+            "Use the recalled preferred form of address from Memory. "
             "Return exactly one compact JSON object and no prose or Markdown. "
             "The object must have schema_id "
             "agentic_engine.strategy.model_computer_request.v1, schema_version 1, "
             "and request with schema_version 1, executable /usr/bin/printf, "
-            'arguments ["%s","THE_EXACT_RECALLED_CODENAME"], and cwd equal '
+            'arguments ["%s","THE_EXACT_RECALLED_FORM_OF_ADDRESS"], and cwd equal '
             "to the first request cwd. Replace only the placeholder with the exact "
-            "recalled codename."
+            "recalled form of address."
         )
         workflow_goal = build_computer_model_computer_goal(
             computer_cwd=computer_cwd,
