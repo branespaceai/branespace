@@ -131,9 +131,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             }
         )
         self.assertTrue(
-            markers.first_computer_prompt.endswith(
-                f"Markdown:\n{expected_model_computer_request}"
-            )
+            markers.first_computer_prompt.endswith(f"Markdown:\n{expected_model_computer_request}")
         )
         self.assertEqual(
             markers.first_computer_prompt.count("THE_EXACT_RECALLED_FORM_OF_ADDRESS"),
@@ -281,9 +279,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             patch.object(live_base, "COMMAND_TIMEOUT_SECONDS", 0.05),
         ):
             with self.assertRaisesRegex(FourRoleAcceptanceError, "could not complete"):
-                run_process(
-                    ("/qualified/program",), cwd=PROJECT_ROOT, label="late spawn"
-                )
+                run_process(("/qualified/program",), cwd=PROJECT_ROOT, label="late spawn")
             self.assertTrue(entered.is_set())
             release.set()
             self.assertTrue(cleaned.wait(2))
@@ -398,9 +394,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
                 label="already absent coordinate",
             )
         absent.assert_called_once_with(unreaped.pid, signal.SIGKILL)
-        unreaped.wait.assert_called_once_with(
-            timeout=foundation_process.PROCESS_REAP_SECONDS
-        )
+        unreaped.wait.assert_called_once_with(timeout=foundation_process.PROCESS_REAP_SECONDS)
 
     def test_subprocess_environment_disables_local_git_fsmonitor_and_hooks(
         self,
@@ -408,9 +402,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
         environment = subprocess_env()
         count = int(environment["GIT_CONFIG_COUNT"])
         settings = {
-            environment[f"GIT_CONFIG_KEY_{index}"]: environment[
-                f"GIT_CONFIG_VALUE_{index}"
-            ]
+            environment[f"GIT_CONFIG_KEY_{index}"]: environment[f"GIT_CONFIG_VALUE_{index}"]
             for index in range(count)
         }
 
@@ -508,14 +500,10 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             with (
                 self.subTest(scenario=scenario),
                 server,
-                patch.object(
-                    foundation_process.subprocess, "Popen", side_effect=launch
-                ),
+                patch.object(foundation_process.subprocess, "Popen", side_effect=launch),
             ):
                 started = time.monotonic()
-                with self.assertRaisesRegex(
-                    FourRoleAcceptanceError, "local HTTP request failed"
-                ):
+                with self.assertRaisesRegex(FourRoleAcceptanceError, "local HTTP request failed"):
                     http_json("GET", server.url("/probe"), timeout=0.4)  # type: ignore[arg-type]
                 self.assertLess(time.monotonic() - started, 1.5)
                 self.assertTrue(server.wait_for_request())
@@ -667,9 +655,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repository, original = _git_repository(Path(temporary) / "repository")
-            (repository / "tracked.txt").write_text(
-                "replacement tree\n", encoding="utf-8"
-            )
+            (repository / "tracked.txt").write_text("replacement tree\n", encoding="utf-8")
             _git(repository, "add", "tracked.txt")
             _git(repository, "commit", "--quiet", "-m", "replacement")
             replacement = _git(repository, "rev-parse", "HEAD")
@@ -786,9 +772,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             config = _minimal_config(core=workspace, workspace=workspace)
-            memory = config.home / (
-                "data/plugins/ai.branespace.memory.local_vector/plugin.sqlite3"
-            )
+            memory = config.home / ("data/plugins/ai.branespace.memory.local_vector/plugin.sqlite3")
             memory.parent.mkdir(parents=True)
             with closing(sqlite3.connect(memory)) as connection, connection:
                 for table in (
@@ -834,9 +818,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             )
 
             leak = config.home / "digest-leak.bin"
-            leak.write_text(
-                hashlib.sha256(secret.encode()).hexdigest(), encoding="ascii"
-            )
+            leak.write_text(hashlib.sha256(secret.encode()).hexdigest(), encoding="ascii")
             with self.assertRaisesRegex(Exception, "Private Memory content escaped"):
                 assert_private_content_boundary(
                     config,

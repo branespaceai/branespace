@@ -150,6 +150,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/computer-executions",
         "/api/v1/computer-resources",
         "/api/v1/model-provider-options",
+        "/api/v1/plugins/runtime",
         "/api/v1/shell/presenter-sessions",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
@@ -175,6 +176,8 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
         return "Web Shell presenter bootstrap is unavailable."
+    if path == "/api/v1/plugins/runtime" or path.startswith("/api/v1/plugins/runtime/"):
+        return "Plugin runtime inspection endpoint is unavailable."
     return "Model provider options endpoint is unavailable."
 
 
