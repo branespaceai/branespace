@@ -447,6 +447,15 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_run_server_prints_trusted_shell_launch_url_and_wires_same_code(
         self,
     ) -> None:
+        class FlushTrackingStream(io.StringIO):
+            def __init__(self) -> None:
+                super().__init__()
+                self.flush_count = 0
+
+            def flush(self) -> None:
+                self.flush_count += 1
+                super().flush()
+
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = root / ".branespace"
@@ -458,7 +467,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     )
                 )
             )
-            stdout = io.StringIO()
+            stdout = FlushTrackingStream()
             events: list[str] = []
 
             def fake_create_server_app(**kwargs: object) -> object:
@@ -473,6 +482,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 timeout_graceful_shutdown: int,
             ) -> None:
                 events.append("uvicorn_run")
+                self.assertEqual(stdout.flush_count, 1)
                 self.assertIs(app, sentinel_app)
                 self.assertEqual(host, "127.0.0.1")
                 self.assertEqual(port, 8765)

@@ -433,7 +433,7 @@ def run_server(
     )
     launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
     if launch_url is not None:
-        print(f"Trusted Web Shell launch URL: {launch_url}")
+        print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
         delattr(app.state, "shell_authority_handoff_launch_url")
         del launch_url
     uvicorn.run(
