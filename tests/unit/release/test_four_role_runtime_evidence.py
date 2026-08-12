@@ -544,8 +544,8 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             "record": {
                 "job_id": job_id,
                 "move_count": 4,
-                "completed_move_count": 4,
                 "move_page": {
+                    "observed_total": 4,
                     "items": [
                         {"move_type": move_type, "state": "completed"}
                         for move_type in WORKFLOW_MOVE_TYPES

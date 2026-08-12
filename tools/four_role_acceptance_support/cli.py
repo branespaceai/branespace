@@ -788,7 +788,7 @@ def assert_inspection_payload(
         or payload.get("reason_code") is not None
         or record.get("job_id") != expected_job_id
         or record.get("move_count") != expected_move_count
-        or record.get("completed_move_count") != expected_move_count
+        or page.get("observed_total") != expected_move_count
         or actual_moves != tuple((move_type, "completed") for move_type in expected_move_types)
     ):
         raise FourRoleAcceptanceError("Fresh sequential inspection is not coherent.")
