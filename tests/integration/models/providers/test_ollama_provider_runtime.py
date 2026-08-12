@@ -44,7 +44,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest_path = PLUGIN_SOURCE_ROOTS[0] / "provider.ollama" / "plugin.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
-        self.assertEqual(manifest["version"], "0.1.8")
+        self.assertEqual(manifest["version"], "0.1.9")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(
             manifest["runtime_artifacts"],
@@ -187,6 +187,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 "model": "llama3.2:test",
                 "prompt": "Hello\n\nOllama",
                 "stream": False,
+                "think": False,
                 "options": {
                     "num_predict": 64,
                     "temperature": 0.7,
@@ -209,6 +210,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 "model": "llama3.2:test",
                 "prompt": "Hello Ollama",
                 "stream": False,
+                "think": False,
             },
         )
         self.assertNotIn("options", payload)
@@ -575,6 +577,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 "model": "llama3.2:test",
                 "prompt": "Hello\n\nlocal runtime",
                 "stream": False,
+                "think": False,
                 "options": {
                     "num_predict": 64,
                     "temperature": 0.7,

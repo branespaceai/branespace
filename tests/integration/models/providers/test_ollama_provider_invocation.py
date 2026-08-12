@@ -137,6 +137,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 "model": "llama3.2:test",
                 "prompt": "Hello local Ollama",
                 "stream": False,
+                "think": False,
                 "options": {"temperature": 0.25, "top_p": 0.95},
             },
         )

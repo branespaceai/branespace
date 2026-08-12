@@ -547,6 +547,11 @@ def _ollama_request_payload(
         "model": model_id,
         "prompt": "\n\n".join(model_request.text_inputs),
         "stream": False,
+        # model.infer.v1 exposes one bounded final-text channel. Ollama enables
+        # provider-specific thinking by default for supported models and counts
+        # those hidden tokens against num_predict, so leaving it implicit can
+        # exhaust the caller's output budget before any response text exists.
+        "think": False,
     }
 
     options: dict[str, object] = {}

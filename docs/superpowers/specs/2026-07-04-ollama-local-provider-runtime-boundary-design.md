@@ -260,6 +260,12 @@ model.infer.request.v1 generation.max_output_tokens
 -> Ollama options.num_predict
 ```
 
+Set Ollama `think: false` explicitly. `model.infer.v1` exposes only one
+bounded final-text channel; it does not expose provider-specific thinking.
+On thinking-capable models, allowing Ollama's default thinking mode would let
+discarded thinking tokens consume `num_predict` before final response text is
+produced, changing the public meaning of `max_output_tokens`.
+
 If no provider options are present, omit the `options` object.
 
 Do not add per-invocation `temperature`, `top_p`, system prompts, raw mode,
@@ -402,7 +408,7 @@ The primary tests should cover:
 - local caller can receive exact authority for the Ollama provider/model;
 - local invocation calls fake HTTP with normalized loopback generate URL;
 - request payload includes selected model id, joined prompt, and
-  `stream: false`;
+  `stream: false` plus explicit `think: false`;
 - `generation.max_output_tokens` maps to `options.num_predict`;
 - connection `temperature` and `top_p` map to Ollama `options`;
 - successful response maps to `model.infer.response.v1`;
