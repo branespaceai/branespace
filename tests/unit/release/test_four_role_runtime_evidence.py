@@ -18,6 +18,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+from branespace.app.runtime import computer_execution_terminal as terminal_module
 from tests.support.http.raw_stall_server import RawHTTPStallServer
 from tests.unit.release.test_four_role_acceptance import (
     _git,
@@ -25,6 +26,7 @@ from tests.unit.release.test_four_role_acceptance import (
     _minimal_config,
 )
 from tools.four_role_acceptance_support import base as live_base
+from tools.four_role_acceptance_support import cli as live_cli
 from tools.four_role_acceptance_support.base import (
     SEED_MOVE_TYPES,
     WORKFLOW_MOVE_TYPES,
@@ -104,6 +106,87 @@ def _static_http_response(response: bytes):
 
 
 class FourRoleRuntimeEvidenceTests(unittest.TestCase):
+    def _assert_hidden_packet_waits_for_delayed_no_echo_pty_readiness(self) -> None:
+        marker = live_cli._SEQUENTIAL_PACKET_INPUT_READY
+        self.assertEqual(
+            marker + b"\n",
+            terminal_module._SEQUENTIAL_RUN_CHALLENGE_INPUT_READY,
+        )
+        approval = b"run 0123456789abcdef"
+        packet = b'{"fixture":true}'
+        source = f"""
+import os
+import sys
+import termios
+import time
+
+descriptor = sys.stdin.fileno()
+time.sleep(0.35)
+original = termios.tcgetattr(descriptor)
+hidden = list(original)
+hidden[6] = list(original[6])
+hidden[3] &= ~({live_cli._PTY_HIDDEN_LOCAL_FLAGS})
+hidden[6][termios.VMIN] = 1
+hidden[6][termios.VTIME] = 0
+termios.tcsetattr(descriptor, termios.TCSAFLUSH, hidden)
+if termios.tcgetattr(descriptor) != hidden:
+    raise SystemExit(2)
+sys.stdout.buffer.write({marker!r} + b"\\n")
+sys.stdout.buffer.flush()
+termios.tcdrain(descriptor)
+packet = bytearray()
+while not packet.endswith(b"\\n"):
+    packet.extend(os.read(descriptor, 4096))
+termios.tcsetattr(descriptor, termios.TCSAFLUSH, original)
+sys.stdout.buffer.write(b'approval_phrase = "{approval.decode("ascii")}"\\n')
+sys.stdout.buffer.flush()
+if bytes(packet) != {packet!r} + b"\\n":
+    raise SystemExit(3)
+if sys.stdin.buffer.readline() != {approval!r} + b"\\n":
+    raise SystemExit(4)
+sys.stdout.write('{{"schema_id":"fixture.hidden_packet.v1","state":"passed"}}\\n')
+sys.stdout.flush()
+"""
+        real_extract = live_cli.extract_schema_payload
+
+        def content_safe_extract(transcript, *, schema_id):
+            self.assertNotIn(packet, bytes(transcript))
+            return real_extract(transcript, schema_id=schema_id)
+
+        with (
+            patch.object(live_cli, "PTY_TIMEOUT_SECONDS", 3.0),
+            patch.object(live_cli, "extract_schema_payload", side_effect=content_safe_extract),
+        ):
+            payload = live_cli.run_pty_dialog(
+                command=(sys.executable, "-I", "-S", "-B", "-c", source),
+                cwd=PROJECT_ROOT,
+                goal=None,
+                hidden_packet={"fixture": True},
+                expected_schema_id="fixture.hidden_packet.v1",
+            )
+        self.assertEqual(payload, {"schema_id": "fixture.hidden_packet.v1", "state": "passed"})
+        for output in (b"not-ready\n", (marker + b"\n") * 2):
+            with (
+                self.subTest(output=output),
+                patch.object(live_cli, "pty_write") as packet_write,
+                self.assertRaises(FourRoleAcceptanceError),
+            ):
+                live_cli.run_pty_dialog(
+                    command=(
+                        sys.executable,
+                        "-I",
+                        "-S",
+                        "-B",
+                        "-c",
+                        f"import os;os.write(1,{output!r})",
+                    ),
+                    cwd=PROJECT_ROOT,
+                    goal=None,
+                    hidden_packet={"fixture": True},
+                    expected_schema_id="fixture.hidden_packet.v1",
+                )
+            packet_write.assert_not_called()
+
     def test_live_memory_seed_is_a_stable_user_fact(self) -> None:
         computer_cwd = Path("/private/tmp/computer")
         markers = ContentMarkers.create(computer_cwd=computer_cwd)
@@ -513,6 +596,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
             server.assert_clean()
 
     def test_every_live_python_child_is_isolated_and_disables_bytecode(self) -> None:
+        self._assert_hidden_packet_waits_for_delayed_no_echo_pty_readiness()
         support = PROJECT_ROOT / "tools/four_role_acceptance_support"
         commands = []
         for path in sorted(support.glob("*.py")):

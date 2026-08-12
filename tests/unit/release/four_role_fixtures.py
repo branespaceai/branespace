@@ -713,25 +713,27 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         )
         + b"\n"
     )
+    outputs = iter((live_cli._SEQUENTIAL_PACKET_INPUT_READY + b"\r\n", approval_line, b""))
+    live_then_terminal = (
+        live_cli._PtyLeaderState(False, False, False, False),
+        live_cli._PtyLeaderState(False, False, False, False),
+        live_cli._PtyLeaderState(True, False, False, False, 0),
+    )
 
     def append_approval(_master: int, transcript: bytearray) -> None:
-        transcript.extend(approval_line)
+        transcript.extend(next(outputs))
 
     validation_error = FourRoleAcceptanceError("sentinel validation failure")
     with (
         patch.object(live_cli.pty, "fork", return_value=(pid, 99)),
         patch.object(live_cli.os, "set_blocking"),
-        patch.object(live_cli.time, "sleep") as hidden_sleep,
+        patch.object(live_cli, "_require_hidden_pty_input") as hidden_ready,
         patch.object(live_cli, "pty_write") as packet_write,
         patch.object(live_cli.select, "select", return_value=((99,), (), ())),
         patch.object(live_cli, "_drain_pty_once", side_effect=append_approval),
         patch.object(live_cli, "_drain_pty_to_eof"),
         patch.object(live_cli, "_write_after_presenter_handoff") as handoff,
-        patch.object(
-            live_cli,
-            "_observe_pty_leader",
-            return_value=live_cli._PtyLeaderState(True, False, False, False, 0),
-        ),
+        patch.object(live_cli, "_observe_pty_leader", side_effect=live_then_terminal),
         patch.object(
             live_cli,
             "extract_schema_payload",
@@ -750,25 +752,22 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
             expected_schema_id="fixture.v1",
         )
     test.assertIs(caught.exception, validation_error)
-    hidden_sleep.assert_called_once_with(0.10)
+    hidden_ready.assert_called_once_with(99)
     packet_write.assert_called_once_with(99, b'{"fixture":true}\n')
     handoff.assert_called_once_with(99, b"run 0123456789abcdef\n")
     settle.assert_called_once_with(pid=pid, master=99)
     reap.assert_not_called()
 
+    outputs = iter((live_cli._SEQUENTIAL_PACKET_INPUT_READY + b"\r\n", approval_line, b""))
     with (
         patch.object(live_cli.pty, "fork", return_value=(pid, 99)),
         patch.object(live_cli.os, "set_blocking"),
-        patch.object(live_cli.time, "sleep"),
+        patch.object(live_cli, "_require_hidden_pty_input"),
         patch.object(live_cli, "pty_write"),
         patch.object(live_cli.select, "select", return_value=((99,), (), ())),
         patch.object(live_cli, "_drain_pty_once", side_effect=append_approval),
         patch.object(live_cli, "_drain_pty_to_eof"),
-        patch.object(
-            live_cli,
-            "_observe_pty_leader",
-            return_value=live_cli._PtyLeaderState(True, False, False, False, 0),
-        ),
+        patch.object(live_cli, "_observe_pty_leader", side_effect=live_then_terminal),
         patch.object(live_cli, "extract_schema_payload", return_value={}),
         patch.object(live_cli, "_reap_pty_leader_exact", return_value=1 << 8),
         patch.object(live_cli, "_settle_failed_pty_process") as settle,

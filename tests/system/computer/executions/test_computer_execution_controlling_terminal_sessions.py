@@ -452,8 +452,13 @@ class ComputerExecutionControllingTerminalTests(unittest.TestCase):
                 )
                 return real_read(descriptor, maximum_bytes)
 
+            def write_while_hidden(descriptor: int, content: bytes) -> int:
+                self.assertEqual(fake.attributes[3] & terminal_module._ECHO_FLAG, 0)
+                return fake.write_descriptor(descriptor, content)
+
             with (
                 patch.object(terminal_module, "_READ_DESCRIPTOR", read_while_hidden),
+                patch.object(terminal_module, "_WRITE_DESCRIPTOR", write_while_hidden),
                 patch.object(terminal_module, "_wipe_bytearray", wipe_and_retain),
             ):
                 session = open_local_computer_execution_controlling_terminal()
@@ -464,6 +469,7 @@ class ComputerExecutionControllingTerminalTests(unittest.TestCase):
                 session.close()
 
         self.assertGreater(hidden_reads, 0)
+        self.assertEqual(fake.writes, [terminal_module._SEQUENTIAL_RUN_CHALLENGE_INPUT_READY])
         self.assertEqual([len(buffer) for buffer in observed_buffers], [maximum])
         self.assertTrue(all(not any(buffer) for buffer in observed_buffers))
         self.assertEqual(

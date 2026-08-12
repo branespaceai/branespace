@@ -42,6 +42,9 @@ _CONTROLLING_TERMINAL_PATH = "/dev/tty"
 _MAX_APPROVAL_PACKET_CONTENT_BYTES = 131_072
 _MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES = 2_097_152
 _MAX_APPROVAL_PHRASE_CONTENT_BYTES = 80
+_SEQUENTIAL_RUN_CHALLENGE_INPUT_READY = (
+    b"Paste the exact sequential Run challenge packet, then press Enter:\n"
+)
 _MAX_EXACT_SELECTION_PHRASES = 256
 _READ_CHUNK_BYTES = 4_096
 _CLEANUP_ATTEMPTS = 2
@@ -236,6 +239,7 @@ class ComputerExecutionControllingTerminalSession:
 
         return self._read_hidden_packet(
             maximum_content_bytes=_MAX_APPROVAL_PACKET_CONTENT_BYTES,
+            readiness_display=None,
         )
 
     def read_hidden_sequential_run_challenge_packet(self) -> bytes:
@@ -243,9 +247,15 @@ class ComputerExecutionControllingTerminalSession:
 
         return self._read_hidden_packet(
             maximum_content_bytes=_MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES,
+            readiness_display=_SEQUENTIAL_RUN_CHALLENGE_INPUT_READY,
         )
 
-    def _read_hidden_packet(self, *, maximum_content_bytes: int) -> bytes:
+    def _read_hidden_packet(
+        self,
+        *,
+        maximum_content_bytes: int,
+        readiness_display: bytes | None,
+    ) -> bytes:
         packet: bytes | None = None
         packet_buffer: bytearray | None = None
         failure: str | None = None
@@ -255,10 +265,22 @@ class ComputerExecutionControllingTerminalSession:
                 _MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES,
             ):
                 raise RuntimeError("controlling-terminal packet bound is unavailable.")
+            if (
+                maximum_content_bytes == _MAX_APPROVAL_PACKET_CONTENT_BYTES
+                and readiness_display is not None
+            ) or (
+                maximum_content_bytes == _MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES
+                and readiness_display != _SEQUENTIAL_RUN_CHALLENGE_INPUT_READY
+            ):
+                raise RuntimeError("controlling-terminal packet protocol is invalid.")
             self._require_operation_custody(expected_state="opened")
             with self._lock:
                 self._require_operation_custody_locked(expected_state="opened")
                 self._enter_hidden_input_locked()
+                if readiness_display is not None:
+                    descriptor = self._descriptor_or_raise_locked()
+                    _write_all(descriptor, readiness_display)
+                    _drain_terminal(descriptor)
                 packet_buffer = _read_bounded_line(
                     self._descriptor_or_raise_locked(),
                     maximum_content_bytes=maximum_content_bytes,

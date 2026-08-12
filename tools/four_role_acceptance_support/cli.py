@@ -11,6 +11,7 @@ import pty
 import select
 import signal
 import sys
+import termios
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -55,6 +56,12 @@ _PTY_HARD_REAP_SECONDS = 10.0
 _PTY_CLEANUP_POLL_SECONDS = 0.01
 _PTY_PRESENTER_HANDOFF_SECONDS = 0.2
 _PTY_CUSTODY_ERROR = "PTY exceptional cleanup custody failed."
+_SEQUENTIAL_PACKET_INPUT_READY = (
+    b"Paste the exact sequential Run challenge packet, then press Enter:"
+)
+_PTY_HIDDEN_LOCAL_FLAGS = termios.ICANON | termios.ECHO
+for _flag_name in ("ECHONL", "ECHOE", "ECHOK", "ECHOKE", "ECHOCTL", "ECHOPRT"):
+    _PTY_HIDDEN_LOCAL_FLAGS |= getattr(termios, _flag_name, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,13 +346,28 @@ def run_pty_dialog(
         if goal is not None:
             pty_write(master, goal.encode("utf-8") + b"\n\x04")
         while time.monotonic() < deadline:
-            if hidden_packet is not None and not packet_sent:
-                time.sleep(0.10)
-                pty_write(master, canonical_json_bytes(hidden_packet) + b"\n")
-                packet_sent = True
             readable, _, _ = select.select((master,), (), (), 0.10)
+            ready_count = 0
             if readable:
                 _drain_pty_once(master, transcript)
+                if hidden_packet is not None:
+                    ready_count = _exact_pty_line_count(
+                        transcript,
+                        _SEQUENTIAL_PACKET_INPUT_READY,
+                    )
+                    if ready_count > 1:
+                        raise FourRoleAcceptanceError("PTY hidden-input readiness was ambiguous.")
+            leader = _observe_pty_leader(pid, allow_reap=False)
+            if leader.ownership_lost or leader.reaped:
+                cleanup_allowed = False
+                raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
+            if leader.degraded:
+                raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
+            if not leader.terminal:
+                if hidden_packet is not None and not packet_sent and ready_count == 1:
+                    _require_hidden_pty_input(master)
+                    pty_write(master, canonical_json_bytes(hidden_packet) + b"\n")
+                    packet_sent = True
                 text = transcript.decode("utf-8", errors="replace")
                 if (
                     goal is not None
@@ -366,12 +388,6 @@ def run_pty_dialog(
                             phrase.encode("ascii") + b"\n",
                         )
                         approval_sent = True
-            leader = _observe_pty_leader(pid, allow_reap=False)
-            if leader.ownership_lost or leader.reaped:
-                cleanup_allowed = False
-                raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
-            if leader.degraded:
-                raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR)
             if leader.terminal:
                 _drain_pty_to_eof(master, transcript)
                 final_phrase = _approval_phrase_from_pty_transcript(
@@ -379,6 +395,11 @@ def run_pty_dialog(
                 )
                 if leader.exit_code != 0:
                     raise FourRoleAcceptanceError("PTY production command did not succeed.")
+                if hidden_packet is not None and (
+                    not packet_sent
+                    or _exact_pty_line_count(transcript, _SEQUENTIAL_PACKET_INPUT_READY) != 1
+                ):
+                    raise FourRoleAcceptanceError("PTY hidden packet handoff did not occur.")
                 if goal is not None and not resource_sent:
                     raise FourRoleAcceptanceError("PTY resource selection did not occur.")
                 if not approval_sent or final_phrase is None:
@@ -413,6 +434,28 @@ def _approval_phrase_from_pty_transcript(text: str) -> str | None:
     if len(phrases) != 1:
         raise FourRoleAcceptanceError("PTY approval phrase was ambiguous.")
     return phrases[0]
+
+
+def _exact_pty_line_count(transcript: bytes | bytearray, expected: bytes) -> int:
+    if type(expected) is not bytes or not expected or b"\r" in expected or b"\n" in expected:
+        raise FourRoleAcceptanceError("PTY readiness marker is invalid.")
+    count = 0
+    for line in bytes(transcript).split(b"\n")[:-1]:
+        if line.endswith(b"\r"):
+            line = line[:-1]
+        if line == expected:
+            count += 1
+    return count
+
+
+def _require_hidden_pty_input(master: int) -> None:
+    try:
+        attributes = termios.tcgetattr(master)
+        local_flags = attributes[3]
+    except BaseException:
+        raise FourRoleAcceptanceError("PTY hidden-input readiness was unavailable.") from None
+    if type(local_flags) is not int or local_flags & _PTY_HIDDEN_LOCAL_FLAGS != 0:
+        raise FourRoleAcceptanceError("PTY hidden-input readiness was unavailable.")
 
 
 def _settle_failed_pty_process(*, pid: int, master: int) -> None:
