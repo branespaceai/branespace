@@ -549,7 +549,7 @@ class FourRoleRuntimeEvidenceTests(unittest.TestCase):
                     "items": [
                         {"move_type": move_type, "state": "completed"}
                         for move_type in WORKFLOW_MOVE_TYPES
-                    ]
+                    ],
                 },
             },
         }
