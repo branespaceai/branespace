@@ -27,6 +27,7 @@ from tools.four_role_acceptance_support import base as live_base
 from tools.four_role_acceptance_support.base import (
     SEED_MOVE_TYPES,
     WORKFLOW_MOVE_TYPES,
+    ContentMarkers,
     FourRoleAcceptanceError,
     RepositoryPin,
     RunIdentity,
@@ -39,7 +40,10 @@ from tools.four_role_acceptance_support.catalog import (
     private_ollama_client_environment,
     verify_repository_pin,
 )
-from tools.four_role_acceptance_support.cli import assert_inspection_payload
+from tools.four_role_acceptance_support.cli import (
+    _ollama_acceptance_connection_settings,
+    assert_inspection_payload,
+)
 from tools.four_role_acceptance_support.evidence import (
     assert_core_lifecycle_rows,
     assert_memory_scope_empty,
@@ -98,6 +102,22 @@ def _static_http_response(response: bytes):
 
 
 class FourRoleRuntimeEvidenceTests(unittest.TestCase):
+    def test_live_memory_seed_is_a_stable_user_fact(self) -> None:
+        markers = ContentMarkers.create(computer_cwd=Path("/private/tmp/computer"))
+
+        self.assertIn(markers.marker, markers.fact)
+        self.assertIn(markers.fact, markers.seed_goal)
+        self.assertIn("long-term personal verification codename", markers.fact)
+        self.assertIn("stable preference", markers.seed_goal)
+        self.assertIn("future sessions", markers.seed_goal)
+        self.assertNotIn("current local release candidate", markers.seed_goal)
+
+    def test_live_ollama_acceptance_uses_deterministic_temperature(self) -> None:
+        self.assertEqual(
+            _ollama_acceptance_connection_settings("http://127.0.0.1:11434"),
+            {"base_url": "http://127.0.0.1:11434", "temperature": 0.0},
+        )
+
     def test_process_capture_preserves_bounded_nonzero_stdout_and_stderr(self) -> None:
         completed = run_process(
             (

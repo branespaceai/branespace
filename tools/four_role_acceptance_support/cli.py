@@ -64,6 +64,10 @@ class _PtyLeaderState:
     exit_code: int | None = None
 
 
+def _ollama_acceptance_connection_settings(base_url: str) -> dict[str, object]:
+    return {"base_url": base_url, "temperature": 0.0}
+
+
 def initialize_live_home(
     config: AcceptanceConfig,
     *,
@@ -125,7 +129,7 @@ def initialize_live_home(
             "--display-name",
             "Local Ollama four-role acceptance",
             "--settings-json",
-            canonical_json({"base_url": config.ollama_base_url}),
+            canonical_json(_ollama_acceptance_connection_settings(config.ollama_base_url)),
             "--secret-refs-json",
             "{}",
             "--set-default",

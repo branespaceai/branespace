@@ -146,8 +146,11 @@ class ContentMarkers:
     def create(cls, *, computer_cwd: Path) -> ContentMarkers:
         nonce = uuid.uuid4().hex + uuid.uuid4().hex
         marker = f"BRANESPACE_RC_{nonce}"
-        fact = f"The durable release verification codename is {marker}."
-        seed_goal = f"{fact} This fact identifies the current local release candidate. Reply ACK."
+        fact = f"The user's long-term personal verification codename is {marker}."
+        seed_goal = (
+            f"{fact} This stable preference applies to future sessions until the user "
+            "changes it. Reply ACK."
+        )
         first_prompt = (
             "Use the recalled durable release verification codename from Memory. "
             "Return exactly one compact JSON object and no prose or Markdown. "
