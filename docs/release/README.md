@@ -6,12 +6,13 @@ continue to govern the system.
 
 ## Release Status
 
-`0.1.0rc1` is an internal/private engineering release candidate. Public
-distribution is blocked pending owner-selected licensing terms. The complete
-candidate is qualified only when the final immutable multi-repository bundle,
-`compatibility-lock.json`, K-authenticated acceptance audit, audit-pinned
-evidence, `SHA256SUMS`, qualified bundle verification, and annotated closeout
-tag receipt agree.
+`0.1.0rc1` is an internal/private engineering release candidate. Its verified
+pretag boundary is complete; creating or publishing the annotated tag remains
+a separate owner-authorized action. Public distribution is blocked pending
+owner-selected licensing terms. A complete tagged candidate exists only when
+the final immutable multi-repository bundle, `compatibility-lock.json`,
+K-authenticated acceptance audit, audit-pinned evidence, `SHA256SUMS`,
+qualified bundle verification, annotated tag, and closeout receipt agree.
 
 A Core wheel by itself is useful for Core installation verification, but it is
 not a runnable four-role Agentic Engine release. Do not compose it with arbitrary
@@ -29,11 +30,11 @@ compatibility lock.
 - [Stopped-node backup, restore, and rollback](0.1.0rc1-backup-restore-rollback.md)
 - [Operator recovery](0.1.0rc1-operator-recovery.md)
 - [Web Shell integration contract v1](0.1.0rc1-web-shell-integration-v1.md)
-- [Support policy](../../SUPPORT.md)
-- [Security policy](../../SECURITY.md)
-- [Changelog](../../CHANGELOG.md)
+- [Release notes](0.1.0rc1-release-notes.md)
+- [Support envelope](0.1.0rc1-support-envelope.md)
+- [Security policy](../../.github/SECURITY.md)
 
 The release plan is
-[Sub-goal 4: Production Release Convergence](../superpowers/plans/2026-08-06-subgoal-4-production-release-convergence.md).
+[Sub-goal 4: Production Release Convergence](0.1.0rc1-production-release-convergence.md).
 The plan records work and evidence requirements; it does not replace Accepted
 ADRs or make an incomplete gate pass.

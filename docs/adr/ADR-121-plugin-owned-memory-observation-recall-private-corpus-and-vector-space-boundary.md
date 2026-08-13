@@ -51,9 +51,9 @@ Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028
 ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-088, ADR-095, ADR-097, ADR-103,
 ADR-105, ADR-115, ADR-116, ADR-117, and ADR-118.
 
-The non-authoritative 2026-07-17 Memory design and plan are preserved at tag
-`docs-baseline-2026-08-13` under their original `docs/superpowers/` paths. They
-are historical inputs, not incorporated material.
+The non-authoritative 2026-07-17 Memory design and plan remain available only
+through annotated tag `docs-baseline-2026-08-13`. They are historical inputs,
+not incorporated material.
 
 ## Context
 

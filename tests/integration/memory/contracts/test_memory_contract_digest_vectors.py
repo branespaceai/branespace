@@ -4,7 +4,6 @@ import ast
 import copy
 import hashlib
 import json
-import re
 import unittest
 from pathlib import Path
 
@@ -60,15 +59,6 @@ from tests.support.capabilities.capability_contract_fixture import (
     MEMORY_STEWARD_PLUGIN_ID,
     PROJECT_DIGESTS,
     memory_capability_contract_package_values,
-)
-from tools.repository_paths import REPOSITORY_ROOT
-
-_COMPANION_PATH = (
-    REPOSITORY_ROOT
-    / "docs"
-    / "superpowers"
-    / "specs"
-    / "2026-07-16-plugin-owned-memory-materialization-and-projection-contract.md"
 )
 
 
@@ -156,89 +146,6 @@ class MemoryContractDigestPositiveVectorTests(unittest.TestCase):
                 "ordered": ["z", "a"],
                 "nested": [{"required": ["x", "y"], "ordered": ["y", "x"]}],
             },
-        )
-
-    def test_companion_positive_vectors_equal_independent_oracle_bytes(self) -> None:
-        document = _COMPANION_PATH.read_text(encoding="utf-8")
-        section_marker = "### 9.6 Canonical positive vectors"
-        next_section_marker = "### 9.7 Canonical negative vectors"
-        self.assertEqual(document.count(section_marker), 1)
-        self.assertEqual(document.count(next_section_marker), 1)
-        section = document.split(section_marker, 1)[1].split(next_section_marker, 1)[0]
-        vector = build_positive_vector()
-        labeled_preimages = (
-            ("The content object is 125 bytes:", vector.content_object),
-            ("The exact propose request is:", vector.propose_request),
-            ("The exact proposal record is:", vector.proposal),
-            (
-                "The exact generic project-authority scope is:",
-                vector.project_authority_scope,
-            ),
-            ("The exact direct-authority scope is:", vector.direct_authority_scope),
-            ("The exact complete binding is:", vector.binding),
-            ("The exact projection body is:", vector.projection_body),
-            ("The exact delivery-key record is:", vector.delivery_key_record),
-        )
-
-        all_json_blocks = re.findall(r"```json\n(.*?)\n```", section, flags=re.DOTALL)
-        self.assertEqual(len(all_json_blocks), len(labeled_preimages))
-        for body in all_json_blocks:
-            self.assertNotIn("\n", body)
-            self.assertNotIn("\r", body)
-            self.assertEqual(body, body.strip())
-            self.assertTrue(body.startswith("{") and body.endswith("}"))
-
-        for label, preimage in labeled_preimages:
-            with self.subTest(label=label):
-                pattern = re.compile(re.escape(label) + r"\n\n```json\n([^\n]+)\n```")
-                matches = pattern.findall(section)
-                self.assertEqual(len(matches), 1)
-                self.assertEqual(
-                    matches[0],
-                    canonical_json_bytes(preimage).decode("utf-8"),
-                )
-
-        expected_literals = {
-            *CANONICAL_DOMAIN_DIGESTS.values(),
-            CANONICAL_DOMAIN_VALUE_HEX,
-            MATERIALIZE_CONTRACT_DIGEST,
-            PROJECT_CONTRACT_DIGEST,
-            EXPECTED_CONTENT_OBJECT_ID,
-            EXPECTED_REQUEST_DIGEST,
-            EXPECTED_PROPOSAL_DIGEST,
-            EXPECTED_PROJECT_AUTHORITY_SCOPE_DIGEST,
-            EXPECTED_DIRECT_AUTHORITY_SCOPE_DIGEST,
-            EXPECTED_BINDING_DIGEST,
-            EXPECTED_PAYLOAD_DIGEST,
-            EXPECTED_DELIVERY_KEY,
-        }
-        for literal in expected_literals:
-            with self.subTest(literal=literal):
-                self.assertIn(literal, section)
-
-    def test_companion_negative_vectors_keep_canonical_and_schema_layers_exact(self) -> None:
-        document = _COMPANION_PATH.read_text(encoding="utf-8")
-        section = document.split("### 9.7 Canonical negative vectors", 1)[1].split(
-            "## 10. Decision Acceptance Prerequisites",
-            1,
-        )[0]
-        ordinary_row = next(
-            line for line in section.splitlines() if "ordinary JSON newline escape" in line
-        )
-        canonical_invalid_row = next(
-            line for line in section.splitlines() if "lone surrogate, float" in line
-        )
-
-        self.assertIn(
-            r"ordinary JSON newline escape `\n` instead of canonical `\u000a`",
-            ordinary_row,
-        )
-        self.assertNotIn(r"`\\n`", ordinary_row)
-        self.assertIn(EXPECTED_ORDINARY_JSON_REQUEST_DIGEST, ordinary_row)
-        self.assertNotIn("boolean", canonical_invalid_row)
-        self.assertIn(
-            "wrong JSON types including a boolean in an integer\n  field",
-            section,
         )
 
     def test_full_positive_preimages_have_literal_expected_digests(self) -> None:

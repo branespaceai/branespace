@@ -52,7 +52,7 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             _materialize_bundle(root)
-            target = root / "SUPPORT.md"
+            target = root / "docs/release/0.1.0rc1-support-envelope.md"
             target_inode = target.stat().st_ino
             original = inventory_tool._descriptor_bytes
             replaced = False
@@ -62,7 +62,7 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
                 contents = original(descriptor, status)
                 if not replaced and status.st_ino == target_inode:
                     replaced = True
-                    target.rename(root / "displaced-support")
+                    target.rename(root / "docs/release/displaced-support-envelope")
                     target.write_bytes(contents)
                     os.chmod(target, 0o600)
                 return contents
@@ -118,7 +118,7 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             _materialize_bundle(root)
-            target = root / "SUPPORT.md"
+            target = root / "docs/release/0.1.0rc1-support-envelope.md"
             target_inode = target.stat().st_ino
             original = inventory_tool._descriptor_bytes
             changed = False

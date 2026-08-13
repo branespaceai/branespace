@@ -8,7 +8,7 @@ from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 ADR_DIRECTORY = PROJECT_ROOT / "docs" / "adr"
 ADR_LEGACY_MAP = ADR_DIRECTORY / "LEGACY-MAP.md"
-SUPPORTING_DIRECTORY = PROJECT_ROOT / "docs" / "superpowers"
+ADR_COMPANION_DIRECTORY = ADR_DIRECTORY / "companions"
 ADR_FILENAME_PATTERN = re.compile(r"ADR-(?P<number>\d{3})-.+\.md\Z")
 ADR_TITLE_PATTERN = re.compile(r"^# ADR-(?P<number>\d{3}): .+$", re.MULTILINE)
 ADR_REFERENCE_PATTERN = re.compile(r"\bADR-(?P<number>\d{3})\b")
@@ -18,11 +18,11 @@ ADR_AMENDMENT_DECLARATION_PATTERN = re.compile(
 )
 ADR_COMPANION_DECLARATION_PATTERN = re.compile(
     r"^Normative companion: "
-    r"(?P<path>docs/superpowers/(?:specs|plans)/[a-z0-9][a-z0-9._/-]*\.md)$",
+    r"(?P<path>docs/adr/companions/[a-z0-9][a-z0-9._-]*\.md)$",
     re.MULTILINE,
 )
 COMPANION_STATUS_PATTERN = re.compile(
-    r"^Status: (?P<status>Proposed|Accepted|Superseded|Rejected) "
+    r"^Status: (?P<status>Accepted) "
     r"normative companion to ADR-(?P<number>\d{3})$",
     re.MULTILINE,
 )

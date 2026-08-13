@@ -8,7 +8,7 @@ Accepted
 
 Accepted on 2026-07-26.
 
-Normative companion: docs/superpowers/specs/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md
+Normative companion: docs/adr/companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md
 
 Amends: ADR-016, ADR-040, ADR-116, ADR-121, ADR-122
 

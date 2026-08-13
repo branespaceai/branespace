@@ -16,9 +16,9 @@ new decision.
   separate proposal register until accepted.
 - Implementation sequences, tests, release pins, and acceptance evidence prove
   conformance at a point in time. They do not accept or amend architecture.
-- Files under `docs/superpowers/specs/` and `docs/superpowers/plans/` are
-  supporting evidence, not architecture authority, unless one Accepted ADR
-  incorporates one exact file as its normative companion.
+- Files under `docs/adr/companions/` contain mechanical detail incorporated by
+  one exact Accepted ADR. They have no authority outside that ADR's scope and
+  status.
 - `LEGACY-MAP.md` reserves removed decision identities and resolves historical
   text. It is not a second source of current authority.
 
@@ -89,20 +89,20 @@ choice, not its rollout.
 | Document | Purpose | Authority |
 | --- | --- | --- |
 | ADR | Durable architecture choice and tradeoffs | According to ADR status |
-| Normative companion | Exact schemas, algorithms, limits, or vectors named by one ADR | Only through that Accepted ADR |
+| Normative companion in `docs/adr/companions/` | Exact schemas, algorithms, limits, or vectors named by one ADR | Only through that Accepted ADR |
 | Design or feasibility spec | Exploration, alternatives, unresolved questions | Non-authoritative |
 | Implementation plan | Ordered implementation, migration, and verification work | Non-authoritative |
 | Audit report | Findings, reconciliation evidence, and follow-up | Non-authoritative |
 | Product vision | Enduring why, north star, and engineering philosophy in `VISION.md` | Informative; ADRs govern concrete decisions |
 
-Supporting-document conventions live in `docs/superpowers/README.md`. They do
-not create architecture authority.
-
 Prefer no normative companion. Permit at most one when exact mechanical detail
 would obscure the decision. The ADR must declare it on one closed
-`Normative companion: docs/superpowers/...` line in `Status`. The companion
-inherits the ADR's status, introduces no independent choice, and cannot create
-a companion chain.
+`Normative companion: docs/adr/companions/<basename>.md` line in `Status`.
+Only an Accepted ADR may retain a live companion. The companion inherits that
+ADR's Accepted status and exact scope, introduces no independent choice, and
+cannot create a companion chain. Every file in `docs/adr/companions/` must be
+declared by exactly one Accepted ADR; keep no orphan, rejected, proposed,
+superseded, plan, audit, or historical file there.
 
 ## Amendment Semantics
 
@@ -264,9 +264,9 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 
 `LEGACY-MAP.md` records every absorbed, evidence-only, or rejected identity and
 its current anchor where one exists. Current files must not cite removed ADRs;
-historical specs and plans may retain old references that resolve through the
-map and baseline. Removed and allocated numbers are permanently reserved. The
-next eligible number is `124`.
+historical records available through named baselines may retain old references
+that resolve through the map and baseline. Removed and allocated numbers are
+permanently reserved. The next eligible number is `124`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.
@@ -286,12 +286,12 @@ authorize routine deletion.
 The owner-approved 2026-08-13 post-milestone documentation consolidation is a
 separate supporting-record baseline, not an ADR-corpus rewrite. The annotated
 tag `docs-baseline-2026-08-13` preserves the exact clean pre-consolidation tree
-at commit `f9bac48b8003e2ecd1d6bd9d368b999471f7fd6b`. The complete disposition is
-recorded in `docs/superpowers/disposition-2026-08-13.tsv`. It removes 173
-non-authoritative completed plans, feasibility records, and superseded audits
-from the default branch while retaining every ADR, exact companion, contract
-vector, governance audit, and release-coupled supporting record. It changes no
-runtime behavior or architecture authority.
+at commit `f9bac48b8003e2ecd1d6bd9d368b999471f7fd6b`. Documentation-architecture
+commit `74944f9364fab84b3a0000a2a94c40f1e5dcc146` records the exact initial
+disposition. The public tree needs no duplicate audit or disposition archive:
+Git history preserves retired supporting records, while the four exact current
+Accepted companions live beside this register under `docs/adr/companions/`.
+This consolidation changes no runtime behavior or architecture authority.
 
 Any future baseline compaction requires the same explicit approval and all of
 those safeguards. It must not hide runtime or public-contract changes inside a
@@ -317,14 +317,6 @@ When accepting, amending, superseding, or consolidating a decision:
 - update executable invariants; and
 - run the ADR corpus structural checks.
 
-## Consistency Audits
-
-The 2026-07-10 full-corpus cross-check is recorded at
-`docs/superpowers/specs/2026-07-10-adr-consistency-audit.md`.
-
-The 2026-07-12 governance and maintainability audit, including the approved
-disposition map, is recorded at
-`docs/superpowers/specs/2026-07-12-adr-governance-and-corpus-maintainability-audit.md`.
-
-Audits are non-authoritative evidence. They update an existing report or add a
-dated report; they do not consume an ADR number merely to record completion.
+Architecture audits are point-in-time evidence. Preserve them in the relevant
+review, issue, or commit history rather than growing a second live corpus in
+the default documentation tree.

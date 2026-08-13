@@ -8,7 +8,7 @@ Accepted
 
 Accepted on 2026-07-11.
 
-Normative companion: docs/superpowers/specs/2026-07-11-capability-contract-package-and-declared-compatibility-reference-boundary.md
+Normative companion: docs/adr/companions/2026-07-11-capability-contract-package-and-declared-compatibility-reference-boundary.md
 
 Builds on ADR-016, ADR-097, and ADR-115. ADR-118 adds exact runtime artifact
 identity and provider contract sidecars without making source declarations

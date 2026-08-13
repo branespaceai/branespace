@@ -10,7 +10,7 @@ Accepted on 2026-07-22 after review of the local-computer provider,
 agent-engine consumer, authority, cross-platform, and no-containment
 boundaries.
 
-Normative companion: docs/superpowers/specs/2026-07-22-direct-supervised-computer-execution-contract.md
+Normative companion: docs/adr/companions/2026-07-22-direct-supervised-computer-execution-contract.md
 
 Amends: ADR-034, ADR-040
 

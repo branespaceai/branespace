@@ -31,6 +31,7 @@ from tools.compatibility_lock import (
     validate_acceptance_evidence,
     verify_bundle,
 )
+from tools.release_support.bundle import BUNDLE_DOCUMENTS
 
 ACCEPTANCE_AUDIT_SCHEMA_PATH = SCHEMA_PATH.with_name("acceptance-audit-v1.schema.json")
 RELEASE_TAG_RECEIPT_SCHEMA_PATH = SCHEMA_PATH.with_name("release-tag-receipt-v1.schema.json")
@@ -87,6 +88,40 @@ ACCEPTANCE_GATE_NAMES = (
 
 
 class CompatibilityLockTests(unittest.TestCase):
+    def test_bundle_document_paths_preserve_the_v1_operator_roles(self) -> None:
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        required_roles = set(schema["properties"]["operator_documents"]["required"])
+        paths_by_role = {
+            role: (source, destination) for source, (role, destination) in BUNDLE_DOCUMENTS.items()
+        }
+
+        self.assertEqual(set(paths_by_role), required_roles)
+        self.assertEqual(
+            paths_by_role["changelog"],
+            (
+                "docs/release/0.1.0rc1-release-notes.md",
+                "docs/release/0.1.0rc1-release-notes.md",
+            ),
+        )
+        self.assertEqual(
+            paths_by_role["security_policy"],
+            (".github/SECURITY.md", ".github/SECURITY.md"),
+        )
+        self.assertEqual(
+            paths_by_role["support_policy"],
+            (
+                "docs/release/0.1.0rc1-support-envelope.md",
+                "docs/release/0.1.0rc1-support-envelope.md",
+            ),
+        )
+        self.assertEqual(
+            paths_by_role["subgoal4_release_plan"],
+            (
+                "docs/release/0.1.0rc1-production-release-convergence.md",
+                "docs/release/0.1.0rc1-production-release-convergence.md",
+            ),
+        )
+
     def test_schema_is_closed_parseable_and_contains_no_fabricated_defaults(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
@@ -94,6 +129,9 @@ class CompatibilityLockTests(unittest.TestCase):
         self.assertFalse(schema["additionalProperties"])
         operator_documents = schema["properties"]["operator_documents"]
         self.assertNotIn("acceptance_audit", operator_documents["required"])
+        self.assertIn("changelog", operator_documents["required"])
+        self.assertIn("security_policy", operator_documents["required"])
+        self.assertIn("support_policy", operator_documents["required"])
         self.assertIn("acceptance_audit_schema", operator_documents["required"])
         self.assertIn("release_tag_receipt_schema", operator_documents["required"])
         self.assertIn("acceptance_procedure_registry", operator_documents["required"])
@@ -344,7 +382,10 @@ class CompatibilityLockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             _materialize_bundle(root)
-            (root / "SUPPORT.md").write_text("rewritten support policy\n", encoding="utf-8")
+            (root / "docs/release/0.1.0rc1-support-envelope.md").write_text(
+                "rewritten support envelope\n",
+                encoding="utf-8",
+            )
             _write_checksums(root)
 
             with self.assertRaisesRegex(CompatibilityLockError, "operator_documents"):
@@ -394,7 +435,9 @@ class CompatibilityLockTests(unittest.TestCase):
                 nonlocal calls
                 calls += 1
                 if calls == 2:
-                    (root / "SUPPORT.md").write_bytes(b"raced support policy\n")
+                    (root / "docs/release/0.1.0rc1-support-envelope.md").write_bytes(
+                        b"raced support envelope\n"
+                    )
                 return original(path)
 
             with (
@@ -723,9 +766,9 @@ def _lock_fixture() -> dict[str, object]:
         },
     }
     operator_documents = {
-        "changelog": "CHANGELOG.md",
-        "security_policy": "SECURITY.md",
-        "support_policy": "SUPPORT.md",
+        "changelog": "docs/release/0.1.0rc1-release-notes.md",
+        "security_policy": ".github/SECURITY.md",
+        "support_policy": "docs/release/0.1.0rc1-support-envelope.md",
         "release_readme": "docs/release/README.md",
         "backup_restore_rollback": "docs/release/0.1.0rc1-backup-restore-rollback.md",
         "compatibility_lock_and_bundle": ("docs/release/0.1.0rc1-compatibility-lock-and-bundle.md"),
@@ -736,9 +779,7 @@ def _lock_fixture() -> dict[str, object]:
         "acceptance_audit_schema": ("docs/release/schemas/acceptance-audit-v1.schema.json"),
         "release_tag_receipt_schema": ("docs/release/schemas/release-tag-receipt-v1.schema.json"),
         "acceptance_procedure_registry": ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
-        "subgoal4_release_plan": (
-            "docs/superpowers/plans/2026-08-06-subgoal-4-production-release-convergence.md"
-        ),
+        "subgoal4_release_plan": ("docs/release/0.1.0rc1-production-release-convergence.md"),
         "web_shell_presenter_proof_vector": (
             "tests/fixtures/governance/web_shell_presenter_proof_v1.json"
         ),
@@ -755,9 +796,9 @@ def _lock_fixture() -> dict[str, object]:
 
 def _operator_document_material() -> dict[str, bytes]:
     paths = (
-        "CHANGELOG.md",
-        "SECURITY.md",
-        "SUPPORT.md",
+        "docs/release/0.1.0rc1-release-notes.md",
+        ".github/SECURITY.md",
+        "docs/release/0.1.0rc1-support-envelope.md",
         "docs/release/README.md",
         "docs/release/0.1.0rc1-backup-restore-rollback.md",
         "docs/release/0.1.0rc1-compatibility-lock-and-bundle.md",
@@ -768,7 +809,7 @@ def _operator_document_material() -> dict[str, bytes]:
         "docs/release/schemas/acceptance-audit-v1.schema.json",
         "docs/release/schemas/release-tag-receipt-v1.schema.json",
         ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
-        "docs/superpowers/plans/2026-08-06-subgoal-4-production-release-convergence.md",
+        "docs/release/0.1.0rc1-production-release-convergence.md",
         "tests/fixtures/governance/web_shell_presenter_proof_v1.json",
     )
     result = {path: f"test operator document: {path}\n".encode() for path in paths}

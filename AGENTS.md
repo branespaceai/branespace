@@ -23,9 +23,9 @@ work being done:
    affected boundary.
 4. Read `README.md` only when changing public-facing, user-facing, onboarding,
    or developer-facing documentation and examples.
-5. Read `SECURITY.md` when work touches trust boundaries, secrets, permissions,
-   external effects, networking, model egress, computer execution, snapshots,
-   release evidence, or recovery.
+5. Read `.github/SECURITY.md` when work touches trust boundaries, secrets,
+   permissions, external effects, networking, model egress, computer execution,
+   snapshots, release evidence, or recovery.
 
 ## System Invariants
 

@@ -65,10 +65,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 5582)
+        self.assertEqual(manifest.test_count, 5580)
         self.assertEqual(
             manifest.test_id_sha256,
-            "b10988ac819459f2a06811318a1589ce71ad1aa9cb33ec872edcd1a8007e2f43",
+            "e8c75cd87d96c01f8a4cd0f5b0c9268446c810246e93f0b4dd7711d0e06272d4",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -82,8 +82,8 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             },
             {
                 "unit": (
-                    782,
-                    "be86ebad5246188a4a5484ab09c7c3f7e3c63e543f84443bf0856b6329f1d780",
+                    783,
+                    "f889dd408d4f83d1352a5ca93e602ea5f9cf14dce0652e83a4a4831b9eca6bb9",
                 ),
                 "contract": (
                     419,
@@ -94,20 +94,20 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                     "5605cb02359712fd1694e625f84c2fdd7813ac69b52c560942b1f11579c6d6bb",
                 ),
                 "fast": (
-                    1557,
-                    "ae45e2a5358a53b12188c145be8be176bfa56932da6e60a88b1ce922ba9b7fdc",
+                    1558,
+                    "b39b288a7674d50cd8f9386181dc5baee89be96ffc1207aa2bb17de664caf799",
                 ),
                 "integration": (
-                    3393,
-                    "38bfc4000ab107d10dcabeadd210941e3ce027c9fbf2c19e3b71b91bf078b222",
+                    3390,
+                    "bad8bc7501ce06f41d9a5a92dc5afaf3caf994129f2637ed564c748b9fdfcc20",
                 ),
                 "system": (
                     631,
                     "613ea2500eba6ef366478633e57b11c76fac3c7f8ddee1a277f07528e7ad9e53",
                 ),
                 "extended": (
-                    4024,
-                    "d9f9d6e5f1e289d38f49248b1d8e2dcf3344d230e630d0a87390fdf687ded831",
+                    4021,
+                    "a47647db2f631e461a30fb291d7abf123d258e5d5ca33be41580b1b5c4251039",
                 ),
                 "live": (
                     1,

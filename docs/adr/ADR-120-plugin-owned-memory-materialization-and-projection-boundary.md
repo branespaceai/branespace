@@ -6,8 +6,6 @@ Date: 2026-07-16
 
 Rejected
 
-Normative companion: docs/superpowers/specs/2026-07-16-plugin-owned-memory-materialization-and-projection-contract.md
-
 Builds on ADR-002, ADR-004, ADR-010, ADR-013, ADR-016, ADR-023, ADR-034,
 ADR-040, ADR-064, ADR-065, ADR-079, ADR-097, ADR-117, and ADR-118.
 
@@ -145,8 +143,8 @@ undo canonical materialization; the item remains projection-pending. The host
 derives both scopes and nests one fixed explicit-local persistence observation
 in the direct scope/binding; this creates no policy registry, and incognito,
 ephemeral, retention-denied, remote-only, or unknown
-mode is outside v1. The companion fixes every fresh check around proposal,
-commit, continuation, readiness, and disclosure. Its final in-provider-
+mode is outside v1. This rejected proposal specified every fresh check around
+proposal, commit, continuation, readiness, and disclosure. Its final in-provider-
 transaction grant read and observation re-derivation is the authorization
 linearization point for private mutation: earlier committed revocation prevents
 the effect; later revocation does not suppress the truthful receipt.

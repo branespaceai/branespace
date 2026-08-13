@@ -8,7 +8,7 @@ Accepted
 
 Accepted on 2026-07-11.
 
-Normative companion: docs/superpowers/specs/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md
+Normative companion: docs/adr/companions/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md
 
 Builds on ADR-071, ADR-097, ADR-115, ADR-116, and ADR-117. This ADR does
 not authorize capability-contract enforcement during routing or binding and

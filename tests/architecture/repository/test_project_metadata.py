@@ -12,6 +12,7 @@ from tests.support.architecture.adr_corpus import (
     ADR_BASELINE_COMMIT,
     ADR_BASELINE_TAG,
     ADR_COMPANION_DECLARATION_PATTERN,
+    ADR_COMPANION_DIRECTORY,
     ADR_DIRECTORY,
     ADR_LEGACY_MAP,
     ADR_REFERENCE_PATTERN,
@@ -19,7 +20,6 @@ from tests.support.architecture.adr_corpus import (
     COMPANION_CLAIM_PATTERN,
     COMPANION_STATUS_PATTERN,
     CURRENT_ADR_NUMBERS,
-    SUPPORTING_DIRECTORY,
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
@@ -337,17 +337,19 @@ class ProjectMetadataTests(unittest.TestCase):
             relative_path = declarations[0].group("path")
             self.assertNotIn("..", Path(relative_path).parts, path)
             self.assertNotIn(number, claims, path)
-            claims[number] = (relative_path, adr_status(contents))
+            status = adr_status(contents)
+            self.assertEqual(status, "Accepted", path)
+            claims[number] = (relative_path, status)
 
         companions: dict[str, tuple[str, str, Path, str]] = {}
-        for path in sorted(SUPPORTING_DIRECTORY.rglob("*.md")):
+        companion_paths = tuple(sorted(ADR_COMPANION_DIRECTORY.iterdir()))
+        for path in companion_paths:
+            self.assertFalse(path.is_symlink(), path)
+            self.assertTrue(path.is_file(), path)
+            self.assertEqual(path.suffix, ".md", path)
             contents = path.read_text(encoding="utf-8")
             matches = list(COMPANION_STATUS_PATTERN.finditer(contents))
             claim_matches = list(COMPANION_CLAIM_PATTERN.finditer(contents))
-            if not matches:
-                self.assertEqual(claim_matches, [], path)
-                continue
-
             self.assertEqual(len(matches), 1, path)
             self.assertEqual(len(claim_matches), 1, path)
             self.assertEqual(claim_matches[0].group("number"), matches[0].group("number"), path)

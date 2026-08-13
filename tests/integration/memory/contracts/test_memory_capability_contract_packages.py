@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import unittest
 from copy import deepcopy
 from typing import Any
@@ -31,14 +30,6 @@ from tests.support.capabilities.capability_contract_fixture import (
     memory_capability_contract_package_values,
 )
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
-
-ADR_120_COMPANION = (
-    PROJECT_ROOT
-    / "docs"
-    / "superpowers"
-    / "specs"
-    / "2026-07-16-plugin-owned-memory-materialization-and-projection-contract.md"
-)
 
 VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
     max_nodes=512,
@@ -372,64 +363,6 @@ class MemoryCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(len(PROJECT_SEMANTIC_PROFILE.encode("utf-8")), 5120)
         self.assertFalse(MATERIALIZE_SEMANTIC_PROFILE.endswith("\n"))
         self.assertFalse(PROJECT_SEMANTIC_PROFILE.endswith("\n"))
-
-    def test_companion_profile_and_schema_blocks_equal_the_inert_fixture(self) -> None:
-        companion = ADR_120_COMPANION.read_text(encoding="utf-8")
-        profile_pattern = re.compile(
-            r"`(?P<profile_id>memory\.(?:materialize|project)\.semantics\.v1)` "
-            r"is exactly (?P<byte_count>[0-9,]+) bytes:\n\n"
-            r"~~~~markdown\n(?P<document>.*?)\n~~~~$",
-            re.MULTILINE | re.DOTALL,
-        )
-        schema_pattern = re.compile(
-            r"The exact `(?P<schema_id>memory\.(?:materialize|project)\."
-            r"(?:request|response)\.v1)` schema document is:\n\n"
-            r"```json\n(?P<document>.*?)\n```$",
-            re.MULTILINE | re.DOTALL,
-        )
-        documented_profiles = {
-            match.group("profile_id"): match.group("document")
-            for match in profile_pattern.finditer(companion)
-        }
-        documented_profile_bytes = {
-            match.group("profile_id"): int(match.group("byte_count").replace(",", ""))
-            for match in profile_pattern.finditer(companion)
-        }
-        documented_schemas = {
-            match.group("schema_id"): json.loads(match.group("document"))
-            for match in schema_pattern.finditer(companion)
-        }
-        fixture_profiles = {
-            package_value["semantic_profile"]["profile_id"]: package_value["semantic_profile"][
-                "document"
-            ]
-            for package_value in self.package_values
-        }
-        fixture_profile_bytes = {
-            profile_id: len(document.encode("utf-8"))
-            for profile_id, document in fixture_profiles.items()
-        }
-        fixture_schemas = {
-            package_value[role]["schema_id"]: package_value[role]
-            for package_value in self.package_values
-            for role in ("request_schema", "response_schema")
-        }
-
-        self.assertEqual(documented_profiles, fixture_profiles)
-        self.assertEqual(documented_profile_bytes, fixture_profile_bytes)
-        self.assertEqual(documented_schemas, fixture_schemas)
-        digest_rows = (
-            self._documented_digest_row("memory.materialize.v1", MATERIALIZE_DIGESTS),
-            self._documented_digest_row("memory.project.v1", PROJECT_DIGESTS),
-        )
-        for row in digest_rows:
-            self.assertEqual(companion.count(row), 1)
-        self.assertIn(
-            "The materialize and project package digest envelopes are respectively 869 and\n"
-            "849 canonical JSON bytes. The semantic-profile digest envelopes are\n"
-            "respectively 3,986 and 5,525 canonical JSON bytes.",
-            companion,
-        )
 
     def test_all_literal_component_and_package_digests_are_core_reproducible(self) -> None:
         self.assertEqual(MATERIALIZE_DIGESTS, EXPECTED_MATERIALIZE_DIGESTS)
@@ -824,14 +757,6 @@ class MemoryCapabilityContractPackageTests(unittest.TestCase):
                 package=package,
             ),
         }
-
-    @staticmethod
-    def _documented_digest_row(contract_id: str, digests: dict[str, str]) -> str:
-        return (
-            f"| `{contract_id}` | `{digests['semantic_profile']}` | "
-            f"`{digests['request_schema']}` | `{digests['response_schema']}` | "
-            f"`{digests['package']}` |"
-        )
 
 
 if __name__ == "__main__":

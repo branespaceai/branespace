@@ -90,9 +90,15 @@ CORE_CATALOG_PLUGINS = (
     ("provider.ollama", "ai.branespace.provider.ollama"),
 )
 BUNDLE_DOCUMENTS = {
-    "CHANGELOG.md": ("changelog", "CHANGELOG.md"),
-    "SECURITY.md": ("security_policy", "SECURITY.md"),
-    "SUPPORT.md": ("support_policy", "SUPPORT.md"),
+    "docs/release/0.1.0rc1-release-notes.md": (
+        "changelog",
+        "docs/release/0.1.0rc1-release-notes.md",
+    ),
+    ".github/SECURITY.md": ("security_policy", ".github/SECURITY.md"),
+    "docs/release/0.1.0rc1-support-envelope.md": (
+        "support_policy",
+        "docs/release/0.1.0rc1-support-envelope.md",
+    ),
     "docs/release/README.md": ("release_readme", "docs/release/README.md"),
     "docs/release/0.1.0rc1-backup-restore-rollback.md": (
         "backup_restore_rollback",
@@ -130,9 +136,9 @@ BUNDLE_DOCUMENTS = {
         "acceptance_procedure_registry",
         "docs/release/0.1.0rc1-acceptance-procedures.json",
     ),
-    "docs/superpowers/plans/2026-08-06-subgoal-4-production-release-convergence.md": (
+    "docs/release/0.1.0rc1-production-release-convergence.md": (
         "subgoal4_release_plan",
-        "docs/superpowers/plans/2026-08-06-subgoal-4-production-release-convergence.md",
+        "docs/release/0.1.0rc1-production-release-convergence.md",
     ),
     "tests/fixtures/governance/web_shell_presenter_proof_v1.json": (
         "web_shell_presenter_proof_vector",

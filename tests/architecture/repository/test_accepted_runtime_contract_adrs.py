@@ -167,7 +167,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_declared_amendment_targets(adr), {"034", "040"})
         companion_relative_path = (
-            "docs/superpowers/specs/2026-07-22-direct-supervised-computer-execution-contract.md"
+            "docs/adr/companions/2026-07-22-direct-supervised-computer-execution-contract.md"
         )
         self.assertIn(
             f"Normative companion: {companion_relative_path}",
@@ -450,7 +450,7 @@ recorded_at
         )
         adr = path.read_text(encoding="utf-8")
         companion_relative_path = (
-            "docs/superpowers/specs/"
+            "docs/adr/companions/"
             "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
         )
         companion = (PROJECT_ROOT / companion_relative_path).read_text(encoding="utf-8")
@@ -542,7 +542,7 @@ recorded_at
             normalized_adr_117,
         )
         adr_117_companion = (
-            PROJECT_ROOT / "docs/superpowers/specs/"
+            PROJECT_ROOT / "docs/adr/companions/"
             "2026-07-11-capability-contract-package-and-declared-compatibility-reference-boundary.md"
         ).read_text(encoding="utf-8")
         normalized_adr_117_companion = " ".join(adr_117_companion.split())

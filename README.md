@@ -24,19 +24,17 @@ philosophy](VISION.md) for the fuller reasoning behind that direction.
 
 ## Project status
 
-The first production-engineering milestone is complete. It culminated in a
-privately verified **`0.1.0rc1`** pretag bundle covering a deliberately narrow,
-end-to-end local stack: durable state, plugin contracts, permissions, model and
-Memory bindings, synchronous sequential agent runs, trusted-host computer use,
-restart inspection, and stopped-node recovery. Tagging and publication remain
-separate owner-controlled actions.
+The first production-engineering milestone is complete, covering a deliberately
+narrow end-to-end local stack: durable state, plugin contracts, permissions,
+model and Memory bindings, synchronous sequential agent runs, trusted-host
+computer use, restart inspection, and stopped-node recovery.
 
-This is still an **internal engineering release candidate**, not a general
+This repository is still an **early source preview**, not a generally supported
 public release:
 
 - public distribution is not authorized until licensing terms are selected;
-- the qualified release envelope is macOS arm64 with CPython 3.14 and exact
-  pinned Core and plugin revisions;
+- the verified pretag envelope is macOS 26.5.2 build 25F84, arm64, with
+  CPython 3.14.5 and exact pinned Core and plugin revisions;
 - supported HTTP access is loopback-only;
 - plugins and workers run as the current operating-system user with
   `containment=none`;
@@ -45,8 +43,9 @@ public release:
 - Linux, Windows, remote nodes, hostile plugins, distributed execution, and
   general-purpose sandboxing are not yet supported.
 
-See the [support policy](SUPPORT.md) for the exact envelope and
-[security policy](SECURITY.md) for the trust and non-claim boundaries.
+The limits above define the current support envelope; there is no public
+support SLA. See the [security policy](.github/SECURITY.md) for private
+reporting instructions and the essential trust boundaries.
 
 ## What works today
 
@@ -231,27 +230,22 @@ Local-first is the default, not an absolute security claim.
 - Do not install unreviewed or hostile plugins. Use a dedicated OS account or
   machine when stronger separation from other local data is required.
 
-Report suspected vulnerabilities through the private process in
-[SECURITY.md](SECURITY.md). Never include credentials, private Memory content,
-raw computer output, or live handoff tokens in reports.
+Report suspected vulnerabilities through the private process in the
+[security policy](.github/SECURITY.md). Never include credentials, private
+Memory content, raw computer output, or live handoff tokens in reports.
 
 ## Documentation
 
-- [Documentation map](docs/README.md) — ownership, authority, and lifecycle for
-  the maintained documentation set.
 - [Vision and philosophy](VISION.md) — why branespace exists and what its
   architecture is trying to preserve.
 - [Architecture Decision Register](docs/adr/README.md) — current durable
   decisions and their authority model.
 - [AI-agent instructions](AGENTS.md) — tactical repository and R&D rules for
   Codex and other coding agents.
-- [Security policy](SECURITY.md) — trust model, reporting, and security
+- [Security policy](.github/SECURITY.md) — trust model, reporting, and security
   non-claims.
-- [Support policy](SUPPORT.md) — exact supported release envelope and known
-  limitations.
 - [Release operations](docs/release/README.md) — installation, verification,
   recovery, and versioned operator contracts.
-- [Changelog](CHANGELOG.md) — release-level product changes.
 - [Web Shell development](shell/web/README.md) — the separate local frontend
   development loop.
 
