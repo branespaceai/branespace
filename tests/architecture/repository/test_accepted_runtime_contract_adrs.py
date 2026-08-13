@@ -577,14 +577,6 @@ recorded_at
                 self.assertIn(digest, adr_117_companion)
                 self.assertIn(digest, companion)
         self.assertIn(
-            "Acceptance does not by itself publish the ADR-117 capability-contract package.",
-            " ".join(
-                (PROJECT_ROOT / "BRANESPACE_PROJECT_BLUEPRINT.md")
-                .read_text(encoding="utf-8")
-                .split()
-            ),
-        )
-        self.assertIn(
             "The field is mandatory even when null; the host never chooses a "
             "most-recent or sole live session implicitly.",
             " ".join(companion.split()),

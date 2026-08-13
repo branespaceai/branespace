@@ -1,11 +1,15 @@
 # Sub-goal 4: Production Release Convergence
 
-**Status:** In progress  
-**Date:** 2026-08-06  
+**Status:** Completed at the verified pretag boundary on 2026-08-13
+**Date:** 2026-08-06
 **Authority:** Accepted ADRs 001, 013, 016, 071, 074, 079, 081, 097,
 115, 116, 117, 118, 121, 122, and 123, including the exact normative
-companions incorporated by ADRs 117, 118, 122, and 123  
-**Predecessor:** `docs/superpowers/plans/2026-08-02-subgoal-3-public-sequential-alpha.md`
+companions incorporated by ADRs 117, 118, 122, and 123
+**Predecessor:** preserved at tag `docs-baseline-2026-08-13` as
+`docs/superpowers/plans/2026-08-02-subgoal-3-public-sequential-alpha.md`
+**Completion boundary:** the final lock, 46-record evidence ledger, acceptance
+audit, closeout commit, verified bundle, and pretag receipt passed independent
+review. Creating or publishing a tag remains a separate owner-authorized action.
 
 ## Outcome
 

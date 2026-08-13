@@ -1,83 +1,67 @@
-# Supporting Architecture Work
+# Retained Supporting Architecture Records
 
-This directory contains design work, implementation plans, feasibility notes,
-acceptance matrices, and audit evidence. It is intentionally separate from the
-authoritative ADR register at `docs/adr/README.md`.
+This directory is a compatibility location for the small set of supporting
+records whose exact paths remain coupled to an Architecture Decision Record,
+an executable contract vector, a governance audit, or the frozen
+`0.1.0rc1` release coordinate.
 
-This README is a documentation convention delegated by that register. It does
-not make this directory, or itself, a second source of architecture authority.
+It is not a general archive, an active planning area, or a second source of
+architecture authority.
 
 ## Authority
 
-Files here are non-authoritative by default. A document becomes normative only
-when one exact Accepted ADR incorporates its exact path as a companion. The
-companion inherits that ADR's status and scope; it cannot independently accept,
-amend, or supersede architecture.
+The [Architecture Decision Register](../adr/README.md) is the sole entry point
+for durable architecture decisions.
 
-Terms such as `proposed`, `recommended`, `normative`, `complete`, `approved`,
-or `gate passed` inside a supporting document do not override the ADR register.
-When supporting prose conflicts with an ADR, the ADR governs.
+A supporting document is non-authoritative unless one exact Accepted ADR names
+it as that ADR's normative companion. A companion inherits only the status and
+scope of its governing ADR. It cannot accept, amend, or supersede architecture
+by itself.
 
-## Directories
+Terms such as `proposed`, `recommended`, `complete`, `approved`, or
+`gate passed` inside a supporting record do not change that rule.
 
-- `specs/`: design specifications, feasibility work, detailed contract shapes,
-  audit reports, and acceptance matrices.
-- `plans/`: ordered implementation, migration, testing, and rollout work.
+## Current contents
 
-A plan may implement an Accepted ADR. It does not become architecture authority
-by being executed successfully.
+The default branch retains only:
 
-## New Supporting Documents
+- four normative companions governed by Accepted ADRs 117, 118, 122, and 123;
+- the rejected ADR-120 companion needed for exact historical contract vectors;
+- two ADR-corpus governance audits referenced by the decision register; and
+- the Sub-goal 4 release-convergence plan required by the frozen release
+  contract.
 
-Every new file should state near its beginning:
+No active implementation plan or design exploration lives here.
 
-```text
-Date
-Status or purpose
-Authority statement
-Governing ADRs, if any
-```
+## History
 
-Use language that distinguishes:
+The annotated tag `docs-baseline-2026-08-13` preserves the complete
+pre-consolidation documentation corpus. The exact disposition of all 181 former
+plans and specifications is recorded in
+[disposition-2026-08-13.tsv](disposition-2026-08-13.tsv).
 
-- `proposed`: unresolved design input;
-- `completed`: work or analysis finished, not architecture accepted;
-- `historical`: retained evidence no longer recommended; and
-- `normative companion`: exact detail incorporated by one named ADR.
+Removed files remain available through that immutable Git coordinate. They
+should not be restored merely to keep historical links convenient, and they
+must not be copied into a new `archive/` directory. Git history is the archive.
 
-Do not use a supporting document to create a second status system for ADRs.
+Historical references in retained records resolve through the baseline tag
+when their original path no longer exists on the default branch.
 
-## Normative Companions
+## Adding supporting material
 
-Prefer no companion. When one is necessary:
+Prefer no new supporting document. Use an ADR only for a durable decision that
+passes the admission gate in the ADR register.
 
-- one ADR incorporates at most one companion by exact repository path;
-- the ADR declares that path on one closed `Normative companion:` line in its
-  `Status` section;
-- the companion names exactly that ADR and inherits its status;
-- the ADR owns the decision and alternatives;
-- the companion owns only exact schemas, algorithms, limits, failure codes,
-  vectors, or acceptance matrices;
-- the companion introduces no independent architectural choice; and
-- companions do not reference another document as a further normative layer.
+An exact companion is appropriate only when one Accepted ADR must delegate
+closed schemas, algorithms, limits, vectors, or similarly mechanical detail
+that would obscure the decision. The ADR must name its exact path, and the
+companion must name exactly that governing ADR.
 
-Changing a companion in a way that changes architecture requires the governing
-ADR's normal clarification, amendment, or supersession process.
+A temporary design or implementation note must identify its purpose, owner,
+authority, and retirement event. Remove it when the work closes after moving
+any durable knowledge to `VISION.md`, an ADR, maintained reference
+documentation, executable schemas, or tests.
 
-## Historical Evidence
-
-Do not delete prior specs or plans merely because implementation finished or a
-later design changed direction. Mark the newer precedence clearly and keep
-historical material out of the current decision spine.
-
-Supporting documents may retain references to ADR identities and paths that
-were removed from the current pre-release corpus by the 2026-07-12 baseline
-consolidation. Resolve those identities through `docs/adr/LEGACY-MAP.md`; read
-their exact original files at annotated tag `adr-baseline-2026-07-12` (commit
-`86a44c6432199c0c9d1a909e9f02d132ace6ff60`). A historical reference does not
-restore the removed file to current authority and should not be mechanically
-rewritten when doing so would falsify the repository state the document records.
-
-Audits and feasibility notes should update an existing report or add a dated
-supporting report. They should not consume an ADR number unless the review
-produces a new durable decision that passes the ADR admission gate.
+Do not preserve completed plans or feasibility diaries on the default branch
+by default. A release-required record belongs with its versioned release
+contract; current user or developer guidance belongs in the relevant README.

@@ -670,8 +670,8 @@ sys.stdout.flush()
             (root / "branespace/release_identity").mkdir(parents=True)
             shutil.copy2(PROJECT_ROOT / "pyproject.toml", root / "pyproject.toml")
             shutil.copy2(
-                PROJECT_ROOT / "BRANESPACE_PROJECT_BLUEPRINT.md",
-                root / "BRANESPACE_PROJECT_BLUEPRINT.md",
+                PROJECT_ROOT / "VISION.md",
+                root / "VISION.md",
             )
             shutil.copy2(
                 PROJECT_ROOT / "branespace/__init__.py",

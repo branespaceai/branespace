@@ -396,14 +396,16 @@ classification is:
    connection, configuration, instance, lease, execution, and release are
    distinct lifecycle and authority boundaries.
 
-The consolidated non-authoritative design is recorded at
+The consolidated non-authoritative design is preserved at tag
+`docs-baseline-2026-08-13` as
 `docs/superpowers/specs/2026-07-11-finite-agent-role-plan-and-independent-provider-binding-feasibility.md`.
 It proposes one later normative role-plan ADR rather than separate ADRs for
 every subtopic. It does not accept schemas, capability names, runtime behavior,
 or production providers.
 
-Only that design's demonstrated exact same-owner connection subset has been
-reduced into proposed ADR-119 and proposed companion
+Only that design's demonstrated exact same-owner connection subset was reduced
+into proposed ADR-119 and its proposed companion, preserved at tag
+`docs-baseline-2026-08-13` as
 `docs/superpowers/specs/2026-07-11-exact-operation-connection-binding-boundary.md`.
 The generalized static-admission design remains non-authoritative history. The
 dynamic engine package, role contracts, and runtime protocol remain deferred.

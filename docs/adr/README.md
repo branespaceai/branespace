@@ -93,7 +93,7 @@ choice, not its rollout.
 | Design or feasibility spec | Exploration, alternatives, unresolved questions | Non-authoritative |
 | Implementation plan | Ordered implementation, migration, and verification work | Non-authoritative |
 | Audit report | Findings, reconciliation evidence, and follow-up | Non-authoritative |
-| Product or architecture overview | Current orientation and north-star constraints | Informative unless another project rule says otherwise |
+| Product vision | Enduring why, north star, and engineering philosophy in `VISION.md` | Informative; ADRs govern concrete decisions |
 
 Supporting-document conventions live in `docs/superpowers/README.md`. They do
 not create architecture authority.
@@ -243,20 +243,10 @@ trusted same-user code, not plugin containment or a generic role runtime.
 ADR-117 now permits its exact provider-result identity in the package response
 role, but the semantic document, closed schemas, four independently reproduced
 digests, references, sidecars, pins, and conformance evidence remain required
-before any provider can claim or execute the profile. The source package,
-semantic document, schemas, and four digests now exist. The external Agentic
-Engine `0.3.0` source candidate carries the exact reference, sidecar, and
-worker-only handler identity and has a current-Core exact-source proof of three
-ordered computer -> model -> computer Moves. Core now exposes the accepted
-production CLI commands, sequential inspection dispatch, authenticated local
-HTTP route family, and host-owned Web Shell presenter handoff/session/proof
-path over one transport-neutral application service. That completes the public
-Core surface, not production eligibility: release still requires the external
-Agentic Engine, a real leaf model/provider, and the real macOS current-user
-computer provider to operate together against final exact clean Core and
-plugin pins, with the complete scoped matrix and external review passing.
-Source candidates, surfaces, pins, and matrices remain conformance evidence,
-not release authority by themselves.
+before any provider can claim or execute the profile. Implementation artifacts,
+source candidates, surfaces, pins, matrices, and release evidence demonstrate
+conformance only for their exact coordinates. They do not amend or broaden the
+accepted architecture by themselves.
 
 ## Proposed Decisions
 
@@ -292,6 +282,16 @@ approved with a complete disposition map, clean committed baseline, immutable
 tag, permanent identity reservations, restated durable rules, current-reference
 migration, executable structural checks, and full verification. It does not
 authorize routine deletion.
+
+The owner-approved 2026-08-13 post-milestone documentation consolidation is a
+separate supporting-record baseline, not an ADR-corpus rewrite. The annotated
+tag `docs-baseline-2026-08-13` preserves the exact clean pre-consolidation tree
+at commit `f9bac48b8003e2ecd1d6bd9d368b999471f7fd6b`. The complete disposition is
+recorded in `docs/superpowers/disposition-2026-08-13.tsv`. It removes 173
+non-authoritative completed plans, feasibility records, and superseded audits
+from the default branch while retaining every ADR, exact companion, contract
+vector, governance audit, and release-coupled supporting record. It changes no
+runtime behavior or architecture authority.
 
 Any future baseline compaction requires the same explicit approval and all of
 those safeguards. It must not hide runtime or public-contract changes inside a

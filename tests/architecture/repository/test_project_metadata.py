@@ -112,15 +112,13 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertNotIn("trigger-heavy SQL scripts", adr)
 
     def test_plugin_activation_policy_documents_inert_migration_file_checks(self) -> None:
-        blueprint = (PROJECT_ROOT / "BRANESPACE_PROJECT_BLUEPRINT.md").read_text(encoding="utf-8")
         adr = (PROJECT_ROOT / "docs/adr/ADR-008-durable-plugin-lifecycle-registry.md").read_text(
             encoding="utf-8"
         )
 
-        for document in (blueprint, adr):
-            normalized_document = " ".join(document.split())
-            self.assertIn("migration file presence", normalized_document)
-            self.assertIn("read migration contents", normalized_document)
+        normalized_adr = " ".join(adr.split())
+        self.assertIn("migration file presence", normalized_adr)
+        self.assertIn("read migration contents", normalized_adr)
 
     def test_plugin_activation_adr_rejects_phase_status_table_and_runtime_loading(
         self,
