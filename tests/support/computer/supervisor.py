@@ -102,6 +102,7 @@ def _declaration(
 
 def _runtime_source(
     *,
+    real_subprocess_execution: bool = False,
     handler_raises: bool = False,
     late_deadline: bool = False,
     late_completed: bool = False,
@@ -112,7 +113,79 @@ def _runtime_source(
     duplicate_response: bool = False,
     resolved_display_label: str = "Local macOS computer",
 ) -> str:
-    if handler_raises:
+    if real_subprocess_execution:
+        handler_body = f'''    if context.schema_id != "computer.execute.provider_context.v1":
+        raise RuntimeError("bad context")
+    if context.operation_id != "{_OPERATION_ID}":
+        raise RuntimeError("bad operation context")
+    if context.cancellation_requested():
+        return ComputerExecutionResponse.from_payload({{
+            "schema_version": {COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION},
+            "outcome": "cancelled",
+        }}, contract_id=CONTRACT_ID)
+    remaining_ns = context.deadline_monotonic_ns - time.monotonic_ns()
+    if remaining_ns <= 0:
+        return ComputerExecutionResponse.from_payload({{
+            "schema_version": {COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION},
+            "outcome": "deadline_exceeded",
+        }}, contract_id=CONTRACT_ID)
+    limits = context.limits
+    with tempfile.TemporaryFile() as stdout_capture, tempfile.TemporaryFile() as stderr_capture:
+        try:
+            completed = subprocess.run(
+                (request.executable, *request.arguments),
+                cwd=request.cwd,
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout_capture,
+                stderr=stderr_capture,
+                timeout=remaining_ns / 1_000_000_000,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                "real subprocess fixture outcome is unknown after timeout"
+            ) from None
+        except (OSError, ValueError):
+            return ComputerExecutionResponse.from_payload({{
+                "schema_version": {COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION},
+                "outcome": "launch_failed",
+            }}, contract_id=CONTRACT_ID)
+        stdout_size = stdout_capture.tell()
+        stderr_size = stderr_capture.tell()
+        stdout_capture.seek(0)
+        stderr_capture.seek(0)
+        stdout = stdout_capture.read(limits.stdout_bytes)
+        stderr = stderr_capture.read(limits.stderr_bytes)
+    stdout_complete = stdout_size <= limits.stdout_bytes
+    stderr_complete = stderr_size <= limits.stderr_bytes
+    return_code = completed.returncode
+    termination = (
+        {{"kind": "signal", "code": -return_code}}
+        if return_code < 0
+        else {{"kind": "exit_code", "code": return_code}}
+    )
+    return ComputerExecutionResponse.from_payload({{
+        "schema_version": {COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION},
+        "outcome": (
+            "completed"
+            if stdout_complete and stderr_complete
+            else "output_limit_exceeded"
+        ),
+        "termination": termination,
+        "stdout": {{
+            "data_base64": base64.b64encode(stdout).decode("ascii"),
+            "byte_count": len(stdout),
+            "complete": stdout_complete,
+        }},
+        "stderr": {{
+            "data_base64": base64.b64encode(stderr).decode("ascii"),
+            "byte_count": len(stderr),
+            "complete": stderr_complete,
+        }},
+    }}, contract_id=CONTRACT_ID)
+'''
+    elif handler_raises:
         handler_body = '    raise RuntimeError("private provider failure")\n'
     elif late_completed:
         handler_body = f"""    while time.monotonic_ns() <= context.deadline_monotonic_ns:
@@ -212,9 +285,12 @@ def _send_duplicate_execution_response(*args, **kwargs):
 sys.modules["__main__"]._send_execution_response = _send_duplicate_execution_response
 """
     return f'''import atexit
+import base64
 import inspect
 import os
+import subprocess
 import sys
+import tempfile
 import time
 
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
@@ -298,6 +374,7 @@ class _SupervisorFixture:
     def __init__(
         self,
         *,
+        real_subprocess_execution: bool = False,
         handler_raises: bool = False,
         late_deadline: bool = False,
         late_completed: bool = False,
@@ -316,6 +393,7 @@ class _SupervisorFixture:
         self.source_root.mkdir()
         (self.source_root / "runtime.py").write_text(
             _runtime_source(
+                real_subprocess_execution=real_subprocess_execution,
                 handler_raises=handler_raises,
                 late_deadline=late_deadline,
                 late_completed=late_completed,

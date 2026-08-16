@@ -211,6 +211,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agent_runs/memory_aware/outer_evidence_values.py"),
             # ADR-123 rejects an ordinary handler through one exact host-custody seam.
             Path("app/services/agent_runs/sequential/host_custody.py"),
+            # ADR-125 seals one exact selected-v2 handler during private preflight.
+            Path("app/services/agent_runs/sequential/response_construction_preflight.py"),
+            # ADR-124 binds and revalidates exact handlers in private flow custody.
+            Path("app/services/construction_flows/operator_bindings.py"),
+            Path("app/services/construction_flows/operator_evidence.py"),
             # ADR-121 derives the exact Memory provider database facet binding here.
             Path("app/services/memory/provider_databases/queries.py"),
             # ADR-121 prepares and revalidates the exact selected Memory handler here.

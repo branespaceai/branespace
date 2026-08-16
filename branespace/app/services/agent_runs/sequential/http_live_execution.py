@@ -98,6 +98,11 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
 from branespace.kernel.domain.agents.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
 )
+from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+    AgentRunSequentialResponseConstructionCommandResult,
+    AgentRunSequentialResponseConstructionCommandResultState,
+    revalidate_agent_run_sequential_response_construction_command_result,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
@@ -111,7 +116,10 @@ _NO_EFFECT_RESULT_STATES = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class _TerminalOutcome:
-    state: AgentRunSequentialCommandResultState
+    state: (
+        AgentRunSequentialCommandResultState
+        | AgentRunSequentialResponseConstructionCommandResultState
+    )
     job_id: str | None
     run_id: str | None
     delegation_id: str | None
@@ -142,6 +150,59 @@ class _TerminalSettlement:
         with self._condition:
             if self._settled:
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
+            self._outcome = outcome
+            self._settled = True
+            self._condition.notify_all()
+
+    def _publish_response_construction(
+        self,
+        result: AgentRunSequentialResponseConstructionCommandResult,
+        *,
+        identity: SequentialHttpConsumedRunIdentity,
+    ) -> None:
+        """Settle from exact v2 input while retaining metadata only."""
+
+        outcome: _TerminalOutcome | None = None
+        exact: AgentRunSequentialResponseConstructionCommandResult | None = None
+        failed = False
+        try:
+            if (
+                type(result) is not AgentRunSequentialResponseConstructionCommandResult
+                or type(identity) is not SequentialHttpConsumedRunIdentity
+            ):
+                raise ValueError
+            exact = revalidate_agent_run_sequential_response_construction_command_result(result)
+            if (
+                not exact.lifecycle_present
+                or exact.challenge_id != identity.challenge_id
+                or exact.invocation_id != identity.invocation_id
+                or exact.job_id != identity.job_id
+                or exact.run_id != identity.run_id
+                or exact.delegation_id != identity.delegation_id
+            ):
+                raise ValueError
+            outcome = _TerminalOutcome(
+                state=(
+                    AgentRunSequentialCommandResultState.CANCELLED
+                    if exact.state
+                    is AgentRunSequentialResponseConstructionCommandResultState.CANCELLED
+                    else exact.state
+                ),
+                job_id=exact.job_id,
+                run_id=exact.run_id,
+                delegation_id=exact.delegation_id,
+                reason_code=exact.reason_code,
+            )
+        except BaseException:
+            failed = True
+        result = identity = exact = None  # type: ignore[assignment]
+        if failed or outcome is None:
+            outcome = None
+            raise ValueError(HTTP_OWNER_UNAVAILABLE) from None
+        with self._condition:
+            if self._settled:
+                outcome = None
+                raise RuntimeError(HTTP_OWNER_UNAVAILABLE) from None
             self._outcome = outcome
             self._settled = True
             self._condition.notify_all()

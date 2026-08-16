@@ -1,0 +1,35 @@
+{
+  "id": "ai.branespace.provider.public_text_link_filter",
+  "name": "Public Text Link Filter Provider",
+  "version": "0.1.0",
+  "type": "provider",
+  "entrypoints": {
+    "python": "public_text_link_filter_provider:register"
+  },
+  "runtime_artifacts": [
+    "public_text_link_filter_provider.py"
+  ],
+  "capabilities": {
+    "provides": [
+      {
+        "name": "agent.run.sequential.response.transform",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.agent_runtime",
+            "contract_id": "agent.run.sequential.response.transform.public_text.v1",
+            "contract_digest": "sha256:7ed9728c3260937476d825bd7b03d7756ca33e2e44fd264272e4039a1c0f716b"
+          }
+        ]
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

@@ -15,6 +15,23 @@ Amends: ADR-016, ADR-040, ADR-116, ADR-121, ADR-122
 Builds on ADR-004, ADR-023, ADR-034, ADR-042, ADR-071, ADR-079, ADR-097,
 ADR-115, ADR-117, and ADR-118.
 
+Amended by ADR-124 on 2026-08-14 at the first live CLI/HTTP disclosure
+boundary only. The exact provider result, host-synthesized sequential response,
+and terminal Run truth remain unchanged. When an exact construction profile is
+selected, only a distinct gate-approved disclosure generation may reach its
+sink; denial, failure, or uncertainty cannot rewrite lifecycle, reinvoke a
+role, materialize an artifact, or fall back to the raw response.
+
+Amended by ADR-125 on 2026-08-15 only for the explicitly selected v2
+constructed-disclosure envelope around the first live terminal response. The
+execution profile and provider package, `agent.run.provider_result.v1`,
+`agent.run.sequential.response.v1`, Job/Run/Move truth, Memory observation,
+worker and role semantics, and computer-output flow remain unchanged. The
+unselected v1 prepare, challenge, approval, start, result, CLI, and HTTP path
+is byte-exact. Only a distinct gate-approved disclosure may reach the selected
+sink. Withholding, failure, and uncertainty remain separate from lifecycle
+truth; there is no raw-v1 fallback.
+
 The companion is incorporated only for the exact identities, schemas, limits,
 state machines, effect ordering, vectors, surfaces, and conformance
 requirements inside this decision's scope. Acceptance does not by itself

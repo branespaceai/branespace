@@ -280,7 +280,13 @@ def _invoke_prepared_with_live_sigint(
 
 
 class _SequentialRunLiveSigintControl:
-    """Pre-live dormant bridge bound only after exact lifecycle initialization."""
+    """Pre-live dormant bridge for one exact retained invocation slot.
+
+    A selected-v2 caller may arm the bridge once its exact cancellation slot is
+    retained by the foreground owner.  The request can latch before lifecycle
+    initialization, but its effect waits until the coordinator publishes exact
+    live control; prelaunch closure instead settles it without a Run effect.
+    """
 
     def __init__(self) -> None:
         self._condition = threading.Condition()

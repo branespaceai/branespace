@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from typing import Any, NoReturn
 
 from branespace.app.services.agent_runs.sequential.cancellation import (
@@ -56,8 +56,9 @@ class SequentialAgentRunExecutionResult:
         repr=False,
         compare=False,
     )
+    _response_construction_destination: InitVar[object | None] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _response_construction_destination: object | None) -> None:
         if self.state not in _EXECUTION_STATES:
             raise ValueError("sequential agent execution state is invalid.")
         if type(self.reason_code) is not str or not self.reason_code:
@@ -127,6 +128,15 @@ class SequentialAgentRunExecutionResult:
                 observation.agent_terminal_state != "outcome_unknown"
             ):
                 raise ValueError("nonterminal execution has an invalid observation lane.")
+        if _response_construction_destination is not None:
+            from .response_construction_coordinator_result_handoff import (
+                _deposit_sequential_response_construction_coordinator_result,
+            )
+
+            _deposit_sequential_response_construction_coordinator_result(
+                _response_construction_destination,
+                self,
+            )
 
     def __repr__(self) -> str:
         return (

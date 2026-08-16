@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
     SequentialBoundMemoryInitialOwner,
 )
 from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+    _ACTIVATION_EVENT_TYPES,
     _capture_sequential_run_consumption_authority_snapshot,
+    _participant_is_exactly_active,
     _SequentialConsumptionActivationExpectation,
     _SequentialConsumptionGrantExpectation,
     _SequentialRunConsumptionAuthoritySnapshot,
@@ -31,6 +34,12 @@ from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
 from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallengeInvalidationCode,
@@ -40,10 +49,27 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantStatus,
+)
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.services.plugins.activation import activation_statuses_from_events
 
 _AUTHORITY_UNAVAILABLE = "sequential consumption authority unavailable."
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialMemoryConsumptionGrantFact:
+    grant: ScopedPermissionGrant
+    authority_scope: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialMemoryConsumptionAuthorityFacts:
+    activations: tuple[ActivatedPluginManifestDigest, ...]
+    grants: tuple[_SequentialMemoryConsumptionGrantFact, ...]
 
 
 def _seal_sequential_run_consumption_authority(
@@ -153,6 +179,27 @@ def _memory_authority_expectations(
     list[_SequentialConsumptionActivationExpectation],
     list[_SequentialConsumptionGrantExpectation],
 ]:
+    facts = _memory_consumption_authority_facts(recall=recall, observe=observe)
+    return (
+        [_activation_expectation(value, invalidation_code) for value in facts.activations],
+        [
+            _SequentialConsumptionGrantExpectation(
+                grant=value.grant,
+                authority_scope=value.authority_scope,
+                invalidation_code=invalidation_code,
+            )
+            for value in facts.grants
+        ],
+    )
+
+
+def _memory_consumption_authority_facts(
+    *,
+    recall: PreparedMemoryRecallPlan,
+    observe: PreparedMemoryObservePlan,
+) -> _SequentialMemoryConsumptionAuthorityFacts:
+    """Return exact family-neutral Memory facts without an invalidation policy."""
+
     if (
         type(recall) is not PreparedMemoryRecallPlan
         or type(observe) is not PreparedMemoryObservePlan
@@ -161,65 +208,109 @@ def _memory_authority_expectations(
     recall.__post_init__()
     observe.__post_init__()
     activations = [
-        _activation_expectation(recall.caller_activation, invalidation_code),
-        _activation_expectation(observe.caller_activation, invalidation_code),
+        recall.caller_activation,
+        observe.caller_activation,
     ]
-    grants: list[_SequentialConsumptionGrantExpectation] = []
+    grants: list[_SequentialMemoryConsumptionGrantFact] = []
     for participant in recall.participants:
-        activations.extend(
-            _memory_participant_activations(
-                participant=participant,
-                invalidation_code=invalidation_code,
-            )
-        )
-        grants.append(
-            _grant_expectation(
-                _memory_recall_grant_expectation(participant),
-                invalidation_code,
-            )
-        )
+        activations.extend(_memory_participant_activation_values(participant=participant))
+        grants.append(_memory_grant_fact(_memory_recall_grant_expectation(participant)))
         embedding = participant.selection.dependency.query_embedding
         if embedding is not None:
-            grants.append(
-                _grant_expectation(
-                    _embedding_grant_expectation(embedding),
-                    invalidation_code,
-                )
-            )
+            grants.append(_memory_grant_fact(_embedding_grant_expectation(embedding)))
     for participant in observe.participants:
-        activations.extend(
-            _memory_participant_activations(
-                participant=participant,
-                invalidation_code=invalidation_code,
-            )
-        )
+        activations.extend(_memory_participant_activation_values(participant=participant))
         profile = _resolve_memory_observe_execution_profile(participant=participant)
         if not profile.persistence_admitted:
             continue
-        grants.append(
-            _grant_expectation(
-                _memory_observe_grant_expectation(participant),
-                invalidation_code,
-            )
-        )
+        grants.append(_memory_grant_fact(_memory_observe_grant_expectation(participant)))
         dependency = participant.selection.dependency
         if dependency.retention_inference is not None:
             grants.append(
-                _grant_expectation(
+                _memory_grant_fact(
                     _retention_inference_grant_expectation(
                         dependency.retention_inference,
-                    ),
-                    invalidation_code,
+                    )
                 )
             )
         if dependency.document_embedding is not None:
             grants.append(
-                _grant_expectation(
-                    _embedding_grant_expectation(dependency.document_embedding),
-                    invalidation_code,
-                )
+                _memory_grant_fact(_embedding_grant_expectation(dependency.document_embedding))
             )
-    return activations, grants
+    return _SequentialMemoryConsumptionAuthorityFacts(
+        activations=tuple(activations),
+        grants=tuple(grants),
+    )
+
+
+def _memory_consumption_authority_is_current_in_current_transaction(
+    *,
+    connection: object,
+    transactions: SQLiteUnitOfWork,
+    scope: TransactionScope,
+    facts: _SequentialMemoryConsumptionAuthorityFacts,
+) -> bool:
+    """Prove exact Memory activation/grant facts under one caller-owned write lock."""
+
+    if (
+        type(transactions) is not SQLiteUnitOfWork
+        or type(facts) is not _SequentialMemoryConsumptionAuthorityFacts
+        or not facts.activations
+        or not facts.grants
+    ):
+        raise RuntimeError(_AUTHORITY_UNAVAILABLE)
+    transactions.require_active_for_connection(scope, connection=connection)
+    expected_by_plugin: dict[str, ActivatedPluginManifestDigest] = {}
+    for activation in facts.activations:
+        if type(activation) is not ActivatedPluginManifestDigest:
+            raise RuntimeError(_AUTHORITY_UNAVAILABLE)
+        existing = expected_by_plugin.get(activation.plugin_id)
+        if existing is not None and existing != activation:
+            return False
+        expected_by_plugin.setdefault(activation.plugin_id, activation)
+    lifecycle_store = SQLitePluginLifecycleStore(connection)
+    statuses = activation_statuses_from_events(
+        SQLiteEventStore(connection).list_events_by_type(
+            event_types=_ACTIVATION_EVENT_TYPES,
+        )
+    )
+    for plugin_id, activation in expected_by_plugin.items():
+        lifecycle = lifecycle_store.get(plugin_id)
+        status = statuses.get(plugin_id)
+        if (
+            lifecycle is None
+            or status is None
+            or not _participant_is_exactly_active(
+                activation=activation,
+                lifecycle=lifecycle,
+                status=status,
+            )
+        ):
+            return False
+    grant_store = SQLiteScopedPermissionGrantStore(connection)
+    for fact in facts.grants:
+        if type(fact) is not _SequentialMemoryConsumptionGrantFact:
+            raise RuntimeError(_AUTHORITY_UNAVAILABLE)
+        grant = fact.grant
+        record = grant_store.get(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+        )
+        if (
+            record is None
+            or record.caller_plugin_id != grant.caller_plugin_id
+            or record.capability_name != grant.capability_name
+            or record.risk_class is not grant.risk_class
+            or record.authority_scope_schema_id != grant.authority_scope_schema_id
+            or record.authority_scope_digest != grant.authority_scope_digest
+            or record.authority_scope != fact.authority_scope
+            or record.status is not ScopedPermissionGrantStatus.ACTIVE
+        ):
+            return False
+    return True
 
 
 def _memory_participant_activations(
@@ -227,6 +318,16 @@ def _memory_participant_activations(
     participant: object,
     invalidation_code: SequentialRunSupervisedChallengeInvalidationCode,
 ) -> list[_SequentialConsumptionActivationExpectation]:
+    return [
+        _activation_expectation(value, invalidation_code)
+        for value in _memory_participant_activation_values(participant=participant)
+    ]
+
+
+def _memory_participant_activation_values(
+    *,
+    participant: object,
+) -> list[ActivatedPluginManifestDigest]:
     caller = getattr(participant, "caller_activation", None)
     provider = getattr(participant, "provider_activation", None)
     dependency = getattr(getattr(participant, "selection", None), "dependency", None)
@@ -256,7 +357,19 @@ def _memory_participant_activations(
                 runtime_artifact_revision=embedded.provider_runtime_artifact_revision,
             )
         )
-    return [_activation_expectation(value, invalidation_code) for value in values]
+    return values
+
+
+def _memory_grant_fact(
+    expectation: tuple[ScopedPermissionGrant, object],
+) -> _SequentialMemoryConsumptionGrantFact:
+    grant, authority_scope = expectation
+    if type(grant) is not ScopedPermissionGrant or not isinstance(authority_scope, Mapping):
+        raise ValueError(_AUTHORITY_UNAVAILABLE)
+    return _SequentialMemoryConsumptionGrantFact(
+        grant=grant,
+        authority_scope=authority_scope,
+    )
 
 
 def _activation_expectation(

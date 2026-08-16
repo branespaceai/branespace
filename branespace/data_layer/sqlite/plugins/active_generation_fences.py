@@ -170,6 +170,25 @@ class SQLiteMemoryActiveGenerationFenceCustody:
         if failed:
             raise _unavailable() from None
 
+    def _release_for_sequential_response_construction_cleanup(self) -> None:
+        """Retry each unresolved selected-v2 handle without changing v1 release bytes."""
+
+        with self._lock:
+            if self._released:
+                return
+            if os.getpid() != self._owner_pid:
+                raise _unavailable()
+            remaining: list[_SQLiteFenceHandle] = []
+            for handle in reversed(self._handles):
+                try:
+                    handle.release()
+                except BaseException:
+                    remaining.append(handle)
+            self._handles = tuple(reversed(remaining))
+            self._released = not self._handles
+        if remaining:
+            raise _unavailable() from None
+
     def __copy__(self) -> NoReturn:
         raise TypeError(MEMORY_ACTIVE_GENERATION_FENCE_UNAVAILABLE_REASON)
 

@@ -1,4 +1,4 @@
-"""Persistence port for ADR-123 initial sequential Run challenges."""
+"""Persistence port for ADR-123/v2 ADR-125 sequential Run challenges."""
 
 from __future__ import annotations
 
@@ -6,12 +6,19 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
 )
 from branespace.kernel.ports.transactions import TransactionScope
 
 SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES = 256
+
+type SequentialRunDurableSupervisedChallenge = (
+    SequentialRunSupervisedChallenge | SequentialRunResponseConstructionSupervisedChallenge
+)
 
 
 class SequentialRunChallengePersistenceError(RuntimeError):
@@ -32,7 +39,7 @@ class SequentialRunChallengePreparationState(StrEnum):
 @dataclass(frozen=True, slots=True)
 class SequentialRunChallengePreparationResult:
     state: SequentialRunChallengePreparationState
-    challenge: SequentialRunSupervisedChallenge | None
+    challenge: SequentialRunDurableSupervisedChallenge | None
 
     def __post_init__(self) -> None:
         if type(self.state) is not SequentialRunChallengePreparationState:
@@ -40,7 +47,10 @@ class SequentialRunChallengePreparationResult:
                 "initial Run challenge preparation state is invalid."
             )
         if self.state is SequentialRunChallengePreparationState.PREPARED:
-            if type(self.challenge) is not SequentialRunSupervisedChallenge:
+            if type(self.challenge) not in {
+                SequentialRunSupervisedChallenge,
+                SequentialRunResponseConstructionSupervisedChallenge,
+            }:
                 raise SequentialRunChallengePersistenceError(
                     "prepared initial Run challenge result requires one challenge."
                 )
@@ -51,7 +61,7 @@ class SequentialRunChallengePreparationResult:
 
 
 class SequentialRunChallengeStore(Protocol):
-    """Content-free durable state for the initial ADR-123 consent ceremony.
+    """Content-free durable state for the ADR-123/v2 ADR-125 consent ceremony.
 
     This port deliberately cannot accept a challenge token, prepare request,
     displayed plan, cwd, predicate, goal, provider callback, or worker handle.
@@ -62,14 +72,14 @@ class SequentialRunChallengeStore(Protocol):
         self,
         *,
         scope: TransactionScope,
-        challenge: SequentialRunSupervisedChallenge,
+        challenge: SequentialRunDurableSupervisedChallenge,
         now: str,
     ) -> SequentialRunChallengePreparationResult: ...
 
     def get(
         self,
         challenge_id: str,
-    ) -> SequentialRunSupervisedChallenge | None: ...
+    ) -> SequentialRunDurableSupervisedChallenge | None: ...
 
     def access(
         self,
@@ -77,12 +87,12 @@ class SequentialRunChallengeStore(Protocol):
         scope: TransactionScope,
         challenge_id: str,
         now: str,
-    ) -> SequentialRunSupervisedChallenge | None: ...
+    ) -> SequentialRunDurableSupervisedChallenge | None: ...
 
     def compare_and_set(
         self,
         *,
         scope: TransactionScope,
-        expected: SequentialRunSupervisedChallenge,
-        replacement: SequentialRunSupervisedChallenge,
-    ) -> SequentialRunSupervisedChallenge: ...
+        expected: SequentialRunDurableSupervisedChallenge,
+        replacement: SequentialRunDurableSupervisedChallenge,
+    ) -> SequentialRunDurableSupervisedChallenge: ...

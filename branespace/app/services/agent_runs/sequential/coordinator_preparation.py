@@ -46,6 +46,10 @@ from branespace.app.services.agent_runs.sequential.memory_observation_adapter im
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SequentialBoundModelEffectCustody,
 )
+from branespace.app.services.agent_runs.sequential.response_construction_production_thread_guard import (
+    _open_sequential_response_construction_production_lock,
+    _open_sequential_response_construction_production_thread_guard,
+)
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionClaim,
 )
@@ -70,6 +74,10 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 _PREPARATION_GUARD = object()
 _PRODUCTION_COMPOSITION_GUARD = object()
 _FIXTURE_COMPOSITION_GUARD = object()
+_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_GUARD = object()
+_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE = (
+    "selected v2 prepared execution handoff is unavailable."
+)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -105,16 +113,163 @@ class _SequentialPreparedExecution:
     )
 
 
+class _SequentialAgentRunExecutionResponseConstructionHandoff:
+    """Caller-retained destination for one exact prepared ADR-123 custody."""
+
+    __slots__ = ("_custody", "_lock", "_state", "_thread_guard")
+    __hash__ = None
+
+    def __init__(self, *, _guard: object) -> None:
+        if _guard is not _RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_GUARD:
+            raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+        self._thread_guard = _open_sequential_response_construction_production_thread_guard()
+        self._lock = _open_sequential_response_construction_production_lock(
+            thread_guard=self._thread_guard,
+            reentrant=False,
+        )
+        self._custody = None
+        self._state = "new"
+
+    def _bind(self) -> None:
+        self._require_thread()
+        with self._lock:
+            self._require_thread()
+            if self._state == "new":
+                self._state = "bound"
+                return
+            if self._state != "bound":
+                raise RuntimeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+
+    def _deposit_from_constructor(self, custody: _SequentialAgentRunExecutionCustody) -> None:
+        if type(custody) is not _SequentialAgentRunExecutionCustody:
+            raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+        self._require_thread()
+        with self._lock:
+            self._require_thread()
+            publication = self._custody
+            if self._state == "bound" and publication is None:
+                self._custody = (custody, "deposited")
+                return
+            if (
+                self._state != "bound"
+                or type(publication) is not tuple
+                or len(publication) != 2
+                or publication[0] is not custody
+                or publication[1] not in {"deposited", "published", "claimed"}
+            ):
+                raise RuntimeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+
+    def _publish(self) -> None:
+        self._require_thread()
+        with self._lock:
+            self._require_thread()
+            publication = self._custody
+            if (
+                self._state != "bound"
+                or type(publication) is not tuple
+                or len(publication) != 2
+                or publication[1] not in {"deposited", "published", "claimed"}
+            ):
+                raise RuntimeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+            if publication[1] == "deposited":
+                self._custody = (publication[0], "published")
+
+    def _recover_publication(self) -> bool:
+        try:
+            self._require_thread()
+            with self._lock:
+                self._require_thread()
+                publication = self._custody
+                if (
+                    self._state != "bound"
+                    or type(publication) is not tuple
+                    or len(publication) != 2
+                    or publication[1] not in {"deposited", "published", "claimed"}
+                ):
+                    return False
+            self._publish()
+            return True
+        except BaseException:
+            return False
+
+    def _claim(self) -> _SequentialAgentRunExecutionCustody:
+        self._require_thread()
+        with self._lock:
+            self._require_thread()
+            publication = self._custody
+            if (
+                self._state != "bound"
+                or type(publication) is not tuple
+                or len(publication) != 2
+                or publication[1] not in {"published", "claimed"}
+                or type(publication[0]) is not _SequentialAgentRunExecutionCustody
+            ):
+                raise RuntimeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+            self._custody = (publication[0], "claimed")
+            return publication[0]
+
+    def _acknowledge(self, custody: _SequentialAgentRunExecutionCustody) -> None:
+        self._require_thread()
+        with self._lock:
+            self._require_thread()
+            publication = self._custody
+            if (
+                type(publication) is tuple
+                and len(publication) == 2
+                and publication[1] == "acknowledged"
+                and publication[0] is custody._response_construction_handoff_seal
+            ):
+                return
+            if (
+                self._state != "bound"
+                or type(publication) is not tuple
+                or len(publication) != 2
+                or publication[1] != "claimed"
+                or custody is not publication[0]
+            ):
+                raise RuntimeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+            self._custody = (custody._response_construction_handoff_seal, "acknowledged")
+
+    def _require_thread(self) -> None:
+        self._thread_guard.require_current()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+
+    def __repr__(self) -> str:
+        return "<selected v2 prepared execution handoff material=redacted>"
+
+
 class _SequentialAgentRunExecutionCustody:
     """Thread-affine, nonserializable, one-use execution custody."""
 
-    __slots__ = ("_claimed", "_lock", "_owner_thread_id", "_prepared")
+    __slots__ = (
+        "_claimed",
+        "_lock",
+        "_owner_thread_id",
+        "_prepared",
+        "_response_construction_cleanup_delegate",
+        "_response_construction_handoff_seal",
+        "_response_construction_thread_guard",
+    )
 
     def __init__(
         self,
         *,
         prepared: _SequentialPreparedExecution,
         _guard: object,
+        _response_construction_destination: (
+            _SequentialAgentRunExecutionResponseConstructionHandoff | None
+        ) = None,
     ) -> None:
         if _guard is not _PREPARATION_GUARD:
             raise TypeError("sequential execution custody must be host-minted.")
@@ -122,6 +277,18 @@ class _SequentialAgentRunExecutionCustody:
         self._owner_thread_id = get_ident()
         self._lock = Lock()
         self._claimed = False
+        self._response_construction_cleanup_delegate = None
+        self._response_construction_handoff_seal = object()
+        self._response_construction_thread_guard = (
+            _open_sequential_response_construction_production_thread_guard()
+        )
+        if _response_construction_destination is not None:
+            if (
+                type(_response_construction_destination)
+                is not _SequentialAgentRunExecutionResponseConstructionHandoff
+            ):
+                raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+            _response_construction_destination._deposit_from_constructor(self)
 
     def _claim_execution(self) -> _SequentialPreparedExecution:
         with self._lock:
@@ -172,7 +339,10 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
     memory_recall_revalidate: Callable[[], str | None] | None = None,
     memory_observe_owner: SequentialADR121MemoryObserveOwner | None = None,
     prebuilt_semantic_input: AgentRunSequentialWorkerSemanticInput | None = None,
-) -> _SequentialAgentRunExecutionCustody:
+    _response_construction_destination: (
+        _SequentialAgentRunExecutionResponseConstructionHandoff | None
+    ) = None,
+) -> _SequentialAgentRunExecutionCustody | None:
     """Validate and mint one exact guarded live or repository-fixture custody."""
 
     try:
@@ -344,7 +514,11 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
                 run_id=initialized_session.run.id,
                 session_id=str(uuid4()),
             )
-        return _SequentialAgentRunExecutionCustody(
+        if _response_construction_destination is not None:
+            if _guard is not _PRODUCTION_COMPOSITION_GUARD:
+                raise ValueError
+            _response_construction_destination._bind()
+        custody = _SequentialAgentRunExecutionCustody(
             prepared=_SequentialPreparedExecution(
                 app_home=home,
                 plugin_source_roots=roots,
@@ -365,8 +539,20 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
                 memory_observe_owner=memory_observe_owner,
             ),
             _guard=_PREPARATION_GUARD,
+            _response_construction_destination=_response_construction_destination,
         )
-    except Exception:
+        if _response_construction_destination is not None:
+            _response_construction_destination._publish()
+            return None
+        return custody
+    except BaseException as error:
+        if (
+            _response_construction_destination is not None
+            and _response_construction_destination._recover_publication()
+        ):
+            return None
+        if _response_construction_destination is None and not isinstance(error, Exception):
+            raise
         raise RuntimeError("sequential execution preparation is unavailable.") from None
 
 
@@ -377,11 +563,42 @@ def _prepare_consumed_live_sequential_agent_run_execution(
 ) -> _SequentialAgentRunExecutionCustody:
     """Mint only from the consumed-live production launch bridge."""
 
-    return _mint_sequential_agent_run_execution_from_validated_composition(
+    custody = _mint_sequential_agent_run_execution_from_validated_composition(
         _guard=_PRODUCTION_COMPOSITION_GUARD,
         prebuilt_semantic_input=prebuilt_semantic_input,
         **values,
     )
+    if type(custody) is not _SequentialAgentRunExecutionCustody:
+        raise RuntimeError("sequential execution preparation is unavailable.") from None
+    return custody
+
+
+def _open_sequential_agent_run_execution_response_construction_handoff() -> (
+    _SequentialAgentRunExecutionResponseConstructionHandoff
+):
+    return _SequentialAgentRunExecutionResponseConstructionHandoff(
+        _guard=_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_GUARD,
+    )
+
+
+def _prepare_consumed_live_sequential_agent_run_execution_into_response_construction_handoff(
+    *,
+    destination: _SequentialAgentRunExecutionResponseConstructionHandoff,
+    prebuilt_semantic_input: AgentRunSequentialWorkerSemanticInput,
+    **values: Any,
+) -> None:
+    """Publish selected-v2 execution custody into a pre-retained destination."""
+
+    if type(destination) is not _SequentialAgentRunExecutionResponseConstructionHandoff:
+        raise TypeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE)
+    custody = _mint_sequential_agent_run_execution_from_validated_composition(
+        _guard=_PRODUCTION_COMPOSITION_GUARD,
+        prebuilt_semantic_input=prebuilt_semantic_input,
+        _response_construction_destination=destination,
+        **values,
+    )
+    if custody is not None:
+        raise RuntimeError(_RESPONSE_CONSTRUCTION_EXECUTION_HANDOFF_UNAVAILABLE) from None
 
 
 def _prepare_preconsent_sequential_agent_run_execution_for_repository_test(

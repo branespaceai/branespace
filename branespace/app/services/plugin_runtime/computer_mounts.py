@@ -26,6 +26,12 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceInspectionRecord,
 )
 
+from .computer_challenge_preparation_handoff import (
+    _deposit_prepared_computer_resource_from_catalog,
+    _prepare_computer_resource_challenge_into_handoff,
+    _PreparedComputerResourceChallengeHandoff,
+    _publish_prepared_computer_resource_from_catalog,
+)
 from .computer_facets import ComputerProviderRuntimeFacet
 from .computer_mount_state import (
     _SHA256_DIGEST_PATTERN,
@@ -43,7 +49,13 @@ from .computer_mount_state import (
 from .computer_mount_state import (
     MountedComputerResourceIdentityDrift as MountedComputerResourceIdentityDrift,
 )
-from .scopes import PluginRuntimeOperationScopeRegistry
+from .computer_stop_evidence import (
+    _MountedComputerResourceCatalogStopOwner,
+    _open_mounted_computer_resource_catalog_stop_owner,
+    _require_mounted_computer_resource_catalog_evidence_for_catalog,
+    _stop_mounted_computer_resource_catalog_with_evidence,
+)
+from .scopes import PluginRuntimeOperationScopeRegistry, _PluginRuntimeStopEvidence
 
 COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON = (
     "computer resource operation outcome is unknown."
@@ -327,7 +339,7 @@ class ComputerResourceOperationHandoff:
 class MountedComputerResourceCatalog(_ComputerMountCatalogState):
     """Own safe descriptors, private bindings, and one supervisor manager."""
 
-    __slots__ = ()
+    __slots__ = ("_stop_owner",)
 
     def inspection_records(
         self, *, durable_quarantined_physical_resource_lock_ids: Iterable[str]
@@ -377,6 +389,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                     resource_reference=exact_resource_reference,
                     durable_quarantine_ids=durable_quarantine_ids,
                     publication=publication,
+                    publication_handoff=None,
                 ),
                 publication=publication,
             )
@@ -397,6 +410,22 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
                 ) from None
             raise
+
+    def _prepare_resource_for_challenge_into_response_construction_handoff(
+        self,
+        *,
+        resource_reference: str,
+        durable_quarantined_physical_resource_lock_ids: Iterable[str],
+        handoff: _PreparedComputerResourceChallengeHandoff,
+    ) -> PreparedComputerResource:
+        return _prepare_computer_resource_challenge_into_handoff(
+            catalog=self,
+            resource_reference=resource_reference,
+            durable_quarantined_physical_resource_lock_ids=(
+                durable_quarantined_physical_resource_lock_ids
+            ),
+            handoff=handoff,
+        )
 
     def revoke_prepared_resource_for_challenge(
         self,
@@ -514,6 +543,38 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         finally:
             self._supervisor_manager.close()
 
+    def _open_stop_owner(
+        self,
+        *,
+        operation_scope_registry: PluginRuntimeOperationScopeRegistry,
+    ) -> _MountedComputerResourceCatalogStopOwner:
+        return _open_mounted_computer_resource_catalog_stop_owner(
+            catalog=self,
+            operation_scope_registry=operation_scope_registry,
+        )
+
+    def _stop_with_evidence(
+        self,
+        *,
+        stop_owner: _MountedComputerResourceCatalogStopOwner,
+    ) -> _PluginRuntimeStopEvidence | None:
+        return _stop_mounted_computer_resource_catalog_with_evidence(
+            self,
+            stop_owner=stop_owner,
+        )
+
+    def _require_stop_evidence(
+        self,
+        *,
+        stop_owner: _MountedComputerResourceCatalogStopOwner,
+        evidence: object,
+    ) -> None:
+        _require_mounted_computer_resource_catalog_evidence_for_catalog(
+            self,
+            stop_owner=stop_owner,
+            evidence=evidence,
+        )
+
     def __repr__(self) -> str:
         return "<mounted computer resource catalog>"
 
@@ -591,6 +652,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         resource_reference: str,
         durable_quarantine_ids: frozenset[str],
         publication: _OperationPublicationMarker,
+        publication_handoff: _PreparedComputerResourceChallengeHandoff | None,
     ) -> PreparedComputerResource:
         with self._lock:
             self._ensure_running_locked()
@@ -628,6 +690,23 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
             )
             publication.mark_crossed()
             self._replace_preparation_locked(preparation)
+            if publication_handoff is not None and (
+                not _deposit_prepared_computer_resource_from_catalog(
+                    publication_handoff,
+                    catalog=self,
+                    preparation=preparation,
+                )
+                or not _publish_prepared_computer_resource_from_catalog(
+                    publication_handoff,
+                    catalog=self,
+                    preparation=preparation,
+                )
+            ):
+                object.__setattr__(preparation, "_state", "invalidated")
+                self._preparations.pop(id(preparation), None)
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
             return preparation
 
     def _revoke_prepared_resource(

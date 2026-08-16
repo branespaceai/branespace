@@ -285,13 +285,24 @@ class _VolatileMemoryProfilePlanAdmissionClaim:
 
     __slots__ = ("__capsule", "__lock", "__owner", "__state")
 
-    def __init__(self, capsule: _VolatileMemoryProfilePlanCoordinationCapsule) -> None:
+    def __init__(
+        self,
+        capsule: _VolatileMemoryProfilePlanCoordinationCapsule,
+        *,
+        _response_construction_pair: object | None = None,
+        _response_construction_role: str | None = None,
+    ) -> None:
         if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
             raise _pin_unavailable()
         self.__capsule = capsule
         self.__lock = RLock()
         self.__owner: object | None = None
         self.__state = "unbound"
+        if _response_construction_pair is not None:
+            _response_construction_pair._register_response_construction_admission_claim(
+                role=_response_construction_role,
+                claim=self,
+            )
 
     def _bind(
         self,
@@ -376,6 +387,15 @@ class _VolatileMemoryProfilePlanAdmissionClaim:
             capsule = self.__capsule
         capsule._revoke()
 
+    def _revoke_for_sequential_response_construction_cleanup(self) -> None:
+        with self.__lock:
+            capsule = self.__capsule
+        capsule._revoke_for_sequential_response_construction_cleanup()
+        with self.__lock:
+            if self.__capsule is not capsule:
+                raise _pin_unavailable() from None
+            self.__state = "revoked"
+
     def __copy__(self) -> NoReturn:
         raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
 
@@ -448,6 +468,9 @@ class _AdmittedMemoryRecallProfilePlan:
         _revoke_admitted_lanes_no_raise(self.lanes)
         self._claim._revoke()
 
+    def _revoke_for_sequential_response_construction_cleanup(self) -> None:
+        self._claim._revoke_for_sequential_response_construction_cleanup()
+
     def __copy__(self) -> NoReturn:
         raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
 
@@ -519,6 +542,9 @@ class _AdmittedMemoryObserveProfilePlan:
     def _revoke(self) -> None:
         _revoke_admitted_lanes_no_raise(self.lanes)
         self._claim._revoke()
+
+    def _revoke_for_sequential_response_construction_cleanup(self) -> None:
+        self._claim._revoke_for_sequential_response_construction_cleanup()
 
     def __copy__(self) -> NoReturn:
         raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)

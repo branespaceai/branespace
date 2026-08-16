@@ -1,4 +1,4 @@
-"""SQLite adapter for content-free ADR-123 initial Run challenges."""
+"""SQLite adapter for content-free ADR-123/v2 ADR-125 Run challenges."""
 
 from __future__ import annotations
 
@@ -6,10 +6,8 @@ import sqlite3
 from datetime import datetime
 
 from branespace.data_layer.sqlite.agent_run_challenges.records import (
-    CHALLENGE_COLUMNS,
     CHALLENGE_COLUMNS_SQL,
-    challenge_from_required_row,
-    challenge_from_row,
+    _challenge_from_row_or_none,
     payload_values,
     placeholders,
     require_timestamp,
@@ -24,6 +22,12 @@ from branespace.data_layer.sqlite.computer_executions.store import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
+    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
+    expire_sequential_run_response_construction_challenge,
+    invalidate_sequential_run_response_construction_challenge,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunChallengeValidationError,
     SequentialRunSupervisedChallenge,
@@ -45,6 +49,7 @@ from branespace.kernel.ports.sequential_run_challenges import (
     SequentialRunChallengePersistenceError,
     SequentialRunChallengePreparationResult,
     SequentialRunChallengePreparationState,
+    SequentialRunDurableSupervisedChallenge,
 )
 from branespace.kernel.ports.transactions import TransactionScope
 
@@ -64,7 +69,6 @@ _MUTABLE_COLUMNS = (
     "delegation_id",
     "invalidation_code",
 )
-_IMMUTABLE_COLUMNS = tuple(column for column in CHALLENGE_COLUMNS if column not in _MUTABLE_COLUMNS)
 
 
 class SQLiteSequentialRunChallengeStore:
@@ -81,7 +85,7 @@ class SQLiteSequentialRunChallengeStore:
         self,
         *,
         scope: TransactionScope,
-        challenge: SequentialRunSupervisedChallenge,
+        challenge: SequentialRunDurableSupervisedChallenge,
         now: str,
     ) -> SequentialRunChallengePreparationResult:
         self._require_write_scope(scope)
@@ -158,9 +162,8 @@ class SQLiteSequentialRunChallengeStore:
             )
         if sequential_existing is not None:
             try:
-                replacement = invalidate_sequential_run_challenge(
+                replacement = _invalidate_replaced_challenge(
                     sequential_existing,
-                    invalidation_code=(SequentialRunSupervisedChallengeInvalidationCode.REPLACED),
                     transitioned_at=now,
                 )
                 self._replace(expected=sequential_existing, replacement=replacement)
@@ -199,7 +202,7 @@ class SQLiteSequentialRunChallengeStore:
     def get(
         self,
         challenge_id: str,
-    ) -> SequentialRunSupervisedChallenge | None:
+    ) -> SequentialRunDurableSupervisedChallenge | None:
         exact_id = require_uuid("challenge_id", challenge_id)
         row = self._connection.execute(
             f"""
@@ -209,7 +212,15 @@ class SQLiteSequentialRunChallengeStore:
             """,
             (exact_id,),
         ).fetchone()
-        return None if row is None else challenge_from_row(row)
+        if row is None:
+            return None
+        challenge = _challenge_from_row_or_none(row)
+        del row
+        if challenge is None:
+            raise SequentialRunChallengePersistenceError(
+                "durable initial Run challenge is invalid."
+            ) from None
+        return challenge
 
     def access(
         self,
@@ -217,7 +228,7 @@ class SQLiteSequentialRunChallengeStore:
         scope: TransactionScope,
         challenge_id: str,
         now: str,
-    ) -> SequentialRunSupervisedChallenge | None:
+    ) -> SequentialRunDurableSupervisedChallenge | None:
         self._require_write_scope(scope)
         now_value = require_timestamp("now", now)
         current = self.get(challenge_id)
@@ -226,7 +237,7 @@ class SQLiteSequentialRunChallengeStore:
         if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
             return current
         try:
-            expired = expire_sequential_run_challenge(
+            expired = _expire_challenge(
                 current,
                 transitioned_at=now,
             )
@@ -240,9 +251,9 @@ class SQLiteSequentialRunChallengeStore:
         self,
         *,
         scope: TransactionScope,
-        expected: SequentialRunSupervisedChallenge,
-        replacement: SequentialRunSupervisedChallenge,
-    ) -> SequentialRunSupervisedChallenge:
+        expected: SequentialRunDurableSupervisedChallenge,
+        replacement: SequentialRunDurableSupervisedChallenge,
+    ) -> SequentialRunDurableSupervisedChallenge:
         self._require_write_scope(scope)
         exact_expected = revalidate_challenge(expected)
         exact_replacement = revalidate_challenge(replacement)
@@ -284,7 +295,7 @@ class SQLiteSequentialRunChallengeStore:
                 )
             self._replace(
                 expected=current,
-                replacement=expire_sequential_run_challenge(
+                replacement=_expire_challenge(
                     current,
                     transitioned_at=now,
                 ),
@@ -326,7 +337,7 @@ class SQLiteSequentialRunChallengeStore:
         *,
         authority_scope: str,
         physical_resource_lock_id: str,
-    ) -> SequentialRunSupervisedChallenge | None:
+    ) -> SequentialRunDurableSupervisedChallenge | None:
         rows = self._connection.execute(
             f"""
             SELECT {CHALLENGE_COLUMNS_SQL}
@@ -339,10 +350,21 @@ class SQLiteSequentialRunChallengeStore:
             (authority_scope, physical_resource_lock_id),
         ).fetchall()
         if len(rows) > 1:
+            rows.clear()
+            del rows
             raise SequentialRunChallengePersistenceError(
                 "active initial Run challenge tuple is ambiguous."
             )
-        return None if not rows else challenge_from_row(rows[0])
+        if not rows:
+            return None
+        challenge = _challenge_from_row_or_none(rows[0])
+        rows.clear()
+        del rows
+        if challenge is None:
+            raise SequentialRunChallengePersistenceError(
+                "durable initial Run challenge is invalid."
+            ) from None
+        return challenge
 
     def _active_direct_for_tuple(
         self,
@@ -391,8 +413,8 @@ class SQLiteSequentialRunChallengeStore:
 
     def _insert(
         self,
-        challenge: SequentialRunSupervisedChallenge,
-    ) -> SequentialRunSupervisedChallenge:
+        challenge: SequentialRunDurableSupervisedChallenge,
+    ) -> SequentialRunDurableSupervisedChallenge:
         try:
             row = self._connection.execute(
                 f"""
@@ -407,7 +429,16 @@ class SQLiteSequentialRunChallengeStore:
             raise SequentialRunChallengePersistenceError(
                 "prepared initial Run challenge could not be persisted exactly."
             ) from None
-        persisted = challenge_from_required_row(row)
+        if row is None:
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge write returned no row."
+            )
+        persisted = _challenge_from_row_or_none(row)
+        del row
+        if persisted is None:
+            raise SequentialRunChallengePersistenceError(
+                "durable initial Run challenge is invalid."
+            ) from None
         if persisted != challenge:
             raise SequentialRunChallengePersistenceError(
                 "prepared initial Run challenge readback differs from its write."
@@ -417,9 +448,9 @@ class SQLiteSequentialRunChallengeStore:
     def _replace(
         self,
         *,
-        expected: SequentialRunSupervisedChallenge,
-        replacement: SequentialRunSupervisedChallenge,
-    ) -> SequentialRunSupervisedChallenge:
+        expected: SequentialRunDurableSupervisedChallenge,
+        replacement: SequentialRunDurableSupervisedChallenge,
+    ) -> SequentialRunDurableSupervisedChallenge:
         current = self.get(expected.challenge_id)
         if current != expected:
             raise SequentialRunChallengeCompareAndSetError(
@@ -452,7 +483,12 @@ class SQLiteSequentialRunChallengeStore:
             raise SequentialRunChallengeCompareAndSetError(
                 "initial Run challenge is no longer current."
             )
-        persisted = challenge_from_row(row)
+        persisted = _challenge_from_row_or_none(row)
+        del row
+        if persisted is None:
+            raise SequentialRunChallengePersistenceError(
+                "durable initial Run challenge is invalid."
+            ) from None
         if persisted != replacement:
             raise SequentialRunChallengePersistenceError(
                 "initial Run challenge transition readback is inexact."
@@ -461,11 +497,19 @@ class SQLiteSequentialRunChallengeStore:
 
     def _require_exact_transition(
         self,
-        expected: SequentialRunSupervisedChallenge,
-        replacement: SequentialRunSupervisedChallenge,
+        expected: SequentialRunDurableSupervisedChallenge,
+        replacement: SequentialRunDurableSupervisedChallenge,
     ) -> None:
+        if type(expected) is not type(replacement):
+            raise SequentialRunChallengePersistenceError(
+                "initial Run challenge transition changed contract family."
+            )
+        immutable_fields = tuple(
+            field_name for field_name in expected.payload if field_name not in _MUTABLE_COLUMNS
+        )
         if any(
-            expected.payload[column] != replacement.payload[column] for column in _IMMUTABLE_COLUMNS
+            expected.payload[field_name] != replacement.payload[field_name]
+            for field_name in immutable_fields
         ):
             raise SequentialRunChallengePersistenceError(
                 "initial Run challenge transition changed immutable fields."
@@ -502,3 +546,43 @@ class SQLiteSequentialRunChallengeStore:
             scope,
             connection=self._connection,
         )
+
+
+def _expire_challenge(
+    challenge: SequentialRunDurableSupervisedChallenge,
+    *,
+    transitioned_at: str,
+) -> SequentialRunDurableSupervisedChallenge:
+    if type(challenge) is SequentialRunSupervisedChallenge:
+        return expire_sequential_run_challenge(
+            challenge,
+            transitioned_at=transitioned_at,
+        )
+    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
+        return expire_sequential_run_response_construction_challenge(
+            challenge,
+            transitioned_at=transitioned_at,
+        )
+    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
+
+
+def _invalidate_replaced_challenge(
+    challenge: SequentialRunDurableSupervisedChallenge,
+    *,
+    transitioned_at: str,
+) -> SequentialRunDurableSupervisedChallenge:
+    if type(challenge) is SequentialRunSupervisedChallenge:
+        return invalidate_sequential_run_challenge(
+            challenge,
+            invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
+            transitioned_at=transitioned_at,
+        )
+    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
+        return invalidate_sequential_run_response_construction_challenge(
+            challenge,
+            invalidation_code=(
+                SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED
+            ),
+            transitioned_at=transitioned_at,
+        )
+    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")

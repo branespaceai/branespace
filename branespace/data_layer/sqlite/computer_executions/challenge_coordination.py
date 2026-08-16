@@ -5,12 +5,21 @@ from __future__ import annotations
 import sqlite3
 from uuid import RFC_4122, UUID
 
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
+    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
+    expire_sequential_run_response_construction_challenge,
+    invalidate_sequential_run_response_construction_challenge,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunChallengeValidationError,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,
     expire_sequential_run_challenge,
     invalidate_sequential_run_challenge,
+)
+from branespace.kernel.ports.sequential_run_challenges import (
+    SequentialRunDurableSupervisedChallenge,
 )
 
 _SEQUENTIAL_MUTABLE_COLUMNS = (
@@ -115,17 +124,27 @@ def expire_stale_sequential_challenges(
         (now, max_active_challenges + 1),
     ).fetchall()
     if len(rows) > max_active_challenges:
+        rows.clear()
+        del rows
         raise SQLiteSupervisedChallengeCoordinationError(
             "active sequential challenge cardinality exceeds the shared limit."
         )
-    for row in rows:
-        current = _sequential_challenge_from_row(row)
+    parsed = tuple(_sequential_challenge_from_row_or_none(row) for row in rows)
+    rows.clear()
+    del rows
+    if any(challenge is None for challenge in parsed):
+        raise SQLiteSupervisedChallengeCoordinationError(
+            "durable sequential challenge is invalid."
+        ) from None
+    challenges = tuple(challenge for challenge in parsed if challenge is not None)
+    del parsed
+    for current in challenges:
         if current.payload["expires_at"] > now:
             raise SQLiteSupervisedChallengeCoordinationError(
                 "stale sequential challenge selection is temporally inconsistent."
             )
         try:
-            replacement = expire_sequential_run_challenge(
+            replacement = _expire_sequential_challenge(
                 current,
                 transitioned_at=now,
             )
@@ -145,7 +164,7 @@ def active_sequential_challenge_for_tuple(
     *,
     authority_scope: str,
     physical_resource_lock_id: str,
-) -> SequentialRunSupervisedChallenge | None:
+) -> SequentialRunDurableSupervisedChallenge | None:
     columns_sql = _sequential_challenge_columns_sql()
     rows = connection.execute(
         f"""
@@ -159,22 +178,32 @@ def active_sequential_challenge_for_tuple(
         (authority_scope, physical_resource_lock_id),
     ).fetchall()
     if len(rows) > 1:
+        rows.clear()
+        del rows
         raise SQLiteSupervisedChallengeCoordinationError(
             "active sequential challenge tuple is ambiguous."
         )
-    return None if not rows else _sequential_challenge_from_row(rows[0])
+    if not rows:
+        return None
+    challenge = _sequential_challenge_from_row_or_none(rows[0])
+    rows.clear()
+    del rows
+    if challenge is None:
+        raise SQLiteSupervisedChallengeCoordinationError(
+            "durable sequential challenge is invalid."
+        ) from None
+    return challenge
 
 
 def replace_prepared_sequential_challenge(
     connection: sqlite3.Connection,
     *,
-    challenge: SequentialRunSupervisedChallenge,
+    challenge: SequentialRunDurableSupervisedChallenge,
     transitioned_at: str,
-) -> SequentialRunSupervisedChallenge:
+) -> SequentialRunDurableSupervisedChallenge:
     try:
-        replacement = invalidate_sequential_run_challenge(
+        replacement = _invalidate_replaced_sequential_challenge(
             challenge,
-            invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
             transitioned_at=transitioned_at,
         )
     except SequentialRunChallengeValidationError as exc:
@@ -217,9 +246,9 @@ def mixed_active_challenge_count(
 def _replace_sequential_challenge(
     connection: sqlite3.Connection,
     *,
-    expected: SequentialRunSupervisedChallenge,
-    replacement: SequentialRunSupervisedChallenge,
-) -> SequentialRunSupervisedChallenge:
+    expected: SequentialRunDurableSupervisedChallenge,
+    replacement: SequentialRunDurableSupervisedChallenge,
+) -> SequentialRunDurableSupervisedChallenge:
     assignments = ",\n                ".join(
         f"{column} = ?" for column in _SEQUENTIAL_MUTABLE_COLUMNS
     )
@@ -250,7 +279,12 @@ def _replace_sequential_challenge(
         raise SQLiteSupervisedChallengeCoordinationError(
             "sequential challenge is no longer current."
         )
-    persisted = _sequential_challenge_from_row(row)
+    persisted = _sequential_challenge_from_row_or_none(row)
+    del row
+    if persisted is None:
+        raise SQLiteSupervisedChallengeCoordinationError(
+            "durable sequential challenge is invalid."
+        ) from None
     if persisted != replacement:
         raise SQLiteSupervisedChallengeCoordinationError(
             "sequential challenge transition readback is inexact."
@@ -258,15 +292,14 @@ def _replace_sequential_challenge(
     return persisted
 
 
-def _sequential_challenge_from_row(
+def _sequential_challenge_from_row_or_none(
     row: sqlite3.Row,
-) -> SequentialRunSupervisedChallenge:
-    try:
-        return SequentialRunSupervisedChallenge(dict(row))
-    except (SequentialRunChallengeValidationError, KeyError, TypeError) as exc:
-        raise SQLiteSupervisedChallengeCoordinationError(
-            "durable sequential challenge is invalid."
-        ) from exc
+) -> SequentialRunDurableSupervisedChallenge | None:
+    from branespace.data_layer.sqlite.agent_run_challenges.records import (
+        _challenge_from_row_or_none as parse_challenge_row,
+    )
+
+    return parse_challenge_row(row)
 
 
 def _sequential_challenge_columns_sql() -> str:
@@ -277,3 +310,43 @@ def _sequential_challenge_columns_sql() -> str:
     )
 
     return CHALLENGE_COLUMNS_SQL
+
+
+def _expire_sequential_challenge(
+    challenge: SequentialRunDurableSupervisedChallenge,
+    *,
+    transitioned_at: str,
+) -> SequentialRunDurableSupervisedChallenge:
+    if type(challenge) is SequentialRunSupervisedChallenge:
+        return expire_sequential_run_challenge(
+            challenge,
+            transitioned_at=transitioned_at,
+        )
+    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
+        return expire_sequential_run_response_construction_challenge(
+            challenge,
+            transitioned_at=transitioned_at,
+        )
+    raise SQLiteSupervisedChallengeCoordinationError("sequential challenge family is unsupported.")
+
+
+def _invalidate_replaced_sequential_challenge(
+    challenge: SequentialRunDurableSupervisedChallenge,
+    *,
+    transitioned_at: str,
+) -> SequentialRunDurableSupervisedChallenge:
+    if type(challenge) is SequentialRunSupervisedChallenge:
+        return invalidate_sequential_run_challenge(
+            challenge,
+            invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
+            transitioned_at=transitioned_at,
+        )
+    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
+        return invalidate_sequential_run_response_construction_challenge(
+            challenge,
+            invalidation_code=(
+                SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED
+            ),
+            transitioned_at=transitioned_at,
+        )
+    raise SQLiteSupervisedChallengeCoordinationError("sequential challenge family is unsupported.")

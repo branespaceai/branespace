@@ -36,6 +36,10 @@ from branespace.app.services.agent_runs.sequential.coordinator_preparation impor
 from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
 )
+from branespace.app.services.agent_runs.sequential.coordinator_terminal_results import (
+    _result_after_terminalization,
+    _unknown,
+)
 from branespace.app.services.agent_runs.sequential.currentness_contracts import (
     SequentialExecutionCurrentnessResult,
     SequentialExecutionCurrentnessState,
@@ -77,7 +81,6 @@ from branespace.app.services.agent_runs.sequential.terminal_integrity import (
 )
 from branespace.app.services.agent_runs.sequential.terminalization import (
     SequentialAgentRunTerminalizer,
-    SequentialTerminalizationResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
@@ -129,17 +132,54 @@ class SequentialAgentRunCoordinator:
             raise TypeError("sequential execution requires exact preparation custody.")
         prepared = custody._claim_execution()
         try:
-            return self._execute_prepared(prepared)
+            return self._execute_prepared(
+                prepared,
+                _response_construction_destination=None,
+            )
         finally:
             if self._live_control_slot is not None:
                 self._live_control_slot._close_from_owner()
 
     execute = run
 
+    def _run_for_response_construction(
+        self,
+        custody: _SequentialAgentRunExecutionCustody,
+        *,
+        destination: object,
+    ) -> None:
+        from .response_construction_coordinator_result_handoff import (
+            _SequentialResponseConstructionCoordinatorResultHandoff,
+        )
+
+        if (
+            type(custody) is not _SequentialAgentRunExecutionCustody
+            or type(destination) is not _SequentialResponseConstructionCoordinatorResultHandoff
+        ):
+            raise TypeError("sequential response-construction execution is unavailable.")
+        destination._require_bound(coordinator=self, custody=custody)
+        prepared = custody._claim_execution()
+        try:
+            try:
+                self._execute_prepared(
+                    prepared,
+                    _response_construction_destination=destination,
+                )
+                destination._publish()
+            except BaseException:
+                if not destination._recover_publication():
+                    raise
+        finally:
+            if self._live_control_slot is not None:
+                self._live_control_slot._close_from_owner()
+
     def _execute_prepared(
         self,
         prepared: _SequentialPreparedExecution,
+        *,
+        _response_construction_destination: object,
     ) -> SequentialAgentRunExecutionResult:
+        result_destination = _response_construction_destination
         claim = prepared.session
         job = claim.job
         run = claim.run
@@ -294,6 +334,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     observation=observation,
+                    destination=result_destination,
                 )
                 if cancellation_result is not None:
                     return cancellation_result
@@ -313,11 +354,17 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="callback_invalid",
+                    destination=result_destination,
                 )
             except AgentRunSequentialWorkerCallbackFailedError:
                 callback_reason = _classify_callback_failure(host)
                 if callback_reason is None:
-                    return _unknown(prepared, observation, reason="role_effect_outcome_unknown")
+                    return _unknown(
+                        prepared,
+                        observation,
+                        reason="role_effect_outcome_unknown",
+                        destination=result_destination,
+                    )
                 return _finish_failure_with_currentness_precedence(
                     prepared=prepared,
                     host=host,
@@ -325,6 +372,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code=callback_reason,
+                    destination=result_destination,
                 )
             except AgentRunSequentialWorkerProtocolInvalidError:
                 return _finish_failure_with_currentness_precedence(
@@ -334,6 +382,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="worker_protocol_invalid",
+                    destination=result_destination,
                 )
             except AgentRunSequentialWorkerHandlerFailedError:
                 return _finish_failure_with_currentness_precedence(
@@ -343,6 +392,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="worker_failed",
+                    destination=result_destination,
                 )
             except AgentRunSequentialWorkerAgentResultInvalidError:
                 return _finish_failure_with_currentness_precedence(
@@ -352,6 +402,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="agent_result_invalid",
+                    destination=result_destination,
                 )
             except AgentRunSequentialWorkerUnavailableError:
                 currentness_reason = _currentness_precedence(
@@ -363,6 +414,7 @@ class SequentialAgentRunCoordinator:
                         prepared,
                         observation,
                         reason="binding_or_authority_currentness_unknown",
+                        destination=result_destination,
                     )
                 callback_reason = (
                     None if host.last_fatal_callback is None else _classify_callback_failure(host)
@@ -379,6 +431,7 @@ class SequentialAgentRunCoordinator:
                         delegations=delegations,
                         observation=observation,
                         reason_code=currentness_reason or callback_reason,
+                        destination=result_destination,
                     )
                 evidence = prepared.worker.termination_evidence
                 if (
@@ -393,6 +446,7 @@ class SequentialAgentRunCoordinator:
                         delegations=delegations,
                         observation=observation,
                         reason_code=currentness_reason,
+                        destination=result_destination,
                     )
                 if (
                     evidence is not None
@@ -407,8 +461,14 @@ class SequentialAgentRunCoordinator:
                         delegations=delegations,
                         observation=observation,
                         reason_code="worker_failed",
+                        destination=result_destination,
                     )
-                return _unknown(prepared, observation, reason=_unknown_reason(host))
+                return _unknown(
+                    prepared,
+                    observation,
+                    reason=_unknown_reason(host),
+                    destination=result_destination,
+                )
             except BaseException:
                 with suppress(BaseException):
                     prepared.worker.terminate()
@@ -417,7 +477,12 @@ class SequentialAgentRunCoordinator:
             if type(provider_result) is not AgentRunProviderResult:
                 with suppress(BaseException):
                     prepared.worker.terminate()
-                return _unknown(prepared, observation, reason="worker_custody_unproven")
+                return _unknown(
+                    prepared,
+                    observation,
+                    reason="worker_custody_unproven",
+                    destination=result_destination,
+                )
             proof, close_reason = _clean_worker_proof(prepared=prepared, host=host)
             if close_reason is not None:
                 return _finish_failure_with_currentness_precedence(
@@ -427,9 +492,15 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code=close_reason,
+                    destination=result_destination,
                 )
             if proof is None:
-                return _unknown(prepared, observation, reason="worker_custody_unproven")
+                return _unknown(
+                    prepared,
+                    observation,
+                    reason="worker_custody_unproven",
+                    destination=result_destination,
+                )
             latest_delegation = _latest_delegation(
                 delegations,
                 initialized=delegation,
@@ -439,6 +510,7 @@ class SequentialAgentRunCoordinator:
                     prepared,
                     observation,
                     reason="delegation_readback_unknown",
+                    destination=result_destination,
                 )
             terminal = terminalizer.terminalize_success(
                 job_id=job.id,
@@ -454,6 +526,7 @@ class SequentialAgentRunCoordinator:
                 prepared=prepared,
                 terminal=terminal,
                 observation=observation,
+                destination=result_destination,
             )
 
 
@@ -463,6 +536,7 @@ def _finish_requested_cancellation(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     observation: SequentialMemoryObservation,
+    destination: object,
 ) -> SequentialAgentRunExecutionResult | None:
     try:
         continuation = host.claim_cancellation_continuation(timeout_seconds=2.0)
@@ -472,6 +546,7 @@ def _finish_requested_cancellation(
             prepared,
             observation,
             reason="cancellation_outcome_unknown",
+            destination=destination,
         )
     if continuation is None:
         return None
@@ -492,6 +567,7 @@ def _finish_requested_cancellation(
                 prepared,
                 observation,
                 reason=begun.reason_code,
+                destination=destination,
             )
         finally:
             host.finish_execution_ownership()
@@ -515,18 +591,21 @@ def _finish_requested_cancellation(
                 observation,
                 reason="cancellation_outcome_unknown",
                 cancellation_continuation=retained,
+                destination=destination,
             )
         if type(finished) is not SequentialCancellationResult:
             return _unknown(
                 prepared,
                 observation,
                 reason="cancellation_outcome_unknown",
+                destination=destination,
             )
         if finished.state == "cancelled" and finished.terminalization is not None:
             return _result_after_terminalization(
                 prepared=prepared,
                 terminal=finished.terminalization,
                 observation=observation,
+                destination=destination,
             )
         if (
             finished.state == "cancellation_in_progress"
@@ -539,6 +618,7 @@ def _finish_requested_cancellation(
                 reason=finished.reason_code,
                 terminalization=finished.terminalization,
                 cancellation_continuation=finished,
+                destination=destination,
             )
         if finished.state == "unavailable":
             try:
@@ -552,12 +632,14 @@ def _finish_requested_cancellation(
                 run_id=prepared.session.run.id,
                 terminalization=finished.terminalization,
                 observation=observed,
+                _response_construction_destination=destination,
             )
         return _unknown(
             prepared,
             observation,
             reason=finished.reason_code,
             terminalization=finished.terminalization,
+            destination=destination,
         )
     finally:
         host.finish_execution_ownership()
@@ -748,17 +830,28 @@ def _finish_known_failure(
     delegations: SQLiteSequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
+    destination: object,
 ) -> SequentialAgentRunExecutionResult:
     proof = _known_worker_proof(prepared=prepared, host=host)
     if proof is None:
-        return _unknown(prepared, observation, reason=_unknown_reason(host))
+        return _unknown(
+            prepared,
+            observation,
+            reason=_unknown_reason(host),
+            destination=destination,
+        )
     claim = prepared.session
     latest_delegation = _latest_delegation(
         delegations,
         initialized=claim.delegation,
     )
     if latest_delegation is None:
-        return _unknown(prepared, observation, reason="delegation_readback_unknown")
+        return _unknown(
+            prepared,
+            observation,
+            reason="delegation_readback_unknown",
+            destination=destination,
+        )
     terminal = terminalizer.terminalize_failure(
         job_id=claim.job.id,
         run_id=claim.run.id,
@@ -773,6 +866,7 @@ def _finish_known_failure(
         prepared=prepared,
         terminal=terminal,
         observation=observation,
+        destination=destination,
     )
 
 
@@ -784,6 +878,7 @@ def _finish_failure_with_currentness_precedence(
     delegations: SQLiteSequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
+    destination: object,
 ) -> SequentialAgentRunExecutionResult:
     currentness_reason = _currentness_precedence(
         prepared,
@@ -794,6 +889,7 @@ def _finish_failure_with_currentness_precedence(
             prepared,
             observation,
             reason="binding_or_authority_currentness_unknown",
+            destination=destination,
         )
     return _finish_known_failure(
         prepared=prepared,
@@ -802,6 +898,7 @@ def _finish_failure_with_currentness_precedence(
         delegations=delegations,
         observation=observation,
         reason_code=currentness_reason or reason_code,
+        destination=destination,
     )
 
 
@@ -853,106 +950,6 @@ def _latest_delegation(
     ):
         return None
     return latest
-
-
-def _result_after_terminalization(
-    *,
-    prepared: _SequentialPreparedExecution,
-    terminal: SequentialTerminalizationResult,
-    observation: SequentialMemoryObservation,
-) -> SequentialAgentRunExecutionResult:
-    claim = prepared.session
-    if terminal.state in {"succeeded", "failed", "cancelled"}:
-        try:
-            observed = observation.observe_known_terminal(
-                agent_terminal_state={
-                    "succeeded": "completed",
-                    "failed": "failed",
-                    "cancelled": "cancelled",
-                }[terminal.state]
-            )
-        except Exception:
-            return SequentialAgentRunExecutionResult(
-                state="outcome_unknown",
-                reason_code="memory_observation_outcome_unknown",
-                job_id=claim.job.id,
-                run_id=claim.run.id,
-                terminalization=terminal,
-            )
-        if observed.coordination_state == "unavailable":
-            return SequentialAgentRunExecutionResult(
-                state="unavailable",
-                reason_code="memory_observation_unavailable",
-                job_id=claim.job.id,
-                run_id=claim.run.id,
-                terminalization=terminal,
-                observation=observed,
-            )
-        if observed.coordination_state == "outcome_unknown":
-            return SequentialAgentRunExecutionResult(
-                state="outcome_unknown",
-                reason_code="memory_observation_outcome_unknown",
-                job_id=claim.job.id,
-                run_id=claim.run.id,
-                terminalization=terminal,
-                observation=observed,
-            )
-        if observed.coordination_state not in {"disabled", "recorded"}:
-            return SequentialAgentRunExecutionResult(
-                state="outcome_unknown",
-                reason_code="memory_observation_outcome_unknown",
-                job_id=claim.job.id,
-                run_id=claim.run.id,
-                terminalization=terminal,
-                observation=observed,
-            )
-        return SequentialAgentRunExecutionResult(
-            state=terminal.state,
-            reason_code=terminal.reason_code,
-            job_id=claim.job.id,
-            run_id=claim.run.id,
-            response=terminal.response if terminal.state == "succeeded" else None,
-            terminalization=terminal,
-            observation=observed,
-        )
-    if terminal.state == "outcome_unknown":
-        return _unknown(
-            prepared,
-            observation,
-            reason=terminal.reason_code,
-            terminalization=terminal,
-        )
-    return SequentialAgentRunExecutionResult(
-        state="unavailable",
-        reason_code=terminal.reason_code,
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        terminalization=terminal,
-    )
-
-
-def _unknown(
-    prepared: _SequentialPreparedExecution,
-    observation: SequentialMemoryObservation,
-    *,
-    reason: str,
-    terminalization: SequentialTerminalizationResult | None = None,
-    cancellation_continuation: SequentialCancellationResult | None = None,
-) -> SequentialAgentRunExecutionResult:
-    claim = prepared.session
-    try:
-        observed = observation.discard_for_unknown_agent_outcome()
-    except Exception:
-        observed = None
-    return SequentialAgentRunExecutionResult(
-        state="outcome_unknown",
-        reason_code=reason,
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        terminalization=terminalization,
-        observation=observed,
-        _cancellation_continuation=cancellation_continuation,
-    )
 
 
 def _classify_callback_failure(

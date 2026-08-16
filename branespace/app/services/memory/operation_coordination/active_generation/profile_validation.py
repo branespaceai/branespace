@@ -73,9 +73,10 @@ from .binding_resolution import (
     _revoke_admitted_lanes_no_raise,
     _validate_memory_profile_provider_database_snapshot,
 )
+from .profile_selected_cleanup import _MemoryProfileSelectedCleanupMixin
 
 
-class _MemoryProfileValidationMixin:
+class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
     __slots__ = ()
 
     def _revoke(self) -> None:
@@ -149,13 +150,17 @@ class _MemoryProfileValidationMixin:
                     and database_custody.snapshot is None
                     and database_custody.transaction_attempt is None
                 ):
-                    database_custody.prepared = None
-                    database_custody.operation = None
                     if validated is None:
-                        database_custody.activation_attempt = None
+                        # Legacy revoke remains no-raise, but it must not erase
+                        # unresolved process-local custody needed by the
+                        # selected-v2 proof-bearing retry path.
+                        database_custody.prepared = None
+                        database_custody.operation = operation
                         database_custody.snapshot = None
-                        database_custody.state = "revoked"
+                        database_custody.state = "cleanup_pending"
                     else:
+                        database_custody.prepared = None
+                        database_custody.operation = None
                         database_custody.snapshot = validated
                         database_custody.state = "revoked_closed"
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:

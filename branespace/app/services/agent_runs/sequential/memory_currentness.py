@@ -275,6 +275,22 @@ class SequentialADR121MemoryPairCurrentness:
     ) -> None:
         self._revoke_lane("observe", wrapper, prepared_owner)
 
+    def _revoke_recall_owner_for_response_construction(
+        self,
+        *,
+        wrapper: object,
+        prepared_owner: _PreparedMemoryRecallProfileCoordination,
+    ) -> None:
+        self._revoke_lane("recall", wrapper, prepared_owner, checked=True)
+
+    def _revoke_observe_owner_for_response_construction(
+        self,
+        *,
+        wrapper: object,
+        prepared_owner: _PreparedMemoryObserveProfileCoordination,
+    ) -> None:
+        self._revoke_lane("observe", wrapper, prepared_owner, checked=True)
+
     def _retire_unused_recall_owner(
         self,
         *,
@@ -340,7 +356,14 @@ class SequentialADR121MemoryPairCurrentness:
             self._require_lane(lane, wrapper, prepared_owner, expected=expected)
             self._set_lane_state(lane, target)
 
-    def _revoke_lane(self, lane: str, wrapper: object, prepared_owner: object) -> None:
+    def _revoke_lane(
+        self,
+        lane: str,
+        wrapper: object,
+        prepared_owner: object,
+        *,
+        checked: bool = False,
+    ) -> None:
         with self._lock:
             expected_owner, state_name, _bound_name, wrapper_name = self._lane_parts(lane)
             if prepared_owner is not expected_owner or wrapper is not getattr(self, wrapper_name):
@@ -349,7 +372,10 @@ class SequentialADR121MemoryPairCurrentness:
             state = getattr(self, state_name)
             if state in _RETIRED_STATES:
                 return
-            prepared_owner._revoke()
+            if checked:
+                prepared_owner._revoke_for_sequential_response_construction_cleanup()
+            else:
+                prepared_owner._revoke()
             self._set_lane_state(
                 lane,
                 "retired_terminal" if state == "terminal" else "unavailable",

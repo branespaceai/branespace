@@ -36,6 +36,18 @@ neither it nor raw `approved`, `confirmed`, or equivalent fields can supply
 human consent. ADR-122's direct-supervised no-HTTP-approval profile remains
 unchanged.
 
+Amended by ADR-125 on 2026-08-15 only for explicitly selected v2 constructed
+starts of `agent.run.sequential.trusted_host.v1`. Their fresh reservation stays
+`in_progress` through Run, construction, and gate; one authority-serialized
+terminal CAS to `completed` is the durable HTTP release claim, and strict
+readback precedes one handoff. Preterminal CAS/readback uncertainty remains
+`in_progress`; post-readback delivery loss leaves `completed`; duplicates are
+metadata-only. No X0/Xi, disclosure bytes, or response-derived commitments or
+hashes persist. Generic HTTP invocation rejects the exact construction-only
+`agent.run.sequential.response.transform` capability before routing or provider
+work; every other generic capability, namespace, and unselected v1 remain
+unchanged. The HTTP bearer remains origin authority, never consent.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served

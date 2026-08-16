@@ -29,6 +29,9 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
 )
+from branespace.kernel.domain.agents.sequential_response_construction import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -58,6 +61,7 @@ UNTRACEABLE_INVOCATION_STATES = frozenset({"command_denied", "payload_invalid"})
 _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
     (
         AGENT_RUN_CAPABILITY_NAME,
+        AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
         COMPUTER_EXECUTE_CAPABILITY_NAME,
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,

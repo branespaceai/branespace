@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.agent_runtime",
   "name": "Core Agent Runtime",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -96,6 +96,95 @@
             "required": [
               "schema_version",
               "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.response.transform.public_text.v1",
+        "capability_name": "agent.run.sequential.response.transform",
+        "semantic_profile": {
+          "profile_id": "agent.run.sequential.response.transform.semantics.public_text.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.sequential.response.transform.semantics.public_text.v1\n\n- Effect: synchronously replace one immutable `agent.run.sequential.public_text_subject.v1` candidate with one independently validated value of that same subject contract.\n- Cardinality: one host-selected provider is invoked once for one required stage; it receives only the current subject and returns only its replacement.\n- Configuration: the first contract has fixed empty configuration outside the request and response; no caller or provider field can alter it.\n- Authority: the contract grants receipt of the current subject and return of a replacement only. It grants no callback, continuation, routing, provider selection, model, Memory, network, computer, filesystem, secret, storage, or other nested effect.\n- Custody: input and output are transient operation custody. The provider cannot persist through the contract, select a successor, gate or sink, mutate producer truth, or release content.\n- Failure: exception, invalid output, identity or authority drift, custody loss, and uncertainty fail the required stage with no retry, fallback, substitution, partial result, or raw-input release.\n- Runtime: execution is local, synchronous, trusted same-user code with `containment=none`; the protocol does not prevent ambient operating-system access outside it."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.sequential.response.transform.request.public_text.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "blocks"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.sequential.response.transform.response.public_text.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "blocks"
             ],
             "additionalProperties": false
           }

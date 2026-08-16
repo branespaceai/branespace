@@ -117,6 +117,8 @@ AGENT_PLUGIN_ID = "ai.branespace.fixture.sequential_agent"
 AGENT_PROVIDER_ID = f"{AGENT_PLUGIN_ID}.local"
 COMPUTER_PLUGIN_ID = "ai.branespace.fixture.sequential_computer"
 COMPUTER_PROVIDER_ID = f"{COMPUTER_PLUGIN_ID}.local"
+RESPONSE_CONSTRUCTION_PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
+RESPONSE_CONSTRUCTION_PROVIDER_ID = f"{RESPONSE_CONSTRUCTION_PLUGIN_ID}.default"
 AGENT_VERSION = "0.1.0"
 
 _AGENT_CONTRACT_REFERENCE = {
@@ -177,6 +179,7 @@ def sequential_runtime_fixture(
     computer_cancel_response_on_signal: bool = False,
     handler_name: str = "handle",
     consumed_challenge_token: str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    with_response_construction_provider: bool = False,
 ) -> Iterator[SequentialRuntimeFixture]:
     if type(command_origin) is not str or command_origin not in {"local.cli", "local.http"}:
         raise ValueError("sequential runtime fixture command origin is invalid")
@@ -229,6 +232,8 @@ def sequential_runtime_fixture(
         raise ValueError("sequential runtime fixture handler name is invalid")
     if type(consumed_challenge_token) is not str or not consumed_challenge_token:
         raise ValueError("sequential runtime fixture challenge token is invalid")
+    if type(with_response_construction_provider) is not bool:
+        raise TypeError("response-construction fixture flag is invalid")
     root = root.expanduser().resolve()
     base, model_call_log = _build_dependency_fixture(
         root,
@@ -241,6 +246,8 @@ def sequential_runtime_fixture(
         memory_observe_calls_retention=memory_observe_calls_retention,
     )
     _copy_contract_stewards(base.source_root)
+    if with_response_construction_provider:
+        _copy_response_construction_provider(base.source_root)
     _write_agent_plugin(
         base.source_root,
         handler_source=handler_source,
@@ -257,12 +264,15 @@ def sequential_runtime_fixture(
             base.source_root,
             response_payload=normalized_computer_response,
         )
-    for plugin_id in (
+    plugin_ids = [
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.computer_resources",
         AGENT_PLUGIN_ID,
         COMPUTER_PLUGIN_ID,
-    ):
+    ]
+    if with_response_construction_provider:
+        plugin_ids.append(RESPONSE_CONSTRUCTION_PLUGIN_ID)
+    for plugin_id in plugin_ids:
         install_enable_activate_plugin(base.app_home, plugin_id, base.source_root)
 
     runtime = load_plugin_runtime_providers(
@@ -677,6 +687,14 @@ def _copy_contract_stewards(source_root: Path) -> None:
             repository / "plugins" / source_name,
             source_root / destination_name,
         )
+
+
+def _copy_response_construction_provider(source_root: Path) -> None:
+    repository = Path(__file__).resolve().parents[3]
+    shutil.copytree(
+        repository / "plugins" / "provider.public_text_link_filter",
+        source_root / "provider_public_text_link_filter",
+    )
 
 
 def _write_agent_plugin(

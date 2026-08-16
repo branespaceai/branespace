@@ -693,6 +693,63 @@ recorded_at
             self.assertIn("Amended by ADR-123 on 2026-07-26", reciprocal)
             self.assertIn(required_text, " ".join(reciprocal.split()))
 
+    def test_accepted_information_construction_flow_boundary_is_closed(self) -> None:
+        path = (
+            PROJECT_ROOT / "docs/adr/ADR-124-authorized-information-construction-flow-boundary.md"
+        )
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertEqual(adr_declared_amendment_targets(adr), {"004", "034", "123"})
+        self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+        self.assertNotIn("test.flow.", adr)
+        self.assertLessEqual(len(adr.splitlines()), 300)
+
+        required_clauses = (
+            "one bounded, synchronous, operation-scoped, one-shot custody",
+            "host-sealed linear operator stack over immutable candidate generations",
+            "`linear operator stack` is explanatory only",
+            "Operation-specific contracts own the source, port, subject, and sink meanings.",
+            "V1 profiles resolve a closed, exact participant set and total order.",
+            "Core must not invent a caller plugin id",
+            "Revealing Xi to an operator is itself disclosure",
+            "Every stage binding includes the exact provider id",
+            "There is no automatic retry, provider fallback, participant substitution",
+            "A deliberately sealed zero-stage plan may pass X0 through the mandatory gate",
+            "Only an allow verdict creates an approved release bound to the exact plan",
+            "Before any effect, the sink revalidates authority and atomically claims",
+            "Any second or concurrent claim is rejected, including at the same destination",
+            "A transformed generation cannot retain the source-response identity.",
+            "`kernel/services` owns deterministic plan validation",
+            "This ADR adds no generic flow-port or operator manifest family.",
+            "deferral reserves no operation-specific subject or port vocabulary to Core",
+            "the kernel still owns only the small universal flow grammar",
+            "contract-authoring escape hatch, not an untyped runtime one",
+            "not a brane, event, artifact version, public response, or canonical fact",
+            "This does not contain plugin-authored logging or interpreter finalization",
+            "`containment=none`",
+        )
+        for clause in required_clauses:
+            with self.subTest(clause=clause):
+                self.assertIn(clause, normalized_adr)
+
+        reciprocal_checks = {
+            "004": "immutable candidate generations",
+            "034": "dedicated host-initiated, plan-sealed construction-stage path",
+            "123": "first live CLI/HTTP disclosure boundary only",
+        }
+        for number, required_text in reciprocal_checks.items():
+            reciprocal_path = next(path for current, path, _ in adr_records() if current == number)
+            reciprocal = reciprocal_path.read_text(encoding="utf-8")
+            self.assertIn("Amended by ADR-124 on 2026-08-14", reciprocal)
+            self.assertIn(required_text, " ".join(reciprocal.split()))
+
+    def test_accepted_sequential_agent_response_construction_boundary_is_closed(self) -> None:
+        from tests.support.architecture.adr125_acceptance import assert_adr125_acceptance
+
+        assert_adr125_acceptance(self)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ from branespace.app.services.agent_runs.sequential.session_contracts import (
     SequentialAgentSessionCurrentness,
     SequentialAgentSessionCurrentnessPhase,
     SequentialRunDelegationScopeSeed,
+    _require_exact_consumed_session_correlation,
 )
 from branespace.app.services.agent_runs.sequential.session_readback import (
     _strict_session_initialization_readback,
@@ -48,6 +49,9 @@ from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiato
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
@@ -556,15 +560,7 @@ class InitializedSequentialAgentSessionPredicate:
 class InitializedSequentialAgentSessionCustody:
     """One-use handoff from committed initialization to the live coordinator."""
 
-    __slots__ = (
-        "_authority_scope",
-        "_binding",
-        "_claimed",
-        "_delegation",
-        "_job",
-        "_run",
-        "_thread_id",
-    )
+    __slots__ = "_authority_scope _binding _claimed _delegation _job _run _thread_id".split()  # noqa: SIM905
 
     def __init__(
         self,
@@ -607,28 +603,44 @@ class InitializedSequentialAgentSessionCustody:
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
     ) -> None:
-        """Authenticate the exact strict-readback lifecycle before private transfer."""
-
         self._require_thread()
-        if (
-            self._claimed
-            or type(challenge) is not SequentialRunSupervisedChallenge
-            or challenge.state is not SequentialRunSupervisedChallengeState.CONSUMED
-            or binding is not self._binding
-            or authority_scope is not self._authority_scope
-            or challenge.payload["job_id"] != self._job.id
-            or challenge.payload["run_id"] != self._run.id
-            or challenge.payload["delegation_id"] != self._delegation.delegation_id
-            or challenge.payload["agent_binding_digest"] != self._binding.digest
-            or challenge.payload["computer_binding_digest"] != self._binding.computer_binding_digest
-            or challenge.payload["plan_commitment"]
-            != self._authority_scope.payload["plan_commitment"]
-            or self._delegation.scope.payload["challenge_id"] != challenge.challenge_id
-            or self._delegation.scope.payload["invocation_id"] != challenge.payload["invocation_id"]
-        ):
-            raise RuntimeError(
-                "initialized sequential agent session does not match consumed challenge."
-            )
+        _require_exact_consumed_session_correlation(
+            session=self,
+            challenge=challenge,
+            binding=binding,
+            authority_scope=authority_scope,
+            response_construction=False,
+        )
+
+    def _require_exact_consumed_response_construction_challenge(
+        self,
+        *,
+        challenge: SequentialRunResponseConstructionSupervisedChallenge,
+        binding: SequentialAgentRunBinding,
+        authority_scope: SequentialAgentRunAuthorityScope,
+    ) -> None:
+        self._require_thread()
+        _require_exact_consumed_session_correlation(
+            session=self,
+            challenge=challenge,
+            binding=binding,
+            authority_scope=authority_scope,
+            response_construction=True,
+        )
+
+    def _deposit_response_construction_worker_launch_claim(self, *, destination: object) -> None:
+        from . import response_construction_worker_launch_handoff as handoff
+
+        handoff._deposit_response_construction_worker_launch_claim_from_session(
+            self, destination=destination
+        )
+
+    def _acknowledge_response_construction_worker_launch(self, *, destination: object) -> None:
+        from . import response_construction_worker_launch_handoff as handoff
+
+        handoff._acknowledge_response_construction_worker_launch_from_session(
+            self, destination=destination
+        )
 
     def _delegation_expires_at_for_worker_plan(self) -> str:
         """Expose only the strict-readback expiry to the private live transfer."""

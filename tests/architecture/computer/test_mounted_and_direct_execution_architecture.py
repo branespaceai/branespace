@@ -33,6 +33,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "agent_runs" / "memory_aware" / "coordinator.py",
             # ADR-123 confines all sequential raw host access to one private custody seam.
             Path("app/services/agent_runs/sequential/host_custody.py"),
+            # ADR-124 seals construction operators to one exact mounted host generation.
+            Path("app/services/construction_flows/runtime_fence.py"),
             Path("app/services/memory/provider_databases/queries.py"),
             Path("app/services/memory/operation_databases/database_facets.py"),
             # Finalized profile coordination is sealed to one mounted host.
@@ -156,13 +158,20 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
 
     def test_computer_mount_uses_only_the_exact_facet_and_host_scope(self) -> None:
         mount_path = PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "computer_mounts.py"
-        mount_paths = (mount_path, mount_path.with_name("computer_mount_state.py"))
-        self.assertEqual(len(mount_paths), 2)
+        mount_paths = (
+            mount_path,
+            mount_path.with_name("computer_mount_state.py"),
+            mount_path.with_name("computer_stop_evidence.py"),
+        )
+        self.assertEqual(len(mount_paths), 3)
         allowed_prefixes = (
             "branespace.app.runtime.computer_host",
             "branespace.app.runtime.computer_supervisor",
+            "branespace.app.runtime.computer_supervisor_close_evidence",
+            "branespace.app.services.plugin_runtime.computer_challenge_preparation_handoff",
             "branespace.app.services.plugin_runtime.computer_facets",
             "branespace.app.services.plugin_runtime.computer_mount_state",
+            "branespace.app.services.plugin_runtime.computer_stop_evidence",
             "branespace.app.services.plugin_runtime.scopes",
             "branespace.kernel.domain.computer.resources.computer_resources",
             "branespace.kernel.domain.computer.resources.execution_bindings",
@@ -474,6 +483,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.data_layer.sqlite.transactions.unit_of_work",
             "branespace.kernel.domain.agents.sequential_computer_executions",
             "branespace.kernel.domain.agents.sequential_run_challenges",
+            "branespace.kernel.domain.agents.sequential_response_construction_challenge_states",
             "branespace.kernel.domain.agents.sequential_session_metadata",
             "branespace.kernel.domain.computer.executions.execution_fact_primitives",
             "branespace.kernel.domain.computer.executions.execution_intent_facts",
@@ -484,6 +494,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.kernel.domain.computer.executions.supervision_primitives",
             "branespace.kernel.domain.substrate.events",
             "branespace.kernel.ports.computer_executions",
+            "branespace.kernel.ports.sequential_run_challenges",
             "branespace.kernel.ports.transactions",
         }
         allowed_prefixes = tuple(allowed_modules)

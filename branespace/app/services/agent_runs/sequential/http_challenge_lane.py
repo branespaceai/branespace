@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from queue import Empty, Queue
 from threading import Event, Lock, Thread
-from typing import Any, Protocol
+from typing import Any
 
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     HTTP_OWNER_UNAVAILABLE,
@@ -21,7 +20,6 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpChallengePreparationResult,
     SequentialHttpChallengeStartDisposition,
     SequentialHttpChallengeStartError,
-    SequentialHttpInitialApprovalCommand,
     SequentialHttpInitialApprovalOutcome,
     SequentialHttpLiveRunControl,
     SequentialHttpOperationApprovalDecisionCommand,
@@ -29,9 +27,9 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpOperationApprovalDecisionState,
     SequentialHttpOperationApprovalQueryResult,
     SequentialHttpOperationApprovalQueryState,
-    SequentialHttpStartCommand,
     revalidate_challenge_preparation,
     revalidate_command_result,
+    revalidate_response_construction_challenge_preparation,
     timestamp,
     utc_snapshot,
 )
@@ -39,7 +37,27 @@ from branespace.app.services.agent_runs.sequential.http_challenge_idempotency_ga
     SequentialHttpCancellationPreflight,
     SequentialHttpStartPreflight,
     _new_cancellation_preflight,
+    _new_response_construction_start_preflight,
     _new_start_preflight,
+)
+from branespace.app.services.agent_runs.sequential.http_challenge_lane_contracts import (
+    SequentialHttpChallengeOwner,
+    SequentialHttpChallengeOwnerFactory,
+    _AbandonEnvelope,
+    _InitialApprovalClassificationEnvelope,
+    _InitialApprovalEnvelope,
+    _LaneCommand,
+    _ResponseConstructionInitialApprovalClassificationEnvelope,
+    _ResponseConstructionInitialApprovalEnvelope,
+    _ResponseConstructionStartEnvelope,
+    _ResponseConstructionStartPreflightEnvelope,
+    _SequentialHttpChallengeManagerPort,
+    _StartEnvelope,
+    _StartPreflightEnvelope,
+    _TypedReply,
+)
+from branespace.app.services.agent_runs.sequential.http_challenge_lane_submission import (
+    _SequentialHttpChallengeSubmissionMixin,
 )
 from branespace.app.services.agent_runs.sequential.http_challenge_live_control import (
     SequentialHttpLiveControlPublication,
@@ -51,11 +69,18 @@ from branespace.app.services.agent_runs.sequential.http_command_idempotency impo
 from branespace.app.services.agent_runs.sequential.http_live_inspection import (
     SQLiteSequentialHttpLiveInspector,
 )
+from branespace.app.services.agent_runs.sequential.http_response_construction_release_custody import (
+    _new_response_construction_release_lane_state,
+    _SequentialHttpResponseConstructionReleaseLaneMixin,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
 from branespace.app.services.agent_runs.sequential.inspection import (
     SequentialAgentRunInspection,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
+    SequentialRunResponseConstructionInitialChallengePreparationState,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
@@ -65,6 +90,9 @@ from branespace.kernel.domain.agents.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
 )
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+    SequentialRunResponseConstructionPrepareRequest,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionResult,
     SequentialRunPrepareRequest,
@@ -73,122 +101,10 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 _MAX_PENDING_IDEMPOTENCY_PREFLIGHTS = 16
 
 
-class SequentialHttpChallengeOwner(Protocol):
-    """Thread-affine backend retaining all non-reconstructible private custody.
-
-    Preparation and decisions must use their already-governing bounded storage,
-    preflight, and challenge deadlines. ``start`` is synchronously unbounded by
-    design because ADR-123 defines no Run deadline, but it must publish live
-    control before waiting on a worker so bounded cancel/shutdown remains live.
-    """
-
-    def prepare(
-        self,
-        request: SequentialRunPrepareRequest,
-    ) -> SequentialHttpChallengePreparationResult: ...
-
-    def decide_initial_approval(
-        self,
-        command: SequentialHttpInitialApprovalCommand,
-    ) -> SequentialHttpInitialApprovalOutcome: ...
-
-    def classify_initial_approval(self) -> SequentialHttpInitialApprovalOutcome: ...
-
-    def preflight_start(
-        self,
-        command: SequentialHttpStartCommand,
-        *,
-        verified_authority_scope: str,
-    ) -> SequentialHttpStartIdempotencyInput: ...
-
-    def start(
-        self,
-        command: SequentialHttpStartCommand,
-        *,
-        live_control: SequentialHttpLiveControlPublication,
-    ) -> AgentRunSequentialCommandResult: ...
-
-    def abandon(self, reason: SequentialHttpChallengeAbandonReason) -> None: ...
-
-    def close(self) -> None: ...
-
-
-class SequentialHttpChallengeOwnerFactory(Protocol):
-    """Thread-safe non-retaining factory invoked only on the lane thread.
-
-    Production factories must not index or persist returned owners. The lane is
-    their sole process-local custody root.
-    """
-
-    def create_owner(self) -> SequentialHttpChallengeOwner: ...
-
-
-class _SequentialHttpChallengeManagerPort(Protocol):
-    def _register_prepared(
-        self,
-        *,
-        challenge_id: str,
-        lane: _SequentialHttpChallengeLane,
-    ) -> bool: ...
-
-    def _register_live_control(
-        self,
-        *,
-        challenge_id: str,
-        job_id: str,
-        lane: _SequentialHttpChallengeLane,
-    ) -> None: ...
-
-    def _lane_closed(
-        self,
-        *,
-        challenge_id: str | None,
-        job_id: str | None,
-        lane: _SequentialHttpChallengeLane,
-        settlement_failed: bool,
-    ) -> None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class _InitialApprovalEnvelope:
-    command: SequentialHttpInitialApprovalCommand
-    reply: _TypedReply[SequentialRunApprovalDecisionResult]
-
-
-@dataclass(frozen=True, slots=True)
-class _InitialApprovalClassificationEnvelope:
-    reply: _TypedReply[SequentialRunApprovalDecisionResult]
-
-
-@dataclass(frozen=True, slots=True)
-class _StartEnvelope:
-    preflight: SequentialHttpStartPreflight
-    reply: _TypedReply[AgentRunSequentialCommandResult]
-
-
-@dataclass(frozen=True, slots=True)
-class _StartPreflightEnvelope:
-    command: SequentialHttpStartCommand
-    verified_authority_scope: str
-    idempotency_key: str
-    reply: _TypedReply[SequentialHttpStartPreflight]
-
-
-@dataclass(frozen=True, slots=True)
-class _AbandonEnvelope:
-    reason: SequentialHttpChallengeAbandonReason
-
-
-type _LaneCommand = (
-    _InitialApprovalEnvelope
-    | _InitialApprovalClassificationEnvelope
-    | _StartPreflightEnvelope
-    | _StartEnvelope
-    | _AbandonEnvelope
-)
-
-
-class _SequentialHttpChallengeLane:
+class _SequentialHttpChallengeLane(
+    _SequentialHttpChallengeSubmissionMixin,
+    _SequentialHttpResponseConstructionReleaseLaneMixin,
+):
     __slots__ = (
         "_abandon_retry_seconds",
         "_challenge_id",
@@ -202,6 +118,7 @@ class _SequentialHttpChallengeLane:
         "_max_wake_seconds",
         "_preparation_reply",
         "_request",
+        "_response_construction_release_state",
         "_settlement_failed",
         "_settlement_max_attempts",
         "_shutdown_requested",
@@ -219,8 +136,8 @@ class _SequentialHttpChallengeLane:
         *,
         manager: _SequentialHttpChallengeManagerPort,
         factory: SequentialHttpChallengeOwnerFactory,
-        request: SequentialRunPrepareRequest,
-        preparation_reply: _TypedReply[SequentialHttpChallengePreparationResult],
+        request: (SequentialRunPrepareRequest | SequentialRunResponseConstructionPrepareRequest),
+        preparation_reply: _TypedReply[Any],
         utc_now: Any,
         max_wake_seconds: float,
         abandon_retry_seconds: float,
@@ -237,6 +154,9 @@ class _SequentialHttpChallengeLane:
         self._commands: Queue[_LaneCommand] = Queue()
         self._lock = Lock()
         self._state = SequentialHttpChallengeLaneState.CREATING
+        self._response_construction_release_state = _new_response_construction_release_lane_state(
+            selected=type(request) is SequentialRunResponseConstructionPrepareRequest
+        )
         self._start_reserved = False
         self._start_preflights: set[SequentialHttpStartPreflight] = set()
         self._start_preflight_pending = 0
@@ -261,72 +181,6 @@ class _SequentialHttpChallengeLane:
 
     def join(self, timeout_seconds: float) -> None:
         self._thread.join(timeout_seconds)
-
-    def submit_initial_approval(
-        self,
-        command: SequentialHttpInitialApprovalCommand,
-    ) -> _TypedReply[SequentialRunApprovalDecisionResult]:
-        reply: _TypedReply[SequentialRunApprovalDecisionResult] = _TypedReply()
-        with self._lock:
-            self._require_prepared_command_locked()
-            self._commands.put(_InitialApprovalEnvelope(command, reply))
-        return reply
-
-    def submit_start_preflight(
-        self,
-        command: SequentialHttpStartCommand,
-        *,
-        verified_authority_scope: str,
-        idempotency_key: str,
-    ) -> _TypedReply[SequentialHttpStartPreflight]:
-        reply: _TypedReply[SequentialHttpStartPreflight] = _TypedReply()
-        with self._lock:
-            self._require_prepared_command_locked()
-            if (
-                self._start_preflight_pending + len(self._start_preflights)
-                >= _MAX_PENDING_IDEMPOTENCY_PREFLIGHTS
-            ):
-                raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            self._start_preflight_pending += 1
-            self._commands.put(
-                _StartPreflightEnvelope(
-                    command,
-                    verified_authority_scope,
-                    idempotency_key,
-                    reply,
-                )
-            )
-        return reply
-
-    def submit_start(
-        self,
-        preflight: SequentialHttpStartPreflight,
-        reservation: SequentialHttpIdempotencyReservationEvidence,
-    ) -> _TypedReply[AgentRunSequentialCommandResult]:
-        try:
-            if type(preflight) is not SequentialHttpStartPreflight:
-                raise TypeError(HTTP_OWNER_UNAVAILABLE)
-            preflight._require_fresh_reservation(reservation)
-        except Exception:
-            raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE) from None
-        reply: _TypedReply[AgentRunSequentialCommandResult] = _TypedReply()
-        with self._lock:
-            self._require_prepared_command_locked()
-            if preflight not in self._start_preflights:
-                raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            self._start_preflights.clear()
-            self._start_reserved = True
-            self._commands.put(_StartEnvelope(preflight, reply))
-        return reply
-
-    def submit_initial_approval_classification(
-        self,
-    ) -> _TypedReply[SequentialRunApprovalDecisionResult]:
-        reply: _TypedReply[SequentialRunApprovalDecisionResult] = _TypedReply()
-        with self._lock:
-            self._require_prepared_command_locked()
-            self._commands.put(_InitialApprovalClassificationEnvelope(reply))
-        return reply
 
     def get_computer_operation_approval(
         self,
@@ -473,9 +327,24 @@ class _SequentialHttpChallengeLane:
         owner: SequentialHttpChallengeOwner | None = None
         try:
             owner = self._factory.create_owner()
-            _require_owner(owner)
-            preparation = revalidate_challenge_preparation(owner.prepare(self._request))
-            if preparation.state is not SequentialRunInitialChallengePreparationState.PREPARED:
+            if type(self._request) is SequentialRunPrepareRequest:
+                _require_owner(owner, selected=False)
+                preparation = revalidate_challenge_preparation(owner.prepare(self._request))
+                prepared = (
+                    preparation.state is SequentialRunInitialChallengePreparationState.PREPARED
+                )
+            elif type(self._request) is SequentialRunResponseConstructionPrepareRequest:
+                _require_owner(owner, selected=True)
+                preparation = revalidate_response_construction_challenge_preparation(
+                    owner.prepare_response_construction(self._request)
+                )
+                prepared = (
+                    preparation.state
+                    is SequentialRunResponseConstructionInitialChallengePreparationState.PREPARED
+                )
+            else:  # pragma: no cover - constructor family invariant
+                raise TypeError(HTTP_OWNER_UNAVAILABLE)
+            if not prepared:
                 self._abandon_and_close(
                     owner,
                     reason=SequentialHttpChallengeAbandonReason.PREPARATION_FAILED,
@@ -488,7 +357,8 @@ class _SequentialHttpChallengeLane:
             if challenge_id is None or expires_at is None:
                 raise TypeError(HTTP_OWNER_UNAVAILABLE)
             self._challenge_id = challenge_id
-            self._start_idempotency_input = _start_input_from_preparation(preparation)
+            if type(preparation) is SequentialHttpChallengePreparationResult:
+                self._start_idempotency_input = _start_input_from_preparation(preparation)
             with self._lock:
                 shutdown_requested = self._shutdown_requested
             if shutdown_requested or not self._manager._register_prepared(
@@ -526,6 +396,7 @@ class _SequentialHttpChallengeLane:
             self._live_control.close_from_owner_thread()
             with self._lock:
                 self._state = SequentialHttpChallengeLaneState.CLOSED
+                self._response_construction_release_state.close()
                 self._start_preflights.clear()
                 self._cancellation_preflights.clear()
                 self._start_idempotency_input = None
@@ -595,11 +466,27 @@ class _SequentialHttpChallengeLane:
                 if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
                     return
                 continue
+            if type(command) is _ResponseConstructionInitialApprovalEnvelope:
+                self._handle_response_construction_initial_approval(owner, command)
+                if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
+                    return
+                continue
+            if type(command) is _ResponseConstructionInitialApprovalClassificationEnvelope:
+                self._handle_response_construction_initial_approval_classification(owner, command)
+                if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
+                    return
+                continue
             if type(command) is _StartPreflightEnvelope:
                 self._handle_start_preflight(owner, command)
                 continue
+            if type(command) is _ResponseConstructionStartPreflightEnvelope:
+                self._handle_response_construction_start_preflight(owner, command)
+                continue
             if type(command) is _StartEnvelope:
                 self._handle_start(owner, command)
+                return
+            if type(command) is _ResponseConstructionStartEnvelope:
+                self._handle_response_construction_start(owner, command)
                 return
             raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
 
@@ -641,6 +528,39 @@ class _SequentialHttpChallengeLane:
                 SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
             )
 
+    def _handle_response_construction_start_preflight(
+        self,
+        owner: SequentialHttpChallengeOwner,
+        envelope: _ResponseConstructionStartPreflightEnvelope,
+    ) -> None:
+        pending_released = False
+        try:
+            preflight = _new_response_construction_start_preflight(
+                command=envelope.command,
+                idempotency_input=owner.preflight_response_construction_start(
+                    envelope.command,
+                    verified_authority_scope=envelope.verified_authority_scope,
+                ),
+                expected_idempotency_input=envelope.expected_idempotency_input,
+                idempotency_key=envelope.idempotency_key,
+                verified_authority_scope=envelope.verified_authority_scope,
+            )
+            self._register_response_construction_start_preflight(preflight)
+            with self._lock:
+                self._require_prepared_command_locked(selected=True)
+                if self._start_preflight_pending < 1:
+                    raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+                self._start_preflight_pending -= 1
+                pending_released = True
+            envelope.reply.set_result(preflight)
+        except BaseException:
+            with self._lock:
+                if not pending_released and self._start_preflight_pending > 0:
+                    self._start_preflight_pending -= 1
+            envelope.reply.set_exception(
+                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            )
+
     def _handle_initial_approval(
         self,
         owner: SequentialHttpChallengeOwner,
@@ -670,6 +590,46 @@ class _SequentialHttpChallengeLane:
             self._apply_initial_approval_outcome(
                 owner,
                 outcome=owner.classify_initial_approval(),
+                reply=envelope.reply,
+            )
+        except BaseException:
+            envelope.reply.set_exception(
+                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            )
+            self._abandon_and_close(
+                owner,
+                reason=SequentialHttpChallengeAbandonReason.APPROVAL_TERMINAL,
+            )
+
+    def _handle_response_construction_initial_approval(
+        self,
+        owner: SequentialHttpChallengeOwner,
+        envelope: _ResponseConstructionInitialApprovalEnvelope,
+    ) -> None:
+        try:
+            self._apply_initial_approval_outcome(
+                owner,
+                outcome=owner.decide_response_construction_initial_approval(envelope.command),
+                reply=envelope.reply,
+            )
+        except BaseException:
+            envelope.reply.set_exception(
+                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            )
+            self._abandon_and_close(
+                owner,
+                reason=SequentialHttpChallengeAbandonReason.APPROVAL_TERMINAL,
+            )
+
+    def _handle_response_construction_initial_approval_classification(
+        self,
+        owner: SequentialHttpChallengeOwner,
+        envelope: _ResponseConstructionInitialApprovalClassificationEnvelope,
+    ) -> None:
+        try:
+            self._apply_initial_approval_outcome(
+                owner,
+                outcome=owner.classify_response_construction_initial_approval(),
                 reply=envelope.reply,
             )
         except BaseException:
@@ -754,6 +714,56 @@ class _SequentialHttpChallengeLane:
                 reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
             )
 
+    def _handle_response_construction_start(
+        self,
+        owner: SequentialHttpChallengeOwner,
+        envelope: _ResponseConstructionStartEnvelope,
+    ) -> None:
+        command = envelope.preflight._command_for_selected_owner()
+        if command.challenge_packet.challenge_id != self._challenge_id:
+            envelope.reply.set_exception(
+                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            )
+            self._abandon_and_close(
+                owner,
+                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
+            )
+            return
+        try:
+            result = owner.start_response_construction(
+                command,
+                command_input=envelope.preflight.idempotency_input,
+                release_custody=envelope.release_custody,
+                live_control=SequentialHttpLiveControlPublication(self._live_control),
+                response_producer=envelope.response_producer,
+            )
+            if result is not None:
+                raise TypeError(HTTP_OWNER_UNAVAILABLE)
+            if not self._close_owner(owner):
+                raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
+            envelope.reply.set_result(True)
+        except SequentialHttpChallengeStartError as exc:
+            if (
+                type(exc) is SequentialHttpChallengeStartError
+                and type(exc.disposition) is SequentialHttpChallengeStartDisposition
+            ):
+                error: BaseException = SequentialHttpChallengeStartError(exc.disposition)
+            else:
+                error = SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            envelope.reply.set_exception(error)
+            self._abandon_and_close(
+                owner,
+                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
+            )
+        except BaseException:
+            envelope.reply.set_exception(
+                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            )
+            self._abandon_and_close(
+                owner,
+                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
+            )
+
     def _abandon_and_close(
         self,
         owner: SequentialHttpChallengeOwner,
@@ -794,11 +804,12 @@ class _SequentialHttpChallengeLane:
     def _is_expired(self, expires_at: str) -> bool:
         return self._remaining_seconds(expires_at) <= 0.0
 
-    def _require_prepared_command_locked(self) -> None:
+    def _require_prepared_command_locked(self, *, selected: bool = False) -> None:
         if (
             self._state is not SequentialHttpChallengeLaneState.PREPARED
             or self._start_reserved
             or self._shutdown_requested
+            or self._response_construction_release_state.selected is not selected
         ):
             raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
 
@@ -832,10 +843,17 @@ class _SequentialHttpChallengeLane:
         if type(command) in {
             _InitialApprovalEnvelope,
             _InitialApprovalClassificationEnvelope,
+            _ResponseConstructionInitialApprovalEnvelope,
+            _ResponseConstructionInitialApprovalClassificationEnvelope,
             _StartPreflightEnvelope,
+            _ResponseConstructionStartPreflightEnvelope,
             _StartEnvelope,
+            _ResponseConstructionStartEnvelope,
         }:
-            if type(command) is _StartPreflightEnvelope:
+            if type(command) in {
+                _StartPreflightEnvelope,
+                _ResponseConstructionStartPreflightEnvelope,
+            }:
                 with self._lock:
                     if self._start_preflight_pending > 0:
                         self._start_preflight_pending -= 1
@@ -850,62 +868,6 @@ class _SequentialHttpChallengeLane:
             except Empty:
                 return
             self._reject_command(pending)
-
-
-class _TypedReply[T]:
-    __slots__ = ("_error", "_event", "_lock", "_ready", "_taken", "_value")
-
-    def __init__(self) -> None:
-        self._lock = Lock()
-        self._event = Event()
-        self._ready = False
-        self._taken = False
-        self._value: T | None = None
-        self._error: BaseException | None = None
-
-    def set_result(self, value: T) -> None:
-        with self._lock:
-            if self._ready or self._taken:
-                return
-            self._ready = True
-            self._value = value
-            self._event.set()
-
-    def set_exception(self, error: BaseException) -> None:
-        with self._lock:
-            if self._ready or self._taken:
-                return
-            self._ready = True
-            self._error = error
-            self._event.set()
-
-    def take(
-        self,
-        *,
-        abort_event: Event,
-        max_wake_seconds: float,
-    ) -> T:
-        if type(abort_event) is not Event or max_wake_seconds <= 0.0:
-            raise TypeError(HTTP_OWNER_UNAVAILABLE)
-        while not self._event.wait(max_wake_seconds):
-            if abort_event.is_set():
-                with self._lock:
-                    if not self._ready:
-                        self._taken = True
-                        raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-        with self._lock:
-            if self._taken:
-                raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            self._taken = True
-            error = self._error
-            value = self._value
-            self._error = None
-            self._value = None
-        if error is not None:
-            raise error
-        if value is None:
-            raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-        return value
 
 
 def _start_input_from_preparation(
@@ -928,16 +890,27 @@ def _start_input_from_preparation(
     )
 
 
-def _require_owner(value: object) -> None:
-    for name in (
-        "prepare",
-        "decide_initial_approval",
-        "classify_initial_approval",
-        "preflight_start",
-        "start",
-        "abandon",
-        "close",
-    ):
+def _require_owner(value: object, *, selected: bool) -> None:
+    if type(selected) is not bool:
+        raise TypeError(HTTP_OWNER_UNAVAILABLE)
+    family = (
+        (
+            "prepare_response_construction",
+            "decide_response_construction_initial_approval",
+            "classify_response_construction_initial_approval",
+            "preflight_response_construction_start",
+            "start_response_construction",
+        )
+        if selected
+        else (
+            "prepare",
+            "decide_initial_approval",
+            "classify_initial_approval",
+            "preflight_start",
+            "start",
+        )
+    )
+    for name in (*family, "abandon", "close"):
         if not callable(getattr(value, name, None)):
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
 

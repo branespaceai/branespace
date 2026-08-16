@@ -655,6 +655,56 @@ class _PreparedMemoryProfileCoordination:
         with suppress(BaseException):
             execution_identity._retire_plan_from_coordination(plan)
 
+    def _revoke_for_sequential_response_construction_cleanup(self) -> None:
+        """Retry proof-bearing process-local retirement for selected-v2 cleanup."""
+
+        with self.__lock:
+            capsule = self.__capsule
+            caller_seal = self.__caller_seal
+            execution_identity = self.__execution_identity
+            plan = self.__plan
+            if all(value is None for value in (capsule, caller_seal, execution_identity, plan)):
+                self.__state = "revoked"
+                return
+            if self.__state not in {"ready", "claimed", "revoked", "cleanup_pending"}:
+                raise _unavailable() from None
+            self.__state = "cleanup_pending"
+        if capsule is not None:
+            try:
+                capsule._revoke_for_sequential_response_construction_cleanup()
+            except BaseException:
+                pass
+            else:
+                capsule = None
+        if caller_seal is not None:
+            try:
+                caller_seal._revoke()
+            except BaseException:
+                pass
+            else:
+                caller_seal = None
+        if execution_identity is not None and plan is not None:
+            try:
+                execution_identity._retire_plan_from_response_construction_cleanup(plan)
+            except BaseException:
+                pass
+            else:
+                execution_identity = plan = None
+        with self.__lock:
+            self.__capsule = capsule
+            self.__caller_seal = caller_seal
+            self.__execution_identity = execution_identity
+            self.__plan = plan
+            if any(value is not None for value in (capsule, caller_seal, execution_identity, plan)):
+                self.__state = "cleanup_pending"
+                failed = True
+            else:
+                self.__participant_seals = ()
+                self.__state = "revoked"
+                failed = False
+        if failed:
+            raise _unavailable() from None
+
     def __revalidate_snapshot(self, *, expected_state: str) -> None:
         with self.__lock:
             if self.__state != expected_state:

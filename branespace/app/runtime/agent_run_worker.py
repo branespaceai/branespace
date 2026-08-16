@@ -53,6 +53,13 @@ from branespace.app.runtime.agent_run_worker_protocol import (
 from branespace.app.runtime.agent_run_worker_recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.agent_run_worker_response_construction import (  # noqa: F401
+    _RESPONSE_CONSTRUCTION_WORKER_HANDOFF_UNAVAILABLE,
+    _AgentRunSequentialWorkerResponseConstructionHandoff,
+    _launch_agent_run_sequential_worker_into_response_construction_handoff,
+    _open_agent_run_sequential_worker_response_construction_handoff,
+    _retry_agent_run_sequential_worker_response_construction_cleanup,
+)
 from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _FINAL_RESULT_KIND,
     _OPERATION_REQUEST_KIND,
@@ -70,7 +77,6 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 )
 
 __all__: tuple[str, ...] = ()
-
 _WORKER_MODULE = "branespace.app.runtime.agent_run_worker_process"
 
 
@@ -436,6 +442,9 @@ class AgentRunSequentialWorkerBootstrapSession:
         if not termination.reaped:
             raise AgentRunSequentialWorkerUnavailableError from None
 
+    def _retry_termination_for_response_construction_cleanup(self) -> None:
+        _retry_agent_run_sequential_worker_response_construction_cleanup(self)
+
     def __enter__(self) -> AgentRunSequentialWorkerBootstrapSession:
         if not self.is_ready:
             raise AgentRunSequentialWorkerUnavailableError from None
@@ -489,11 +498,30 @@ def launch_agent_run_sequential_worker(
 ) -> AgentRunSequentialWorkerBootstrapSession:
     """Resolve one exact child handler and return only after identity proof."""
 
+    launched = _launch_agent_run_sequential_worker(
+        app_home=app_home,
+        recipe=recipe,
+        response_construction_handoff=None,
+    )
+    if type(launched) is not AgentRunSequentialWorkerBootstrapSession:
+        raise AgentRunSequentialWorkerUnavailableError from None
+    return launched
+
+
+def _launch_agent_run_sequential_worker(
+    *,
+    app_home: Path,
+    recipe: AgentRunSequentialWorkerLaunchRecipe,
+    response_construction_handoff: (_AgentRunSequentialWorkerResponseConstructionHandoff | None),
+) -> AgentRunSequentialWorkerBootstrapSession | None:
+    """Launch once, optionally publishing into a caller-retained destination."""
+
     parent_control: socket.socket | None = None
     child_control: socket.socket | None = None
     parent_liveness: socket.socket | None = None
     child_liveness: socket.socket | None = None
     process: subprocess.Popen[bytes] | None = None
+    session: AgentRunSequentialWorkerBootstrapSession | None = None
     spawn_attempted = False
     launch_nonce: str | None = None
     try:
@@ -503,6 +531,13 @@ def launch_agent_run_sequential_worker(
             raise ValueError("sequential agent workers require POSIX.")
         if hasattr(signal, "SIGCHLD") and signal.getsignal(signal.SIGCHLD) is not signal.SIG_DFL:
             raise ValueError("sequential agent worker SIGCHLD ownership is unavailable.")
+        if response_construction_handoff is not None:
+            if (
+                type(response_construction_handoff)
+                is not _AgentRunSequentialWorkerResponseConstructionHandoff
+            ):
+                raise TypeError(_RESPONSE_CONSTRUCTION_WORKER_HANDOFF_UNAVAILABLE)
+            response_construction_handoff._bind()
         parent_pid = os.getpid()
         launch_nonce = str(uuid4())
         launch = _seal_launch(
@@ -565,11 +600,23 @@ def launch_agent_run_sequential_worker(
             process=process,
             identity=actual_identity,
         )
+        if response_construction_handoff is not None:
+            response_construction_handoff._deposit(session)
+            response_construction_handoff._publish(session)
         parent_control = None
         parent_liveness = None
         process = None
-        return session
+        return session if response_construction_handoff is None else None
     except BaseException:
+        if (
+            response_construction_handoff is not None
+            and session is not None
+            and response_construction_handoff._recover_publication(session)
+        ):
+            parent_control = None
+            parent_liveness = None
+            process = None
+            return None
         for endpoint in (
             parent_control,
             child_control,

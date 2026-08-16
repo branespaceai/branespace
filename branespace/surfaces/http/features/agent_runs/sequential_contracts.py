@@ -16,6 +16,9 @@ from typing import Any, Protocol
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandResult,
 )
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+    SequentialRunResponseConstructionPrepareResult,
+)
 from branespace.kernel.domain.agents.sequential_run_challenge_states import (
     SequentialRunApprovalDecisionResult,
 )
@@ -69,6 +72,61 @@ class SequentialRunChallengePreparationProjection:
 
     def __repr__(self) -> str:
         return f"<SequentialRunChallengePreparationProjection state={self.state.value}>"
+
+
+class SequentialRunResponseConstructionChallengePreparationState(StrEnum):
+    PREPARED = "prepared"
+    CLEANUP_REQUIRED = "cleanup_required"
+    RESOURCE_QUARANTINED = "resource_quarantined"
+    APPROVED_EXISTS = "approved_exists"
+    ACTIVE_LIMIT_REACHED = "active_limit_reached"
+    UNAVAILABLE = "unavailable"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialRunResponseConstructionChallengePreparationProjection:
+    """Exact selected-v2 preparation projection; never carries private custody."""
+
+    state: SequentialRunResponseConstructionChallengePreparationState
+    prepare_result: SequentialRunResponseConstructionPrepareResult | None
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not SequentialRunResponseConstructionChallengePreparationState:
+            raise TypeError("response-construction challenge preparation state is invalid.")
+        prepared = self.state is SequentialRunResponseConstructionChallengePreparationState.PREPARED
+        if prepared != (
+            type(self.prepare_result) is SequentialRunResponseConstructionPrepareResult
+        ):
+            raise ValueError("response-construction challenge preparation projection is invalid.")
+
+    def __repr__(self) -> str:
+        return (
+            "<SequentialRunResponseConstructionChallengePreparationProjection "
+            f"state={self.state.value}>"
+        )
+
+
+class SequentialHttpResponseConstructionTransport(Protocol):
+    """Already-canonical one-attempt selected-v2 HTTP transport payload."""
+
+    @property
+    def status_code(self) -> int: ...
+
+    @property
+    def body(self) -> bytes: ...
+
+    @property
+    def content_type(self) -> str: ...
+
+    @property
+    def cache_control(self) -> str: ...
+
+
+class SequentialHttpResponseConstructionHandoff(Protocol):
+    """Opaque route-facing custody consumed exactly once by ``take``."""
+
+    def take(self) -> SequentialHttpResponseConstructionTransport: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +279,24 @@ class SequentialAgentRunsHttpEndpoint(Protocol):
         prepare_request_payload: Mapping[str, Any],
     ) -> SequentialRunChallengePreparationProjection: ...
 
+    async def prepare_response_construction_challenge(
+        self,
+        *,
+        authority_scope: str,
+        shell_origin: str | None,
+        prepare_request_payload: Mapping[str, Any],
+    ) -> SequentialRunResponseConstructionChallengePreparationProjection: ...
+
     async def decide_initial_approval(
+        self,
+        *,
+        authority_scope: str,
+        shell_origin: str,
+        challenge_id: str,
+        decision_payload: Mapping[str, Any],
+    ) -> SequentialRunApprovalDecisionResult: ...
+
+    async def decide_response_construction_initial_approval(
         self,
         *,
         authority_scope: str,
@@ -237,6 +312,14 @@ class SequentialAgentRunsHttpEndpoint(Protocol):
         idempotency_key: str,
         challenge_packet_payload: Mapping[str, Any],
     ) -> AgentRunSequentialCommandResult: ...
+
+    async def start_response_construction(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        challenge_packet_payload: Mapping[str, Any],
+    ) -> SequentialHttpResponseConstructionHandoff: ...
 
     async def pending_computer_operation_approval(
         self,
@@ -279,12 +362,16 @@ __all__ = (
     "ProfileAwareAgentRunInspectionKind",
     "ProfileAwareAgentRunInspectionProjection",
     "SequentialAgentRunsHttpEndpoint",
+    "SequentialHttpResponseConstructionHandoff",
+    "SequentialHttpResponseConstructionTransport",
     "SequentialComputerOperationApprovalDecisionProjection",
     "SequentialComputerOperationApprovalDecisionState",
     "SequentialComputerOperationApprovalQueryProjection",
     "SequentialComputerOperationApprovalQueryState",
     "SequentialRunChallengePreparationProjection",
     "SequentialRunChallengePreparationState",
+    "SequentialRunResponseConstructionChallengePreparationProjection",
+    "SequentialRunResponseConstructionChallengePreparationState",
     "SequentialRunCompositionOptionsProjection",
     "SequentialRunComputerOptionProjection",
     "SequentialRunMemoryBoundOptionProjection",

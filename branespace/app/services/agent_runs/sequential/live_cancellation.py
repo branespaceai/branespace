@@ -222,6 +222,7 @@ class _SequentialAgentLiveCancellationControlSlot:
             raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
         with self._lock:
             if self._state == "closed":
+                self._condition.notify_all()
                 return
             self._control = None
             self._state = "closed"

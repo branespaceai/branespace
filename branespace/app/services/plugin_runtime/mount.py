@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from threading import RLock
+from typing import NoReturn
 
 from branespace.bootstrap.home.paths import resolve_home
 
@@ -11,6 +13,7 @@ from .computer_mounts import (
     MountedComputerResourceCatalog,
     mount_computer_resources,
 )
+from .computer_stop_evidence import _MountedComputerResourceCatalogStopOwner
 from .dtos import (
     AppLifecycleHookDeliveryInspectionResult,
     AppLifecycleSignalDeliveryInspectionResult,
@@ -26,7 +29,85 @@ from .queries import (
     runtime_inspection_from_loading_result,
 )
 from .runtime_loading import load_plugin_runtime_providers
-from .scopes import PluginRuntimeOperationScope, PluginRuntimeOperationScopeRegistry
+from .scopes import (
+    PluginRuntimeOperationScope,
+    PluginRuntimeOperationScopeRegistry,
+    _mint_plugin_runtime_stop_evidence,
+    _PluginRuntimeStopEvidence,
+    _require_plugin_runtime_stop_evidence,
+)
+
+_RUNTIME_STOP_BINDING_GUARD = object()
+_RUNTIME_STOP_UNAVAILABLE = "mounted plugin runtime stop evidence is unavailable."
+
+
+class _MountedPluginRuntimeStopBinding:
+    """Exact runtime generation retained before selected cleanup can begin."""
+
+    __slots__ = (
+        "_catalog",
+        "_catalog_stop_owner",
+        "_operation_scope_registry",
+        "_runtime",
+        "_runtime_scope",
+        "_runtime_seal",
+    )
+    __hash__ = None
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        runtime: MountedPluginRuntime,
+        runtime_seal: object,
+        operation_scope_registry: PluginRuntimeOperationScopeRegistry,
+        catalog: MountedComputerResourceCatalog,
+        catalog_stop_owner: _MountedComputerResourceCatalogStopOwner,
+        runtime_scope: PluginRuntimeOperationScope,
+    ) -> None:
+        if (
+            _guard is not _RUNTIME_STOP_BINDING_GUARD
+            or runtime_seal is not runtime._stop_token
+            or type(operation_scope_registry) is not PluginRuntimeOperationScopeRegistry
+            or type(catalog) is not MountedComputerResourceCatalog
+            or type(catalog_stop_owner) is not _MountedComputerResourceCatalogStopOwner
+            or type(runtime_scope) is not PluginRuntimeOperationScope
+            or runtime_scope.active is not True
+        ):
+            del (
+                _guard,
+                runtime,
+                runtime_seal,
+                operation_scope_registry,
+                catalog,
+                catalog_stop_owner,
+                runtime_scope,
+            )
+            raise TypeError(_RUNTIME_STOP_UNAVAILABLE) from None
+        object.__setattr__(self, "_runtime", runtime)
+        object.__setattr__(self, "_runtime_seal", runtime_seal)
+        object.__setattr__(self, "_operation_scope_registry", operation_scope_registry)
+        object.__setattr__(self, "_catalog", catalog)
+        object.__setattr__(self, "_catalog_stop_owner", catalog_stop_owner)
+        object.__setattr__(self, "_runtime_scope", runtime_scope)
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(_RUNTIME_STOP_UNAVAILABLE) from None
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        del memo
+        raise TypeError(_RUNTIME_STOP_UNAVAILABLE) from None
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError(_RUNTIME_STOP_UNAVAILABLE) from None
+
+    def __repr__(self) -> str:
+        return "<mounted plugin runtime stop binding>"
+
+    def __setattr__(self, name: str, value: object) -> NoReturn:
+        del name, value
+        raise AttributeError(_RUNTIME_STOP_UNAVAILABLE) from None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -58,6 +139,38 @@ class MountedPluginRuntime:
     )
     _start_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _stop_lock: RLock = field(
+        default_factory=RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _stop_token: object = field(default_factory=object, init=False, repr=False, compare=False)
+    _stop_evidence: _PluginRuntimeStopEvidence | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _stop_binding: _MountedPluginRuntimeStopBinding | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _stop_receipt: (
+        tuple[
+            _MountedPluginRuntimeStopBinding,
+            _PluginRuntimeStopEvidence,
+            _PluginRuntimeStopEvidence,
+        ]
+        | None
+    ) = field(
+        default=None,
         init=False,
         repr=False,
         compare=False,
@@ -134,9 +247,178 @@ class MountedPluginRuntime:
 
     async def stop(self) -> None:
         try:
-            self._computer_resources.stop()
-        finally:
             self._operation_scope_registry.stop()
+        finally:
+            self._computer_resources.stop()
+
+    def _open_stop_binding(self) -> _MountedPluginRuntimeStopBinding:
+        with self._stop_lock:
+            binding = self._stop_binding
+            if binding is not None:
+                _require_mounted_plugin_runtime_stop_binding(
+                    mounted_runtime=self,
+                    binding=binding,
+                )
+                return binding
+            operation_scope_registry = self._operation_scope_registry
+            catalog = self._computer_resources
+            catalog_stop_owner = catalog._open_stop_owner(
+                operation_scope_registry=operation_scope_registry,
+            )
+            runtime_scope = operation_scope_registry.open_scope()
+            binding = _MountedPluginRuntimeStopBinding(
+                _guard=_RUNTIME_STOP_BINDING_GUARD,
+                runtime=self,
+                runtime_seal=self._stop_token,
+                operation_scope_registry=operation_scope_registry,
+                catalog=catalog,
+                catalog_stop_owner=catalog_stop_owner,
+                runtime_scope=runtime_scope,
+            )
+            self._stop_binding = binding
+            return binding
+
+    async def _stop_with_evidence(
+        self,
+        *,
+        binding: _MountedPluginRuntimeStopBinding,
+    ) -> _PluginRuntimeStopEvidence | None:
+        _require_mounted_plugin_runtime_stop_binding(
+            mounted_runtime=self,
+            binding=binding,
+        )
+        with self._stop_lock:
+            existing = self._stop_evidence
+            if existing is not None:
+                _require_mounted_plugin_runtime_stop_evidence(
+                    mounted_runtime=self,
+                    binding=binding,
+                    evidence=existing,
+                )
+                return existing
+            receipt = self._stop_receipt
+        if receipt is None:
+            scope_evidence = None
+            catalog_evidence = None
+            try:
+                scope_evidence = binding._operation_scope_registry._stop_with_evidence(
+                    expected_inactive_scope=binding._runtime_scope,
+                )
+            finally:
+                catalog_evidence = binding._catalog._stop_with_evidence(
+                    stop_owner=binding._catalog_stop_owner,
+                )
+            if catalog_evidence is None:
+                return None
+            receipt = (binding, scope_evidence, catalog_evidence)
+            with self._stop_lock:
+                retained_receipt = self._stop_receipt
+                if retained_receipt is None:
+                    self._stop_receipt = receipt
+                elif any(
+                    retained is not supplied
+                    for retained, supplied in zip(retained_receipt, receipt, strict=True)
+                ):
+                    raise RuntimeError(_RUNTIME_STOP_UNAVAILABLE) from None
+                else:
+                    receipt = retained_receipt
+        _require_mounted_plugin_runtime_stop_receipt(
+            mounted_runtime=self,
+            binding=binding,
+            receipt=receipt,
+        )
+        with self._stop_lock:
+            existing = self._stop_evidence
+            if existing is None:
+                evidence = _mint_plugin_runtime_stop_evidence(
+                    owner_seal=self._stop_token,
+                )
+                self._stop_evidence = evidence
+                return evidence
+            _require_mounted_plugin_runtime_stop_evidence(
+                mounted_runtime=self,
+                binding=binding,
+                evidence=existing,
+            )
+            return existing
+
+
+def _require_mounted_plugin_runtime_stop_binding(
+    *,
+    mounted_runtime: object,
+    binding: object,
+) -> None:
+    if (
+        type(mounted_runtime) is not MountedPluginRuntime
+        or type(binding) is not _MountedPluginRuntimeStopBinding
+        or binding is not mounted_runtime._stop_binding
+        or binding._runtime is not mounted_runtime
+        or binding._runtime_seal is not mounted_runtime._stop_token
+    ):
+        raise RuntimeError(_RUNTIME_STOP_UNAVAILABLE) from None
+
+
+def _require_mounted_plugin_runtime_stop_scope(
+    *,
+    mounted_runtime: object,
+    binding: object,
+) -> PluginRuntimeOperationScope:
+    _require_mounted_plugin_runtime_stop_binding(
+        mounted_runtime=mounted_runtime,
+        binding=binding,
+    )
+    scope = binding._runtime_scope
+    if scope.active is not True:
+        raise RuntimeError(_RUNTIME_STOP_UNAVAILABLE) from None
+    return scope
+
+
+def _require_mounted_plugin_runtime_stop_receipt(
+    *,
+    mounted_runtime: MountedPluginRuntime,
+    binding: _MountedPluginRuntimeStopBinding,
+    receipt: object,
+) -> None:
+    if (
+        type(receipt) is not tuple
+        or len(receipt) != 3
+        or receipt is not mounted_runtime._stop_receipt
+        or receipt[0] is not binding
+    ):
+        raise RuntimeError(_RUNTIME_STOP_UNAVAILABLE) from None
+    binding._operation_scope_registry._require_stop_evidence(
+        receipt[1],
+        expected_inactive_scope=binding._runtime_scope,
+    )
+    binding._catalog._require_stop_evidence(
+        stop_owner=binding._catalog_stop_owner,
+        evidence=receipt[2],
+    )
+
+
+def _require_mounted_plugin_runtime_stop_evidence(
+    *,
+    mounted_runtime: object,
+    binding: object,
+    evidence: object,
+) -> None:
+    _require_mounted_plugin_runtime_stop_binding(
+        mounted_runtime=mounted_runtime,
+        binding=binding,
+    )
+    with mounted_runtime._stop_lock:
+        if evidence is not mounted_runtime._stop_evidence:
+            raise RuntimeError(_RUNTIME_STOP_UNAVAILABLE) from None
+        _require_plugin_runtime_stop_evidence(
+            evidence,
+            owner_seal=mounted_runtime._stop_token,
+        )
+        receipt = mounted_runtime._stop_receipt
+    _require_mounted_plugin_runtime_stop_receipt(
+        mounted_runtime=mounted_runtime,
+        binding=binding,
+        receipt=receipt,
+    )
 
 
 def mount_plugin_runtime(

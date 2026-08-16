@@ -326,6 +326,7 @@ def _admit_memory_recall_profile_plan(
     mounted_runtime: MountedPluginRuntime,
     prebinding_plan: _MemoryRecallPrebindingPlan,
     admission_lease: _MemoryRecallProfilePlanAdmissionLease,
+    _retain_for_response_construction: bool = False,
 ) -> _AdmittedMemoryRecallProfilePlan:
     """Admit one exact Memory-aware Recall plan without generic caller authority."""
 
@@ -380,6 +381,12 @@ def _admit_memory_recall_profile_plan(
             fence=fence,
             final_plan=plan,
             admissions=tuple(lane_admissions),
+            response_construction_pair=(
+                lease._response_construction_pair_custody()
+                if _retain_for_response_construction
+                else None
+            ),
+            response_construction_role="recall",
         )
         lease._complete(plan=plan)
         return _AdmittedMemoryRecallProfilePlan(
@@ -405,6 +412,7 @@ def _admit_memory_observe_profile_plan(
     mounted_runtime: MountedPluginRuntime,
     prebinding_plan: _MemoryObservePrebindingPlan,
     admission_lease: _MemoryObserveProfilePlanAdmissionLease,
+    _retain_for_response_construction: bool = False,
 ) -> _AdmittedMemoryObserveProfilePlan:
     """Admit one exact Memory-aware Observe plan without generic caller authority."""
 
@@ -466,6 +474,12 @@ def _admit_memory_observe_profile_plan(
             fence=fence,
             final_plan=plan,
             admissions=tuple(lane_admissions),
+            response_construction_pair=(
+                lease._response_construction_pair_custody()
+                if _retain_for_response_construction
+                else None
+            ),
+            response_construction_role="observe",
         )
         lease._complete(plan=plan)
         return _AdmittedMemoryObserveProfilePlan(
@@ -535,6 +549,8 @@ def _new_memory_profile_plan_admission_claim(
     fence: _MemoryProfileAdmissionFence,
     final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     admissions: tuple[_MemoryProfileLaneAdmission, ...],
+    response_construction_pair: object | None = None,
+    response_construction_role: str | None = None,
 ) -> _VolatileMemoryProfilePlanAdmissionClaim:
     if (
         type(fence) is not _MemoryProfileAdmissionFence
@@ -552,7 +568,9 @@ def _new_memory_profile_plan_admission_claim(
             caller_activation=fence.caller_activation,
             final_plan=final_plan,
             admissions=admissions,
-        )
+        ),
+        _response_construction_pair=response_construction_pair,
+        _response_construction_role=response_construction_role,
     )
 
 

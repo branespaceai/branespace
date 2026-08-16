@@ -12,6 +12,7 @@ from uuid import uuid4
 from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerBootstrapSession,
     AgentRunSequentialWorkerLaunchFailedError,
+    _launch_agent_run_sequential_worker_into_response_construction_handoff,
     launch_agent_run_sequential_worker,
 )
 from branespace.app.runtime.agent_run_worker_semantic_protocol import (
@@ -20,6 +21,7 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
 )
 from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
     _prepare_consumed_live_sequential_agent_run_execution,
+    _prepare_consumed_live_sequential_agent_run_execution_into_response_construction_handoff,
     _SequentialAgentRunExecutionCustody,
 )
 from branespace.app.services.agent_runs.sequential.currentness_prelaunch import (
@@ -43,6 +45,25 @@ from branespace.app.services.agent_runs.sequential.memory_observation import (
 from branespace.app.services.agent_runs.sequential.memory_observation_adapter import (
     SequentialSQLiteMemoryObservationLedger,
 )
+from branespace.app.services.agent_runs.sequential.response_construction_consumed_live import (
+    _SequentialRunResponseConstructionPlanSeal,
+    _SequentialRunResponseConstructionWorkerLaunchComposition,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_initial_memory_owner import (
+    SequentialResponseConstructionBoundMemoryRunCustody,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_memory_runtime_transfer import (
+    _SequentialResponseConstructionBoundMemoryRuntimeTransfer,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_production_launch_owner import (
+    _SequentialResponseConstructionProductionLaunchOwner,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_production_launch_result import (
+    _response_construction_launch_result,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_production_observation import (
+    _observe_known_response_construction_launch_failure,
+)
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionClaim,
 )
@@ -64,6 +85,7 @@ from branespace.kernel.domain.agents.sequential_requirements import (
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunConsumedChallengeClaim,
+    SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
@@ -394,6 +416,231 @@ def _launch_and_prepare_claimed_sequential_run(
                 worker.terminate()
         _revoke_memory(memory=memory, runtime=memory_runtime)
         return _SequentialRunProductionLaunchResult(state="outcome_unknown")
+
+
+def _launch_and_prepare_sequential_response_construction_execution(
+    *,
+    destination: _SequentialResponseConstructionProductionLaunchOwner,
+    computer_process_gates: ComputerExecutionProcessGates,
+    event_reader: object,
+) -> None:
+    """Prepare exact selected-v2 custody through the sole production seam."""
+
+    memory_runtime: _SequentialResponseConstructionBoundMemoryRuntimeTransfer | None = None
+    worker: AgentRunSequentialWorkerBootstrapSession | None = None
+    launch = session = memory = computer = None
+    try:
+        if type(destination) is not _SequentialResponseConstructionProductionLaunchOwner:
+            raise TypeError
+        launch, session, memory = destination._preparation_inputs()
+        computer = launch.computer
+        _require_exact_response_construction_launch(
+            launch=launch,
+            session=session,
+            memory=memory,
+        )
+        if memory is not None:
+            if launch.model.vault is None:
+                raise ValueError
+            memory_handoff = destination._memory_runtime_handoff()
+            memory._build_runtime_owners(
+                session=session,
+                event_reader=event_reader,
+                vault=launch.model.vault,
+                destination=memory_handoff,
+            )
+            memory_runtime = destination._claim_memory_runtime()
+            memory = None
+        prelaunch = capture_sequential_agent_prelaunch_failure_currentness_custody(
+            app_home=launch.app_home,
+            plugin_source_roots=launch.source_roots,
+            mounted_runtime=launch.mounted_runtime,
+            runtime_scope=launch.runtime_scope,
+            mounted_host_generation_id=launch.binding.payload["host_generation_id"],
+            session=session,
+            worker_recipe=launch.worker_recipe,
+            model_child=launch.model.child,
+            memory_currentness=(None if memory_runtime is None else memory_runtime.currentness),
+            fixture_computer_currentness=launch.computer_currentness,
+        )
+        semantic_input = _semantic_input_for_consumed_session(
+            composition=launch,  # type: ignore[arg-type]
+            session=session,
+        )
+        semantic_start = _preflight_agent_run_sequential_worker_semantic_start(semantic_input)
+    except BaseException:
+        _response_construction_launch_result(
+            destination=destination,
+            state="outcome_unknown",
+            computer=computer,
+            worker=None,
+            memory=memory,
+            memory_runtime=memory_runtime,
+        )
+        return
+
+    try:
+        _launch_agent_run_sequential_worker_into_response_construction_handoff(
+            app_home=launch.app_home,
+            recipe=launch.worker_recipe,
+            destination=destination._worker_launch_destination(),
+        )
+        worker = destination._claim_launched_worker()
+    except AgentRunSequentialWorkerLaunchFailedError as failure:
+        terminal = terminalize_sequential_agent_worker_launch_failure(
+            app_home=launch.app_home,
+            claim=session,
+            recipe=launch.worker_recipe,
+            cleanup_evidence=failure.cleanup_evidence,
+            currentness=prelaunch,
+            recorded_at=_now(),
+        )
+        if terminal.state == "failed":
+            observation = _observe_known_response_construction_launch_failure(
+                launch=launch,
+                memory_runtime=memory_runtime,
+                clock=_now,
+            )
+            _response_construction_launch_result(
+                destination=destination,
+                state=_launch_failure_state_after_observation(
+                    memory_mode=launch.binding.payload["memory_mode"],
+                    observation=observation,
+                ),
+                computer=computer,
+                worker=None,
+                memory=memory,
+                memory_runtime=memory_runtime,
+                terminalization=terminal,
+                observation=observation,
+            )
+        else:
+            _response_construction_launch_result(
+                destination=destination,
+                state=("outcome_unknown" if terminal.state == "outcome_unknown" else "unavailable"),
+                computer=computer,
+                worker=None,
+                memory=memory,
+                memory_runtime=memory_runtime,
+                terminalization=terminal,
+            )
+        return
+    except BaseException:
+        _response_construction_launch_result(
+            destination=destination,
+            state="outcome_unknown",
+            computer=computer,
+            worker=None,
+            memory=memory,
+            memory_runtime=memory_runtime,
+        )
+        return
+
+    try:
+        _require_exact_launched_worker(
+            worker,
+            composition=launch,  # type: ignore[arg-type]
+        )
+        launch_identity = worker.launch_identity
+        admitted_input = semantic_start._claim_for_launched_worker(
+            launch_nonce=launch_identity[9],
+            worker_generation_id=launch_identity[10],
+        )
+        if admitted_input is not semantic_input:
+            raise ValueError
+        _prepare_consumed_live_sequential_agent_run_execution_into_response_construction_handoff(
+            prebuilt_semantic_input=admitted_input,
+            app_home=launch.app_home,
+            plugin_source_roots=launch.source_roots,
+            mounted_runtime=launch.mounted_runtime,
+            runtime_scope=launch.runtime_scope,
+            initialized_session=session,
+            worker=worker,
+            request=launch.request,
+            original_input=launch.request.text_goals,
+            worker_settings=launch.worker_settings,
+            computer_plan=launch.computer_plan,
+            worker_recipe=launch.worker_recipe,
+            computer=launch.computer,
+            computer_process_gates=computer_process_gates,
+            model=launch.model,
+            memory_currentness=(None if memory_runtime is None else memory_runtime.currentness),
+            memory_recall_owner=(None if memory_runtime is None else memory_runtime.recall_owner),
+            memory_recall_revalidate=(
+                None if memory_runtime is None else memory_runtime.recall_revalidate
+            ),
+            memory_observe_owner=(None if memory_runtime is None else memory_runtime.observe_owner),
+            destination=destination._execution_custody_destination(),
+        )
+        adopted = destination._adopt_published_execution(
+            memory_runtime=memory_runtime,
+        )
+        del adopted
+        destination._publish_execution_adoption_result()
+        destination._retire_worker_launch_composition()
+        launch = session = memory = None
+        return
+    except BaseException:
+        try:
+            destination._publish_execution_adoption_result()
+            destination._retire_worker_launch_composition()
+            launch = session = memory = None
+            return
+        except BaseException:
+            pass
+        _response_construction_launch_result(
+            destination=destination,
+            state="outcome_unknown",
+            computer=computer,
+            worker=worker,
+            memory=memory,
+            memory_runtime=memory_runtime,
+        )
+
+
+def _require_exact_response_construction_launch(
+    *,
+    launch: _SequentialRunResponseConstructionWorkerLaunchComposition,
+    session: InitializedSequentialAgentSessionClaim,
+    memory: SequentialResponseConstructionBoundMemoryRunCustody | None,
+) -> None:
+    if (
+        type(launch) is not _SequentialRunResponseConstructionWorkerLaunchComposition
+        or type(session) is not InitializedSequentialAgentSessionClaim
+        or type(launch.plan_seal) is not _SequentialRunResponseConstructionPlanSeal
+    ):
+        raise TypeError(_PRODUCTION_PREPARATION_UNAVAILABLE)
+    challenge = launch.consumed_challenge
+    scope = session.delegation.scope.payload
+    if (
+        challenge.state is not SequentialRunSupervisedChallengeState.CONSUMED
+        or session.binding is not launch.binding
+        or session.authority_scope is not launch.authority_scope
+        or session.job.id != challenge.payload["job_id"]
+        or session.run.id != challenge.payload["run_id"]
+        or session.delegation.delegation_id != challenge.payload["delegation_id"]
+        or scope["challenge_id"] != challenge.challenge_id
+        or scope["invocation_id"] != challenge.payload["invocation_id"]
+        or launch.plan_seal.plan_commitment != challenge.payload["plan_commitment"]
+        or launch.plan_seal.fingerprint != challenge.payload["fingerprint"]
+        or launch.plan_seal.display_digest
+        != challenge.payload["response_construction_display_digest"]
+        or launch.preflight.display_digest != launch.plan_seal.display_digest
+        or launch.computer_binding != launch.binding.computer_binding
+        or launch.computer.binding != launch.computer_binding
+        or launch.computer.policy is not launch.computer_policy
+        or launch.computer.limits is not launch.computer_limits
+        or launch.computer_plan.payload["safe_resource_descriptor"]
+        != launch.computer._prepared_resource_for_currentness().mounted_resource.descriptor.payload
+        or launch.computer_plan.payload["delegation_expires_at"]
+        != session.delegation.scope.expires_at
+    ):
+        raise RuntimeError(_PRODUCTION_PREPARATION_UNAVAILABLE)
+    if launch.binding.payload["memory_mode"] == "disabled":
+        if memory is not None:
+            raise RuntimeError(_PRODUCTION_PREPARATION_UNAVAILABLE)
+    elif type(memory) is not SequentialResponseConstructionBoundMemoryRunCustody:
+        raise RuntimeError(_PRODUCTION_PREPARATION_UNAVAILABLE)
 
 
 def _semantic_input_for_consumed_session(

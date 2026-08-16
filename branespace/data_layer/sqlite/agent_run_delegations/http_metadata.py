@@ -10,7 +10,7 @@ from pathlib import Path
 
 from branespace.data_layer.sqlite.agent_run_challenges.records import (
     CHALLENGE_COLUMNS_SQL,
-    challenge_from_row,
+    _challenge_from_row_or_none,
     require_uuid,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
@@ -175,7 +175,15 @@ def _challenge(
         """,
         (challenge_id,),
     ).fetchone()
-    return None if row is None else challenge_from_row(row)
+    if row is None:
+        return None
+    challenge = _challenge_from_row_or_none(row)
+    del row
+    if challenge is None:
+        raise SQLiteSequentialInspectionStructuralError(
+            "sequential HTTP metadata rows are malformed."
+        ) from None
+    return challenge
 
 
 def _sequential_jobs_for_invocation(

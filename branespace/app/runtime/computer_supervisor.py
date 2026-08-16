@@ -19,6 +19,10 @@ from typing import Any, NoReturn, final
 from uuid import uuid4
 
 from branespace.app.runtime import computer_supervisor_process as _process
+from branespace.app.runtime.computer_supervisor_close_evidence import (
+    _ComputerProviderSupervisorManagerCloseEvidence,
+    _mint_computer_provider_supervisor_manager_close_evidence,
+)
 from branespace.app.runtime.computer_supervisor_process import (
     _CURRENT_PROCESS_ID,
     COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
@@ -85,7 +89,10 @@ class ComputerProviderSupervisorManager:
         "_app_home",
         "_close_complete",
         "_close_cycle_complete",
+        "_close_evidence",
         "_close_in_progress",
+        "_close_owner_thread",
+        "_close_seal",
         "_closed",
         "_creator_pid",
         "_inflight_launches",
@@ -100,7 +107,10 @@ class ComputerProviderSupervisorManager:
         close_cycle_complete = threading.Event()
         close_cycle_complete.set()
         object.__setattr__(self, "_close_cycle_complete", close_cycle_complete)
+        object.__setattr__(self, "_close_evidence", None)
         object.__setattr__(self, "_close_in_progress", False)
+        object.__setattr__(self, "_close_owner_thread", None)
+        object.__setattr__(self, "_close_seal", object())
         object.__setattr__(self, "_closed", False)
         object.__setattr__(self, "_creator_pid", _CURRENT_PROCESS_ID())
         object.__setattr__(self, "_inflight_launches", {})
@@ -361,29 +371,45 @@ class ComputerProviderSupervisorManager:
         self.fence_invocation_admission()
         aggregate_deadline = time.monotonic() + _manager_close_timeout_seconds()
         while True:
-            with self._lock:
-                if self._close_complete.is_set():
-                    return
-                if self._close_in_progress:
-                    close_cycle_complete = self._close_cycle_complete
-                    owns_close_cycle = False
-                    controls: tuple[_ComputerSupervisorInFlightLaunchControl, ...] = ()
-                    proxies: tuple[ComputerProviderSupervisorProxy, ...] = ()
-                else:
-                    close_cycle_complete = threading.Event()
-                    object.__setattr__(self, "_close_cycle_complete", close_cycle_complete)
-                    object.__setattr__(self, "_close_in_progress", True)
-                    owns_close_cycle = True
-                    controls = tuple(self._inflight_launches.values())
-                    proxies = tuple(self._proxies.values())
-            if not owns_close_cycle:
-                remaining = aggregate_deadline - time.monotonic()
-                if remaining <= 0 or not close_cycle_complete.wait(remaining):
-                    return
-                continue
-
+            owns_close_cycle = False
+            close_cycle_complete: threading.Event | None = None
+            controls: tuple[_ComputerSupervisorInFlightLaunchControl, ...] = ()
+            proxies: tuple[ComputerProviderSupervisorProxy, ...] = ()
             cycle_complete = False
             try:
+                with self._lock:
+                    close_owner = self._close_owner_thread
+                    if self._close_in_progress and (
+                        close_owner is threading.current_thread()
+                        or (type(close_owner) is threading.Thread and not close_owner.is_alive())
+                    ):
+                        object.__setattr__(self, "_close_in_progress", False)
+                        object.__setattr__(self, "_close_owner_thread", None)
+                        self._close_cycle_complete.set()
+                    elif not self._close_in_progress:
+                        object.__setattr__(self, "_close_owner_thread", None)
+                        self._close_cycle_complete.set()
+                    if self._close_complete.is_set():
+                        return
+                    if self._close_in_progress:
+                        close_cycle_complete = self._close_cycle_complete
+                    else:
+                        close_cycle_complete = threading.Event()
+                        object.__setattr__(self, "_close_cycle_complete", close_cycle_complete)
+                        owns_close_cycle = True
+                        object.__setattr__(
+                            self,
+                            "_close_owner_thread",
+                            threading.current_thread(),
+                        )
+                        object.__setattr__(self, "_close_in_progress", True)
+                        controls = tuple(self._inflight_launches.values())
+                        proxies = tuple(self._proxies.values())
+                if not owns_close_cycle:
+                    remaining = aggregate_deadline - time.monotonic()
+                    if remaining <= 0 or not close_cycle_complete.wait(remaining):
+                        return
+                    continue
                 cycle_complete = self._run_close_cycle(
                     controls=controls,
                     proxies=proxies,
@@ -392,12 +418,81 @@ class ComputerProviderSupervisorManager:
             except BaseException:
                 cycle_complete = False
             finally:
-                with self._lock:
-                    if cycle_complete and not self._inflight_launches and not self._proxies:
-                        self._close_complete.set()
-                    object.__setattr__(self, "_close_in_progress", False)
-                    close_cycle_complete.set()
+                if owns_close_cycle:
+                    with self._lock:
+                        if (
+                            cycle_complete
+                            and not self._inflight_launches
+                            and not self._proxies
+                            and not self._leases
+                        ):
+                            self._close_complete.set()
+                        object.__setattr__(self, "_close_in_progress", False)
+                        object.__setattr__(self, "_close_owner_thread", None)
+                        if close_cycle_complete is not None:
+                            close_cycle_complete.set()
             return
+
+    def _close_with_evidence(
+        self,
+    ) -> _ComputerProviderSupervisorManagerCloseEvidence | None:
+        """Retry close and prove only exact, complete owner-side settlement."""
+
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            return None
+        evidence = self._claim_close_evidence()
+        if evidence is not None:
+            return evidence
+        self.close()
+        return self._claim_close_evidence()
+
+    def _claim_close_evidence(
+        self,
+    ) -> _ComputerProviderSupervisorManagerCloseEvidence | None:
+        """Mint or replay proof only after a prior close cycle fully completed."""
+
+        if not self._is_creator_process():
+            return None
+        with self._lock:
+            evidence = self._close_evidence
+            if evidence is not None:
+                self._require_close_evidence_locked(evidence)
+                return evidence
+            if not self._close_is_complete_locked():
+                return None
+            evidence = _mint_computer_provider_supervisor_manager_close_evidence(
+                manager_seal=self._close_seal,
+            )
+            object.__setattr__(self, "_close_evidence", evidence)
+            return evidence
+
+    def _require_close_evidence(self, evidence: object) -> None:
+        if not self._is_creator_process():
+            raise ComputerProviderSupervisorUnavailableError from None
+        with self._lock:
+            self._require_close_evidence_locked(evidence)
+
+    def _require_close_evidence_locked(self, evidence: object) -> None:
+        if (
+            type(evidence) is not _ComputerProviderSupervisorManagerCloseEvidence
+            or evidence is not self._close_evidence
+            or evidence._manager_seal is not self._close_seal
+            or not self._close_is_complete_locked()
+        ):
+            raise ComputerProviderSupervisorUnavailableError from None
+
+    def _close_is_complete_locked(self) -> bool:
+        return (
+            self._closed
+            and self._close_complete.is_set()
+            and self._close_cycle_complete.is_set()
+            and not self._close_in_progress
+            and self._close_owner_thread is None
+            and not self._inflight_launches
+            and not self._proxies
+            and not self._leases
+        )
 
     def fence_invocation_admission(self) -> None:
         """Synchronously prevent every published worker generation from invocation."""
@@ -431,6 +526,7 @@ class ComputerProviderSupervisorManager:
         object.__setattr__(self, "_close_complete", close_complete)
         object.__setattr__(self, "_close_cycle_complete", close_cycle_complete)
         object.__setattr__(self, "_close_in_progress", False)
+        object.__setattr__(self, "_close_owner_thread", None)
         for control in controls:
             control._invalidate_after_fork_without_locks()
         for proxy in proxies:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
@@ -17,6 +20,15 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
 )
 from branespace.kernel.domain.agents.sequential_inspection_contracts import (
     AgentRunSequentialInspection,
+)
+from branespace.kernel.domain.agents.sequential_response_construction import (
+    parse_agent_run_sequential_public_response_disclosure,
+)
+from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+    AgentRunSequentialResponseConstructionCommandResult,
+    AgentRunSequentialResponseConstructionCommandResultState,
+    parse_agent_run_sequential_response_construction_command_result,
+    revalidate_agent_run_sequential_response_construction_command_result,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_MAX_ARGUMENT_AGGREGATE_UTF8_BYTES,
@@ -36,6 +48,7 @@ from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives i
     MAX_HTTP_RESPONSE_BYTES,
     MAX_OPERATION_DECISION_BYTES,
     MAX_OPERATION_PACKET_BYTES,
+    AgentRunTextBlockSchema,
     CanonicalBase64url32,
     CanonicalFingerprint,
     CanonicalHmac,
@@ -52,6 +65,25 @@ from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives i
 
 _OPERATION_QUERY_SCHEMA_ID = "agent.run.computer_operation_approval_query_result.v1"
 _OPERATION_RESULT_SCHEMA_ID = "agent.run.computer_operation_approval_decision_result.v1"
+_RESPONSE_CONSTRUCTION_NO_STORE_HEADERS = MappingProxyType({"Cache-Control": "no-store"})
+_RESPONSE_CONSTRUCTION_STATUS_BY_STATE = {
+    AgentRunSequentialResponseConstructionCommandResultState.COMMAND_DENIED: 422,
+    AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE: 503,
+    AgentRunSequentialResponseConstructionCommandResultState.CHALLENGE_REQUIRED: 409,
+    AgentRunSequentialResponseConstructionCommandResultState.CHALLENGE_EXPIRED: 410,
+    AgentRunSequentialResponseConstructionCommandResultState.APPROVAL_DENIED: 403,
+    AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS: 202,
+    AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_COMPLETED: 200,
+    AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_FAILED: 200,
+    AgentRunSequentialResponseConstructionCommandResultState.IDEMPOTENCY_CONFLICT: 409,
+    AgentRunSequentialResponseConstructionCommandResultState.ALREADY_RUNNING: 409,
+    AgentRunSequentialResponseConstructionCommandResultState.ALREADY_TERMINAL: 409,
+    AgentRunSequentialResponseConstructionCommandResultState.CANCELLED: 200,
+    AgentRunSequentialResponseConstructionCommandResultState.FAILED: 200,
+    AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN: 503,
+    AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED: 200,
+    AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD: 503,
+}
 
 
 class ComputerExecutionRequestSchema(StrictSchema):
@@ -355,6 +387,154 @@ class SequentialRunCancellationResultResponse(_SequentialRunCommandResultRespons
     _command_namespace = AgentRunSequentialCommandNamespace.CANCELLATION
 
 
+class SequentialRunPublicResponseDisclosureResponse(StrictSchema):
+    """Exact released-disclosure body nested in a selected-v2 result."""
+
+    schema_id: Literal["agent.run.sequential.public_response_disclosure.v1"]
+    schema_version: ExactOne
+    blocks: list[AgentRunTextBlockSchema] = Field(max_length=4_096)
+
+    @model_validator(mode="after")
+    def validate_exact_contract(self) -> SequentialRunPublicResponseDisclosureResponse:
+        parse_agent_run_sequential_public_response_disclosure(
+            self.model_dump(mode="json", exclude_unset=True)
+        )
+        return self
+
+
+class SequentialRunResponseConstructionStartResultResponse(StrictSchema):
+    """Exact selected-v2 start result that the HTTP sink can carry."""
+
+    schema_id: Literal["agent.run.sequential.command_result.v2"]
+    schema_version: Annotated[int, Field(strict=True, ge=2, le=2)]
+    state: Literal[
+        "command_denied",
+        "unavailable",
+        "challenge_required",
+        "challenge_expired",
+        "approval_denied",
+        "duplicate_in_progress",
+        "duplicate_completed",
+        "duplicate_failed",
+        "idempotency_conflict",
+        "already_running",
+        "already_terminal",
+        "cancelled",
+        "failed",
+        "outcome_unknown",
+        "succeeded",
+        "disclosure_withheld",
+    ]
+    lifecycle_present: bool
+    challenge_id: CanonicalUuid | None
+    invocation_id: CanonicalUuid | None
+    job_id: CanonicalUuid | None
+    run_id: CanonicalUuid | None
+    delegation_id: CanonicalUuid | None
+    reason_code: str | None
+    duplicate_state: Literal["in_progress", "completed", "failed"] | None
+    resource_quarantined: bool
+    disclosure_disposition: Literal[
+        "not_applicable",
+        "released",
+        "withheld",
+        "failed",
+        "outcome_unknown",
+        "not_replayed",
+    ]
+    disclosure: SequentialRunPublicResponseDisclosureResponse | None
+    observation_lane_state: (
+        Literal[
+            "disabled",
+            "in_progress",
+            "succeeded",
+            "failed",
+            "outcome_unknown",
+            "not_recorded",
+        ]
+        | None
+    )
+
+    @model_validator(mode="after")
+    def validate_exact_union(
+        self,
+    ) -> SequentialRunResponseConstructionStartResultResponse:
+        payload = self.model_dump(mode="json", exclude_unset=True)
+        parse_agent_run_sequential_response_construction_command_result(payload)
+        bounded(
+            payload,
+            maximum=MAX_HTTP_RESPONSE_BYTES,
+            label="response construction command result",
+        )
+        return self
+
+    @classmethod
+    def from_domain(
+        cls,
+        result: AgentRunSequentialResponseConstructionCommandResult,
+    ) -> SequentialRunResponseConstructionStartResultResponse:
+        exact = revalidate_agent_run_sequential_response_construction_command_result(result)
+        if (
+            exact.state
+            is AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_FAILED
+        ):
+            raise ValueError("disclosure_failed has no HTTP result mapping.")
+        response = cls.model_validate(exact.to_payload())
+        reparsed = parse_agent_run_sequential_response_construction_command_result(
+            response.model_dump(mode="json", exclude_unset=True)
+        )
+        if reparsed != exact:
+            raise ValueError(
+                "response construction command result failed exact response revalidation."
+            )
+        return response
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialRunResponseConstructionStartResultHttpMapping:
+    """Bounded v2 response plus exact non-body HTTP mapping metadata.
+
+    Body-byte construction and the one handoff attempt remain route/owner work;
+    this adapter does not claim that Pydantic or ``JSONResponse`` preserves the
+    domain object's already-built canonical bytes.
+    """
+
+    response: SequentialRunResponseConstructionStartResultResponse
+    status_code: int
+    headers: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        if type(self.response) is not SequentialRunResponseConstructionStartResultResponse:
+            raise TypeError("response construction HTTP result is unavailable.")
+        state = AgentRunSequentialResponseConstructionCommandResultState(self.response.state)
+        if state not in _RESPONSE_CONSTRUCTION_STATUS_BY_STATE:
+            raise ValueError("response construction command result has no HTTP mapping.")
+        expected_status = _RESPONSE_CONSTRUCTION_STATUS_BY_STATE[state]
+        if type(self.status_code) is not int or self.status_code != expected_status:
+            raise ValueError("response construction HTTP status is inconsistent.")
+        if self.headers is not _RESPONSE_CONSTRUCTION_NO_STORE_HEADERS:
+            raise ValueError("response construction HTTP headers are inconsistent.")
+
+    @classmethod
+    def from_domain(
+        cls,
+        result: AgentRunSequentialResponseConstructionCommandResult,
+    ) -> SequentialRunResponseConstructionStartResultHttpMapping:
+        response = SequentialRunResponseConstructionStartResultResponse.from_domain(result)
+        state = AgentRunSequentialResponseConstructionCommandResultState(response.state)
+        if state not in _RESPONSE_CONSTRUCTION_STATUS_BY_STATE:
+            raise ValueError("response construction command result has no HTTP mapping.")
+        status_code = _RESPONSE_CONSTRUCTION_STATUS_BY_STATE[state]
+        return cls(
+            response=response,
+            status_code=status_code,
+            headers=_RESPONSE_CONSTRUCTION_NO_STORE_HEADERS,
+        )
+
+    def __repr__(self) -> str:
+        return "<SequentialRunResponseConstructionStartResultHttpMapping redacted>"
+
+
 class SequentialRunInspectionResponse(StrictSchema):
     schema_id: Literal["agent.run.sequential.inspection.v1"]
     schema_version: ExactOne
@@ -458,6 +638,9 @@ __all__ = (
     "SequentialRunCancellationResultResponse",
     "SequentialRunInspectionResponse",
     "SequentialRunInspectionQuerySchema",
+    "SequentialRunPublicResponseDisclosureResponse",
+    "SequentialRunResponseConstructionStartResultHttpMapping",
+    "SequentialRunResponseConstructionStartResultResponse",
     "SequentialRunStartResultResponse",
     "profile_aware_agent_run_inspection_response",
 )
