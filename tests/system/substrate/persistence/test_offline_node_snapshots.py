@@ -145,7 +145,7 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                 inspected.compatibility_lock_sha256,
                 hashlib.sha256(compatibility_lock.read_bytes()).hexdigest(),
             )
-            self.assertEqual(len(inspected.databases[0].migration_ledger), 14)
+            self.assertEqual(len(inspected.databases[0].migration_ledger), 15)
             self.assertEqual((restored / "config" / "node.json").read_text(), "durable config\n")
             self.assertEqual(
                 (restored / "runtime_artifacts" / "fixture" / "runtime.py").read_text(), "x = 1\n"
