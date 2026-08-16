@@ -1,6 +1,6 @@
 # branespace.ai — Vision and Engineering Philosophy
 
-> **Your personal AI operating space for agentic, multimodal human-machine collaboration.**
+> **Fully modular and personal AI operating space for agentic, multimodal human-machine collaboration.**
 
 This document owns the enduring product vision and engineering philosophy of
 branespace. It describes why the system exists and the principles that should
@@ -10,7 +10,8 @@ records govern concrete architectural choices.
 ## Why branespace exists
 
 Computing is still organized around applications, files, feeds, and isolated
-accounts. Conversational AI changed the interface, but it largely inherited the
+accounts. AI has the potential to change the paradigm of how the computers are
+used, but traditional AI conversational interfaces largely inherited the
 same fragmentation. Human intent lives in one place, conversations in another,
 artifacts somewhere else, and the actions of agents behind provider-specific
 interfaces. Context disappears between sessions. Memory is often invisible.
@@ -41,14 +42,24 @@ into disconnected sessions.
 
 Designed for the agentic, multimodal, and embodied AI era, branespace organizes
 human intent, AI agents, software tools, and physical-world devices into a
-connected semantic space of persistent objects called **branes**. Through a new
-spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and
-devices visible as part of the same living operating space.
+connected semantic space of persistent objects called **branes**. A spatial GUI
+is one important projection of that world, making conversations, memory,
+artifacts, agents, and devices visible together without becoming the source of
+their durable truth.
 
 branespace is therefore not merely a chatbot, an agent framework, a workflow
 builder, a note application, or a visual shell. Each of those may appear within
 it, but none is the organizing abstraction. The organizing abstraction is a
 persistent semantic world owned by the user.
+
+The product promise has three parts: **modular intelligence, persistent
+context, and a unified experience**. Models, agent engines, memory strategies,
+compute resources, software, devices, and interfaces should remain replaceable
+participants. Branes, relations, durable events, provenance, permissions, and
+artifacts preserve continuity across those changes. “Unified” does not mean one
+monolithic interface: specialized applications and views may project the same
+semantic world without owning it. The intelligence or interface may change;
+the user’s world should outlive any one of them.
 
 In that world:
 
@@ -128,6 +139,14 @@ it, the sources and tools that informed it, the artifact that resulted, and the
 later work that reused it. The system should preserve these connections without
 forcing the user to reconstruct them from scattered application histories.
 
+As an intention becomes active, a surface should be able to gather relevant
+branes—prior work, memories, artifacts, software objects, people, devices,
+evidence, and agent activity—into the current context. The user should be able
+to inspect them and invoke available presentations or capabilities without
+reconstructing the surrounding work from scattered application histories.
+Contextual availability is not ambient authority: consequential effects still
+pass through capability, policy, approval, and provenance boundaries.
+
 ## Human-machine collaboration
 
 branespace treats people and AI systems as participants in a shared, legible
@@ -194,6 +213,13 @@ A plugin does more than add an isolated feature. It introduces new ways for
 branes to exist, relate, act, render, synchronize, or interact with the world.
 That is why plugin architecture begins at the substrate rather than being added
 later as an extension mechanism.
+
+Software participation is deliberately open-ended. CRM and ERP are familiar
+examples, not product boundaries. Subject to explicit contracts and authority,
+a plugin may contribute a complete application, domain brane types and
+capabilities, or a small contextual presentation. Conventional applications
+need not disappear; their objects and capabilities need not remain confined to
+one application surface.
 
 Plugins should depend on named contracts rather than private knowledge of one
 another. Their collaboration is mediated through events, branes, relations,
