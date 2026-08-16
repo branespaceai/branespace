@@ -2,15 +2,19 @@
 
 **Your personal AI operating space for agentic, multimodal human-machine collaboration.**
 
-branespace is a local-first foundation for making human intent, AI agents,
-software tools, memory, artifacts, and devices part of one persistent semantic
-space.
+> **Modular Intelligence. Unified Experience.**
+
+branespace is a local-first, plugin-native AI operating space designed so
+models, agents, memory systems, compute resources, software, devices, and
+interfaces can participate through explicit contracts in one persistent
+semantic world.
 
 Instead of treating a conversation, a model call, a file, an agent run, and a
 computer as unrelated features, branespace represents meaningful things as
 **branes**: durable objects with identity, provenance, relations, lifecycle,
-and policy. The long-term aim is an operating space in which people can see,
-govern, revisit, and connect their work with machines.
+and policy. The architecture is intended to let replaceable participants change
+while durable identity, history, relations, provenance, and artifacts remain
+part of the user’s space.
 
 The implementation follows one rule above all:
 
