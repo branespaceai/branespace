@@ -70,7 +70,6 @@ from tests.system.agents.runs.test_cli_sequential_agent_run_controls import (
     _read_until_resource_selection,
     _wait_for_presenter_input_gate,
 )
-from tools.repository_paths import REPOSITORY_ROOT
 
 _PRIVATE_LINK = "https://private.example/secret"
 _PUBLIC_RESPONSE = f"before {_PRIVATE_LINK} after"
@@ -450,6 +449,8 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
             app_home, source_root = _build_response_cli_fixture(Path(temporary))
             arguments = [
                 sys.executable,
+                "-I",
+                "-B",
                 "-m",
                 "branespace",
                 *_cli_arguments(app_home, source_root),
@@ -461,7 +462,6 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
             child_pid, terminal_master = os.forkpty()
             if child_pid == 0:
                 try:
-                    os.chdir(REPOSITORY_ROOT)
                     os.execv(sys.executable, arguments)
                 except BaseException:
                     os._exit(127)

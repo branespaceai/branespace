@@ -36,6 +36,8 @@ OLLAMA_PLUGIN_ID: Final = "ai.branespace.provider.ollama"
 OLLAMA_INFERENCE_PROVIDER_ID: Final = f"{OLLAMA_PLUGIN_ID}.local"
 OLLAMA_EMBEDDING_PROVIDER_ID: Final = f"{OLLAMA_PLUGIN_ID}.embedding"
 OLLAMA_CONNECTION_TYPE_ID: Final = f"{OLLAMA_PLUGIN_ID}.connection.runtime"
+PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID: Final = "ai.branespace.provider.public_text_link_filter"
+PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID: Final = f"{PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID}.default"
 
 INFERENCE_MODEL_ID: Final = "qwen3.6:27b"
 INFERENCE_MODEL_DIGEST: Final = "a50eda8ed977ab48a12431878896b27ffd5cef552c17af3317d9623b939a7f1e"
@@ -75,6 +77,7 @@ CORE_PLUGIN_DIRECTORIES: Final = (
     "core.memory",
     "core.computer_resources",
     "provider.ollama",
+    "provider.public_text_link_filter",
 )
 SEED_MOVE_TYPES: Final = (
     "agent.run.memory_recall.v1",

@@ -860,6 +860,84 @@ class OllamaLockCaptureTests(unittest.TestCase):
 
 
 class LockCatalogDerivationTests(unittest.TestCase):
+    def test_public_text_link_filter_coordinate_and_sidecar_are_derived_from_core(self) -> None:
+        repository = Path(__file__).resolve().parents[3]
+        provider_mapping = json.loads(
+            (repository / "plugins/provider.public_text_link_filter/plugin.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        steward_mapping = json.loads(
+            (repository / "plugins/core.agent_runtime/plugin.json").read_text(encoding="utf-8")
+        )
+        provider_manifest = lock_creation_git.PluginManifest.from_source_mapping(provider_mapping)
+        steward_manifest = lock_creation_git.PluginManifest.from_source_mapping(steward_mapping)
+        provider = lock_creation_git.PluginCapture(
+            plugin_id=provider_manifest.id,
+            version=provider_manifest.version,
+            source_manifest_sha256="sha256:" + "1" * 64,
+            activated_manifest_digest="sha256:" + "2" * 64,
+            runtime_artifact_revision="sha256:" + "3" * 64,
+            manifest=provider_manifest,
+        )
+        steward = lock_creation_git.PluginCapture(
+            plugin_id=steward_manifest.id,
+            version=steward_manifest.version,
+            source_manifest_sha256="sha256:" + "4" * 64,
+            activated_manifest_digest="sha256:" + "5" * 64,
+            runtime_artifact_revision=None,
+            manifest=steward_manifest,
+        )
+        spec = lock_creation_git.SIDECAR_SPECS["sequential_response_transform"]
+        plugins = {
+            "public_text_link_filter": {
+                "activated_manifest_digest": provider.activated_manifest_digest,
+                "runtime_artifact_revision": provider.runtime_artifact_revision,
+            }
+        }
+
+        with patch.object(
+            lock_creation_git,
+            "SIDECAR_SPECS",
+            {"sequential_response_transform": spec},
+        ):
+            sidecars = lock_creation_git._derive_sidecars(
+                {
+                    provider.plugin_id: provider,
+                    steward.plugin_id: steward,
+                },
+                plugins,
+            )
+
+        self.assertIn(
+            (
+                "provider.public_text_link_filter",
+                "ai.branespace.provider.public_text_link_filter",
+            ),
+            lock_creation_git.CORE_PLUGIN_LAYOUT,
+        )
+        self.assertEqual(
+            lock_creation_git.LOCKED_PLUGIN_IDS["public_text_link_filter"],
+            provider.plugin_id,
+        )
+        self.assertEqual(
+            sidecars,
+            {
+                "sequential_response_transform": {
+                    "provider_id": "ai.branespace.provider.public_text_link_filter.default",
+                    "provider_plugin_id": provider.plugin_id,
+                    "capability_name": "agent.run.sequential.response.transform",
+                    "activated_manifest_digest": provider.activated_manifest_digest,
+                    "runtime_artifact_revision": provider.runtime_artifact_revision,
+                    "steward_plugin_id": steward.plugin_id,
+                    "contract_id": "agent.run.sequential.response.transform.public_text.v1",
+                    "contract_digest": (
+                        "sha256:7ed9728c3260937476d825bd7b03d7756ca33e2e44fd264272e4039a1c0f716b"
+                    ),
+                }
+            },
+        )
+
     def test_runtime_artifact_revision_includes_the_exact_git_executable_bit(self) -> None:
         manifest = json.dumps(
             {

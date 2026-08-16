@@ -25,6 +25,8 @@ from tools.four_role_acceptance_support.base import (
     OLLAMA_EMBEDDING_PROVIDER_ID,
     OLLAMA_INFERENCE_PROVIDER_ID,
     OLLAMA_PLUGIN_ID,
+    PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
+    PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID,
     SOURCE_EMBEDDING_MODEL_DIGEST,
     SOURCE_EMBEDDING_MODEL_ID,
     TARGET_EMBEDDING_DIMENSIONS,
@@ -37,11 +39,18 @@ from tools.four_role_acceptance_support.base import (
 )
 
 SOURCE_ROLES = ("core", "agentic_engine", "memory", "macos_computer_resource")
-PLUGIN_ROLES = ("ollama", "agentic_engine", "memory", "macos_computer_resource")
+PLUGIN_ROLES = (
+    "ollama",
+    "public_text_link_filter",
+    "agentic_engine",
+    "memory",
+    "macos_computer_resource",
+)
 SIDECAR_ROLES = (
     "agent_run",
     "leaf_model_infer",
     "model_embed",
+    "sequential_response_transform",
     "memory_recall",
     "memory_observe",
     "memory_revectorize",
@@ -287,6 +296,7 @@ def _validate_four_role_coordinates(lock: FourRoleLock) -> None:
         raise FourRoleAcceptanceError("Compatibility lock Ollama executable path is invalid.")
     expected_plugins = {
         "ollama": OLLAMA_PLUGIN_ID,
+        "public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         "agentic_engine": AGENTIC_PLUGIN_ID,
         "memory": MEMORY_PLUGIN_ID,
         "macos_computer_resource": COMPUTER_PLUGIN_ID,
@@ -297,6 +307,11 @@ def _validate_four_role_coordinates(lock: FourRoleLock) -> None:
         "agent_run": (AGENT_PROVIDER_ID, AGENTIC_PLUGIN_ID, "agent.run"),
         "leaf_model_infer": (OLLAMA_INFERENCE_PROVIDER_ID, OLLAMA_PLUGIN_ID, "model.infer"),
         "model_embed": (OLLAMA_EMBEDDING_PROVIDER_ID, OLLAMA_PLUGIN_ID, "model.embed"),
+        "sequential_response_transform": (
+            PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID,
+            PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
+            "agent.run.sequential.response.transform",
+        ),
         "memory_recall": (MEMORY_RECALL_PROVIDER_ID, MEMORY_PLUGIN_ID, "memory.recall"),
         "memory_observe": (MEMORY_OBSERVE_PROVIDER_ID, MEMORY_PLUGIN_ID, "memory.observe"),
         "memory_revectorize": (

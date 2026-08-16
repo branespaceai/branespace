@@ -6,12 +6,20 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
-import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from tools._compatibility_lock_procedures import (
+    procedure_uses_dependency_wheelhouse as _procedure_uses_dependency_wheelhouse,
+)
+from tools._compatibility_lock_procedures import (
+    procedure_uses_installed_python as _procedure_uses_installed_python,
+)
+from tools._compatibility_lock_procedures import (
+    validate_procedure_command as _validate_procedure_command,
+)
 from tools.compatibility_bundle_inventory import BoundPrivateTree, ExactTreeSnapshot
 from tools.compatibility_primitives import (
     CompatibilityLockError,
@@ -66,6 +74,7 @@ EXPECTED_REPOSITORIES = {
 }
 EXPECTED_PLUGIN_IDS = {
     "ollama": "ai.branespace.provider.ollama",
+    "public_text_link_filter": "ai.branespace.provider.public_text_link_filter",
     "agentic_engine": "ai.branespace.core.agentic_engine",
     "memory": "ai.branespace.memory.local_vector",
     "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
@@ -74,6 +83,7 @@ EXPECTED_SIDECAR_CAPABILITIES = {
     "agent_run": "agent.run",
     "leaf_model_infer": "model.infer",
     "model_embed": "model.embed",
+    "sequential_response_transform": "agent.run.sequential.response.transform",
     "memory_recall": "memory.recall",
     "memory_observe": "memory.observe",
     "memory_revectorize": "memory.revectorize",
@@ -83,10 +93,18 @@ EXPECTED_SIDECAR_PLUGIN_ROLES = {
     "agent_run": "agentic_engine",
     "leaf_model_infer": "ollama",
     "model_embed": "ollama",
+    "sequential_response_transform": "public_text_link_filter",
     "memory_recall": "memory",
     "memory_observe": "memory",
     "memory_revectorize": "memory",
     "computer_execute": "macos_computer_resource",
+}
+EXPECTED_FIXED_SIDECAR_CONTRACTS = {
+    "sequential_response_transform": (
+        "ai.branespace.core.agent_runtime",
+        "agent.run.sequential.response.transform.public_text.v1",
+        "sha256:7ed9728c3260937476d825bd7b03d7756ca33e2e44fd264272e4039a1c0f716b",
+    ),
 }
 FOUR_ROLE_DERIVED_GATES = frozenset(
     {
@@ -264,108 +282,6 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
             "acceptance dependency wheelhouse procedure inventory is invalid"
         )
     return registry
-
-
-def _validate_procedure_command(procedure: Mapping[str, object]) -> None:
-    command = str(procedure["command_template"])
-    try:
-        arguments = shlex.split(command, posix=True)
-    except ValueError as exc:
-        raise CompatibilityLockError("acceptance procedure command is malformed") from exc
-    if not arguments or any(
-        token in {"&&", "||", ";", "|", "<", ">"} or "`" in token or "$(" in token
-        for token in arguments
-    ):
-        raise CompatibilityLockError("acceptance procedure command is not shell-free")
-    release_positions = [
-        index
-        for index, token in enumerate(arguments)
-        if token == "{release_tool}" or token.endswith("tools/release.py")
-    ]
-    four_role_positions = [
-        index
-        for index, token in enumerate(arguments)
-        if token.endswith("tools/four_role_acceptance.py")
-    ]
-    direct_generic = (
-        procedure["details_kind"] == "generic" and procedure["evidence_source"] == "direct"
-    )
-    if release_positions or four_role_positions:
-        if release_positions and four_role_positions:
-            raise CompatibilityLockError("acceptance procedure authority command is ambiguous")
-        expected_prefixes = {
-            (
-                "{runtime_python}",
-                "-I",
-                "-S",
-                "-B",
-                "tools/release.py",
-            ),
-            (
-                "{runtime_python}",
-                "-I",
-                "-S",
-                "-B",
-                "{release_tool}",
-            ),
-        }
-        positions = release_positions
-        if four_role_positions:
-            expected_prefixes = {
-                (
-                    "{installed_python}",
-                    "-I",
-                    "-S",
-                    "-B",
-                    "{core_runtime}/tools/four_role_acceptance.py",
-                )
-            }
-            positions = four_role_positions
-        if positions != [4] or tuple(arguments[:5]) not in expected_prefixes:
-            raise CompatibilityLockError(
-                "acceptance authority procedure requires exact Python -I -S -B isolation"
-            )
-    elif arguments[0] in {"{runtime_python}", "{external_python}", "{installed_python}"}:
-        if (
-            (arguments[0] == "{installed_python}" and not direct_generic)
-            or len(arguments) < 3
-            or arguments[1] != "-B"
-            or "-I" in arguments[2:]
-            or "-S" in arguments[2:]
-        ):
-            raise CompatibilityLockError(
-                "ordinary acceptance Python procedure requires the exact -B prefix"
-            )
-    if direct_generic != ("timeout_seconds" in procedure):
-        raise CompatibilityLockError("acceptance procedure timeout authority is invalid")
-
-
-def _procedure_uses_installed_python(procedure: Mapping[str, object]) -> bool:
-    try:
-        arguments = shlex.split(str(procedure["command_template"]), posix=True)
-    except ValueError as exc:
-        raise CompatibilityLockError("acceptance procedure command is malformed") from exc
-    return bool(arguments) and arguments[0] == "{installed_python}"
-
-
-def _procedure_uses_dependency_wheelhouse(procedure: Mapping[str, object]) -> bool:
-    try:
-        arguments = shlex.split(str(procedure["command_template"]), posix=True)
-    except ValueError as exc:
-        raise CompatibilityLockError("acceptance procedure command is malformed") from exc
-    flags = [index for index, token in enumerate(arguments) if token == "--dependency-wheelhouse"]
-    placeholders = [
-        index for index, token in enumerate(arguments) if token == "{dependency_wheelhouse}"
-    ]
-    if not flags and not placeholders:
-        return (
-            procedure["details_kind"] == "generic"
-            and procedure["evidence_source"] == "direct"
-            and _procedure_uses_installed_python(procedure)
-        )
-    if len(flags) != 1 or placeholders != [flags[0] + 1]:
-        raise CompatibilityLockError("acceptance dependency wheelhouse coordinate is invalid")
-    return True
 
 
 def validate_release_tag_receipt_bytes(
@@ -810,6 +726,14 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
             or sidecar["runtime_artifact_revision"] != plugin["runtime_artifact_revision"]
         ):
             raise CompatibilityLockError("a provider sidecar is not pinned to its plugin")
+    for role, expected_contract in EXPECTED_FIXED_SIDECAR_CONTRACTS.items():
+        sidecar = _mapping(sidecars[role], path=f"provider_sidecars.{role}")
+        if (
+            sidecar["steward_plugin_id"],
+            sidecar["contract_id"],
+            sidecar["contract_digest"],
+        ) != expected_contract:
+            raise CompatibilityLockError("a fixed provider sidecar contract is invalid")
 
     candidate = _mapping(lock["memory_candidate_probe"], path="memory_candidate_probe")
     memory_plugin = _mapping(plugins["memory"], path="plugins.memory")
@@ -872,6 +796,7 @@ def _verify_plugin_manifests(
     plugins = _mapping(lock["plugins"], path="plugins")
     catalog_role = {
         "ollama": "core",
+        "public_text_link_filter": "core",
         "agentic_engine": "agentic_engine",
         "memory": "memory",
         "macos_computer_resource": "macos_computer_resource",

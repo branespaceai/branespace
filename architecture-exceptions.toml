@@ -87,3 +87,11 @@ ceiling = 36
 owner = "ADR-125"
 reason = "Keep independently runnable ADR-123 worker proofs alongside focused ADR-125 selected-v2 CLI, Memory, operation-fence, command-projection, sink-safety, and public HTTP runtime proofs."
 review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/unit/release"
+ceiling = 17
+owner = "ADR-125"
+reason = "Keep the dedicated zero-skip release unittest runner and exact direct-gate command-shape conformance isolated from the existing release lock, bundle, gate, environment, publication, receipt, repository, and tooling suites."
+review_by = 2026-10-31

@@ -512,6 +512,10 @@ class CompatibilityLockTests(unittest.TestCase):
 def _materialize_bundle(root: Path) -> dict[str, object]:
     manifests = {
         "core": ("catalogs/core/provider.ollama/plugin.json", "ai.branespace.provider.ollama"),
+        "public_text_link_filter": (
+            "catalogs/core/provider.public_text_link_filter/plugin.json",
+            "ai.branespace.provider.public_text_link_filter",
+        ),
         "agentic_engine": (
             "catalogs/agentic_engine/plugin.json",
             "ai.branespace.core.agentic_engine",
@@ -539,15 +543,18 @@ def _materialize_bundle(root: Path) -> dict[str, object]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(contents)
     _privatize_tree(root)
-
     lock = _lock_fixture()
-    for role, (relative, _plugin_id) in manifests.items():
-        catalog_root = root / Path(relative).parent
-        if role == "core":
-            catalog_root = root / "catalogs/core"
+    catalog_roots = {
+        "core": root / "catalogs/core",
+        "agentic_engine": root / "catalogs/agentic_engine",
+        "memory": root / "catalogs/memory",
+        "macos_computer_resource": root / "catalogs/macos_computer_resource",
+    }
+    for role, catalog_root in catalog_roots.items():
         lock["catalogs"][role]["tree_sha256"] = catalog_tree_sha256(catalog_root)
     plugin_catalog = {
         "ollama": manifests["core"][0],
+        "public_text_link_filter": manifests["public_text_link_filter"][0],
         "agentic_engine": manifests["agentic_engine"][0],
         "memory": manifests["memory"][0],
         "macos_computer_resource": manifests["macos_computer_resource"][0],
@@ -590,6 +597,7 @@ def _privatize_tree(root: Path) -> None:
 def _lock_fixture() -> dict[str, object]:
     plugin_ids = {
         "ollama": "ai.branespace.provider.ollama",
+        "public_text_link_filter": "ai.branespace.provider.public_text_link_filter",
         "agentic_engine": "ai.branespace.core.agentic_engine",
         "memory": "ai.branespace.memory.local_vector",
         "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
@@ -620,6 +628,11 @@ def _lock_fixture() -> dict[str, object]:
             "model.embed",
             "ai.branespace.provider.ollama.embedding",
         ),
+        "sequential_response_transform": (
+            "public_text_link_filter",
+            "agent.run.sequential.response.transform",
+            "ai.branespace.provider.public_text_link_filter.default",
+        ),
         "memory_recall": (
             "memory",
             "memory.recall",
@@ -644,15 +657,22 @@ def _lock_fixture() -> dict[str, object]:
     sidecars = {}
     for role, (plugin_role, capability, provider_id) in sidecar_specs.items():
         plugin = plugins[plugin_role]
+        fixed_contract = compatibility_tool.EXPECTED_FIXED_SIDECAR_CONTRACTS.get(role)
+        if fixed_contract is None:
+            steward_plugin_id = f"steward.{capability}"
+            contract_id = f"{capability}.v1"
+            contract_digest = _digest(f"{capability}-contract".encode())
+        else:
+            steward_plugin_id, contract_id, contract_digest = fixed_contract
         sidecars[role] = {
             "provider_id": provider_id,
             "provider_plugin_id": plugin["plugin_id"],
             "capability_name": capability,
             "activated_manifest_digest": plugin["activated_manifest_digest"],
             "runtime_artifact_revision": plugin["runtime_artifact_revision"],
-            "steward_plugin_id": f"steward.{capability}",
-            "contract_id": f"{capability}.v1",
-            "contract_digest": _digest(f"{capability}-contract".encode()),
+            "steward_plugin_id": steward_plugin_id,
+            "contract_id": contract_id,
+            "contract_digest": contract_digest,
         }
     lock = {
         "schema_id": SCHEMA_ID,

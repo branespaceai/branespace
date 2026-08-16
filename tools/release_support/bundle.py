@@ -88,7 +88,15 @@ CORE_CATALOG_PLUGINS = (
     ("core.memory", "ai.branespace.core.memory"),
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
     ("provider.ollama", "ai.branespace.provider.ollama"),
+    (
+        "provider.public_text_link_filter",
+        "ai.branespace.provider.public_text_link_filter",
+    ),
 )
+CORE_LOCKED_PLUGIN_ROLES = {
+    "provider.ollama": "ollama",
+    "provider.public_text_link_filter": "public_text_link_filter",
+}
 BUNDLE_DOCUMENTS = {
     "docs/release/0.1.0rc1-release-notes.md": (
         "changelog",
@@ -571,7 +579,8 @@ def _stage_catalogs(
     seen_ids: set[str] = set()
     core_root = _catalog_root(stage, catalogs, "core")
     for directory, plugin_id in CORE_CATALOG_PLUGINS:
-        locked = plugins["ollama"] if directory == "provider.ollama" else None
+        locked_role = CORE_LOCKED_PLUGIN_ROLES.get(directory)
+        locked = plugins[locked_role] if locked_role is not None else None
         _stage_manifest_plugin(
             repository=repositories["core"],
             source_root=PurePosixPath("plugins") / directory,

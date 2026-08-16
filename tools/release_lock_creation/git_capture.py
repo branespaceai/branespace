@@ -40,9 +40,14 @@ CORE_PLUGIN_LAYOUT = (
     ("core.memory", "ai.branespace.core.memory"),
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
     ("provider.ollama", "ai.branespace.provider.ollama"),
+    (
+        "provider.public_text_link_filter",
+        "ai.branespace.provider.public_text_link_filter",
+    ),
 )
 LOCKED_PLUGIN_IDS = {
     "ollama": "ai.branespace.provider.ollama",
+    "public_text_link_filter": "ai.branespace.provider.public_text_link_filter",
     "agentic_engine": "ai.branespace.core.agentic_engine",
     "memory": "ai.branespace.memory.local_vector",
     "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
@@ -116,6 +121,13 @@ SIDECAR_SPECS = {
         "model.embed",
         "ai.branespace.core.models",
         "model.embed.v1",
+    ),
+    "sequential_response_transform": _SidecarSpec(
+        "ai.branespace.provider.public_text_link_filter.default",
+        "public_text_link_filter",
+        "agent.run.sequential.response.transform",
+        "ai.branespace.core.agent_runtime",
+        "agent.run.sequential.response.transform.public_text.v1",
     ),
     "memory_recall": _SidecarSpec(
         "ai.branespace.memory.local_vector.recall",

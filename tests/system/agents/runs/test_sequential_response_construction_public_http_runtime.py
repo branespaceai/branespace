@@ -74,7 +74,6 @@ from tests.integration.agents.runs.test_sequential_response_construction_http_pr
     _request,
 )
 from tests.integration.agents.runs.test_sequential_response_construction_preparation import (
-    _HANDLER_SOURCE,
     _PRIVATE_GOAL,
 )
 from tests.support.agents.sequential_runtime import (
@@ -87,6 +86,11 @@ _AUTHORIZATION = "Bearer local-secret"
 _ORIGIN = "http://127.0.0.1:8766"
 _CHALLENGES = "/api/v1/agent-runs/sequential/challenges"
 _START = "/api/v1/agent-runs/sequential"
+_PRIVATE_LINK = "https://private.example/http-secret"
+_PUBLIC_RESPONSE = f"before {_PRIVATE_LINK} after"
+_LINK_HANDLER_SOURCE = f"""def handle(request, context):
+    return {{'schema_version': 1, 'output': [{{'type': 'text', 'text': {_PUBLIC_RESPONSE!r}}}]}}
+"""
 
 
 class SequentialResponseConstructionPublicHttpRuntimeTests(unittest.TestCase):
@@ -95,7 +99,7 @@ class SequentialResponseConstructionPublicHttpRuntimeTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
                 Path(temporary),
-                handler_source=_HANDLER_SOURCE,
+                handler_source=_LINK_HANDLER_SOURCE,
                 goal_text=_PRIVATE_GOAL,
                 with_response_construction_provider=True,
             ) as fixture,
@@ -166,6 +170,13 @@ class SequentialResponseConstructionPublicHttpRuntimeTests(unittest.TestCase):
                         first_result.state,
                         AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
                     )
+                    self.assertIsNotNone(first_result.disclosure)
+                    assert first_result.disclosure is not None
+                    self.assertEqual(
+                        first_result.disclosure.payload["blocks"],
+                        [{"type": "text", "text": "before [link removed] after"}],
+                    )
+                    self.assertNotIn(_PRIVATE_LINK, first.text)
                     with patch.object(
                         type(graph.response_factory),
                         "create_owner",

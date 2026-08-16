@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tools.compatibility_lock import canonical_json_bytes, load_acceptance_procedures
+from tools.compatibility_lock import canonical_json_bytes
 from tools.release_foundation import process as foundation_process
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
@@ -348,45 +348,6 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                     placeholders=placeholders,
                     expected_python=Path("/qualified/python"),
                 )
-
-    def test_all_37_direct_generic_registry_templates_render_under_owned_timeouts(self) -> None:
-        registry_path = Path("docs/release/0.1.0rc1-acceptance-procedures.json")
-        procedures = load_acceptance_procedures(registry_path)["procedures"]
-        values = {
-            "runtime_python": "/qualified/python",
-            "external_python": "/qualified/python",
-            "installed_python": "/qualified/installed-python",
-            "runtime_pin": PIN,
-            "compatibility_lock": "/qualified/compatibility-lock.json",
-            "dependency_wheelhouse": "/qualified/wheelhouse",
-            "artifact_directory": "/qualified/artifacts",
-            "verified_rebuild_directory": "/qualified/rebuild",
-            "evidence_directory": "/qualified/evidence",
-            "core_runtime": "/qualified/core",
-            "release_tool": "/qualified/core/tools/release.py",
-            "agentic_engine_repository": "/qualified/agentic",
-            "memory_repository": "/qualified/memory",
-            "macos_computer_repository": "/qualified/computer",
-        }
-        direct = 0
-        for gate_id, procedure in procedures.items():
-            if procedure["details_kind"] != "generic" or procedure["evidence_source"] != "direct":
-                continue
-            direct += 1
-            python_key = procedure["command_template"].split(" ", 1)[0][1:-1]
-            arguments = render_command(
-                procedure["command_template"],
-                placeholders=values,
-                expected_python=Path(str(values[python_key])),
-            )
-            self.assertEqual(arguments[0], values[python_key], gate_id)
-            if any(argument.endswith("tools/release.py") for argument in arguments):
-                self.assertEqual(arguments[1:4], ("-I", "-S", "-B"), gate_id)
-            else:
-                self.assertEqual(arguments[1], "-B", gate_id)
-            self.assertIs(type(procedure["timeout_seconds"]), int)
-            self.assertGreaterEqual(procedure["timeout_seconds"], 1)
-        self.assertEqual(direct, 37)
 
 
 class DirectGateExecutionTests(unittest.TestCase):

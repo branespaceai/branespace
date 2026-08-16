@@ -6,13 +6,20 @@ continue to govern the system.
 
 ## Release Status
 
-`0.1.0rc1` is an internal/private engineering release candidate. Its verified
-pretag boundary is complete; creating or publishing the annotated tag remains
-a separate owner-authorized action. Public distribution is blocked pending
-owner-selected licensing terms. A complete tagged candidate exists only when
-the final immutable multi-repository bundle, `compatibility-lock.json`,
-K-authenticated acceptance audit, audit-pinned evidence, `SHA256SUMS`,
-qualified bundle verification, annotated tag, and closeout receipt agree.
+`0.1.0rc1` is an internal/private engineering release candidate in R&D
+release-contract repair before a fresh qualification. No
+`v0.1.0rc1` tag exists. The private pretag candidate completed on 2026-08-13 is
+superseded: its compatibility lock L, evidence E, acceptance audit A, closeout
+commit K, bundle B, and pretag receipt are invalid for the repaired source and
+must not be reused. Public distribution is blocked pending owner-selected
+licensing terms.
+
+A complete tagged candidate exists only after a new immutable
+multi-repository runtime coordinate R and compatibility lock L are frozen, the
+closed 46-gate ledger is rerun without skips, and L, E, A, K, B,
+`SHA256SUMS`, qualified bundle verification, annotated tag, and closeout
+receipt all agree. Creating or publishing that annotated tag remains a
+separate owner-authorized action.
 
 A Core wheel by itself is useful for Core installation verification, but it is
 not a runnable four-role Agentic Engine release. Do not compose it with arbitrary
