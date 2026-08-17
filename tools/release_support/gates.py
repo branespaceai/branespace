@@ -43,7 +43,9 @@ from tools.release_gate_runner.coordinates import (
     uses_installed_python,
 )
 from tools.release_gate_runner.execution import (
+    DiagnosticDirectory,
     authenticate_python,
+    private_diagnostic_directory,
     private_gate_home,
     run_gate_process,
     sanitized_environment,
@@ -81,6 +83,7 @@ def run_direct_acceptance_gate(
     gate_id: str,
     compatibility_lock: Path,
     evidence_directory: Path,
+    diagnostic_directory: Path,
     dependency_wheelhouse: Path,
     runtime_pin: str,
     runtime_python: Path,
@@ -112,13 +115,17 @@ def run_direct_acceptance_gate(
     )
     root, directory_descriptor = open_private_evidence_directory(evidence_directory)
     try:
-        with private_gate_home() as home:
+        with (
+            private_diagnostic_directory(diagnostic_directory) as diagnostics,
+            private_gate_home() as home,
+        ):
             environment = sanitized_environment(home)
             return _run_with_custody(
                 gate_id=gate_id,
                 lock_path=lock_path,
                 root=root,
                 directory_descriptor=directory_descriptor,
+                diagnostics=diagnostics,
                 dependency_wheelhouse=dependency_wheelhouse,
                 runtime_pin=runtime_pin,
                 runtime_python=runtime_python,
@@ -138,6 +145,7 @@ def _run_with_custody(
     lock_path: Path,
     root: Path,
     directory_descriptor: int,
+    diagnostics: DiagnosticDirectory,
     dependency_wheelhouse: Path,
     runtime_pin: str,
     runtime_python: Path,
@@ -148,6 +156,7 @@ def _run_with_custody(
     environment: Mapping[str, str],
 ) -> Path:
     require_directory_current(root, directory_descriptor)
+    diagnostics.require_current()
     initial = load_input_snapshot(lock_path)
     procedure = direct_procedure(initial.procedures, gate_id)
     require_runtime_pin(initial.lock, runtime_pin)
@@ -193,6 +202,7 @@ def _run_with_custody(
     _require_distinct_input_roots(
         roles=roles,
         evidence_directory=root,
+        diagnostic_directory=diagnostics.root,
         dependency_wheelhouse=wheelhouse_snapshot.root,
         python_environment=runtime_executable.parent.parent,
         compatibility_lock=lock_path,
@@ -225,6 +235,7 @@ def _run_with_custody(
     )
 
     def require_recovery_current(allowed_final_names: frozenset[str]) -> None:
+        diagnostics.require_current()
         _require_inputs_current(
             root,
             directory_descriptor,
@@ -257,6 +268,7 @@ def _run_with_custody(
         require_current=require_recovery_current,
     )
     if recovered is not None:
+        diagnostics.require_current()
         _require_inputs_current(
             root,
             directory_descriptor,
@@ -355,8 +367,10 @@ def _run_with_custody(
             environment=process_environment,
             timeout_seconds=procedure_timeout(procedure),
             gate_id=gate_id,
+            diagnostics=diagnostics,
         )
         completed_at_utc = _utc_now()
+        diagnostics.require_current()
         if installed_environment is not None:
             installed_environment.require_current()
         _require_inputs_current(
@@ -399,6 +413,7 @@ def _run_with_custody(
         )
 
     def require_current(allowed_final_names: frozenset[str]) -> None:
+        diagnostics.require_current()
         if installed_environment is not None:
             installed_environment.require_current()
         _require_inputs_current(
@@ -661,6 +676,7 @@ def _require_distinct_input_roots(
     *,
     roles: RolePaths,
     evidence_directory: Path,
+    diagnostic_directory: Path,
     dependency_wheelhouse: Path,
     python_environment: Path,
     compatibility_lock: Path,
@@ -673,13 +689,20 @@ def _require_distinct_input_roots(
         roles.memory,
         roles.macos_computer,
     )
-    roots = [evidence_directory, dependency_wheelhouse, python_environment]
+    roots = [
+        evidence_directory,
+        diagnostic_directory,
+        dependency_wheelhouse,
+        python_environment,
+    ]
     roots.extend(path for path in (artifact_directory, verified_rebuild_directory) if path)
     if any(
         compatibility_lock == repository or repository in compatibility_lock.parents
         for repository in repositories
     ):
         raise ReleaseValidationError("direct gate compatibility lock must be outside source trees")
+    if any(compatibility_lock == root or root in compatibility_lock.parents for root in roots):
+        raise ReleaseValidationError("direct gate compatibility lock must be outside gate roots")
     all_roots = (*repositories, *roots)
     for index, left in enumerate(all_roots):
         for right in all_roots[index + 1 :]:

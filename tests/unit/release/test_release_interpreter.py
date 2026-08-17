@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -135,11 +135,12 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     run.side_effect = lambda *_args, event_log=events, **_kwargs: event_log.append(
                         "run"
                     )
-                    function(
-                        runtime_pin=runtime_pin,
-                        dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
-                        artifact_directory=Path("/private/tmp/artifacts"),
-                    )
+                    with redirect_stderr(io.StringIO()) as progress:
+                        function(
+                            runtime_pin=runtime_pin,
+                            dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                            artifact_directory=Path("/private/tmp/artifacts"),
+                        )
 
                 self.assertEqual(
                     validate.call_args_list,
@@ -186,6 +187,19 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 self.assertEqual(commands[1][4:], exact_tests)
                 self.assertEqual(run.call_args_list[0].kwargs["cwd"], repository)
                 self.assertEqual(run.call_args_list[1].kwargs["cwd"], repository)
+                self.assertEqual(
+                    [item.kwargs["stream_output"] for item in run.call_args_list],
+                    [True, True],
+                )
+                self.assertEqual(
+                    progress.getvalue().splitlines(),
+                    [
+                        "branespace-release-external-phase-v1 phase=repository state=start",
+                        "branespace-release-external-phase-v1 phase=repository state=passed",
+                        "branespace-release-external-phase-v1 phase=core_integration state=start",
+                        "branespace-release-external-phase-v1 phase=core_integration state=passed",
+                    ],
+                )
                 child_environment = run.call_args_list[0].kwargs["environment"]
                 exact_core = str(REPOSITORY_ROOT.resolve(strict=True))
                 self.assertEqual(child_environment["BRANESPACE_CORE_ROOT"], exact_core)
@@ -283,11 +297,12 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             release_environment.return_value.__enter__.return_value = qualified
             artifact_environment.return_value.__enter__.return_value = installed
             run.side_effect = lambda *_args, **_kwargs: events.append("run")
-            non_live.run_non_live_release_tests(
-                runtime_pin=runtime_pin,
-                dependency_wheelhouse=Path("/tmp/wheels"),
-                artifact_directory=Path("/tmp/artifacts"),
-            )
+            with redirect_stderr(io.StringIO()) as progress:
+                non_live.run_non_live_release_tests(
+                    runtime_pin=runtime_pin,
+                    dependency_wheelhouse=Path("/tmp/wheels"),
+                    artifact_directory=Path("/tmp/artifacts"),
+                )
 
         self.assertEqual(
             [item.args[0] for item in run.call_args_list],
@@ -334,6 +349,21 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             [item.kwargs["timeout_seconds"] for item in run.call_args_list],
             [900, 1800, 12600],
         )
+        self.assertEqual(
+            [item.kwargs["stream_output"] for item in run.call_args_list],
+            [True] * 3,
+        )
+        self.assertEqual(
+            progress.getvalue().splitlines(),
+            [
+                "branespace-release-phase-v1 phase=inventory state=start timeout_seconds=900",
+                "branespace-release-phase-v1 phase=inventory state=passed",
+                "branespace-release-phase-v1 phase=fast state=start timeout_seconds=1800",
+                "branespace-release-phase-v1 phase=fast state=passed",
+                "branespace-release-phase-v1 phase=extended state=start timeout_seconds=12600",
+                "branespace-release-phase-v1 phase=extended state=passed",
+            ],
+        )
         self.assertNotIn("GIT_NO_REPLACE_OBJECTS", expected_environment)
         self.assertNotIn("OPENAI_API_KEY", expected_environment)
         self.assertNotIn("PYTHONPATH", expected_environment)
@@ -365,6 +395,22 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "qualified",
             ],
         )
+
+        cases = (
+            (ReleaseValidationError("release build command timed out"), "timeout"),
+            (ReleaseValidationError("command failed with 7: PRIVATE-ARGV"), "nonzero"),
+            (
+                ReleaseValidationError("release build command stdout exceeded its bound"),
+                "output_limit",
+            ),
+            (ReleaseValidationError("release build command left a descendant process"), "custody"),
+            (ReleaseValidationError("PRIVATE-RUNNER-DETAIL"), "runner"),
+            (KeyboardInterrupt("PRIVATE-INTERRUPTION"), "interrupted"),
+        )
+
+        for failure, expected in cases:
+            with self.subTest(failure=type(failure).__name__, expected=expected):
+                self.assertEqual(non_live._phase_failure_classification(failure), expected)
 
     def test_build_uses_runtime_snapshot_and_rechecks_before_publish(self) -> None:
         runtime_pin = "a" * 40

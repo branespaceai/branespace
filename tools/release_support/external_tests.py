@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -152,30 +153,55 @@ def _run_installed_core_external_suite(
                 )
                 commands = (
                     (
-                        str(installed.python),
-                        "-B",
-                        "-m",
-                        "unittest",
-                        "discover",
-                        "-s",
-                        "tests",
-                        "-v",
+                        "repository",
+                        (
+                            str(installed.python),
+                            "-B",
+                            "-m",
+                            "unittest",
+                            "discover",
+                            "-s",
+                            "tests",
+                            "-v",
+                        ),
                     ),
                     (
-                        str(installed.python),
-                        "-B",
-                        "-c",
-                        _zero_skip_runner(len(exact_integration_tests)),
-                        *exact_integration_tests,
+                        "core_integration",
+                        (
+                            str(installed.python),
+                            "-B",
+                            "-c",
+                            _zero_skip_runner(len(exact_integration_tests)),
+                            *exact_integration_tests,
+                        ),
                     ),
                 )
-                for arguments in commands:
+                for phase, arguments in commands:
                     qualified.require_current()
                     installed.require_current()
-                    run_command(
-                        arguments,
-                        cwd=repository,
-                        environment=child_environment,
+                    print(
+                        f"branespace-release-external-phase-v1 phase={phase} state=start",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    try:
+                        run_command(
+                            arguments,
+                            cwd=repository,
+                            environment=child_environment,
+                            stream_output=True,
+                        )
+                    except BaseException:
+                        print(
+                            f"branespace-release-external-phase-v1 phase={phase} state=failed",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        raise
+                    print(
+                        f"branespace-release-external-phase-v1 phase={phase} state=passed",
+                        file=sys.stderr,
+                        flush=True,
                     )
                     installed.require_current()
                     qualified.require_current()

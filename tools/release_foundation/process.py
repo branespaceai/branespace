@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +40,15 @@ class CapturedProcessResult:
     stderr: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class LoggedProcessResult:
+    """One process result whose bounded streams were written incrementally."""
+
+    returncode: int
+    stdout_bytes: int
+    stderr_bytes: int
+
+
 def run_captured_process_result(
     arguments: Sequence[str],
     *,
@@ -51,6 +60,7 @@ def run_captured_process_result(
     maximum_stderr_bytes: int = DEFAULT_MAX_CAPTURE_BYTES,
     input_bytes: bytes | None = None,
     child_umask: int | None = None,
+    forward_output: bool = False,
 ) -> CapturedProcessResult:
     """Capture both streams under one deadline and retain no unbounded output."""
 
@@ -60,6 +70,7 @@ def run_captured_process_result(
         or not 0 < maximum_stderr_bytes <= 64 * 1024 * 1024
         or (input_bytes is not None and type(input_bytes) is not bytes)
         or (input_bytes is not None and len(input_bytes) > MAX_INPUT_BYTES)
+        or type(forward_output) is not bool
         or (
             child_umask is not None
             and (type(child_umask) is not int or not 0 <= child_umask <= 0o777)
@@ -100,6 +111,7 @@ def run_captured_process_result(
             maximum_stdout_bytes=maximum_stdout_bytes,
             maximum_stderr_bytes=maximum_stderr_bytes,
             label=label,
+            forward_output=forward_output,
         )
     except BaseException:
         if process.poll() is None:
@@ -266,6 +278,78 @@ def run_process_no_output(
         raise ReleaseValidationError(f"{label} left a descendant process")
 
 
+def run_process_with_logged_output(
+    arguments: Sequence[str],
+    *,
+    cwd: Path,
+    environment: Mapping[str, str],
+    timeout_seconds: float,
+    label: str,
+    log_descriptor: int,
+    maximum_stdout_bytes: int,
+    maximum_stderr_bytes: int,
+    heartbeat_seconds: float,
+    heartbeat: Callable[[float, int, int, float], None],
+) -> LoggedProcessResult:
+    """Write both bounded child streams to one retained log under one deadline."""
+
+    if (
+        timeout_seconds <= 0
+        or type(log_descriptor) is not int
+        or log_descriptor < 0
+        or not 0 < maximum_stdout_bytes <= 64 * 1024 * 1024
+        or not 0 < maximum_stderr_bytes <= 64 * 1024 * 1024
+        or heartbeat_seconds <= 0
+        or not callable(heartbeat)
+    ):
+        raise ReleaseValidationError(f"{label} process bounds are invalid")
+    _validate_process_request(arguments, cwd=cwd, label=label)
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    try:
+        process = _acquire_process(
+            arguments,
+            cwd=cwd,
+            environment=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            owned_stdin=None,
+            deadline=deadline,
+            label=label,
+        )
+    except TimeoutError as exc:
+        raise ReleaseValidationError(f"{label} timed out") from exc
+    if process.stdout is None or process.stderr is None:
+        _terminate_process_group(process, leader_reaped=False, label=label)
+        raise ReleaseValidationError(f"{label} output custody failed")
+    try:
+        return_code, stdout_bytes, stderr_bytes = _bounded_streams_to_log(
+            process,
+            deadline=deadline,
+            started=started,
+            log_descriptor=log_descriptor,
+            maximum_stdout_bytes=maximum_stdout_bytes,
+            maximum_stderr_bytes=maximum_stderr_bytes,
+            heartbeat_seconds=heartbeat_seconds,
+            heartbeat=heartbeat,
+            label=label,
+        )
+    except BaseException:
+        if process.poll() is None:
+            _terminate_process_group(process, leader_reaped=False, label=label)
+        elif _process_group_exists(process.pid, label=label):
+            _terminate_process_group(process, leader_reaped=True, label=label)
+        raise
+    finally:
+        process.stdout.close()
+        process.stderr.close()
+    if _process_group_exists(process.pid, label=label):
+        _terminate_process_group(process, leader_reaped=True, label=label)
+        raise ReleaseValidationError(f"{label} left a descendant process")
+    return LoggedProcessResult(return_code, stdout_bytes, stderr_bytes)
+
+
 def _bounded_stdout(
     process: subprocess.Popen[bytes],
     *,
@@ -332,6 +416,7 @@ def _bounded_streams(
     maximum_stdout_bytes: int,
     maximum_stderr_bytes: int,
     label: str,
+    forward_output: bool = False,
 ) -> tuple[int, bytes, bytes]:
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     if any(stream is None for stream in streams.values()):
@@ -372,6 +457,18 @@ def _bounded_streams(
                         selector.unregister(key.fd)
                         open_streams.remove(name)
                         break
+                    if forward_output and len(captures[name]) + len(chunk) > bounds[name]:
+                        allowed = bounds[name] - len(captures[name])
+                        if allowed:
+                            forwarded = chunk[:allowed]
+                            _write_all(1 if name == "stdout" else 2, forwarded, label=label)
+                            captures[name].extend(forwarded)
+                        _terminate_process_group(
+                            process,
+                            leader_reaped=return_code is not None,
+                            label=label,
+                        )
+                        raise ReleaseValidationError(f"{label} {name} exceeded its bound")
                     captures[name].extend(chunk)
                     if len(captures[name]) > bounds[name]:
                         _terminate_process_group(
@@ -380,6 +477,8 @@ def _bounded_streams(
                             label=label,
                         )
                         raise ReleaseValidationError(f"{label} {name} exceeded its bound")
+                    if forward_output:
+                        _write_all(1 if name == "stdout" else 2, chunk, label=label)
             if return_code is None:
                 return_code = process.poll()
             if (
@@ -392,6 +491,110 @@ def _bounded_streams(
     finally:
         selector.close()
     return return_code, bytes(captures["stdout"]), bytes(captures["stderr"])
+
+
+def _bounded_streams_to_log(
+    process: subprocess.Popen[bytes],
+    *,
+    deadline: float,
+    started: float,
+    log_descriptor: int,
+    maximum_stdout_bytes: int,
+    maximum_stderr_bytes: int,
+    heartbeat_seconds: float,
+    heartbeat: Callable[[float, int, int, float], None],
+    label: str,
+) -> tuple[int, int, int]:
+    streams = {"stdout": process.stdout, "stderr": process.stderr}
+    if any(stream is None for stream in streams.values()):
+        raise ReleaseValidationError(f"{label} output custody failed")
+    selector = selectors.DefaultSelector()
+    counts = {"stdout": 0, "stderr": 0}
+    bounds = {
+        "stdout": maximum_stdout_bytes,
+        "stderr": maximum_stderr_bytes,
+    }
+    open_streams: set[str] = set()
+    for name, stream in streams.items():
+        if stream is None:  # pragma: no cover - narrowed above
+            continue
+        descriptor = stream.fileno()
+        os.set_blocking(descriptor, False)
+        selector.register(descriptor, selectors.EVENT_READ, name)
+        open_streams.add(name)
+    return_code: int | None = None
+    last_output_at = started
+    next_heartbeat = started + heartbeat_seconds
+    try:
+        while open_streams or return_code is None:
+            now = time.monotonic()
+            remaining = deadline - now
+            if remaining <= 0:
+                _terminate_process_group(
+                    process,
+                    leader_reaped=return_code is not None,
+                    label=label,
+                )
+                raise ReleaseValidationError(f"{label} timed out")
+            wait = min(remaining, max(0.0, next_heartbeat - now), 0.05)
+            for key, _events in selector.select(timeout=wait):
+                name = key.data
+                while True:
+                    try:
+                        chunk = os.read(key.fd, 64 * 1024)
+                    except BlockingIOError:
+                        break
+                    if not chunk:
+                        selector.unregister(key.fd)
+                        open_streams.remove(name)
+                        break
+                    allowed = bounds[name] - counts[name]
+                    if len(chunk) > allowed:
+                        if allowed:
+                            _write_all(log_descriptor, chunk[:allowed], label=label)
+                            counts[name] += allowed
+                        _terminate_process_group(
+                            process,
+                            leader_reaped=return_code is not None,
+                            label=label,
+                        )
+                        raise ReleaseValidationError(f"{label} {name} exceeded its bound")
+                    _write_all(log_descriptor, chunk, label=label)
+                    counts[name] += len(chunk)
+                    last_output_at = time.monotonic()
+            now = time.monotonic()
+            if now >= next_heartbeat:
+                heartbeat(
+                    now - started,
+                    counts["stdout"],
+                    counts["stderr"],
+                    max(0.0, now - last_output_at),
+                )
+                next_heartbeat = now + heartbeat_seconds
+            if return_code is None:
+                return_code = process.poll()
+            if (
+                return_code is not None
+                and open_streams
+                and _process_group_exists(process.pid, label=label)
+            ):
+                _terminate_process_group(process, leader_reaped=True, label=label)
+                raise ReleaseValidationError(f"{label} left a descendant process")
+    finally:
+        selector.close()
+    return return_code, counts["stdout"], counts["stderr"]
+
+
+def _write_all(descriptor: int, contents: bytes, *, label: str) -> None:
+    remaining = memoryview(contents)
+    try:
+        while remaining:
+            written = os.write(descriptor, remaining)
+            if written <= 0:
+                raise OSError("short diagnostic write")
+            remaining = remaining[written:]
+    except OSError as exc:
+        raise ReleaseValidationError(f"{label} diagnostic output failed") from exc
 
 
 def _acquire_process(
@@ -570,8 +773,10 @@ def _process_group_exists(process_group_id: int, *, label: str) -> bool:
 
 __all__ = (
     "CapturedProcessResult",
+    "LoggedProcessResult",
     "run_captured_process_bytes",
     "run_captured_process_result",
     "run_captured_process_text",
     "run_process_no_output",
+    "run_process_with_logged_output",
 )

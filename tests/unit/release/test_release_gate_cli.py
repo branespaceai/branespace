@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -149,42 +150,54 @@ class ReleaseGateCliTests(unittest.TestCase):
 
     def test_parser_exposes_the_closed_run_gate_surface(self) -> None:
         runtime_pin = "a" * 40
-        args = release._build_parser().parse_args(
-            (
-                "run-gate",
-                "--runtime-pin",
-                runtime_pin,
-                "--gate",
-                "core_non_live_test_suite",
-                "--compatibility-lock",
-                "/private/tmp/compatibility-lock.json",
-                "--evidence-dir",
-                "/private/tmp/evidence",
-                "--dependency-wheelhouse",
-                "/private/tmp/wheelhouse",
-                "--runtime-python",
-                "/private/tmp/runtime/bin/python",
-                "--external-python",
-                "/private/tmp/runtime/bin/python",
-                "--agentic-engine-repository",
-                "/private/tmp/engine",
-                "--memory-repository",
-                "/private/tmp/memory",
-                "--macos-computer-repository",
-                "/private/tmp/computer",
-                "--artifact-dir",
-                "/private/tmp/artifacts",
-                "--verified-rebuild-dir",
-                "/private/tmp/rebuild",
-            )
+        argv = (
+            "run-gate",
+            "--runtime-pin",
+            runtime_pin,
+            "--gate",
+            "core_non_live_test_suite",
+            "--compatibility-lock",
+            "/private/tmp/compatibility-lock.json",
+            "--evidence-dir",
+            "/private/tmp/evidence",
+            "--diagnostic-dir",
+            "/private/tmp/diagnostics",
+            "--dependency-wheelhouse",
+            "/private/tmp/wheelhouse",
+            "--runtime-python",
+            "/private/tmp/runtime/bin/python",
+            "--external-python",
+            "/private/tmp/runtime/bin/python",
+            "--agentic-engine-repository",
+            "/private/tmp/engine",
+            "--memory-repository",
+            "/private/tmp/memory",
+            "--macos-computer-repository",
+            "/private/tmp/computer",
+            "--artifact-dir",
+            "/private/tmp/artifacts",
+            "--verified-rebuild-dir",
+            "/private/tmp/rebuild",
         )
+        parser = release._build_parser()
+        args = parser.parse_args(argv)
 
         self.assertEqual(args.command, "run-gate")
         self.assertEqual(args.runtime_pin, runtime_pin)
         self.assertEqual(args.gate, "core_non_live_test_suite")
+        self.assertEqual(args.diagnostic_dir, Path("/private/tmp/diagnostics"))
         self.assertEqual(args.dependency_wheelhouse, Path("/private/tmp/wheelhouse"))
         self.assertEqual(args.artifact_dir, Path("/private/tmp/artifacts"))
         self.assertEqual(args.verified_rebuild_dir, Path("/private/tmp/rebuild"))
+
+        diagnostic_index = argv.index("--diagnostic-dir")
+        without_diagnostics = argv[:diagnostic_index] + argv[diagnostic_index + 2 :]
+        with (
+            patch("sys.stderr", new_callable=io.StringIO),
+            self.assertRaises(SystemExit) as failure,
+        ):
+            parser.parse_args(without_diagnostics)
+        self.assertEqual(failure.exception.code, 2)
 
     def test_main_delegates_only_the_parsed_run_gate_coordinates(self) -> None:
         output = Path("/private/tmp/evidence/core_non_live_test_suite.json")
@@ -198,6 +211,8 @@ class ReleaseGateCliTests(unittest.TestCase):
             "/private/tmp/lock.json",
             "--evidence-dir",
             "/private/tmp/evidence",
+            "--diagnostic-dir",
+            "/private/tmp/diagnostics",
             "--dependency-wheelhouse",
             "/private/tmp/wheelhouse",
             "--runtime-python",
@@ -219,6 +234,7 @@ class ReleaseGateCliTests(unittest.TestCase):
             gate_id="core_non_live_test_suite",
             compatibility_lock=Path("/private/tmp/lock.json"),
             evidence_directory=Path("/private/tmp/evidence"),
+            diagnostic_directory=Path("/private/tmp/diagnostics"),
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             runtime_pin="a" * 40,
             runtime_python=Path("/private/tmp/python"),

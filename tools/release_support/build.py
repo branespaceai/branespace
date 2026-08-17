@@ -344,6 +344,7 @@ def run_command(
     environment: Mapping[str, str] | None = None,
     child_umask: int | None = None,
     timeout_seconds: int = 3600,
+    stream_output: bool = False,
 ) -> str:
     completed = run_captured_process_result(
         command,
@@ -354,12 +355,13 @@ def run_command(
         maximum_stdout_bytes=8 * 1024 * 1024,
         maximum_stderr_bytes=8 * 1024 * 1024,
         child_umask=child_umask,
+        forward_output=stream_output,
     )
     try:
         output = (completed.stdout + completed.stderr).decode("utf-8")
     except UnicodeError as exc:
         raise ReleaseValidationError("release build command returned non-UTF-8 output") from exc
-    if output:
+    if output and not stream_output:
         if len(output) > 12_000:
             omitted = len(output) - 9_000
             output = (
