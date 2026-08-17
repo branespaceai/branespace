@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from tools.release_dependency_install.artifacts import (
     inspect_core_artifacts,
     validate_core_artifacts_current,
 )
+from tools.release_foundation.loopback_http import request_loopback_json
 from tools.release_foundation.python_environment import (
     LockedWheelhouseSnapshot,
     inspect_locked_wheelhouse,
@@ -60,7 +62,11 @@ from tools.release_gate_runner.publication import (
     validate_direct_contents,
 )
 from tools.release_support.environment import qualified_dev_environment
-from tools.release_support.external_tests import qualified_artifact_dev_environment
+from tools.release_support.external_tests import (
+    AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER,
+    AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV,
+    qualified_artifact_dev_environment,
+)
 from tools.release_support.identity import (
     DEV_LOCK,
     DEV_LOCK_SHA256,
@@ -331,6 +337,11 @@ def _run_with_custody(
             ),
             expected_python=expected_executable,
         )
+        _apply_agentic_engine_contention_policy(
+            gate_id=gate_id,
+            lock=initial.lock,
+            environment=process_environment,
+        )
         if artifact_snapshot is not None:
             validate_core_artifacts_current(
                 artifact_snapshot,
@@ -580,6 +591,58 @@ def _gate_process_environment(
         process_environment["BRANESPACE_CORE_ROOT"] = core_runtime
         process_environment["BRANESPACE_REPO"] = core_runtime
     return process_environment
+
+
+def _apply_agentic_engine_contention_policy(
+    *,
+    gate_id: str,
+    lock: Mapping[str, object],
+    environment: dict[str, str],
+) -> None:
+    if gate_id != "agentic_engine_test_suite":
+        return
+    ollama = lock.get("ollama")
+    base_url = ollama.get("base_url") if isinstance(ollama, Mapping) else None
+    try:
+        capture = request_loopback_json(
+            base_url,
+            "/api/ps",
+            timeout_seconds=2,
+            maximum_bytes=64 * 1024,
+        )
+    except ReleaseValidationError, TypeError:
+        print(
+            "warning: local Ollama model residency could not be inspected; "
+            "for stable Agentic Engine test performance, run with no local LLM "
+            "workloads",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    value = capture.value
+    models = value.get("models") if type(value) is dict else None
+    if type(models) is not list or any(type(model) is not dict for model in models):
+        print(
+            "warning: local Ollama model residency response was invalid; "
+            "for stable Agentic Engine test performance, run with no local LLM "
+            "workloads",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    if not models:
+        return
+    environment[AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV] = str(
+        AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER
+    )
+    print(
+        "warning: Ollama reports one or more models loaded in local memory; "
+        "host contention may slow Agentic Engine tests. For stable performance, "
+        "run with no local LLM workloads. Continuing with the fixed 5x internal "
+        "test timeout multiplier; loaded models do not prove active inference",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _require_optional_placeholder_exact(

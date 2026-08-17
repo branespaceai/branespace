@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -37,6 +38,8 @@ _MACOS_CORE_INTEGRATION_TESTS = (
     "test_macos_provider_core_integration.MacOSProviderCoreIntegrationTests."
     "test_real_mounted_execution_dies_with_supervisor_parent",
 )
+AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV = "BRANESPACE_AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER"
+AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER = 5
 
 
 @contextmanager
@@ -97,6 +100,7 @@ def run_agentic_engine_test_suite(
         artifact_directory=artifact_directory,
         repository_label="Agentic Engine",
         exact_integration_tests=_AGENTIC_ENGINE_CORE_INTEGRATION_TESTS,
+        timeout_multiplier=_agentic_engine_timeout_multiplier(),
     )
 
 
@@ -114,6 +118,7 @@ def run_macos_computer_test_suite(
         artifact_directory=artifact_directory,
         repository_label="macOS computer",
         exact_integration_tests=_MACOS_CORE_INTEGRATION_TESTS,
+        timeout_multiplier=1,
     )
 
 
@@ -124,6 +129,7 @@ def _run_installed_core_external_suite(
     artifact_directory: Path,
     repository_label: str,
     exact_integration_tests: tuple[str, ...],
+    timeout_multiplier: int,
 ) -> None:
     validate_release_inputs(runtime_pin=runtime_pin)
     repository = _canonical_external_repository(Path.cwd(), label=repository_label)
@@ -140,7 +146,10 @@ def _run_installed_core_external_suite(
                 root=root,
                 qualified=qualified,
             ) as installed:
-                child_environment = _external_suite_environment(qualified)
+                child_environment = _external_suite_environment(
+                    qualified,
+                    timeout_multiplier=timeout_multiplier,
+                )
                 commands = (
                     (
                         str(installed.python),
@@ -195,12 +204,28 @@ def _zero_skip_runner(expected_tests: int) -> str:
 
 def _external_suite_environment(
     qualified: QualifiedDevEnvironment,
+    *,
+    timeout_multiplier: int,
 ) -> Mapping[str, str]:
+    if timeout_multiplier not in (1, AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER):
+        raise ReleaseValidationError("external suite timeout multiplier is invalid")
     environment = dict(qualified.environment)
+    environment.pop(AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV, None)
     core_runtime = str(REPOSITORY_ROOT.resolve(strict=True))
     environment["BRANESPACE_CORE_ROOT"] = core_runtime
     environment["BRANESPACE_REPO"] = core_runtime
+    if timeout_multiplier != 1:
+        environment[AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV] = str(timeout_multiplier)
     return environment
+
+
+def _agentic_engine_timeout_multiplier() -> int:
+    value = os.environ.get(AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV)
+    if value is None:
+        return 1
+    if value != str(AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER):
+        raise ReleaseValidationError("Agentic Engine test timeout multiplier is invalid")
+    return AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER
 
 
 def _canonical_external_repository(path: Path, *, label: str) -> Path:
@@ -226,6 +251,8 @@ def _canonical_external_repository(path: Path, *, label: str) -> Path:
 
 
 __all__ = [
+    "AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER",
+    "AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV",
     "qualified_artifact_dev_environment",
     "run_agentic_engine_test_suite",
     "run_macos_computer_test_suite",

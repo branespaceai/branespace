@@ -596,14 +596,15 @@ class ReleaseFoundationCustodyTests(unittest.TestCase):
             b"Content-Length: 2\r\n"
             b"Connection: close\r\n\r\n{}"
         )
-        with _RawResponseServer(response) as server:
-            captured = request_loopback_json(
-                server.base_url,
-                "/api/version",
-                timeout_seconds=2,
-            )
-        self.assertEqual(captured.value, {})
-        self.assertEqual(captured.raw_sha256, self._digest(b"{}"))
+        for endpoint in ("/api/ps", "/api/version"):
+            with self.subTest(endpoint=endpoint), _RawResponseServer(response) as server:
+                captured = request_loopback_json(
+                    server.base_url,
+                    endpoint,
+                    timeout_seconds=2,
+                )
+            self.assertEqual(captured.value, {})
+            self.assertEqual(captured.raw_sha256, self._digest(b"{}"))
 
     def test_loopback_transport_rejects_wrong_endpoint_body_shapes_before_spawn(self) -> None:
         requests = (

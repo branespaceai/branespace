@@ -43,6 +43,7 @@ from tools.release_gate_runner.publication import (
     recover_existing_record,
     target_name_for,
 )
+from tools.release_support import gates as release_gates
 from tools.release_support.gates import run_direct_acceptance_gate
 from tools.release_support.identity import DEV_LOCK_SHA256, DEV_LOCKED_VERSIONS
 from tools.repository_paths import REPOSITORY_ROOT
@@ -112,8 +113,8 @@ class DirectGateRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RunnerFixture(
                 Path(temporary),
-                gate_id=GATE_ID,
-                working_role="memory",
+                gate_id="agentic_engine_test_suite",
+                working_role="agentic_engine",
             )
             observed: dict[str, str] = {}
 
@@ -129,6 +130,11 @@ class DirectGateRunnerTests(unittest.TestCase):
                         "BRANESPACE_REPO": "/ambient/repository",
                     },
                 ),
+                patch(
+                    "tools.release_support.gates.request_loopback_json",
+                    return_value=Mock(value={"models": [{"name": "PRIVATE-MODEL"}]}),
+                ),
+                patch("sys.stderr", new_callable=io.StringIO) as warning,
                 _patched_runner(fixture.snapshot, run_process=run),
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
@@ -136,6 +142,28 @@ class DirectGateRunnerTests(unittest.TestCase):
             expected = str(REPOSITORY_ROOT.resolve(strict=True))
             self.assertEqual(observed["BRANESPACE_CORE_ROOT"], expected)
             self.assertEqual(observed["BRANESPACE_REPO"], expected)
+            self.assertEqual(
+                observed["BRANESPACE_AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER"],
+                "5",
+            )
+            self.assertIn("fixed 5x", warning.getvalue())
+            self.assertNotIn("PRIVATE-MODEL", warning.getvalue())
+            quiet_environment: dict[str, str] = {}
+            with (
+                patch.object(
+                    release_gates,
+                    "request_loopback_json",
+                    return_value=Mock(value={"models": []}),
+                ),
+                patch("sys.stderr", new_callable=io.StringIO) as quiet_warning,
+            ):
+                release_gates._apply_agentic_engine_contention_policy(
+                    gate_id="agentic_engine_test_suite",
+                    lock={"ollama": {"base_url": "http://127.0.0.1:11434"}},
+                    environment=quiet_environment,
+                )
+            self.assertEqual(quiet_environment, {})
+            self.assertEqual(quiet_warning.getvalue(), "")
 
     def test_foreign_target_collision_is_never_deleted_or_executed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

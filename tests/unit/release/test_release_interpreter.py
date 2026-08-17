@@ -22,7 +22,7 @@ from tools.release_support import (
     non_live,
     smoke,
 )
-from tools.release_support.identity import REPOSITORY_ROOT
+from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationError
 
 
 class ReleaseInterpreterAuthorityTests(unittest.TestCase):
@@ -106,7 +106,13 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     environments.append(installed)
                     return installed
 
+                timeout_environment = (
+                    {external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV: "5"}
+                    if label == "Agentic Engine"
+                    else {}
+                )
                 with (
+                    patch.dict(os.environ, timeout_environment, clear=True),
                     patch.object(external_tests, "validate_release_inputs") as validate,
                     patch.object(
                         external_tests,
@@ -184,6 +190,31 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 exact_core = str(REPOSITORY_ROOT.resolve(strict=True))
                 self.assertEqual(child_environment["BRANESPACE_CORE_ROOT"], exact_core)
                 self.assertEqual(child_environment["BRANESPACE_REPO"], exact_core)
+                if timeout_environment:
+                    self.assertEqual(
+                        child_environment[
+                            external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV
+                        ],
+                        "5",
+                    )
+                else:
+                    self.assertNotIn(
+                        external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV,
+                        child_environment,
+                    )
+        with (
+            patch.dict(
+                os.environ,
+                {external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV: "4"},
+                clear=True,
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "multiplier is invalid"),
+        ):
+            external_tests.run_agentic_engine_test_suite(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                artifact_directory=Path("/private/tmp/artifacts"),
+            )
 
     def test_dev_environment_reuses_one_wheelhouse_snapshot(self) -> None:
         wheelhouse = Mock()
