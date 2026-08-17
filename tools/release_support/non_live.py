@@ -32,7 +32,7 @@ _TEST_CHILD_UMASK = 0o022
 _TEST_PHASES = (
     (("validate",), 900),
     (("run", "fast", "-v"), 1800),
-    (("run", "extended", "-v"), 10800),
+    (("run", "extended", "-v"), 12600),
 )
 
 

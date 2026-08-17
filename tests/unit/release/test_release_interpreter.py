@@ -332,7 +332,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
         )
         self.assertEqual(
             [item.kwargs["timeout_seconds"] for item in run.call_args_list],
-            [900, 1800, 10800],
+            [900, 1800, 12600],
         )
         self.assertNotIn("GIT_NO_REPLACE_OBJECTS", expected_environment)
         self.assertNotIn("OPENAI_API_KEY", expected_environment)
