@@ -2,21 +2,34 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
+from branespace.kernel.domain.agents.sequential_response_construction import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_DISPLAY_BYTES,
+    AgentRunSequentialResponseConstructionDisplay,
+)
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+    SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID,
+    SequentialRunResponseConstructionSupervisedChallenge,
+    revalidate_sequential_run_response_construction_supervised_challenge,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunChallengeValidationError,
     SequentialRunSupervisedChallenge,
     revalidate_sequential_run_supervised_challenge,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.ports.sequential_run_challenges import (
     SequentialRunChallengePersistenceError,
+    SequentialRunDurableSupervisedChallenge,
 )
 
-CHALLENGE_COLUMNS = (
+CHALLENGE_PAYLOAD_COLUMNS = (
     "schema_id",
     "schema_version",
     "challenge_id",
@@ -72,6 +85,11 @@ CHALLENGE_COLUMNS = (
     "delegation_id",
     "invalidation_code",
 )
+CHALLENGE_COLUMNS = (
+    *CHALLENGE_PAYLOAD_COLUMNS,
+    "response_construction_json",
+    "response_construction_display_digest",
+)
 CHALLENGE_COLUMNS_SQL = ",\n                ".join(CHALLENGE_COLUMNS)
 
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -79,26 +97,88 @@ _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 def challenge_from_required_row(
     row: sqlite3.Row | None,
-) -> SequentialRunSupervisedChallenge:
+) -> SequentialRunDurableSupervisedChallenge:
     if row is None:
         raise SequentialRunChallengePersistenceError("initial Run challenge write returned no row.")
-    return challenge_from_row(row)
-
-
-def challenge_from_row(row: sqlite3.Row) -> SequentialRunSupervisedChallenge:
-    try:
-        return SequentialRunSupervisedChallenge(
-            {column: row[column] for column in CHALLENGE_COLUMNS}
-        )
-    except (SequentialRunChallengeValidationError, IndexError, KeyError) as exc:
+    challenge = _challenge_from_row_or_none(row)
+    del row
+    if challenge is None:
         raise SequentialRunChallengePersistenceError(
             "durable initial Run challenge is invalid."
-        ) from exc
+        ) from None
+    return challenge
 
 
-def revalidate_challenge(value: object) -> SequentialRunSupervisedChallenge:
+def challenge_from_row(row: sqlite3.Row) -> SequentialRunDurableSupervisedChallenge:
+    challenge = _challenge_from_row_or_none(row)
+    del row
+    if challenge is None:
+        raise SequentialRunChallengePersistenceError(
+            "durable initial Run challenge is invalid."
+        ) from None
+    return challenge
+
+
+def _challenge_from_row_or_none(
+    row: sqlite3.Row,
+) -> SequentialRunDurableSupervisedChallenge | None:
     try:
-        return revalidate_sequential_run_supervised_challenge(value)
+        payload = {column: row[column] for column in CHALLENGE_PAYLOAD_COLUMNS}
+        response_construction_json = row["response_construction_json"]
+        response_construction_display_digest = row["response_construction_display_digest"]
+        if payload["schema_id"] == SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID:
+            if (
+                response_construction_json is not None
+                or response_construction_display_digest is not None
+            ):
+                raise SequentialRunChallengePersistenceError(
+                    "durable v1 initial Run challenge contains construction state."
+                )
+            return SequentialRunSupervisedChallenge(payload)
+        if (
+            payload["schema_id"]
+            != SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID
+            or type(response_construction_json) is not str
+            or type(response_construction_display_digest) is not str
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "durable initial Run challenge family is invalid."
+            )
+        if (
+            len(response_construction_json.encode("utf-8"))
+            > AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_DISPLAY_BYTES
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "durable response construction display exceeds its byte limit."
+            )
+        response_construction = json.loads(
+            response_construction_json,
+            parse_constant=_reject_noncanonical_json_constant,
+        )
+        if (
+            type(response_construction) is not dict
+            or canonical_json_bytes(response_construction).decode("utf-8")
+            != response_construction_json
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "durable response construction display is not canonical."
+            )
+        payload["response_construction"] = response_construction
+        payload["response_construction_display_digest"] = response_construction_display_digest
+        return SequentialRunResponseConstructionSupervisedChallenge(payload)
+    except Exception:
+        return None
+
+
+def revalidate_challenge(value: object) -> SequentialRunDurableSupervisedChallenge:
+    try:
+        if type(value) is SequentialRunSupervisedChallenge:
+            return revalidate_sequential_run_supervised_challenge(value)
+        if type(value) is SequentialRunResponseConstructionSupervisedChallenge:
+            return revalidate_sequential_run_response_construction_supervised_challenge(value)
+        raise SequentialRunChallengeValidationError(
+            "initial Run challenge must be an exact durable value."
+        )
     except SequentialRunChallengeValidationError as exc:
         raise SequentialRunChallengePersistenceError(
             "initial Run challenge is not an exact durable value."
@@ -109,7 +189,22 @@ def payload_values(
     payload: Mapping[str, object],
     columns: tuple[str, ...] = CHALLENGE_COLUMNS,
 ) -> tuple[object, ...]:
-    return tuple(payload[column] for column in columns)
+    if columns != CHALLENGE_COLUMNS:
+        return tuple(payload[column] for column in columns)
+    values = {column: payload[column] for column in CHALLENGE_PAYLOAD_COLUMNS}
+    schema_id = values["schema_id"]
+    if schema_id == SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID:
+        values["response_construction_json"] = None
+        values["response_construction_display_digest"] = None
+    elif schema_id == SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID:
+        display = AgentRunSequentialResponseConstructionDisplay(payload["response_construction"])
+        values["response_construction_json"] = canonical_json_bytes(display.payload).decode("utf-8")
+        values["response_construction_display_digest"] = payload[
+            "response_construction_display_digest"
+        ]
+    else:
+        raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
+    return tuple(values[column] for column in columns)
 
 
 def placeholders(columns: tuple[str, ...] = CHALLENGE_COLUMNS) -> str:
@@ -146,3 +241,8 @@ def require_timestamp(field_name: str, value: object) -> datetime:
             f"{field_name} must be a canonical UTC timestamp."
         )
     return parsed
+
+
+def _reject_noncanonical_json_constant(value: str) -> object:
+    del value
+    raise ValueError("non-canonical JSON constant")

@@ -209,6 +209,28 @@ class _MemoryProfileCallerExecutionIdentity:
         if outer_to_revoke is not None:
             _revoke_sequential_outer(outer_to_revoke)
 
+    def _retire_plan_from_response_construction_cleanup(
+        self,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        """Retire one selected-v2 lane; its retained root cleans the outer last."""
+
+        with self.__lock:
+            if self.__branch != "sequential":
+                raise _unavailable()
+            if plan is self.__recall_plan:
+                if self.__retired_recall:
+                    return
+                self.__retired_recall = True
+            elif plan is self.__observe_plan:
+                if self.__retired_observe:
+                    return
+                self.__retired_observe = True
+            else:
+                raise _unavailable()
+            if self.__retired_recall and self.__retired_observe:
+                self.__state = "revoked"
+
     def _revoke(self) -> None:
         """Abandon the whole transferred pair and its sequential outer."""
 

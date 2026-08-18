@@ -45,6 +45,11 @@ from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     SequentialRunCompositionOptionsProjection,
     validate_memory_scope_id,
 )
+from branespace.surfaces.http.features.agent_runs.sequential_response_construction_routes import (
+    _post_response_construction_challenge,
+    _post_response_construction_initial_approval_decision,
+    _post_response_construction_start,
+)
 from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
     MAX_CANCEL_BYTES,
     MAX_HTTP_PREPARE_START_BODY_BYTES,
@@ -143,6 +148,13 @@ async def post_sequential_run_challenge(
         maximum=MAX_HTTP_PREPARE_START_BODY_BYTES,
         label="Sequential agent Run challenge request",
     )
+    if "response_construction_selection" in body:
+        return await _post_response_construction_challenge(
+            body=body,
+            authority_scope=authority_scope,
+            shell_origin=shell_origin,
+            endpoint=require_endpoint(services),
+        )
     prepare_request = validate_body(SequentialRunPrepareRequestSchema, body)
     require_prepare_presenter_cross_product(prepare_request, shell_origin=shell_origin)
     endpoint = require_endpoint(services)
@@ -194,6 +206,14 @@ async def post_sequential_run_initial_approval_decision(
         maximum=MAX_INITIAL_DECISION_BYTES,
         label="Sequential agent Run initial approval decision",
     )
+    if body.get("schema_id") == "agent.run.approval_decision.sequential_trusted_host.v2":
+        return await _post_response_construction_initial_approval_decision(
+            body=body,
+            authority_scope=authority_scope,
+            shell_origin=shell_origin,
+            challenge_id=challenge_id,
+            endpoint=require_endpoint(services),
+        )
     decision = validate_body(SequentialRunInitialApprovalHttpRequestSchema, body)
     exact_challenge_id = require_canonical_uuid("challenge_id", challenge_id)
     proof = decision.presenter_proof
@@ -240,6 +260,13 @@ async def post_sequential_run_start(
         maximum=MAX_HTTP_PREPARE_START_BODY_BYTES,
         label="Sequential agent Run start request",
     )
+    if body.get("schema_id") == "agent.run.challenge_packet.sequential_trusted_host.v2":
+        return await _post_response_construction_start(
+            body=body,
+            authority_scope=authority_scope,
+            idempotency_key=exact_idempotency_key,
+            endpoint=require_endpoint(services),
+        )
     packet = validate_body(SequentialRunStartRequestSchema, body)
     endpoint = require_endpoint(services)
     try:

@@ -641,6 +641,10 @@ sys.stdout.flush()
                 root / "tools/compatibility_lock.py",
             )
             shutil.copy2(
+                PROJECT_ROOT / "tools/_compatibility_lock_procedures.py",
+                root / "tools/_compatibility_lock_procedures.py",
+            )
+            shutil.copy2(
                 PROJECT_ROOT / "tools/compatibility_bundle_inventory.py",
                 root / "tools/compatibility_bundle_inventory.py",
             )

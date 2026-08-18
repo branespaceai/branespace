@@ -32,6 +32,7 @@ from tools.four_role_acceptance_support.base import (
     OLLAMA_INFERENCE_PROVIDER_ID,
     OLLAMA_PLUGIN_ID,
     PTY_TIMEOUT_SECONDS,
+    PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
     TARGET_EMBEDDING_MODEL_ID,
     AcceptanceConfig,
     FourRoleAcceptanceError,
@@ -85,10 +86,11 @@ def initialize_live_home(
     config.computer_cwd.mkdir(mode=0o700)
     run_cli(config, "home initialization", ["init", "--home", str(config.home)])
     expected = {item.plugin_id: item for item in locked_plugins}
-    if len(expected) != 4:
+    if len(expected) != 5:
         raise FourRoleAcceptanceError("Compatibility lock plugin cardinality is invalid.")
     for plugin_id in (
         OLLAMA_PLUGIN_ID,
+        PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         config.memory_plugin_id,
         COMPUTER_PLUGIN_ID,
         AGENTIC_PLUGIN_ID,

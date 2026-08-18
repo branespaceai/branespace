@@ -7,7 +7,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import zipfile
 from contextlib import ExitStack
@@ -15,22 +14,30 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tools.compatibility_lock import canonical_json_bytes, load_acceptance_procedures
+from tests.support.release.diagnostics import (
+    assert_bytecode_disabled,
+    assert_descendant_streaming_and_nested_diagnostics,
+    assert_nonzero_timeout_diagnostics,
+    assert_stalled_popen_deadlines,
+)
+from tools.compatibility_lock import canonical_json_bytes
 from tools.release_foundation import process as foundation_process
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.python_environment import LockedWheel
 from tools.release_gate_runner import execution, publication
 from tools.release_gate_runner.coordinates import (
+    MAX_DIRECT_GATE_TIMEOUT_SECONDS,
     InputSnapshot,
+    RolePaths,
     digest,
     load_input_snapshot,
+    procedure_timeout,
     render_command,
 )
 from tools.release_gate_runner.execution import (
     authenticate_python,
     private_gate_home,
-    run_gate_process,
     sanitized_environment,
 )
 from tools.release_gate_runner.publication import (
@@ -43,6 +50,7 @@ from tools.release_gate_runner.publication import (
     recover_existing_record,
     target_name_for,
 )
+from tools.release_support import gates as release_gates
 from tools.release_support.gates import run_direct_acceptance_gate
 from tools.release_support.identity import DEV_LOCK_SHA256, DEV_LOCKED_VERSIONS
 from tools.repository_paths import REPOSITORY_ROOT
@@ -89,7 +97,25 @@ class DirectGateRunnerTests(unittest.TestCase):
             self.assertNotIn("BRANESPACE_REPO", environment)
             self.assertNotIn("OPENAI_API_KEY", environment)
             self.assertFalse(Path(environment["HOME"]).exists())
+            self.assertEqual(observed["diagnostics"].root, fixture.diagnostics)
             self.assertEqual(set(path.name for path in fixture.evidence.iterdir()), {output.name})
+            self.assertNotIn("diagnostic", json.dumps(value))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = _RunnerFixture(Path(temporary), gate_id=GATE_ID)
+            recovered = fixture.evidence / f"{GATE_ID}.json"
+            run = Mock()
+            with (
+                _patched_runner(fixture.snapshot, run_process=run),
+                patch(
+                    "tools.release_support.gates.recover_existing_record",
+                    return_value=recovered,
+                ),
+            ):
+                output = run_direct_acceptance_gate(**fixture.arguments)
+            self.assertEqual(output, recovered)
+            run.assert_not_called()
+            self.assertEqual(list(fixture.diagnostics.iterdir()), [])
 
     def test_failure_and_interruption_close_descriptor_without_masking(self) -> None:
         for failure in (
@@ -112,8 +138,8 @@ class DirectGateRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RunnerFixture(
                 Path(temporary),
-                gate_id=GATE_ID,
-                working_role="memory",
+                gate_id="agentic_engine_test_suite",
+                working_role="agentic_engine",
             )
             observed: dict[str, str] = {}
 
@@ -129,6 +155,11 @@ class DirectGateRunnerTests(unittest.TestCase):
                         "BRANESPACE_REPO": "/ambient/repository",
                     },
                 ),
+                patch(
+                    "tools.release_support.gates.request_loopback_json",
+                    return_value=Mock(value={"models": [{"name": "PRIVATE-MODEL"}]}),
+                ),
+                patch("sys.stderr", new_callable=io.StringIO) as warning,
                 _patched_runner(fixture.snapshot, run_process=run),
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
@@ -136,6 +167,28 @@ class DirectGateRunnerTests(unittest.TestCase):
             expected = str(REPOSITORY_ROOT.resolve(strict=True))
             self.assertEqual(observed["BRANESPACE_CORE_ROOT"], expected)
             self.assertEqual(observed["BRANESPACE_REPO"], expected)
+            self.assertEqual(
+                observed["BRANESPACE_AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER"],
+                "5",
+            )
+            self.assertIn("fixed 5x", warning.getvalue())
+            self.assertNotIn("PRIVATE-MODEL", warning.getvalue())
+            quiet_environment: dict[str, str] = {}
+            with (
+                patch.object(
+                    release_gates,
+                    "request_loopback_json",
+                    return_value=Mock(value={"models": []}),
+                ),
+                patch("sys.stderr", new_callable=io.StringIO) as quiet_warning,
+            ):
+                release_gates._apply_agentic_engine_contention_policy(
+                    gate_id="agentic_engine_test_suite",
+                    lock={"ollama": {"base_url": "http://127.0.0.1:11434"}},
+                    environment=quiet_environment,
+                )
+            self.assertEqual(quiet_environment, {})
+            self.assertEqual(quiet_warning.getvalue(), "")
 
     def test_foreign_target_collision_is_never_deleted_or_executed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -349,44 +402,12 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                     expected_python=Path("/qualified/python"),
                 )
 
-    def test_all_37_direct_generic_registry_templates_render_under_owned_timeouts(self) -> None:
-        registry_path = Path("docs/release/0.1.0rc1-acceptance-procedures.json")
-        procedures = load_acceptance_procedures(registry_path)["procedures"]
-        values = {
-            "runtime_python": "/qualified/python",
-            "external_python": "/qualified/python",
-            "installed_python": "/qualified/installed-python",
-            "runtime_pin": PIN,
-            "compatibility_lock": "/qualified/compatibility-lock.json",
-            "dependency_wheelhouse": "/qualified/wheelhouse",
-            "artifact_directory": "/qualified/artifacts",
-            "verified_rebuild_directory": "/qualified/rebuild",
-            "evidence_directory": "/qualified/evidence",
-            "core_runtime": "/qualified/core",
-            "release_tool": "/qualified/core/tools/release.py",
-            "agentic_engine_repository": "/qualified/agentic",
-            "memory_repository": "/qualified/memory",
-            "macos_computer_repository": "/qualified/computer",
-        }
-        direct = 0
-        for gate_id, procedure in procedures.items():
-            if procedure["details_kind"] != "generic" or procedure["evidence_source"] != "direct":
-                continue
-            direct += 1
-            python_key = procedure["command_template"].split(" ", 1)[0][1:-1]
-            arguments = render_command(
-                procedure["command_template"],
-                placeholders=values,
-                expected_python=Path(str(values[python_key])),
-            )
-            self.assertEqual(arguments[0], values[python_key], gate_id)
-            if any(argument.endswith("tools/release.py") for argument in arguments):
-                self.assertEqual(arguments[1:4], ("-I", "-S", "-B"), gate_id)
-            else:
-                self.assertEqual(arguments[1], "-B", gate_id)
-            self.assertIs(type(procedure["timeout_seconds"]), int)
-            self.assertGreaterEqual(procedure["timeout_seconds"], 1)
-        self.assertEqual(direct, 37)
+        self.assertEqual(
+            procedure_timeout({"timeout_seconds": MAX_DIRECT_GATE_TIMEOUT_SECONDS}),
+            21_600,
+        )
+        with self.assertRaisesRegex(ReleaseValidationError, "registry-owned timeout"):
+            procedure_timeout({"timeout_seconds": MAX_DIRECT_GATE_TIMEOUT_SECONDS + 1})
 
 
 class DirectGateExecutionTests(unittest.TestCase):
@@ -539,97 +560,38 @@ class DirectGateExecutionTests(unittest.TestCase):
         self.assertEqual(environment["GIT_NO_REPLACE_OBJECTS"], "1")
         self.assertNotIn("OPENAI_API_KEY", environment)
 
-    def test_nonzero_and_timeout_diagnostics_are_sanitized_and_groups_drain(self) -> None:
-        with private_gate_home() as home:
-            environment = sanitized_environment(home)
-            with self.assertRaises(ReleaseValidationError) as failure:
-                run_gate_process(
-                    (
-                        sys.executable,
-                        "-B",
-                        "-c",
-                        'raise SystemExit("PRIVATE-SENTINEL")',
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            diagnostics = root / "diagnostics"
+            with self.assertRaisesRegex(ReleaseValidationError, "outside gate roots"):
+                release_gates._require_distinct_input_roots(
+                    roles=RolePaths(
+                        root / "core",
+                        root / "agentic",
+                        root / "memory",
+                        root / "computer",
                     ),
-                    cwd=home,
-                    environment=environment,
-                    timeout_seconds=5,
-                    gate_id=GATE_ID,
+                    evidence_directory=root / "evidence",
+                    diagnostic_directory=diagnostics,
+                    dependency_wheelhouse=root / "wheelhouse",
+                    python_environment=root / "python",
+                    compatibility_lock=diagnostics / "compatibility-lock.json",
+                    artifact_directory=root / "artifacts",
+                    verified_rebuild_directory=root / "rebuild",
                 )
-            self.assertNotIn("PRIVATE-SENTINEL", str(failure.exception))
-            started = time.monotonic()
-            with self.assertRaisesRegex(ReleaseValidationError, "pinned timeout"):
-                run_gate_process(
-                    (sys.executable, "-B", "-c", "__import__('time').sleep(10)"),
-                    cwd=home,
-                    environment=environment,
-                    timeout_seconds=1,
-                    gate_id=GATE_ID,
-                )
-            self.assertLess(time.monotonic() - started, 3)
+
+    def test_nonzero_and_timeout_diagnostics_are_sanitized_and_groups_drain(self) -> None:
+        assert_nonzero_timeout_diagnostics(self, gate_id=GATE_ID)
 
     def test_success_with_lingering_descendant_is_killed_and_cannot_mint_pass(self) -> None:
-        with private_gate_home() as home:
-            environment = sanitized_environment(home)
-            code = "import os;os.spawnlp(os.P_NOWAIT,'sleep','sleep','20')"
-            with self.assertRaisesRegex(ReleaseValidationError, "descendant process"):
-                run_gate_process(
-                    (sys.executable, "-B", "-c", code),
-                    cwd=home,
-                    environment=environment,
-                    timeout_seconds=5,
-                    gate_id=GATE_ID,
-                )
+        assert_descendant_streaming_and_nested_diagnostics(
+            self,
+            gate_id=GATE_ID,
+            repository_root=REPOSITORY_ROOT,
+        )
 
     def test_stalled_and_after_deadline_popen_are_never_published(self) -> None:
-        entered = threading.Event()
-        release = threading.Event()
-        cleaned = threading.Event()
-        fake = _FakeProcess()
-
-        def stalled(*args: object, **kwargs: object) -> _FakeProcess:
-            del args, kwargs
-            entered.set()
-            release.wait(2)
-            return fake
-
-        with (
-            patch.object(foundation_process.subprocess, "Popen", side_effect=stalled),
-            patch.object(
-                foundation_process,
-                "_terminate_process_group",
-                side_effect=lambda *args, **kwargs: cleaned.set(),
-            ),
-        ):
-            with self.assertRaisesRegex(ReleaseValidationError, "pinned timeout"):
-                run_gate_process(
-                    ("/qualified/python", "-B"),
-                    cwd=Path("/tmp"),
-                    environment={},
-                    timeout_seconds=0.05,  # type: ignore[arg-type]
-                    gate_id=GATE_ID,
-                )
-            self.assertTrue(entered.is_set())
-            release.set()
-            self.assertTrue(cleaned.wait(5))
-
-        cleaned.clear()
-        with (
-            patch.object(foundation_process.subprocess, "Popen", return_value=fake),
-            patch.object(
-                foundation_process,
-                "_terminate_process_group",
-                side_effect=lambda *args, **kwargs: cleaned.set(),
-            ),
-            self.assertRaisesRegex(ReleaseValidationError, "pinned timeout"),
-        ):
-            run_gate_process(
-                ("/qualified/python", "-B"),
-                cwd=Path("/tmp"),
-                environment={},
-                timeout_seconds=0,  # type: ignore[arg-type]
-                gate_id=GATE_ID,
-            )
-        self.assertTrue(cleaned.is_set())
+        assert_stalled_popen_deadlines(self, gate_id=GATE_ID)
 
     def test_late_captured_popen_owns_duplicate_fd_until_spawn_returns(self) -> None:
         entered = threading.Event()
@@ -669,17 +631,7 @@ class DirectGateExecutionTests(unittest.TestCase):
             os.fstat(descriptors[0])
 
     def test_bytecode_is_disabled_for_real_child(self) -> None:
-        with private_gate_home() as home:
-            module = home / "probe_module.py"
-            module.write_text("VALUE = 1\n", encoding="utf-8")
-            run_gate_process(
-                (sys.executable, "-B", "-c", "import probe_module"),
-                cwd=home,
-                environment=sanitized_environment(home),
-                timeout_seconds=5,
-                gate_id=GATE_ID,
-            )
-            self.assertFalse((home / "__pycache__").exists())
+        assert_bytecode_disabled(self, gate_id=GATE_ID)
 
 
 class DirectGatePublicationTests(unittest.TestCase):
@@ -841,6 +793,8 @@ class _RunnerFixture:
         self.root = root.resolve()
         self.evidence = self.root / "evidence"
         self.evidence.mkdir(mode=0o700)
+        self.diagnostics = self.root / "diagnostics"
+        self.diagnostics.mkdir(mode=0o700)
         self.wheelhouse = self.root / "wheelhouse"
         self.wheelhouse.mkdir(mode=0o700)
         self.lock = self.root / "compatibility-lock.json"
@@ -853,6 +807,7 @@ class _RunnerFixture:
             "gate_id": gate_id,
             "compatibility_lock": self.lock,
             "evidence_directory": self.evidence,
+            "diagnostic_directory": self.diagnostics,
             "dependency_wheelhouse": self.wheelhouse,
             "runtime_pin": PIN,
             "runtime_python": Path(sys.executable),

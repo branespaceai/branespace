@@ -21,6 +21,18 @@ from branespace.app.services.agent_runs.sequential.memory_outer_prebinding impor
     _mint_sequential_memory_profile_caller_execution_identity,
     _prepare_agent_run_sequential_memory_outer_prebinding,
 )
+from branespace.app.services.agent_runs.sequential.response_construction_initial_memory_owner import (
+    SequentialResponseConstructionBoundMemoryInitialOwner,
+    _mint_sequential_response_construction_bound_memory_initial_owner,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_memory_preparation_handoff import (
+    _deposit_response_construction_memory_preparation_from_source,
+    _memory_initial_owner_handoff_owns,
+    _memory_preparation_handoff_owns,
+    _publish_response_construction_memory_initial_owner_from_source,
+    _publish_response_construction_memory_preparation_from_source,
+    _SequentialResponseConstructionMemoryPreparationHandoff,
+)
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _finalize_sequential_memory_profile_scoped_callers,
 )
@@ -67,6 +79,9 @@ from branespace.app.services.plugin_runtime.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+    SequentialRunResponseConstructionPrepareResult,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
 )
@@ -101,6 +116,9 @@ class _SequentialBoundMemoryPreparation:
         "_recall_admitted",
         "_recall_claim",
         "_state",
+        "_source_completion_fence",
+        "_source_completion_owner",
+        "_source_completion_receipt",
     )
 
     def __init__(
@@ -136,6 +154,9 @@ class _SequentialBoundMemoryPreparation:
             observe_admitted,
         ]
         self._state = "ready"
+        self._source_completion_owner = None
+        self._source_completion_fence = None
+        self._source_completion_receipt = None
 
     def binding_fields(self) -> dict[str, Any]:
         """Derive the final correlated group only from both admitted plans."""
@@ -256,6 +277,160 @@ class _SequentialBoundMemoryPreparation:
             self.revoke()
             raise
 
+    def finalize_response_construction_initial_owner(
+        self,
+        *,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        binding: SequentialAgentRunBinding,
+        authority_scope: SequentialAgentRunAuthorityScope,
+        prepare_result: SequentialRunResponseConstructionPrepareResult,
+        request: AgentRunRequest,
+        command_origin: str,
+        _publication_handoff: _SequentialResponseConstructionMemoryPreparationHandoff | None = None,
+    ) -> SequentialResponseConstructionBoundMemoryInitialOwner:
+        """Finalize the unchanged ADR-121 pair into exact selected-v2 custody."""
+
+        if (
+            self._state != "ready"
+            or command_origin
+            not in {
+                LOCAL_CLI_COMMAND_ORIGIN,
+                LOCAL_HTTP_COMMAND_ORIGIN,
+            }
+            or type(_publication_handoff)
+            is not _SequentialResponseConstructionMemoryPreparationHandoff
+        ):
+            raise RuntimeError
+        owner: SequentialResponseConstructionBoundMemoryInitialOwner | None = None
+        try:
+            recall_plan = self._recall_admitted.plan
+            observe_plan = self._observe_admitted.plan
+            execution_identity = self._own(
+                _mint_sequential_memory_profile_caller_execution_identity(
+                    outer_prebinding=self._outer,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+            )
+            recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
+                recall_claim=self._recall_claim,
+                observe_claim=self._observe_claim,
+                recall_plan=recall_plan,
+                observe_plan=observe_plan,
+                execution_identity=execution_identity,
+            )
+            self._own(recall_seal)
+            self._own(observe_seal)
+            _grant_sequential_memory_profile_pair_authority(
+                home=app_home,
+                execution_identity=execution_identity,
+                recall_plan=recall_plan,
+                observe_plan=observe_plan,
+                command_origin=command_origin,
+                actor_id=None,
+            )
+            recall_prepared, observe_prepared = (
+                _prepare_sequential_memory_profile_plan_coordinations(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    execution_identity=execution_identity,
+                    recall_admitted=self._recall_admitted,
+                    observe_admitted=self._observe_admitted,
+                    recall_caller_seal=recall_seal,
+                    observe_caller_seal=observe_seal,
+                )
+            )
+            self._own(recall_prepared)
+            self._own(observe_prepared)
+            owner = _mint_sequential_response_construction_bound_memory_initial_owner(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                prebinding_admission=self._initial_prebinding,
+                recall_prepared_owner=recall_prepared,
+                observe_prepared_owner=observe_prepared,
+                execution_identity=execution_identity,
+                binding=binding,
+                authority_scope=authority_scope,
+                prepare_result=prepare_result,
+                request=request,
+                _publication_handoff=_publication_handoff,
+            )
+            if _publication_handoff is not None and not (
+                _publish_response_construction_memory_initial_owner_from_source(
+                    _publication_handoff,
+                    preparation=self,
+                    owner=owner,
+                )
+            ):
+                raise RuntimeError
+            self._state = "owner_published"
+            return owner
+        except BaseException:
+            if _publication_handoff is not None and (
+                (
+                    owner is None
+                    and _memory_preparation_handoff_owns(
+                        _publication_handoff,
+                        preparation=self,
+                    )
+                )
+                or (
+                    owner is not None
+                    and _memory_initial_owner_handoff_owns(
+                        _publication_handoff,
+                        preparation=self,
+                        owner=owner,
+                    )
+                )
+            ):
+                if owner is not None:
+                    self._state = "owner_published"
+                raise
+            self.revoke()
+            raise
+
+    def _complete_response_construction_initial_owner_publication(
+        self,
+        *,
+        owner: SequentialResponseConstructionBoundMemoryInitialOwner,
+    ) -> None:
+        """Disarm the source only after the exact destination retained the owner."""
+
+        if type(owner) is not SequentialResponseConstructionBoundMemoryInitialOwner:
+            raise RuntimeError from None
+        fence, receipt = owner._source_generation_fence_for_preparation_ack()
+        if self._state == "owner_published":
+            self._source_completion_owner = owner
+            self._source_completion_fence = fence
+            self._source_completion_receipt = receipt
+            self._state = "source_ack_pending"
+        if (
+            self._state not in {"source_ack_pending", "transferred"}
+            or self._source_completion_receipt is not receipt
+            or (
+                self._source_completion_owner is not None
+                and self._source_completion_owner is not owner
+            )
+            or (
+                self._source_completion_fence is not None
+                and self._source_completion_fence is not fence
+            )
+        ):
+            raise RuntimeError from None
+        if self._state == "source_ack_pending":
+            self._initial_prebinding._acknowledge_response_construction_initial_owner_transfer(
+                fence=fence,
+                receipt=receipt,
+            )
+            self._state = "transferred"
+        self._clear_response_construction_source_aliases()
+
     def _own(self, owner: Any) -> Any:
         self._owned.append(owner)
         return owner
@@ -269,6 +444,41 @@ class _SequentialBoundMemoryPreparation:
         for owner in reversed(self._owned):
             with suppress(BaseException):
                 object.__getattribute__(owner, "_revoke")()
+
+    def _revoke_for_response_construction_preparation_handoff(self) -> None:
+        """Retry the retained outer/pair aggregate before clearing aliases."""
+
+        if self._state == "transferred":
+            self._clear_response_construction_source_aliases()
+            return
+        if self._state == "revoked" and self._outer is None:
+            return
+        if self._state not in {
+            "ready",
+            "owner_published",
+            "source_ack_pending",
+            "cleanup_pending",
+        }:
+            raise RuntimeError from None
+        self._state = "cleanup_pending"
+        outer = self._outer
+        if type(outer) is not _AgentRunSequentialMemoryOuterPrebinding:
+            raise RuntimeError from None
+        outer._revoke_for_response_construction_preparation_handoff()
+        self._clear_response_construction_source_aliases()
+        self._source_completion_receipt = None
+        self._state = "revoked"
+
+    def _clear_response_construction_source_aliases(self) -> None:
+        self._owned = []
+        self._outer = None
+        self._recall_claim = None
+        self._observe_claim = None
+        self._recall_admitted = None
+        self._observe_admitted = None
+        self._initial_prebinding = None
+        self._source_completion_owner = None
+        self._source_completion_fence = None
 
     def __repr__(self) -> str:
         return "<sequential bound Memory preparation>"
@@ -332,8 +542,10 @@ def _prepare_sequential_bound_memory(
     model_id: str,
     recall_selection: _MemoryRecallPrebindingSelection,
     observe_selection: _MemoryObservePrebindingSelection,
+    _publication_handoff: _SequentialResponseConstructionMemoryPreparationHandoff | None = None,
 ) -> _SequentialBoundMemoryPreparation:
     owners: list[object] = []
+    prepared: _SequentialBoundMemoryPreparation | None = None
     transferred = False
     try:
         outer = _prepare_agent_run_sequential_memory_outer_prebinding(
@@ -343,6 +555,7 @@ def _prepare_sequential_bound_memory(
             worker_facet=worker_facet,
             model_provider_id=model_provider_id,
             model_id=model_id,
+            _response_construction_handoff=_publication_handoff,
         )
         owners.append(outer)
         caller_activation = outer._caller_activation_for_exact_mounted_runtime(
@@ -369,6 +582,7 @@ def _prepare_sequential_bound_memory(
             admission_lease=recall_claim._begin_plan_admission(
                 selections=recall_selections,
             ),
+            _retain_for_response_construction=_publication_handoff is not None,
         )
         owners.append(recall_admitted)
         observe_admitted = _admit_memory_observe_profile_plan(
@@ -382,6 +596,7 @@ def _prepare_sequential_bound_memory(
             admission_lease=observe_claim._begin_plan_admission(
                 selections=observe_selections,
             ),
+            _retain_for_response_construction=_publication_handoff is not None,
         )
         owners.append(observe_admitted)
         initial_prebinding = _capture_sequential_memory_prebinding_admission_for_initial_challenge(
@@ -397,10 +612,28 @@ def _prepare_sequential_bound_memory(
             observe_admitted=observe_admitted,
             initial_prebinding=initial_prebinding,
         )
+        if _publication_handoff is not None:
+            if not _deposit_response_construction_memory_preparation_from_source(
+                _publication_handoff,
+                preparation=prepared,
+            ):
+                raise RuntimeError
+            if not _publish_response_construction_memory_preparation_from_source(
+                _publication_handoff,
+                preparation=prepared,
+            ):
+                raise RuntimeError
         transferred = True
         return prepared
     finally:
-        if not transferred:
+        if not transferred and not (
+            prepared is not None
+            and _publication_handoff is not None
+            and _memory_preparation_handoff_owns(
+                _publication_handoff,
+                preparation=prepared,
+            )
+        ):
             for owner in reversed(owners):
                 with suppress(BaseException):
                     object.__getattribute__(owner, "_revoke")()

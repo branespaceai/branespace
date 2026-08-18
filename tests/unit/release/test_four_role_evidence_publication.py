@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
@@ -22,6 +23,7 @@ from tools.compatibility_lock import (
     canonical_json_bytes,
 )
 from tools.four_role_acceptance import main
+from tools.four_role_acceptance_support import cli as live_cli
 from tools.four_role_acceptance_support import evidence_staging, evidence_transaction, report
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import (
@@ -31,6 +33,7 @@ from tools.four_role_acceptance_support.base import (
     FourRoleAcceptanceError,
     RunIdentity,
 )
+from tools.four_role_acceptance_support.cli import initialize_live_home
 from tools.four_role_acceptance_support.evidence_transaction import (
     recover_four_role_evidence_directory,
 )
@@ -45,6 +48,61 @@ PROCEDURE_REGISTRY = PROJECT_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
 STARTED = "2026-08-08T10:00:00Z"
 COMPLETED = "2026-08-08T10:09:00Z"
 PRIVATE_SENTINEL = "BRANESPACE_RC_PRIVATE_CONTENT_MUST_NOT_ESCAPE"
+
+
+class FourRoleAcceptanceTests(unittest.TestCase):
+    def test_live_home_activates_all_five_locked_plugins_including_response_transform(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "compatibility-lock.json"
+            path.write_bytes(canonical_json_bytes(_lock_fixture()))
+            lock = load_four_role_lock(path)
+            config = _minimal_config(core=PROJECT_ROOT, workspace=root)
+            expected = {item.plugin_id: item for item in lock.plugins}
+            activated: list[str] = []
+
+            def run_cli_fixture(_config, _label, arguments, **_kwargs):
+                if arguments[:2] == ["plugins", "activate"]:
+                    plugin_id = arguments[2]
+                    activated.append(plugin_id)
+                    plugin = expected[plugin_id]
+                    return argparse.Namespace(
+                        stdout="\n".join(
+                            (
+                                f"Activated plugin: {plugin.plugin_id}",
+                                f"version: {plugin.plugin_version}",
+                                "activated: yes",
+                                "runtime_loaded: no",
+                                f"manifest_digest: {plugin.activated_manifest_digest}",
+                                f"runtime_artifact_revision: {plugin.runtime_artifact_revision}",
+                            )
+                        )
+                    )
+                return argparse.Namespace(stdout="")
+
+            with (
+                patch.object(live_cli, "run_cli", side_effect=run_cli_fixture),
+                patch.object(live_cli, "grant_model_inference"),
+                patch.object(live_cli, "grant_model_embedding"),
+                patch.object(live_cli, "replace_memory_settings", return_value="revision"),
+            ):
+                revision = initialize_live_home(config, locked_plugins=lock.plugins)
+
+            self.assertEqual(revision, "revision")
+            self.assertEqual(len(activated), 5)
+            self.assertEqual(set(activated), set(expected))
+            self.assertIn("ai.branespace.provider.public_text_link_filter", activated)
+
+            invalid_workspace = root / "invalid-cardinality"
+            invalid_workspace.mkdir()
+            invalid_config = _minimal_config(core=PROJECT_ROOT, workspace=invalid_workspace)
+            with (
+                patch.object(live_cli, "run_cli", side_effect=run_cli_fixture),
+                self.assertRaisesRegex(FourRoleAcceptanceError, "cardinality"),
+            ):
+                initialize_live_home(invalid_config, locked_plugins=lock.plugins[:-1])
 
 
 class FourRoleEvidencePublicationTests(unittest.TestCase):

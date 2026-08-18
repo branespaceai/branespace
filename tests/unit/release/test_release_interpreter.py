@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -22,7 +22,7 @@ from tools.release_support import (
     non_live,
     smoke,
 )
-from tools.release_support.identity import REPOSITORY_ROOT
+from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationError
 
 
 class ReleaseInterpreterAuthorityTests(unittest.TestCase):
@@ -106,7 +106,13 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     environments.append(installed)
                     return installed
 
+                timeout_environment = (
+                    {external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV: "5"}
+                    if label == "Agentic Engine"
+                    else {}
+                )
                 with (
+                    patch.dict(os.environ, timeout_environment, clear=True),
                     patch.object(external_tests, "validate_release_inputs") as validate,
                     patch.object(
                         external_tests,
@@ -129,11 +135,12 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     run.side_effect = lambda *_args, event_log=events, **_kwargs: event_log.append(
                         "run"
                     )
-                    function(
-                        runtime_pin=runtime_pin,
-                        dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
-                        artifact_directory=Path("/private/tmp/artifacts"),
-                    )
+                    with redirect_stderr(io.StringIO()) as progress:
+                        function(
+                            runtime_pin=runtime_pin,
+                            dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                            artifact_directory=Path("/private/tmp/artifacts"),
+                        )
 
                 self.assertEqual(
                     validate.call_args_list,
@@ -180,10 +187,48 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 self.assertEqual(commands[1][4:], exact_tests)
                 self.assertEqual(run.call_args_list[0].kwargs["cwd"], repository)
                 self.assertEqual(run.call_args_list[1].kwargs["cwd"], repository)
+                self.assertEqual(
+                    [item.kwargs["stream_output"] for item in run.call_args_list],
+                    [True, True],
+                )
+                self.assertEqual(
+                    progress.getvalue().splitlines(),
+                    [
+                        "branespace-release-external-phase-v1 phase=repository state=start",
+                        "branespace-release-external-phase-v1 phase=repository state=passed",
+                        "branespace-release-external-phase-v1 phase=core_integration state=start",
+                        "branespace-release-external-phase-v1 phase=core_integration state=passed",
+                    ],
+                )
                 child_environment = run.call_args_list[0].kwargs["environment"]
                 exact_core = str(REPOSITORY_ROOT.resolve(strict=True))
                 self.assertEqual(child_environment["BRANESPACE_CORE_ROOT"], exact_core)
                 self.assertEqual(child_environment["BRANESPACE_REPO"], exact_core)
+                if timeout_environment:
+                    self.assertEqual(
+                        child_environment[
+                            external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV
+                        ],
+                        "5",
+                    )
+                else:
+                    self.assertNotIn(
+                        external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV,
+                        child_environment,
+                    )
+        with (
+            patch.dict(
+                os.environ,
+                {external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV: "4"},
+                clear=True,
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "multiplier is invalid"),
+        ):
+            external_tests.run_agentic_engine_test_suite(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                artifact_directory=Path("/private/tmp/artifacts"),
+            )
 
     def test_dev_environment_reuses_one_wheelhouse_snapshot(self) -> None:
         wheelhouse = Mock()
@@ -252,11 +297,12 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             release_environment.return_value.__enter__.return_value = qualified
             artifact_environment.return_value.__enter__.return_value = installed
             run.side_effect = lambda *_args, **_kwargs: events.append("run")
-            non_live.run_non_live_release_tests(
-                runtime_pin=runtime_pin,
-                dependency_wheelhouse=Path("/tmp/wheels"),
-                artifact_directory=Path("/tmp/artifacts"),
-            )
+            with redirect_stderr(io.StringIO()) as progress:
+                non_live.run_non_live_release_tests(
+                    runtime_pin=runtime_pin,
+                    dependency_wheelhouse=Path("/tmp/wheels"),
+                    artifact_directory=Path("/tmp/artifacts"),
+                )
 
         self.assertEqual(
             [item.args[0] for item in run.call_args_list],
@@ -299,9 +345,26 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             [item.kwargs["child_umask"] for item in run.call_args_list],
             [0o022] * 3,
         )
+        phase_timeouts = [item.kwargs["timeout_seconds"] for item in run.call_args_list]
+        self.assertEqual(phase_timeouts, [900, 1800, 18000])
         self.assertEqual(
-            [item.kwargs["timeout_seconds"] for item in run.call_args_list],
-            [900, 1800, 10800],
+            sum(phase_timeouts) + non_live.AGGREGATE_ENVELOPE_SECONDS,
+            non_live.CORE_NON_LIVE_GATE_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            [item.kwargs["stream_output"] for item in run.call_args_list],
+            [True] * 3,
+        )
+        self.assertEqual(
+            progress.getvalue().splitlines(),
+            [
+                "branespace-release-phase-v1 phase=inventory state=start timeout_seconds=900",
+                "branespace-release-phase-v1 phase=inventory state=passed",
+                "branespace-release-phase-v1 phase=fast state=start timeout_seconds=1800",
+                "branespace-release-phase-v1 phase=fast state=passed",
+                "branespace-release-phase-v1 phase=extended state=start timeout_seconds=18000",
+                "branespace-release-phase-v1 phase=extended state=passed",
+            ],
         )
         self.assertNotIn("GIT_NO_REPLACE_OBJECTS", expected_environment)
         self.assertNotIn("OPENAI_API_KEY", expected_environment)
@@ -334,6 +397,22 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "qualified",
             ],
         )
+
+        cases = (
+            (ReleaseValidationError("release build command timed out"), "timeout"),
+            (ReleaseValidationError("command failed with 7: PRIVATE-ARGV"), "nonzero"),
+            (
+                ReleaseValidationError("release build command stdout exceeded its bound"),
+                "output_limit",
+            ),
+            (ReleaseValidationError("release build command left a descendant process"), "custody"),
+            (ReleaseValidationError("PRIVATE-RUNNER-DETAIL"), "runner"),
+            (KeyboardInterrupt("PRIVATE-INTERRUPTION"), "interrupted"),
+        )
+
+        for failure, expected in cases:
+            with self.subTest(failure=type(failure).__name__, expected=expected):
+                self.assertEqual(non_live._phase_failure_classification(failure), expected)
 
     def test_build_uses_runtime_snapshot_and_rechecks_before_publish(self) -> None:
         runtime_pin = "a" * 40

@@ -9,7 +9,7 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +17,7 @@ from pathlib import Path
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import (
     run_captured_process_text,
-    run_process_no_output,
+    run_process_with_logged_output,
 )
 from tools.release_foundation.python_environment import (
     QUALIFIED_PIP_VERSION,
@@ -33,6 +33,31 @@ from tools.release_foundation.trusted_tools import sanitized_release_environment
 MAX_CAPTURE_BYTES = 1024 * 1024
 AUTHENTICATION_TIMEOUT_SECONDS = 30
 MAX_PYVENV_CONFIG_BYTES = 16 * 1024
+MAX_GATE_STDOUT_BYTES = 8 * 1024 * 1024
+MAX_GATE_STDERR_BYTES = 8 * 1024 * 1024
+GATE_HEARTBEAT_SECONDS = 60.0
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticDirectory:
+    """Descriptor-retained private root for noncanonical gate diagnostics."""
+
+    root: Path
+    descriptor: int
+
+    def require_current(self) -> None:
+        try:
+            named = self.root.lstat()
+            opened = os.fstat(self.descriptor)
+        except OSError as exc:
+            raise ReleaseValidationError("release diagnostic directory changed") from exc
+        if (
+            (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
+            or not stat.S_ISDIR(named.st_mode)
+            or named.st_uid != os.getuid()
+            or stat.S_IMODE(named.st_mode) != 0o700
+        ):
+            raise ReleaseValidationError("release diagnostic directory changed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +88,49 @@ def private_gate_home() -> Path:
         yield root
     finally:
         _remove_private_home(root)
+
+
+@contextmanager
+def private_diagnostic_directory(path: Path) -> Iterator[DiagnosticDirectory]:
+    """Open one canonical current-user 0700 diagnostic directory by descriptor."""
+
+    expanded = path.expanduser()
+    try:
+        before = expanded.lstat()
+        resolved = expanded.resolve(strict=True)
+    except OSError as exc:
+        raise ReleaseValidationError("release diagnostic directory is unavailable") from exc
+    if (
+        stat.S_ISLNK(before.st_mode)
+        or not stat.S_ISDIR(before.st_mode)
+        or resolved != expanded.absolute()
+        or before.st_uid != os.getuid()
+        or stat.S_IMODE(before.st_mode) != 0o700
+    ):
+        raise ReleaseValidationError("release diagnostic directory must be canonical and private")
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = -1
+    try:
+        descriptor = os.open(resolved, flags)
+        after = os.fstat(descriptor)
+    except OSError as exc:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise ReleaseValidationError("release diagnostic directory is unavailable") from exc
+    if (
+        (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+        or not stat.S_ISDIR(after.st_mode)
+        or after.st_uid != os.getuid()
+        or stat.S_IMODE(after.st_mode) != 0o700
+    ):
+        os.close(descriptor)
+        raise ReleaseValidationError("release diagnostic directory changed while opening")
+    diagnostics = DiagnosticDirectory(resolved, descriptor)
+    try:
+        yield diagnostics
+    finally:
+        os.close(descriptor)
 
 
 def sanitized_environment(home: Path) -> dict[str, str]:
@@ -174,23 +242,156 @@ def run_gate_process(
     environment: Mapping[str, str],
     timeout_seconds: int,
     gate_id: str,
+    diagnostics: DiagnosticDirectory,
 ) -> None:
-    """Run one exact argv under one absolute registry-owned deadline."""
+    """Run one exact argv with bounded private diagnostics and safe progress."""
 
-    try:
-        run_process_no_output(
-            arguments,
-            cwd=cwd,
-            environment=environment,
-            timeout_seconds=timeout_seconds,
-            label=f"direct gate {gate_id}",
+    label = f"direct gate {gate_id}"
+    with _gate_diagnostic_log(diagnostics, gate_id=gate_id) as (path, descriptor):
+        print(f"release gate {gate_id} private diagnostics: {path}", file=sys.stderr, flush=True)
+        _write_diagnostic_marker(
+            descriptor,
+            f"branespace-release-gate-v1 gate={gate_id} state=started "
+            f"timeout_seconds={timeout_seconds}\n",
+            label=label,
         )
-    except ReleaseValidationError as exc:
-        if str(exc) == f"direct gate {gate_id} timed out":
-            raise ReleaseValidationError(
-                f"direct gate {gate_id} exceeded its pinned timeout"
-            ) from exc
-        raise
+
+        def heartbeat(
+            elapsed: float,
+            stdout_bytes: int,
+            stderr_bytes: int,
+            last_output_age: float,
+        ) -> None:
+            print(
+                "branespace release gate heartbeat: "
+                f"gate={gate_id} elapsed_seconds={int(elapsed)} "
+                f"stdout_bytes={stdout_bytes} stderr_bytes={stderr_bytes} "
+                f"last_output_age_seconds={int(last_output_age)}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+        try:
+            completed = run_process_with_logged_output(
+                arguments,
+                cwd=cwd,
+                environment=environment,
+                timeout_seconds=timeout_seconds,
+                label=label,
+                log_descriptor=descriptor,
+                maximum_stdout_bytes=MAX_GATE_STDOUT_BYTES,
+                maximum_stderr_bytes=MAX_GATE_STDERR_BYTES,
+                heartbeat_seconds=GATE_HEARTBEAT_SECONDS,
+                heartbeat=heartbeat,
+            )
+        except BaseException as exc:
+            classification = _diagnostic_failure_classification(exc, label=label)
+            with suppress(ReleaseValidationError):
+                _write_diagnostic_marker(
+                    descriptor,
+                    "branespace-release-gate-v1 "
+                    f"gate={gate_id} state=failed classification={classification}\n",
+                    label=label,
+                )
+                os.fsync(descriptor)
+            if isinstance(exc, ReleaseValidationError) and str(exc) == f"{label} timed out":
+                raise ReleaseValidationError(
+                    f"direct gate {gate_id} exceeded its pinned timeout"
+                ) from exc
+            raise
+        if completed.returncode != 0:
+            _write_diagnostic_marker(
+                descriptor,
+                "branespace-release-gate-v1 "
+                f"gate={gate_id} state=failed classification=nonzero "
+                f"returncode={completed.returncode}\n",
+                label=label,
+            )
+            os.fsync(descriptor)
+            raise ReleaseValidationError(f"direct gate {gate_id} failed")
+        _write_diagnostic_marker(
+            descriptor,
+            "branespace-release-gate-v1 "
+            f"gate={gate_id} state=passed returncode=0 "
+            f"stdout_bytes={completed.stdout_bytes} "
+            f"stderr_bytes={completed.stderr_bytes}\n",
+            label=label,
+        )
+        os.fsync(descriptor)
+
+
+@contextmanager
+def _gate_diagnostic_log(
+    diagnostics: DiagnosticDirectory,
+    *,
+    gate_id: str,
+) -> Iterator[tuple[Path, int]]:
+    diagnostics.require_current()
+    name = f"{gate_id}.log"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = -1
+    try:
+        descriptor = os.open(name, flags, 0o600, dir_fd=diagnostics.descriptor)
+        os.fchmod(descriptor, 0o600)
+        status = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(status.st_mode)
+            or status.st_uid != os.getuid()
+            or stat.S_IMODE(status.st_mode) != 0o600
+            or status.st_nlink != 1
+        ):
+            raise ReleaseValidationError("release diagnostic log is unsafe")
+        identity = (status.st_dev, status.st_ino)
+        os.fsync(diagnostics.descriptor)
+        try:
+            yield diagnostics.root / name, descriptor
+        finally:
+            os.fsync(descriptor)
+            diagnostics.require_current()
+            named = os.stat(name, dir_fd=diagnostics.descriptor, follow_symlinks=False)
+            current = os.fstat(descriptor)
+            if (
+                (named.st_dev, named.st_ino) != identity
+                or (current.st_dev, current.st_ino) != identity
+                or not stat.S_ISREG(named.st_mode)
+                or named.st_uid != os.getuid()
+                or stat.S_IMODE(named.st_mode) != 0o600
+                or named.st_nlink != 1
+            ):
+                raise ReleaseValidationError("release diagnostic log changed")
+    except OSError as exc:
+        raise ReleaseValidationError("release diagnostic log is unavailable") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def _write_diagnostic_marker(descriptor: int, marker: str, *, label: str) -> None:
+    remaining = memoryview(marker.encode("ascii"))
+    try:
+        while remaining:
+            written = os.write(descriptor, remaining)
+            if written <= 0:
+                raise OSError("short diagnostic write")
+            remaining = remaining[written:]
+    except OSError as exc:
+        raise ReleaseValidationError(f"{label} diagnostic output failed") from exc
+
+
+def _diagnostic_failure_classification(exc: BaseException, *, label: str) -> str:
+    if not isinstance(exc, ReleaseValidationError):
+        return "interrupted"
+    message = str(exc)
+    if message == f"{label} timed out":
+        return "timeout"
+    if message.endswith(" exceeded its bound"):
+        return "output_limit"
+    if message.endswith(" left a descendant process") or "process group" in message:
+        return "custody"
+    if message.endswith(" diagnostic output failed"):
+        return "diagnostic_failure"
+    return "runner"
 
 
 def run_captured_process(
@@ -510,7 +711,9 @@ def _status_snapshot(value: os.stat_result) -> tuple[int, ...]:
 
 
 __all__ = [
+    "DiagnosticDirectory",
     "authenticate_python",
+    "private_diagnostic_directory",
     "private_gate_home",
     "run_captured_process",
     "run_gate_process",

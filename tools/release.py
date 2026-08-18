@@ -189,6 +189,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_gate.add_argument("--gate", required=True)
     run_gate.add_argument("--compatibility-lock", required=True, type=Path)
     run_gate.add_argument("--evidence-dir", required=True, type=Path)
+    run_gate.add_argument("--diagnostic-dir", required=True, type=Path)
     run_gate.add_argument("--dependency-wheelhouse", required=True, type=Path)
     run_gate.add_argument("--runtime-python", required=True, type=Path)
     run_gate.add_argument("--external-python", required=True, type=Path)
@@ -354,6 +355,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 gate_id=args.gate,
                 compatibility_lock=args.compatibility_lock,
                 evidence_directory=args.evidence_dir,
+                diagnostic_directory=args.diagnostic_dir,
                 dependency_wheelhouse=args.dependency_wheelhouse,
                 runtime_pin=args.runtime_pin,
                 runtime_python=args.runtime_python,

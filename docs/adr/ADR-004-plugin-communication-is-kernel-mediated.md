@@ -10,6 +10,12 @@ Amended in place on 2026-07-28: four exact versioned
 `branespace.plugin_api` leaves are the only approved Core import surface for
 external production plugin artifacts.
 
+Amended by ADR-124 on 2026-08-14 to admit one kernel-mediated,
+operation-scoped construction flow over immutable candidate generations before
+an exact sink. The host seals source support, participants, order, authority,
+failure, the mandatory gate, and the sink; this creates no ambient
+interception, direct plugin coupling, shared mutation, or durable truth.
+
 ## Context
 
 branespace must allow plugins to complement, substitute, and compose with one

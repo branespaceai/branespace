@@ -156,6 +156,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         missing_modules = []
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py", "results.py"}
+        specialized_private_modules_by_package = {
+            Path("app/services/construction_flows"): {
+                "__init__.py",
+                "claims.py",
+                "contracts.py",
+                "coordination_support.py",
+                "coordinator.py",
+                "json_custody.py",
+                "operator_bindings.py",
+                "operator_evidence.py",
+                "operator_invocations.py",
+                "runtime_fence.py",
+            },
+        }
         allowed_modules_by_package = {
             Path("app/services/computer_executions"): {
                 "challenge_access.py",
@@ -214,6 +228,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/plugin_runtime"): {
                 *("computer_facets.py", "computer_mount_state.py", "computer_mounts.py"),
+                "computer_challenge_preparation_handoff.py",
+                "computer_stop_evidence.py",
                 *("contribution_materialization.py", "contribution_publication.py"),
                 *("facet_normalization.py", "health.py"),
                 *("lifecycle.py", "mount.py"),
@@ -231,6 +247,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             module_names = {path.name for path in service_package.glob("*.py")}
             is_hub = any(service_package.glob("*/__init__.py"))
             relative_package = service_package.relative_to(PACKAGE_ROOT)
+            specialized_private_modules = specialized_private_modules_by_package.get(
+                relative_package
+            )
+            if specialized_private_modules is not None:
+                for module_name in sorted(specialized_private_modules - module_names):
+                    missing_modules.append(f"{relative_package}/{module_name}")
+                for module_name in sorted(module_names - specialized_private_modules):
+                    unexpected_modules.append(f"{relative_package}/{module_name}")
+                self.assertIn(
+                    "__all__: tuple[str, ...] = ()",
+                    (service_package / "__init__.py").read_text(encoding="utf-8"),
+                )
+                continue
             extras = allowed_modules_by_package.get(relative_package, set())
             required_modules = {"__init__.py"} if is_hub else {"__init__.py", "dtos.py"}
             package_allowed_modules = {"__init__.py"} if is_hub else allowed_modules | extras
@@ -302,6 +331,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "profile_database_admission.py",
                 "profile_database_cleanup.py",
                 "profile_participant_admission.py",
+                "profile_selected_cleanup.py",
                 "profile_validation.py",
             },
             Path("operation_coordination/plans"): {
@@ -394,7 +424,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "_require_memory_profile_database_lane_eligible",
             ),
             (
-                "profile_database_cleanup.py",
+                "lane_state.py",
                 "_require_memory_profile_database_cleanup_lane_identity",
             ),
         ):

@@ -690,6 +690,8 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         commands = endpoint._command_coordinator
         owner_factory = custody._factory
         executor = owner_factory._executor
+        response_factory = custody._response_construction_factory
+        response_commands = endpoint._response_construction_command_coordinator
 
         self.assertIs(custody, lifespan._sequential_http_challenge_custody)
         self.assertIs(endpoint._execution_lanes, lifespan._sequential_http_execution_lanes)
@@ -699,8 +701,20 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         self.assertIs(commands._classifier, commands._cancellation_preflight_reader)
         self.assertIs(custody._cancellation_preflight_reader, commands._classifier)
         self.assertIs(executor._classifier, commands._classifier)
+        self.assertIs(response_commands._custody, custody)
+        self.assertIs(response_factory._mounted_runtime, app.state.plugin_runtime)
+        self.assertIs(response_factory._metadata_classifier, commands._classifier)
+        self.assertIs(
+            response_factory._computer_process_gates,
+            services.computer_execution_endpoint._process_gates,
+        )
+        self.assertIsNot(response_commands._metadata, commands._classifier)
         self.assertEqual(executor._authority_scope, endpoint._authority_scope)
         self.assertEqual(owner_factory._verified_authority_scope, endpoint._authority_scope)
+        self.assertEqual(
+            response_factory._verified_authority_scope,
+            endpoint._authority_scope,
+        )
         self.assertIs(
             executor._computer_process_gates,
             services.computer_execution_endpoint._process_gates,
@@ -711,6 +725,10 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         self.assertEqual(
             type(executor).__name__,
             "ProductionSequentialHttpConsumedRunExecutor",
+        )
+        self.assertEqual(
+            type(response_factory).__name__,
+            "ProductionSequentialHttpResponseConstructionChallengeOwnerFactory",
         )
 
     def test_server_shares_exact_web_presenter_registry_and_origin(self) -> None:

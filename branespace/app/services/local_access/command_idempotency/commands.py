@@ -73,6 +73,22 @@ def reserve_command_idempotency(
     )
 
 
+def read_command_idempotency(
+    *,
+    home: Path | None,
+    scope: CommandIdempotencyScope,
+    idempotency_key: str,
+) -> CommandIdempotencyRecord | None:
+    return _with_registry(
+        home=home,
+        operation="read",
+        callback=lambda registry: registry.get(
+            scope=scope,
+            idempotency_key=idempotency_key,
+        ),
+    )
+
+
 def complete_command_idempotency(
     *,
     home: Path | None,

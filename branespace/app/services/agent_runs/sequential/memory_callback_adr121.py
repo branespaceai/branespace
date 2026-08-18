@@ -274,6 +274,40 @@ class SequentialADR121MemoryRecallOwner:
             with suppress(BaseException):
                 owner._revoke()
 
+    def _revoke_for_sequential_response_construction_cleanup(
+        self,
+        *,
+        prepared_owner: _PreparedMemoryRecallProfileCoordination,
+        pair_currentness: SequentialADR121MemoryPairCurrentness,
+        require_owner_thread: bool = True,
+    ) -> None:
+        """Prove selected-v2 Recall retirement without v1's suppressed API."""
+
+        with self._lock:
+            if (
+                (require_owner_thread and get_ident() != self._owner_thread_id)
+                or self._prepared_owner is not prepared_owner
+                or self._pair_currentness is not pair_currentness
+            ):
+                raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+        pair_currentness._revoke_recall_owner_for_response_construction(
+            wrapper=self,
+            prepared_owner=prepared_owner,
+        )
+        with self._lock:
+            if (
+                self._prepared_owner is not prepared_owner
+                or self._pair_currentness is not pair_currentness
+            ):
+                raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+            self._state = "revoked"
+            self._prepared_owner = None
+            self._pair_currentness = None
+            self._event_reader = None
+            self._intent_draft = None
+            self._lane_custody = None
+            self._vault = None
+
     def retire_unused_for_host_freeze(self) -> None:
         """Retire still-ready Recall custody through the host's terminal freeze path."""
 

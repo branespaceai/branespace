@@ -25,6 +25,7 @@ from tools.repository_paths import REPOSITORY_ROOT
 PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
 MAX_INPUT_BYTES = 1024 * 1024
+MAX_DIRECT_GATE_TIMEOUT_SECONDS = 21_600
 
 _GATE_ID_PATTERN = re.compile(r"[a-z0-9_]+")
 _GIT_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
@@ -49,6 +50,8 @@ _ALLOWED_PLACEHOLDERS = frozenset(
 )
 _FORBIDDEN_TOKENS = frozenset({"&&", "||", ";", "|", "<", ">", "&"})
 _FORBIDDEN_FRAGMENTS = ("&&", "||", ";", "|", "<", ">", "&", "`", "$(", "\0")
+_ZERO_SKIP_TEST_SELECTOR_PATTERN = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+_ZERO_SKIP_RUNNER_NAME = "release_zero_skip_unittest.py"
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +140,7 @@ def direct_procedure(
 
 def procedure_timeout(procedure: Mapping[str, object]) -> int:
     timeout = procedure.get("timeout_seconds")
-    if type(timeout) is not int or not 1 <= timeout <= 14400:
+    if type(timeout) is not int or not 1 <= timeout <= MAX_DIRECT_GATE_TIMEOUT_SECONDS:
         raise ReleaseValidationError("direct gate has no valid registry-owned timeout")
     return timeout
 
@@ -258,7 +261,21 @@ def render_command(
         for index, argument in enumerate(arguments)
         if argument == "tools/release.py" or argument.endswith("/tools/release.py")
     )
-    if release_tool_positions:
+    zero_skip_positions = tuple(
+        index
+        for index, argument in enumerate(arguments)
+        if argument == f"tools/{_ZERO_SKIP_RUNNER_NAME}"
+        or argument.endswith(f"/tools/{_ZERO_SKIP_RUNNER_NAME}")
+    )
+    if zero_skip_positions:
+        if not _valid_zero_skip_command(
+            arguments,
+            positions=zero_skip_positions,
+        ):
+            raise ReleaseValidationError(
+                "direct zero-skip command must use exact installed-Core isolation"
+            )
+    elif release_tool_positions:
         if release_tool_positions != (4,) or arguments[1:4] != ["-I", "-S", "-B"]:
             raise ReleaseValidationError(
                 "direct release authority command must use exact -I -S -B isolation"
@@ -268,6 +285,34 @@ def render_command(
     if len(arguments) >= 4 and arguments[2:4] == ["-m", "ruff"] and "--no-cache" not in arguments:
         raise ReleaseValidationError("direct Ruff gate must disable its cache")
     return tuple(arguments)
+
+
+def _valid_zero_skip_command(
+    arguments: Sequence[str],
+    *,
+    positions: Sequence[int],
+) -> bool:
+    if (
+        tuple(positions) != (3,)
+        or len(arguments) < 7
+        or tuple(arguments[1:5])
+        != (
+            "-I",
+            "-B",
+            f"tools/{_ZERO_SKIP_RUNNER_NAME}",
+            "--expected-tests",
+        )
+    ):
+        return False
+    expected_tests = arguments[5]
+    selectors = arguments[6:]
+    return (
+        expected_tests.isdecimal()
+        and str(int(expected_tests)) == expected_tests
+        and 1 <= int(expected_tests) <= 10_000
+        and len(selectors) == len(set(selectors))
+        and all(_ZERO_SKIP_TEST_SELECTOR_PATTERN.fullmatch(value) for value in selectors)
+    )
 
 
 def uses_installed_python(command_template: str) -> bool:

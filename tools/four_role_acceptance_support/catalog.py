@@ -24,6 +24,7 @@ from tools.four_role_acceptance_support.base import (
     MAX_CAPTURE_BYTES,
     MEMORY_PLUGIN_ID,
     OLLAMA_PLUGIN_ID,
+    PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
     SHA256_PATTERN,
     TARGET_EMBEDDING_DIMENSIONS,
     TARGET_EMBEDDING_MODEL_DIGEST,
@@ -167,6 +168,7 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
         "core.memory": "ai.branespace.core.memory",
         "core.computer_resources": "ai.branespace.core.computer_resources",
         "provider.ollama": OLLAMA_PLUGIN_ID,
+        "provider.public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
     }
     for dirname in CORE_PLUGIN_DIRECTORIES:
         staged.append(

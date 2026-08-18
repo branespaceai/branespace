@@ -12,6 +12,9 @@ from uuid import RFC_4122, UUID
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
+    SequentialRunResponseConstructionInitialChallengePreparationState,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
@@ -25,6 +28,14 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
 )
 from branespace.kernel.domain.agents.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+    SequentialRunResponseConstructionChallengePacket,
+    SequentialRunResponseConstructionPrepareRequest,
+    SequentialRunResponseConstructionPrepareResult,
+    parse_sequential_run_response_construction_challenge_packet,
+    parse_sequential_run_response_construction_prepare_request,
+    parse_sequential_run_response_construction_prepare_result,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
@@ -273,6 +284,51 @@ class SequentialHttpChallengePreparationResult:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class SequentialHttpResponseConstructionChallengePreparationResult:
+    """Exact selected-v2 preparation response for one owner lane."""
+
+    state: SequentialRunResponseConstructionInitialChallengePreparationState
+    prepare_result: SequentialRunResponseConstructionPrepareResult | None = field(
+        default=None,
+        repr=False,
+    )
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.state)
+            is not SequentialRunResponseConstructionInitialChallengePreparationState
+        ):
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        if self.state is SequentialRunResponseConstructionInitialChallengePreparationState.PREPARED:
+            if type(self.prepare_result) is not SequentialRunResponseConstructionPrepareResult:
+                raise TypeError(HTTP_OWNER_UNAVAILABLE)
+            revalidate_response_construction_prepare_result(self.prepare_result)
+        elif self.prepare_result is not None:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+
+    @property
+    def challenge_id(self) -> str | None:
+        result = self.prepare_result
+        return None if result is None else result.challenge_packet.challenge_id
+
+    @property
+    def invocation_id(self) -> str | None:
+        result = self.prepare_result
+        return None if result is None else result.plan.payload["invocation_id"]
+
+    @property
+    def expires_at(self) -> str | None:
+        result = self.prepare_result
+        return None if result is None else result.plan.payload["challenge_expires_at"]
+
+    def __repr__(self) -> str:
+        return (
+            "<SequentialHttpResponseConstructionChallengePreparationResult "
+            f"state={self.state.value} redacted>"
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class SequentialHttpInitialApprovalCommand:
     """Exact Web presenter decision submitted to one live challenge owner."""
 
@@ -303,6 +359,40 @@ class SequentialHttpInitialApprovalCommand:
         return (
             f"<SequentialHttpInitialApprovalCommand decision={self.decision.value} "
             "material=redacted>"
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialHttpResponseConstructionInitialApprovalCommand:
+    """Exact selected-v2 Web decision; no v1 packet can enter this family."""
+
+    challenge_packet: SequentialRunResponseConstructionChallengePacket = field(repr=False)
+    decision: SequentialRunApprovalDecisionValue
+    presenter_proof: WebShellPresenterProof = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.challenge_packet) is not SequentialRunResponseConstructionChallengePacket
+            or type(self.decision) is not SequentialRunApprovalDecisionValue
+            or type(self.presenter_proof) is not WebShellPresenterProof
+        ):
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        revalidate_response_construction_challenge_packet(self.challenge_packet)
+        request = self.challenge_packet.prepare_request.payload
+        proof = self.presenter_proof
+        if (
+            request["presenter_session_id"] is None
+            or proof.presenter_session_id != request["presenter_session_id"]
+            or proof.target_kind != "run_plan"
+            or proof.target_id != self.challenge_packet.challenge_id
+            or proof.decision != self.decision.value
+        ):
+            raise ValueError(HTTP_OWNER_UNAVAILABLE)
+
+    def __repr__(self) -> str:
+        return (
+            "<SequentialHttpResponseConstructionInitialApprovalCommand "
+            f"decision={self.decision.value} material=redacted>"
         )
 
 
@@ -350,6 +440,21 @@ class SequentialHttpStartCommand:
 
     def __repr__(self) -> str:
         return "<SequentialHttpStartCommand token=redacted>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialHttpResponseConstructionStartCommand:
+    """Exact selected-v2 packet; v1 start commands remain a separate family."""
+
+    challenge_packet: SequentialRunResponseConstructionChallengePacket = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if type(self.challenge_packet) is not SequentialRunResponseConstructionChallengePacket:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        revalidate_response_construction_challenge_packet(self.challenge_packet)
+
+    def __repr__(self) -> str:
+        return "<SequentialHttpResponseConstructionStartCommand token=redacted>"
 
 
 @dataclass(frozen=True, slots=True)
@@ -596,6 +701,65 @@ def revalidate_challenge_packet(
     return value
 
 
+def revalidate_response_construction_challenge_packet(
+    value: SequentialRunResponseConstructionChallengePacket,
+) -> SequentialRunResponseConstructionChallengePacket:
+    if type(value) is not SequentialRunResponseConstructionChallengePacket:
+        raise TypeError(HTTP_OWNER_UNAVAILABLE)
+    snapshot = parse_sequential_run_response_construction_challenge_packet(
+        value.to_transport_payload()
+    )
+    if snapshot != value:
+        raise ValueError(HTTP_OWNER_UNAVAILABLE)
+    return value
+
+
+def revalidate_response_construction_prepare_request(
+    value: object,
+) -> SequentialRunResponseConstructionPrepareRequest:
+    if type(value) is not SequentialRunResponseConstructionPrepareRequest:
+        raise TypeError(HTTP_OWNER_UNAVAILABLE)
+    snapshot = parse_sequential_run_response_construction_prepare_request(value.payload)
+    if snapshot != value:
+        raise ValueError(HTTP_OWNER_UNAVAILABLE)
+    return value
+
+
+def revalidate_response_construction_prepare_result(
+    value: object,
+) -> SequentialRunResponseConstructionPrepareResult:
+    if type(value) is not SequentialRunResponseConstructionPrepareResult:
+        raise TypeError(HTTP_OWNER_UNAVAILABLE)
+    snapshot = parse_sequential_run_response_construction_prepare_result(
+        value.to_transport_payload()
+    )
+    if snapshot != value:
+        raise ValueError(HTTP_OWNER_UNAVAILABLE)
+    plan = value.plan.payload
+    if (
+        plan["command_origin"] != "local.http"
+        or value.challenge_packet.challenge_id != plan["challenge_id"]
+        or value.challenge_packet.prepare_request.payload["presenter_session_id"]
+        != plan["presenter_session_id"]
+    ):
+        raise ValueError(HTTP_OWNER_UNAVAILABLE)
+    return value
+
+
+def revalidate_response_construction_challenge_preparation(
+    value: object,
+) -> SequentialHttpResponseConstructionChallengePreparationResult:
+    if type(value) is not SequentialHttpResponseConstructionChallengePreparationResult:
+        raise TypeError(HTTP_OWNER_UNAVAILABLE)
+    snapshot = SequentialHttpResponseConstructionChallengePreparationResult(
+        state=value.state,
+        prepare_result=value.prepare_result,
+    )
+    if snapshot != value:
+        raise ValueError(HTTP_OWNER_UNAVAILABLE)
+    return value
+
+
 def revalidate_challenge_preparation(
     value: object,
 ) -> SequentialHttpChallengePreparationResult:
@@ -733,6 +897,9 @@ __all__ = (
     "SequentialHttpOperationApprovalDecisionState",
     "SequentialHttpOperationApprovalQueryResult",
     "SequentialHttpOperationApprovalQueryState",
+    "SequentialHttpResponseConstructionChallengePreparationResult",
+    "SequentialHttpResponseConstructionInitialApprovalCommand",
+    "SequentialHttpResponseConstructionStartCommand",
     "SequentialHttpStartCommand",
     "unavailable_sequential_http_initial_approval_result",
 )

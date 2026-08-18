@@ -173,6 +173,7 @@ EXPECTED_MIGRATIONS: Final = tuple(
         (12, "agent_run_sequential_delegations"),
         (13, "agent_run_delegated_computer_execution"),
         (14, "agent_run_sequential_initial_challenges"),
+        (15, "agent_run_sequential_response_construction_challenges"),
     )
 )
 EXPECTED_BLANK_STATUS_CHECKS: Final = {

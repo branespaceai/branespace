@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -29,10 +30,20 @@ _TEST_CHILD_PRIVATE_PATHS = {
     "XDG_DATA_HOME": ".local/share",
 }
 _TEST_CHILD_UMASK = 0o022
+INVENTORY_PHASE_TIMEOUT_SECONDS = 900
+FAST_PHASE_TIMEOUT_SECONDS = 1_800
+EXTENDED_PHASE_TIMEOUT_SECONDS = 18_000
+AGGREGATE_ENVELOPE_SECONDS = 900
+CORE_NON_LIVE_GATE_TIMEOUT_SECONDS = (
+    INVENTORY_PHASE_TIMEOUT_SECONDS
+    + FAST_PHASE_TIMEOUT_SECONDS
+    + EXTENDED_PHASE_TIMEOUT_SECONDS
+    + AGGREGATE_ENVELOPE_SECONDS
+)
 _TEST_PHASES = (
-    (("validate",), 900),
-    (("run", "fast", "-v"), 1800),
-    (("run", "extended", "-v"), 10800),
+    ("inventory", ("validate",), INVENTORY_PHASE_TIMEOUT_SECONDS),
+    ("fast", ("run", "fast", "-v"), FAST_PHASE_TIMEOUT_SECONDS),
+    ("extended", ("run", "extended", "-v"), EXTENDED_PHASE_TIMEOUT_SECONDS),
 )
 
 
@@ -57,15 +68,37 @@ def run_non_live_release_tests(
         ) as installed,
     ):
         child_environment = _test_child_environment(qualified.environment)
-        for arguments, timeout_seconds in _TEST_PHASES:
+        for phase, arguments, timeout_seconds in _TEST_PHASES:
             qualified.require_current()
             installed.require_current()
-            run_command(
-                (str(installed.python), "-B", "tools/test_tiers.py", *arguments),
-                cwd=REPOSITORY_ROOT,
-                environment=child_environment,
-                child_umask=_TEST_CHILD_UMASK,
-                timeout_seconds=timeout_seconds,
+            print(
+                "branespace-release-phase-v1 "
+                f"phase={phase} state=start timeout_seconds={timeout_seconds}",
+                file=sys.stderr,
+                flush=True,
+            )
+            try:
+                run_command(
+                    (str(installed.python), "-B", "tools/test_tiers.py", *arguments),
+                    cwd=REPOSITORY_ROOT,
+                    environment=child_environment,
+                    child_umask=_TEST_CHILD_UMASK,
+                    timeout_seconds=timeout_seconds,
+                    stream_output=True,
+                )
+            except BaseException as exc:
+                print(
+                    "branespace-release-phase-v1 "
+                    f"phase={phase} state=failed "
+                    f"classification={_phase_failure_classification(exc)}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                raise
+            print(
+                f"branespace-release-phase-v1 phase={phase} state=passed",
+                file=sys.stderr,
+                flush=True,
             )
             installed.require_current()
             qualified.require_current()
@@ -93,3 +126,18 @@ def _test_child_environment(environment: Mapping[str, str]) -> dict[str, str]:
         **_TEST_CHILD_FIXED_ENVIRONMENT,
         **private_paths,
     }
+
+
+def _phase_failure_classification(exc: BaseException) -> str:
+    if not isinstance(exc, ReleaseValidationError):
+        return "interrupted"
+    message = str(exc)
+    if message == "release build command timed out":
+        return "timeout"
+    if message.startswith("command failed with "):
+        return "nonzero"
+    if message.endswith(" exceeded its bound"):
+        return "output_limit"
+    if message.endswith(" left a descendant process"):
+        return "custody"
+    return "runner"

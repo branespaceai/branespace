@@ -9,8 +9,9 @@ release rule without importing either surface.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
@@ -31,6 +32,36 @@ from branespace.kernel.domain.agents.sequential_command_results import (
     parse_agent_run_sequential_command_result,
     revalidate_agent_run_sequential_command_result,
 )
+from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
+)
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialExecutionStrictReadbackEvidence:
+    """Private, transient proof of one fresh ADR-123 execution readback."""
+
+    state: str
+    lifecycle_present: bool
+    invocation_id: str | None
+    job_id: str | None
+    run_id: str | None
+    delegation_id: str | None
+    reason_code: str | None
+    resource_quarantined: bool
+    response: AgentRunSequentialResponse | None = field(default=None, repr=False)
+    observation_lane_state: str | None = None
+
+    def __repr__(self) -> str:
+        return "<_SequentialExecutionStrictReadbackEvidence redacted>"
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("sequential execution strict-readback evidence is nonserializable.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("sequential execution strict-readback evidence is nonserializable.")
 
 
 def project_sequential_execution_start_result(
@@ -43,9 +74,60 @@ def project_sequential_execution_start_result(
 ) -> AgentRunSequentialCommandResult:
     """Project one exact foreground result after a fresh strict inspection."""
 
+    if type(challenge_id) is not str:
+        raise TypeError("Sequential agent Run execution projection is invalid.")
+    evidence = _strictly_read_sequential_execution_evidence(
+        app_home=app_home,
+        invocation_id=invocation_id,
+        memory_mode=memory_mode,
+        execution=execution,
+    )
+    if not evidence.lifecycle_present:
+        return _lifecycle_absent_result(
+            state=AgentRunSequentialCommandResultState(evidence.state),
+        )
+    state = AgentRunSequentialCommandResultState(evidence.state)
+    try:
+        return _command_result(
+            state=state,
+            lifecycle_present=True,
+            challenge_id=challenge_id,
+            invocation_id=evidence.invocation_id,
+            job_id=evidence.job_id,
+            run_id=evidence.run_id,
+            delegation_id=evidence.delegation_id,
+            reason_code=evidence.reason_code,
+            resource_quarantined=evidence.resource_quarantined,
+            response=(None if evidence.response is None else evidence.response.payload),
+            observation_lane_state=evidence.observation_lane_state,
+        )
+    except TypeError, ValueError:
+        return _command_result(
+            state=AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN,
+            lifecycle_present=True,
+            challenge_id=challenge_id,
+            invocation_id=evidence.invocation_id,
+            job_id=evidence.job_id,
+            run_id=evidence.run_id,
+            delegation_id=evidence.delegation_id,
+            reason_code="outcome_unknown",
+            resource_quarantined=evidence.resource_quarantined,
+            response=None,
+            observation_lane_state=evidence.observation_lane_state,
+        )
+
+
+def _strictly_read_sequential_execution_evidence(
+    *,
+    app_home: Path,
+    invocation_id: str,
+    memory_mode: str,
+    execution: SequentialAgentRunExecutionResult,
+) -> _SequentialExecutionStrictReadbackEvidence:
+    """Retain exact transient response custody only after one fresh readback."""
+
     if (
         not isinstance(app_home, Path)
-        or type(challenge_id) is not str
         or type(invocation_id) is not str
         or memory_mode not in {"disabled", "bound"}
         or type(execution) is not SequentialAgentRunExecutionResult
@@ -61,84 +143,89 @@ def project_sequential_execution_start_result(
         execution=execution,
     )
     if record is None:
-        state = (
-            AgentRunSequentialCommandResultState.UNAVAILABLE
-            if execution.state == "unavailable"
-            else AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN
+        state = "unavailable" if execution.state == "unavailable" else "outcome_unknown"
+        return _SequentialExecutionStrictReadbackEvidence(
+            state=state,
+            lifecycle_present=False,
+            invocation_id=None,
+            job_id=None,
+            run_id=None,
+            delegation_id=None,
+            reason_code=state,
+            resource_quarantined=False,
+            response=None,
+            observation_lane_state=None,
         )
-        return _lifecycle_absent_result(state=state)
-    identity = {
-        "challenge_id": challenge_id,
-        "invocation_id": invocation_id,
-        "job_id": execution.job_id,
-        "run_id": execution.run_id,
-        "delegation_id": record["delegation_id"],
-    }
 
     if not _execution_matches_fresh_inspection(
         inspection=inspection,
         execution=execution,
         observation_lane_state=record["observation_lane_state"],
     ):
-        return _command_result(
-            state=AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN,
+        return _SequentialExecutionStrictReadbackEvidence(
+            state="outcome_unknown",
             lifecycle_present=True,
-            challenge_id=identity["challenge_id"],
-            invocation_id=identity["invocation_id"],
-            job_id=identity["job_id"],
-            run_id=identity["run_id"],
-            delegation_id=identity["delegation_id"],
+            invocation_id=invocation_id,
+            job_id=execution.job_id,
+            run_id=execution.run_id,
+            delegation_id=record["delegation_id"],
             reason_code="outcome_unknown",
             resource_quarantined=record["resource_quarantined"],
             response=None,
             observation_lane_state=record["observation_lane_state"],
         )
 
-    state = AgentRunSequentialCommandResultState(execution.state)
+    state = execution.state
     reason_code = (
         None
-        if state is AgentRunSequentialCommandResultState.SUCCEEDED
-        else (
-            state.value
-            if state
-            in {
-                AgentRunSequentialCommandResultState.UNAVAILABLE,
-                AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN,
-            }
-            else execution.reason_code
-        )
-    )
-    response = (
-        execution.response if state is AgentRunSequentialCommandResultState.SUCCEEDED else None
+        if state == "succeeded"
+        else state
+        if state in {"unavailable", "outcome_unknown"}
+        else execution.reason_code
     )
     try:
-        return _command_result(
-            state=state,
-            lifecycle_present=True,
-            challenge_id=identity["challenge_id"],
-            invocation_id=identity["invocation_id"],
-            job_id=identity["job_id"],
-            run_id=identity["run_id"],
-            delegation_id=identity["delegation_id"],
-            reason_code=reason_code,
-            resource_quarantined=record["resource_quarantined"],
-            response=response,
-            observation_lane_state=record["observation_lane_state"],
+        response = (
+            _revalidate_transient_response(
+                execution.response,
+                expected_job_id=execution.job_id,
+                expected_run_id=execution.run_id,
+            )
+            if state == "succeeded"
+            else None
         )
     except TypeError, ValueError:
-        return _command_result(
-            state=AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN,
-            lifecycle_present=True,
-            challenge_id=identity["challenge_id"],
-            invocation_id=identity["invocation_id"],
-            job_id=identity["job_id"],
-            run_id=identity["run_id"],
-            delegation_id=identity["delegation_id"],
-            reason_code="outcome_unknown",
-            resource_quarantined=record["resource_quarantined"],
-            response=None,
-            observation_lane_state=record["observation_lane_state"],
-        )
+        state = "outcome_unknown"
+        reason_code = "outcome_unknown"
+        response = None
+    return _SequentialExecutionStrictReadbackEvidence(
+        state=state,
+        lifecycle_present=True,
+        invocation_id=invocation_id,
+        job_id=execution.job_id,
+        run_id=execution.run_id,
+        delegation_id=record["delegation_id"],
+        reason_code=reason_code,
+        resource_quarantined=record["resource_quarantined"],
+        response=response,
+        observation_lane_state=record["observation_lane_state"],
+    )
+
+
+def _revalidate_transient_response(
+    value: Any,
+    *,
+    expected_job_id: str,
+    expected_run_id: str,
+) -> AgentRunSequentialResponse:
+    response = AgentRunSequentialResponse(value)
+    snapshot = AgentRunSequentialResponse(to_json_compatible(response.payload))
+    if (
+        snapshot != response
+        or response.payload["job_id"] != expected_job_id
+        or response.payload["run_id"] != expected_run_id
+    ):
+        raise ValueError("Sequential agent Run response readback is inconsistent.")
+    return response
 
 
 def _correlated_inspection_record(

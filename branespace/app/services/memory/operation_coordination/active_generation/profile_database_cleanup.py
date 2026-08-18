@@ -7,10 +7,6 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryRecallParticipantCallerSeal,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
-    _CertifiedUnpinnedMemoryObserveParticipant,
-    _CertifiedUnpinnedMemoryRecallParticipant,
-    _MaterializedMemoryObserveParticipant,
-    _MaterializedMemoryRecallParticipant,
     _pin_unavailable,
 )
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
@@ -18,7 +14,6 @@ from branespace.app.services.memory.operation_contracts.execution_profiles impor
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
-    PreparedMemoryRecallParticipant,
 )
 from branespace.app.services.memory.provider_databases.commands import (
     _MemoryProfileProviderDatabaseOperation,
@@ -34,7 +29,6 @@ from .admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _AdmittedMemoryObserveLane,
     _AdmittedMemoryRecallLane,
-    _MemoryProfileLaneAdmissionCustody,
     _MemoryProfilePreparedCoordinationOwner,
     _MemoryProfileProviderDatabaseActivationAttempt,
     _MemoryProfileProviderDatabaseCustody,
@@ -46,51 +40,58 @@ from .binding_resolution import (
     _revoke_admitted_lanes_no_raise,
     _validate_memory_profile_provider_database_snapshot,
 )
-
-
-def _require_memory_profile_database_cleanup_lane_identity(
-    *,
-    custody: _MemoryProfileLaneAdmissionCustody,
-    lane_custody: object,
-    admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
-    recall_lane_custody_type: type[object],
-    observe_lane_custody_type: type[object],
-) -> None:
-    """Validate immutable lane identity without reviving semantic authority."""
-
-    if (
-        type(custody) is not _MemoryProfileLaneAdmissionCustody
-        or admitted_lane is not custody.lane
-        or admitted_lane.participant is not custody.participant
-        or admitted_lane.operation_nonce != custody.operation_nonce
-    ):
-        raise _pin_unavailable()
-    participant = custody.participant
-    if type(lane_custody) is recall_lane_custody_type:
-        if type(participant) is not PreparedMemoryRecallParticipant or type(admitted_lane) not in (
-            _MaterializedMemoryRecallParticipant,
-            _CertifiedUnpinnedMemoryRecallParticipant,
-        ):
-            raise _pin_unavailable()
-    elif type(lane_custody) is observe_lane_custody_type:
-        if (
-            type(participant) is not PreparedMemoryObserveParticipant
-            or type(admitted_lane)
-            not in (
-                _MaterializedMemoryObserveParticipant,
-                _CertifiedUnpinnedMemoryObserveParticipant,
-            )
-            or not _resolve_memory_observe_execution_profile(
-                participant=participant
-            ).persistence_admitted
-        ):
-            raise _pin_unavailable()
-    else:
-        raise _pin_unavailable()
+from .lane_state import _require_memory_profile_database_cleanup_lane_identity
 
 
 class _MemoryProfileDatabaseCleanupMixin:
     __slots__ = ()
+
+    def _revoke_profile_provider_databases_for_sequential_response_construction_cleanup(
+        self,
+    ) -> bool:
+        """Retry exact selected-v2 database retirement and retain unresolved custody."""
+
+        lock = self._VolatileMemoryProfilePlanCoordinationCapsule__lock
+        with lock:
+            databases = tuple(
+                item
+                for item in self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody
+                if type(item) is _MemoryProfileProviderDatabaseCustody
+            )
+        failed = False
+        for database in databases:
+            with lock:
+                operation = database.operation
+            if operation is None:
+                with lock:
+                    database.prepared = None
+                continue
+            if type(operation) is not _MemoryProfileProviderDatabaseOperation:
+                failed = True
+                continue
+            try:
+                snapshot = _validate_memory_profile_provider_database_snapshot(
+                    operation.interrupt_and_revoke()
+                )
+            except BaseException:
+                failed = True
+            else:
+                with lock:
+                    if database.operation is not operation:
+                        failed = True
+                    else:
+                        database.prepared = None
+                        database.operation = None
+                        database.snapshot = snapshot
+                        database.transaction_attempt = None
+                        database.state = "revoked_closed"
+        if failed:
+            return False
+        with lock:
+            if any(database.operation is not None for database in databases):
+                return False
+            self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody = []
+        return True
 
     def _profile_provider_database_failure_is_release_owned_for_claimed_effect(
         self,

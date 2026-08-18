@@ -13,6 +13,9 @@ from branespace.app.services.capabilities.invocations.dtos import CapabilityProv
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.agents.sequential_response_construction import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
@@ -354,6 +357,67 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stdout, "")
             self.assertIn("payload_json must be valid JSON.", stderr)
             self.assertFalse(app_home.exists())
+
+    def test_construction_only_transform_rejects_before_cli_payload_json_handling(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            secret_payload = '{"private":"must-not-be-parsed-or-rendered"'
+
+            with (
+                patch(
+                    "branespace.app.cli.capabilities.json.loads",
+                    side_effect=AssertionError("payload JSON must not be parsed"),
+                ) as parse_payload,
+                patch(
+                    "branespace.app.cli.capabilities.plugin_source_roots_from_args",
+                    side_effect=AssertionError("plugin roots must not be inspected"),
+                ) as source_roots,
+                patch(
+                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "invoke_capability_provider"
+                ) as invoke,
+                patch(
+                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "trace_capability_provider_invocation_result"
+                ) as trace,
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "capability-invocations",
+                        "invoke",
+                        "--home",
+                        str(app_home),
+                        "--caller-plugin-id",
+                        "ai.example.caller",
+                        "--capability-name",
+                        AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+                        "--provider-id",
+                        "ai.example.transform",
+                        "--payload-json",
+                        secret_payload,
+                        "--plugin-source-root",
+                        str(Path(tmpdir) / "must-not-be-inspected"),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: command_denied", stdout)
+            self.assertIn(
+                "agent.run.sequential.response.transform is not available through generic "
+                "capability invocation.",
+                stdout,
+            )
+            self.assertIn("trace_state: skipped", stdout)
+            self.assertIn("response_data_json: none", stdout)
+            self.assertNotIn("must-not-be-parsed-or-rendered", stdout)
+            self.assertFalse(app_home.exists())
+            parse_payload.assert_not_called()
+            source_roots.assert_not_called()
+            invoke.assert_not_called()
+            trace.assert_not_called()
 
     def test_capability_invocations_invoke_rejects_oversized_integer_before_home_creation(
         self,

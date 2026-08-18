@@ -10,6 +10,13 @@ Amended by ADR-122 on 2026-07-22 to exclude critical computer execution from
 generic invocation and preserve its dedicated binding, authority, intent,
 cancellation, and terminal protocol.
 
+Amended by ADR-124 on 2026-08-14 to admit one dedicated host-initiated,
+plan-sealed construction-stage path outside generic plugin-caller invocation.
+Every exact stage retains registered-handler identity, execution-time
+revalidation, contract-valid response, sanitized failure, and content-free
+attribution; provider-less routing and plugin-visible generic invocation remain
+unavailable.
+
 ## Context
 
 ADR-028 establishes command-aware routing, selected-provider admission, and

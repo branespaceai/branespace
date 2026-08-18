@@ -414,6 +414,18 @@ class _ProfilePlanAdmissionLease:
             self._revoke()
             _raise_admission_failure(error)
 
+    def _response_construction_pair_custody(self) -> object:
+        """Return the exact sequential pair only for selected-v2 source retention."""
+
+        with self.__lock:
+            evidence = self.__evidence
+            owner = self.__owner
+            pair = evidence.construction_pair_custody
+            if self.__state != "live" or evidence.profile != "sequential" or pair is None:
+                raise _unavailable()
+        owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        return pair
+
     def _bind_exact_mounted_runtime(
         self,
         *,

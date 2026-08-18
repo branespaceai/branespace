@@ -20,13 +20,15 @@ from unittest.mock import patch
 from branespace.app.services.computer_executions.trusted_presenter_rendering import (
     render_trusted_presenter_field,
 )
-from tools.compatibility_lock import canonical_json_bytes
+from tools.compatibility_lock import EXPECTED_FIXED_SIDECAR_CONTRACTS, canonical_json_bytes
 from tools.four_role_acceptance_support import cli as live_cli
 from tools.four_role_acceptance_support.base import (
     COMPUTER_PROVIDER_ID,
     MEMORY_OBSERVE_PROVIDER_ID,
     MEMORY_RECALL_PROVIDER_ID,
     OLLAMA_INFERENCE_PROVIDER_ID,
+    PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
+    PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID,
     FourRoleAcceptanceError,
 )
 
@@ -36,6 +38,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 def lock_fixture() -> dict[str, object]:
     plugin_ids = {
         "ollama": "ai.branespace.provider.ollama",
+        "public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         "agentic_engine": "ai.branespace.core.agentic_engine",
         "memory": "ai.branespace.memory.local_vector",
         "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
@@ -62,6 +65,11 @@ def lock_fixture() -> dict[str, object]:
             "model.embed",
             "ai.branespace.provider.ollama.embedding",
         ),
+        "sequential_response_transform": (
+            "public_text_link_filter",
+            "agent.run.sequential.response.transform",
+            PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID,
+        ),
         "memory_recall": ("memory", "memory.recall", MEMORY_RECALL_PROVIDER_ID),
         "memory_observe": ("memory", "memory.observe", MEMORY_OBSERVE_PROVIDER_ID),
         "memory_revectorize": (
@@ -78,15 +86,18 @@ def lock_fixture() -> dict[str, object]:
     sidecars: dict[str, object] = {}
     for role, (plugin_role, capability, provider_id) in sidecar_specs.items():
         plugin = plugins[plugin_role]
+        contract_digest = digest(f"{capability}-contract".encode())
+        fallback = f"steward.{capability}", f"{capability}.v1", contract_digest
+        contract = EXPECTED_FIXED_SIDECAR_CONTRACTS.get(role, fallback)
         sidecars[role] = {
             "provider_id": provider_id,
             "provider_plugin_id": plugin["plugin_id"],
             "capability_name": capability,
             "activated_manifest_digest": plugin["activated_manifest_digest"],
             "runtime_artifact_revision": plugin["runtime_artifact_revision"],
-            "steward_plugin_id": f"steward.{capability}",
-            "contract_id": f"{capability}.v1",
-            "contract_digest": digest(f"{capability}-contract".encode()),
+            "steward_plugin_id": contract[0],
+            "contract_id": contract[1],
+            "contract_digest": contract[2],
         }
     return {
         "schema_id": "branespace.release_compatibility_lock.v1",
@@ -427,7 +438,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
     test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
     test.assertEqual(exact_signals, [signal.SIGINT])
-
     group_signals.clear()
     exact_signals.clear()
 
@@ -452,7 +462,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
     test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
     test.assertEqual(exact_signals, [signal.SIGINT])
-
     group_signals.clear()
 
     def non_darwin_permission(
@@ -474,7 +483,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         live_cli._settle_failed_pty_process(pid=pid, master=99)
     test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
     test.assertEqual(group_signals, [signal.SIGKILL])
-
     group_signals.clear()
 
     def darwin_post_fence_permission(
@@ -498,7 +506,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     ):
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
-
     group_signals.clear()
 
     def darwin_strict_absence_permission(
@@ -524,7 +531,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         live_cli._settle_failed_pty_process(pid=pid, master=99)
     test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
-
     for hard_error in (ProcessLookupError(), PermissionError()):
         group_signals.clear()
         exact_signals.clear()
@@ -562,7 +568,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
         test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL])
         test.assertEqual(exact_signals, [signal.SIGKILL])
-
     group_signals.clear()
     with (
         patch.object(live_cli.os, "killpg", side_effect=group_signal),
@@ -575,7 +580,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
     waitpid.assert_called_once_with(pid, os.WNOHANG)
-
     for ownership_loss in (ChildProcessError(), wrong_terminal):
         with (
             test.subTest(ownership_loss=type(ownership_loss).__name__),
@@ -595,7 +599,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         killpg.assert_not_called()
         kill.assert_not_called()
         waitpid.assert_not_called()
-
     group_signals.clear()
     with (
         patch.object(live_cli.os, "killpg", side_effect=group_signal),
@@ -615,7 +618,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     ):
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
     test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
-
     group_signals.clear()
 
     def group_never_drains(process_group_id: int, signal_number: int) -> None:
@@ -632,7 +634,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         live_cli._settle_failed_pty_process(pid=pid, master=99)
     test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
-
     private_error = PermissionError("private process detail")
     with (
         patch.object(
@@ -647,7 +648,6 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     test.assertNotIn("private process detail", str(caught.exception))
     test.assertIsNone(caught.exception.__cause__)
     test.assertTrue(caught.exception.__suppress_context__)
-
     sentinel = FourRoleAcceptanceError("sentinel PTY failure")
     ordering: list[str] = []
 

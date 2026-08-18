@@ -31,6 +31,9 @@ from branespace.app.services.agent_runs.sequential.memory_observation_adapter im
 from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
     _AgentRunSequentialMemoryOuterPrebinding,
 )
+from branespace.app.services.agent_runs.sequential.memory_outer_prebinding_cleanup import (
+    _SequentialResponseConstructionPrebindingAdmissionMixin,
+)
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionClaim,
     InitializedSequentialAgentSessionCustody,
@@ -86,7 +89,9 @@ _RUN_CUSTODY_GUARD = object()
 _MEMORY_OWNER_UNAVAILABLE = "initial sequential Run Memory owner unavailable."
 
 
-class SequentialMemoryPrebindingAdmissionCustody:
+class SequentialMemoryPrebindingAdmissionCustody(
+    _SequentialResponseConstructionPrebindingAdmissionMixin
+):
     """Proof that both distinct ADR-121 admissions preceded final binding.
 
     This custody can only be minted from the live sequential outer prebinding
@@ -135,6 +140,9 @@ class SequentialMemoryPrebindingAdmissionCustody:
         self._owner_thread_id = get_ident()
         self._lock = RLock()
         self._claimed = False
+        self._response_construction_fence = None
+        self._response_construction_fence_receipt = None
+        self._response_construction_source_state = "new"
 
     def _claim_finalized_pair(
         self,

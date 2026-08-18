@@ -51,7 +51,7 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
             mounted.open_operation_scope()
         self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
 
-    def test_stop_closes_computer_catalog_before_generic_operation_scopes(self) -> None:
+    def test_stop_fences_operation_admission_before_computer_catalog_teardown(self) -> None:
         mounted = mounted_runtime()
         catalog_type = type(mounted.computer_resources)
         registry_type = type(mounted._operation_scope_registry)
@@ -77,8 +77,51 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
 
         self.assertEqual(
             order,
-            ["catalog_enter", "catalog_exit", "registry_enter", "registry_exit"],
+            ["registry_enter", "registry_exit", "catalog_enter", "catalog_exit"],
         )
+
+    def test_stop_transition_rejects_work_before_each_scope_is_revoked(self) -> None:
+        mounted = mounted_runtime()
+        scope = mounted.open_operation_scope()
+        scope_type = type(scope)
+        original_revoke = scope_type.revoke
+        revoke_entered = Event()
+        allow_revoke = Event()
+        stopped = Event()
+        calls: list[str] = []
+        errors: list[BaseException] = []
+
+        def delayed_revoke(candidate) -> None:
+            revoke_entered.set()
+            if not allow_revoke.wait(2):
+                raise RuntimeError("test scope revoke timed out")
+            original_revoke(candidate)
+
+        def stop_runtime() -> None:
+            try:
+                asyncio.run(mounted.stop())
+                stopped.set()
+            except BaseException as exc:
+                errors.append(exc)
+
+        try:
+            with patch.object(scope_type, "revoke", new=delayed_revoke):
+                stopper = Thread(target=stop_runtime)
+                stopper.start()
+                self.assertTrue(revoke_entered.wait(1))
+                with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+                    scope._run_while_active(lambda: calls.append("called"))
+                self.assertEqual(calls, [])
+                self.assertFalse(stopped.is_set())
+                allow_revoke.set()
+                stopper.join(2)
+        finally:
+            allow_revoke.set()
+
+        self.assertFalse(stopper.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(stopped.is_set())
+        self.assertFalse(scope.active)
 
     def test_host_work_runs_only_while_the_scope_is_active(self) -> None:
         mounted = mounted_runtime()
@@ -138,10 +181,17 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
     def test_stop_waits_for_active_host_work_before_computer_catalog_teardown(self) -> None:
         mounted = mounted_runtime()
         scope = mounted.open_operation_scope()
+        catalog_type = type(mounted.computer_resources)
+        original_catalog_stop = catalog_type.stop
         entered = Event()
         release = Event()
+        catalog_entered = Event()
         stopped = Event()
         errors: list[BaseException] = []
+
+        def stop_catalog(catalog) -> None:
+            catalog_entered.set()
+            original_catalog_stop(catalog)
 
         def guarded_work() -> None:
             try:
@@ -160,17 +210,24 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
         worker.start()
         self.assertTrue(entered.wait(2))
         stopper = Thread(target=stop_runtime)
-        stopper.start()
-
-        self.assertFalse(stopped.wait(0.05))
-        release.set()
-        worker.join(2)
-        stopper.join(2)
+        try:
+            with patch.object(catalog_type, "stop", new=stop_catalog):
+                stopper.start()
+                self.assertFalse(stopped.wait(0.05))
+                self.assertFalse(catalog_entered.is_set())
+                with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+                    mounted.open_operation_scope()
+                release.set()
+                worker.join(2)
+                stopper.join(2)
+        finally:
+            release.set()
 
         self.assertFalse(worker.is_alive())
         self.assertFalse(stopper.is_alive())
         self.assertEqual(errors, [])
         self.assertTrue(stopped.is_set())
+        self.assertTrue(catalog_entered.is_set())
         self.assertFalse(scope.active)
         with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
             mounted.computer_resources.inspection_records(

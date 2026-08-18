@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from tools.release_dependency_install.artifacts import (
     inspect_core_artifacts,
     validate_core_artifacts_current,
 )
+from tools.release_foundation.loopback_http import request_loopback_json
 from tools.release_foundation.python_environment import (
     LockedWheelhouseSnapshot,
     inspect_locked_wheelhouse,
@@ -41,7 +43,9 @@ from tools.release_gate_runner.coordinates import (
     uses_installed_python,
 )
 from tools.release_gate_runner.execution import (
+    DiagnosticDirectory,
     authenticate_python,
+    private_diagnostic_directory,
     private_gate_home,
     run_gate_process,
     sanitized_environment,
@@ -60,7 +64,11 @@ from tools.release_gate_runner.publication import (
     validate_direct_contents,
 )
 from tools.release_support.environment import qualified_dev_environment
-from tools.release_support.external_tests import qualified_artifact_dev_environment
+from tools.release_support.external_tests import (
+    AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER,
+    AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV,
+    qualified_artifact_dev_environment,
+)
 from tools.release_support.identity import (
     DEV_LOCK,
     DEV_LOCK_SHA256,
@@ -75,6 +83,7 @@ def run_direct_acceptance_gate(
     gate_id: str,
     compatibility_lock: Path,
     evidence_directory: Path,
+    diagnostic_directory: Path,
     dependency_wheelhouse: Path,
     runtime_pin: str,
     runtime_python: Path,
@@ -106,13 +115,17 @@ def run_direct_acceptance_gate(
     )
     root, directory_descriptor = open_private_evidence_directory(evidence_directory)
     try:
-        with private_gate_home() as home:
+        with (
+            private_diagnostic_directory(diagnostic_directory) as diagnostics,
+            private_gate_home() as home,
+        ):
             environment = sanitized_environment(home)
             return _run_with_custody(
                 gate_id=gate_id,
                 lock_path=lock_path,
                 root=root,
                 directory_descriptor=directory_descriptor,
+                diagnostics=diagnostics,
                 dependency_wheelhouse=dependency_wheelhouse,
                 runtime_pin=runtime_pin,
                 runtime_python=runtime_python,
@@ -132,6 +145,7 @@ def _run_with_custody(
     lock_path: Path,
     root: Path,
     directory_descriptor: int,
+    diagnostics: DiagnosticDirectory,
     dependency_wheelhouse: Path,
     runtime_pin: str,
     runtime_python: Path,
@@ -142,6 +156,7 @@ def _run_with_custody(
     environment: Mapping[str, str],
 ) -> Path:
     require_directory_current(root, directory_descriptor)
+    diagnostics.require_current()
     initial = load_input_snapshot(lock_path)
     procedure = direct_procedure(initial.procedures, gate_id)
     require_runtime_pin(initial.lock, runtime_pin)
@@ -187,6 +202,7 @@ def _run_with_custody(
     _require_distinct_input_roots(
         roles=roles,
         evidence_directory=root,
+        diagnostic_directory=diagnostics.root,
         dependency_wheelhouse=wheelhouse_snapshot.root,
         python_environment=runtime_executable.parent.parent,
         compatibility_lock=lock_path,
@@ -219,6 +235,7 @@ def _run_with_custody(
     )
 
     def require_recovery_current(allowed_final_names: frozenset[str]) -> None:
+        diagnostics.require_current()
         _require_inputs_current(
             root,
             directory_descriptor,
@@ -251,6 +268,7 @@ def _run_with_custody(
         require_current=require_recovery_current,
     )
     if recovered is not None:
+        diagnostics.require_current()
         _require_inputs_current(
             root,
             directory_descriptor,
@@ -331,6 +349,11 @@ def _run_with_custody(
             ),
             expected_python=expected_executable,
         )
+        _apply_agentic_engine_contention_policy(
+            gate_id=gate_id,
+            lock=initial.lock,
+            environment=process_environment,
+        )
         if artifact_snapshot is not None:
             validate_core_artifacts_current(
                 artifact_snapshot,
@@ -344,8 +367,10 @@ def _run_with_custody(
             environment=process_environment,
             timeout_seconds=procedure_timeout(procedure),
             gate_id=gate_id,
+            diagnostics=diagnostics,
         )
         completed_at_utc = _utc_now()
+        diagnostics.require_current()
         if installed_environment is not None:
             installed_environment.require_current()
         _require_inputs_current(
@@ -388,6 +413,7 @@ def _run_with_custody(
         )
 
     def require_current(allowed_final_names: frozenset[str]) -> None:
+        diagnostics.require_current()
         if installed_environment is not None:
             installed_environment.require_current()
         _require_inputs_current(
@@ -582,6 +608,58 @@ def _gate_process_environment(
     return process_environment
 
 
+def _apply_agentic_engine_contention_policy(
+    *,
+    gate_id: str,
+    lock: Mapping[str, object],
+    environment: dict[str, str],
+) -> None:
+    if gate_id != "agentic_engine_test_suite":
+        return
+    ollama = lock.get("ollama")
+    base_url = ollama.get("base_url") if isinstance(ollama, Mapping) else None
+    try:
+        capture = request_loopback_json(
+            base_url,
+            "/api/ps",
+            timeout_seconds=2,
+            maximum_bytes=64 * 1024,
+        )
+    except ReleaseValidationError, TypeError:
+        print(
+            "warning: local Ollama model residency could not be inspected; "
+            "for stable Agentic Engine test performance, run with no local LLM "
+            "workloads",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    value = capture.value
+    models = value.get("models") if type(value) is dict else None
+    if type(models) is not list or any(type(model) is not dict for model in models):
+        print(
+            "warning: local Ollama model residency response was invalid; "
+            "for stable Agentic Engine test performance, run with no local LLM "
+            "workloads",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    if not models:
+        return
+    environment[AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV] = str(
+        AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER
+    )
+    print(
+        "warning: Ollama reports one or more models loaded in local memory; "
+        "host contention may slow Agentic Engine tests. For stable performance, "
+        "run with no local LLM workloads. Continuing with the fixed 5x internal "
+        "test timeout multiplier; loaded models do not prove active inference",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def _require_optional_placeholder_exact(
     command_template: str,
     *,
@@ -598,6 +676,7 @@ def _require_distinct_input_roots(
     *,
     roles: RolePaths,
     evidence_directory: Path,
+    diagnostic_directory: Path,
     dependency_wheelhouse: Path,
     python_environment: Path,
     compatibility_lock: Path,
@@ -610,13 +689,20 @@ def _require_distinct_input_roots(
         roles.memory,
         roles.macos_computer,
     )
-    roots = [evidence_directory, dependency_wheelhouse, python_environment]
+    roots = [
+        evidence_directory,
+        diagnostic_directory,
+        dependency_wheelhouse,
+        python_environment,
+    ]
     roots.extend(path for path in (artifact_directory, verified_rebuild_directory) if path)
     if any(
         compatibility_lock == repository or repository in compatibility_lock.parents
         for repository in repositories
     ):
         raise ReleaseValidationError("direct gate compatibility lock must be outside source trees")
+    if any(compatibility_lock == root or root in compatibility_lock.parents for root in roots):
+        raise ReleaseValidationError("direct gate compatibility lock must be outside gate roots")
     all_roots = (*repositories, *roots)
     for index, left in enumerate(all_roots):
         for right in all_roots[index + 1 :]:

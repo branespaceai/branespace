@@ -99,6 +99,20 @@ class _AppendSequentialComputerPredicate(argparse.Action):
         )
 
 
+class _CaptureSequentialResponseConstructionSelection(argparse.Action):
+    """Capture only bare enablement and discard any attached value."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        del parser, option_string
+        setattr(namespace, self.dest, values is True)
+
+
 def register_sequential_agent_run_parsers(
     agent_runs_subcommands: Any,
     *,
@@ -205,6 +219,28 @@ def register_sequential_agent_run_parsers(
         required=True,
         help="Explicit finite delegation lifetime from 1 through 3600 seconds.",
     )
+    sequential_invoke_parser.add_argument(
+        "--response-construction",
+        action=_CaptureSequentialResponseConstructionSelection,
+        nargs="?",
+        const=True,
+        default=argparse.SUPPRESS,
+        help=(
+            "Select the explicit response-construction v2 path. An enabled "
+            "selection with no operator providers is the mandatory zero-stage path."
+        ),
+    )
+    sequential_invoke_parser.add_argument(
+        "--response-operator-provider-id",
+        dest="response_operator_provider_ids",
+        action="append",
+        default=argparse.SUPPRESS,
+        metavar="PROVIDER_ID",
+        help=(
+            "Append one response-construction operator provider in exact execution "
+            "order. Requires --response-construction and may be repeated."
+        ),
+    )
     sequential_invoke_parser.set_defaults(func=run_agent_runs_sequential_invoke)
 
     sequential_approve_description = (
@@ -244,6 +280,12 @@ def register_sequential_agent_run_parsers(
 def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
     """Run one trusted local sequential agent invocation in the foreground."""
 
+    if hasattr(args, "response_construction") or hasattr(
+        args,
+        "response_operator_provider_ids",
+    ):
+        return _run_agent_runs_sequential_response_construction(args)
+
     try:
         request_text = _read_bounded_utf8_stdin()
         prepare_request_for_resource = _sequential_agent_run_prepare_request_binder_from_args(
@@ -271,6 +313,70 @@ def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
         return 1
     print(output)
     return 0 if result.state is AgentRunSequentialCommandResultState.SUCCEEDED else 1
+
+
+def _run_agent_runs_sequential_response_construction(args: argparse.Namespace) -> int:
+    try:
+        selection = sequential_agent_run_response_construction_selection_from_args(args)
+        if selection is None:
+            raise ValueError("selected response construction is absent.")
+        request_text = _read_bounded_utf8_stdin()
+        prepare_request_for_resource = _sequential_agent_run_prepare_request_binder_from_args(
+            args,
+            request_text=request_text,
+        )
+    except OSError, RuntimeError, TypeError, ValueError:
+        print("Sequential agent run invocation input is invalid.", file=sys.stderr)
+        return 2
+
+    try:
+        from branespace.app.cli.sequential_response_construction_runtime import (
+            invoke_local_cli_sequential_response_construction,
+        )
+
+        return invoke_local_cli_sequential_response_construction(
+            home=args.home,
+            plugin_source_roots=tuple(args.plugin_source_roots or ()),
+            prepare_request_for_resource=prepare_request_for_resource,
+            selection=selection,
+            output_stream=getattr(sys.stdout, "buffer", None),
+            diagnostic_stream=sys.stderr,
+        )
+    except Exception, KeyboardInterrupt:
+        print("Sequential agent run invocation is unavailable.", file=sys.stderr)
+        return 1
+
+
+def sequential_agent_run_response_construction_selection_from_args(
+    args: argparse.Namespace,
+) -> Any:
+    """Normalize presence-selected CLI values to the one exact v2 selection."""
+
+    from branespace.kernel.domain.agents.sequential_response_construction import (
+        AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
+        AgentRunSequentialResponseConstructionSelection,
+    )
+
+    if type(args) is not argparse.Namespace:
+        raise TypeError("args must be an argparse Namespace.")
+    enabled_present = hasattr(args, "response_construction")
+    providers_present = hasattr(args, "response_operator_provider_ids")
+    if not enabled_present and not providers_present:
+        return None
+    if not enabled_present or args.response_construction is not True:
+        raise ValueError("response construction selection is invalid.")
+    provider_ids = args.response_operator_provider_ids if providers_present else []
+    if type(provider_ids) is not list or not all(
+        type(provider_id) is str for provider_id in provider_ids
+    ):
+        raise ValueError("response construction providers are invalid.")
+    return AgentRunSequentialResponseConstructionSelection(
+        {
+            "schema_id": AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
+            "schema_version": 1,
+            "operator_provider_ids": provider_ids,
+        }
+    )
 
 
 def _read_bounded_utf8_stdin() -> str:

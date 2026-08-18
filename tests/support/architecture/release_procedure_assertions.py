@@ -13,6 +13,13 @@ from tools.compatibility_lock import (
     canonical_json_bytes,
     load_acceptance_procedures,
 )
+from tools.release_gate_runner.coordinates import MAX_DIRECT_GATE_TIMEOUT_SECONDS
+from tools.release_support.non_live import (
+    AGGREGATE_ENVELOPE_SECONDS,
+    EXTENDED_PHASE_TIMEOUT_SECONDS,
+    FAST_PHASE_TIMEOUT_SECONDS,
+    INVENTORY_PHASE_TIMEOUT_SECONDS,
+)
 
 ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
 DEPENDENCY_WHEELHOUSE_GATES = {
@@ -65,6 +72,26 @@ EXTERNAL_SUITE_TEMPLATES = {
     ),
     "memory_test_suite": "{external_python} -B -m unittest discover -s tests -v",
 }
+ZERO_SKIP_CONTROL_TEMPLATES = {
+    "cli_control_matrix": (
+        "{installed_python} -I -B tools/release_zero_skip_unittest.py "
+        "--expected-tests 14 "
+        "tests.system.agents.runs.test_cli_sequential_agent_run_controls "
+        "tests.system.agents.runs.test_cli_sequential_agent_run_approval "
+        "tests.system.agents.runs.test_cli_sequential_response_construction_runtime."
+        "SequentialResponseConstructionCliRealRuntimeTests."
+        "test_public_forkpty_provider_stage_transforms_before_one_stdout_result"
+    ),
+    "http_control_matrix": (
+        "{installed_python} -I -B tools/release_zero_skip_unittest.py "
+        "--expected-tests 12 "
+        "tests.system.agents.runs.test_sequential_http_live_inspection_runtime "
+        "tests.integration.agents.runs.test_sequential_http_routes "
+        "tests.system.agents.runs.test_sequential_response_construction_public_http_runtime."
+        "SequentialResponseConstructionPublicHttpRuntimeTests."
+        "test_prepare_approve_start_duplicate_and_restart_are_real_http"
+    ),
+}
 
 
 def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
@@ -92,10 +119,15 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         "--dependency-wheelhouse {dependency_wheelhouse} "
         "--artifact-dir {artifact_directory}",
     )
+    core_non_live_timeout = procedures["core_non_live_test_suite"]["timeout_seconds"]
     test.assertEqual(
-        procedures["core_non_live_test_suite"]["timeout_seconds"],
-        14400,
+        core_non_live_timeout,
+        INVENTORY_PHASE_TIMEOUT_SECONDS
+        + FAST_PHASE_TIMEOUT_SECONDS
+        + EXTENDED_PHASE_TIMEOUT_SECONDS
+        + AGGREGATE_ENVELOPE_SECONDS,
     )
+    test.assertEqual(core_non_live_timeout, MAX_DIRECT_GATE_TIMEOUT_SECONDS)
     qualified_templates = {
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()
@@ -116,6 +148,7 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         for gate_id, procedure in procedures.items()
         if "{dependency_wheelhouse}" in procedure["command_template"]
         or procedure["command_template"].startswith("{installed_python} -B ")
+        or procedure["command_template"].startswith("{installed_python} -I -B ")
     }
     test.assertEqual(set(dependency_templates), DEPENDENCY_WHEELHOUSE_GATES)
     for gate_id in FOUR_ROLE_GATES:
@@ -133,6 +166,10 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
             procedures[gate_id]["command_template"],
             expected_template,
         )
+    for gate_id, expected_template in ZERO_SKIP_CONTROL_TEMPLATES.items():
+        test.assertEqual(procedures[gate_id]["command_template"], expected_template)
+        test.assertIn(" -I -B ", expected_template)
+        test.assertNotIn(" -S ", expected_template)
     test.assertNotIn(" -I -S ", procedures["architecture_contracts"]["command_template"])
     test.assertIn("--no-cache", procedures["ruff_lint"]["command_template"])
     test.assertIn("--no-cache", procedures["ruff_format"]["command_template"])
@@ -153,6 +190,8 @@ def assert_qualified_python_flag_mutations_fail(test: unittest.TestCase) -> None
     mutations = (
         ("core_release_validation", "-I -S -B", "-B"),
         ("four_role_cli_live", "-I -S -B", "-I -B"),
+        ("cli_control_matrix", "-I -B", "-B"),
+        ("http_control_matrix", "-I -B", "-I -S -B"),
     )
 
     for gate_id, expected, replacement in mutations:

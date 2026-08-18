@@ -38,6 +38,10 @@ from branespace.app.services.agent_runs.sequential.memory_generation_fence impor
     _acquire_sequential_memory_generation_fence,
     _revalidate_sequential_memory_generation_evidence,
 )
+from branespace.app.services.agent_runs.sequential.memory_outer_prebinding_cleanup import (
+    _SequentialResponseConstructionFenceSourceMixin,
+    _SequentialResponseConstructionPairSourceMixin,
+)
 from branespace.app.services.agent_runs.sequential.memory_outer_values import (
     _worker_recipe_identity,
 )
@@ -156,21 +160,26 @@ class _SequentialOuterEvidence:
     model: _AgentRunMemoryAwareModelRoleEvidence = field(repr=False)
 
 
-class _AgentRunSequentialMemoryOuterPrebinding:
-    """Revocable sequential facet/model proof with no handler invocation surface."""
-
+class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFenceSourceMixin):
     __slots__ = (
         "__construction_pair_custody",
         "__evidence",
         "__lock",
         "__memory_active_generation_fence",
+        "__response_construction_fence_receipt",
         "__memory_activation",
         "__memory_activation_snapshot",
         "__memory_provider_ids",
         "__state",
     )
 
-    def __init__(self, *, _guard: object, evidence: _SequentialOuterEvidence) -> None:
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        evidence: _SequentialOuterEvidence,
+        _response_construction_handoff: object | None = None,
+    ) -> None:
         if _guard is not _PREBINDING_GUARD or type(evidence) is not _SequentialOuterEvidence:
             raise _unavailable()
         self.__evidence = evidence
@@ -181,10 +190,12 @@ class _AgentRunSequentialMemoryOuterPrebinding:
         self.__memory_active_generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None = (
             None
         )
+        self.__response_construction_fence_receipt: object | None = None
         self.__memory_activation: ActivatedPluginManifestDigest | None = None
         self.__memory_activation_snapshot: ActivatedPluginManifestDigest | None = None
         self.__lock = RLock()
         self.__state = "live"
+        self._deposit_response_construction_outer_source(_response_construction_handoff)
 
     def _revalidate_currentness(self) -> None:
         try:
@@ -314,21 +325,6 @@ class _AgentRunSequentialMemoryOuterPrebinding:
         except Exception:
             raise _unavailable() from None
 
-    def _transfer_memory_active_generation_fence_for_initial_challenge(
-        self,
-    ) -> SQLiteMemoryActiveGenerationFenceCustody:
-        """Transfer the pre-preflight shared fence to the initial owner."""
-
-        with self.__lock:
-            if self.__state != "live":
-                raise _unavailable()
-            fence = self.__memory_active_generation_fence
-            if type(fence) is not SQLiteMemoryActiveGenerationFenceCustody:
-                raise _unavailable()
-            fence._require_active()
-            self.__memory_active_generation_fence = None
-            return fence
-
     def _revalidate_execution_join_structure(
         self,
         *,
@@ -420,12 +416,14 @@ class _AgentRunSequentialMemoryOuterPrebinding:
             raise _unavailable() from None
 
     def _revoke(self) -> None:
-        with self.__lock:
-            self.__state = "revoked"
-            fence = self.__memory_active_generation_fence
-            self.__memory_active_generation_fence = None
-        if fence is not None:
-            fence.release()
+        from .memory_outer_prebinding_cleanup import (
+            _revoke_sequential_memory_outer_prebinding_checked,
+        )
+
+        _revoke_sequential_memory_outer_prebinding_checked(self)
+
+    def _revoke_for_response_construction_preparation_handoff(self) -> None:
+        self._revoke()
 
     def __revalidate_memory_pair_currentness(
         self,
@@ -479,7 +477,9 @@ class _AgentRunSequentialMemoryOuterPrebinding:
         return "<sequential agent Memory outer prebinding>"
 
 
-class _SequentialMemoryProfileCallerConstructionPairCustody:
+class _SequentialMemoryProfileCallerConstructionPairCustody(
+    _SequentialResponseConstructionPairSourceMixin
+):
     """One-use owner joining both lanes before any Memory plan preflight."""
 
     __slots__ = (
@@ -488,6 +488,7 @@ class _SequentialMemoryProfileCallerConstructionPairCustody:
         "__observe_evidence",
         "__outer_prebinding",
         "__recall_evidence",
+        "__response_construction_admission_claims",
         "__state",
     )
 
@@ -506,6 +507,7 @@ class _SequentialMemoryProfileCallerConstructionPairCustody:
         self.__recall_evidence: _ProfileScopedCallerEvidence | None = None
         self.__observe_evidence: _ProfileScopedCallerEvidence | None = None
         self.__execution_identity: _MemoryProfileCallerExecutionIdentity | None = None
+        self.__response_construction_admission_claims: list[object | None] = [None, None]
         self.__state = "assembling"
         self.__lock = RLock()
         outer_prebinding._claim_construction_pair_custody(self)
@@ -621,6 +623,7 @@ def _prepare_agent_run_sequential_memory_outer_prebinding(
     worker_facet: AgentRunSequentialWorkerRuntimeFacet,
     model_provider_id: str,
     model_id: str,
+    _response_construction_handoff: object | None = None,
 ) -> _AgentRunSequentialMemoryOuterPrebinding:
     try:
         app_home = resolve_home(home)
@@ -636,6 +639,7 @@ def _prepare_agent_run_sequential_memory_outer_prebinding(
         return _AgentRunSequentialMemoryOuterPrebinding(
             _guard=_PREBINDING_GUARD,
             evidence=evidence,
+            _response_construction_handoff=_response_construction_handoff,
         )
     except _AgentRunSequentialMemoryOuterPrebindingUnavailable:
         raise

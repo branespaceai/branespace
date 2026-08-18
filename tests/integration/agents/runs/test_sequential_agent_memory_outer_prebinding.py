@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from threading import RLock
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.agent_runs.sequential import (
@@ -49,6 +51,12 @@ from branespace.app.services.memory.operation_contracts.dtos import (
 )
 from branespace.app.services.memory.operation_coordination.active_generation import (
     plan_admission as plan_admission_module,
+)
+from branespace.app.services.memory.operation_coordination.active_generation import (
+    profile_database_cleanup as profile_database_cleanup_module,
+)
+from branespace.app.services.memory.operation_coordination.active_generation.admission import (
+    _MemoryProfileProviderDatabaseCustody,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.plan_admission import (
     _admit_memory_observe_profile_plan,
@@ -586,6 +594,113 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
         with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
             observe_claim._begin_plan_admission(selections=(observe,))
 
+    def test_response_construction_pair_retries_each_admission_before_fence(self) -> None:
+        def fail_once(exact, selected):
+            failed = False
+
+            def cleanup(owner: object) -> None:
+                nonlocal failed
+                if owner is selected and not failed:
+                    failed = True
+                    raise KeyboardInterrupt
+                exact(owner)
+
+            return cleanup
+
+        for target in (0, 1):
+            with self.subTest(role=("recall", "observe")[target]):
+                admission = self._admission(retain_for_response_construction=True)
+                outer = admission.outer_prebinding
+                pair = outer._AgentRunSequentialMemoryOuterPrebinding__construction_pair_custody
+                claims = pair._SequentialMemoryProfileCallerConstructionPairCustody__response_construction_admission_claims  # noqa: E501
+                exact = type(claims[target])._revoke_for_sequential_response_construction_cleanup
+
+                with patch.object(
+                    type(claims[target]),
+                    "_revoke_for_sequential_response_construction_cleanup",
+                    new=fail_once(exact, claims[target]),
+                ):
+                    with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                        outer._revoke_for_response_construction_preparation_handoff()
+                    retained = pair._SequentialMemoryProfileCallerConstructionPairCustody__response_construction_admission_claims  # noqa: E501
+                    self.assertIs(retained[target], claims[target])
+                    self.assertIsNone(retained[1 - target])
+                    self.assertIsNotNone(
+                        outer._AgentRunSequentialMemoryOuterPrebinding__memory_active_generation_fence
+                    )
+                    outer._revoke_for_response_construction_preparation_handoff()
+                self.assertIsNone(
+                    outer._AgentRunSequentialMemoryOuterPrebinding__memory_active_generation_fence
+                )
+                self.assertIsNone(
+                    outer._AgentRunSequentialMemoryOuterPrebinding__construction_pair_custody
+                )
+
+    def test_selected_cleanup_retries_failed_database_interrupt_without_losing_custody(
+        self,
+    ) -> None:
+        snapshot = object()
+
+        class FailOnceOperation:
+            def __init__(self) -> None:
+                self.attempts = 0
+
+            def interrupt_and_revoke(self) -> object:
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise RuntimeError("interrupt")
+                return snapshot
+
+        operation = FailOnceOperation()
+        prepared = object()
+        transaction_attempt = object()
+        database = _MemoryProfileProviderDatabaseCustody(
+            token=None,  # type: ignore[arg-type]
+            activation_attempt=None,
+            prepared=prepared,  # type: ignore[arg-type]
+            state="active",
+            operation=operation,  # type: ignore[arg-type]
+            snapshot=None,
+            transaction_attempt=transaction_attempt,  # type: ignore[arg-type]
+        )
+        capsule = SimpleNamespace(
+            _VolatileMemoryProfilePlanCoordinationCapsule__lock=RLock(),
+            _VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody=[
+                database
+            ],
+        )
+        cleanup = profile_database_cleanup_module._MemoryProfileDatabaseCleanupMixin._revoke_profile_provider_databases_for_sequential_response_construction_cleanup  # noqa: E501, SLF001
+
+        with (
+            patch.object(
+                profile_database_cleanup_module,
+                "_MemoryProfileProviderDatabaseOperation",
+                FailOnceOperation,
+            ),
+            patch.object(
+                profile_database_cleanup_module,
+                "_validate_memory_profile_provider_database_snapshot",
+                side_effect=lambda value: value,
+            ),
+        ):
+            self.assertFalse(cleanup(capsule))
+            self.assertIs(database.operation, operation)
+            self.assertIs(database.prepared, prepared)
+            self.assertEqual(database.state, "active")
+
+            self.assertTrue(cleanup(capsule))
+
+        self.assertEqual(operation.attempts, 2)
+        self.assertIsNone(database.operation)
+        self.assertIsNone(database.prepared)
+        self.assertIsNone(database.transaction_attempt)
+        self.assertIs(database.snapshot, snapshot)
+        self.assertEqual(database.state, "revoked_closed")
+        self.assertEqual(
+            capsule._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody,
+            [],
+        )
+
     def test_disabled_mode_does_not_enter_any_memory_resolution_path(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -634,7 +749,11 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             source_roots=(self.fixture.source_root,),
         )
 
-    def _admission(self) -> SequentialBoundMemoryAdmission:
+    def _admission(
+        self,
+        *,
+        retain_for_response_construction: bool = False,
+    ) -> SequentialBoundMemoryAdmission:
         outer = self._outer()
         recall, observe = self._selections()
         recall_selections = (recall,)
@@ -654,6 +773,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                     selections=recall_selections,
                 ),
                 admission_lease=recall_claim._begin_plan_admission(selections=recall_selections),
+                _retain_for_response_construction=retain_for_response_construction,
             )
             observe_admitted = _admit_memory_observe_profile_plan(
                 home=self.fixture.app_home,
@@ -664,6 +784,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                     selections=observe_selections,
                 ),
                 admission_lease=observe_claim._begin_plan_admission(selections=observe_selections),
+                _retain_for_response_construction=retain_for_response_construction,
             )
         except BaseException:
             recall_claim._revoke()

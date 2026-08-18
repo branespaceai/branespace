@@ -417,6 +417,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     "branespace.app.server.application.main.ProductionSequentialHttpChallengeOwnerFactory"
                 ),
                 patch(
+                    "branespace.app.server.application.main.ProductionSequentialHttpResponseConstructionChallengeOwnerFactory"
+                ),
+                patch(
                     "branespace.app.server.application.main.generate_local_http_command_authority_token",
                     side_effect=generate_authority_token,
                 ),

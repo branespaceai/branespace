@@ -54,6 +54,9 @@ from branespace.app.services.permissions.commands import (
     revoke_permission,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.agents.sequential_response_construction import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.capabilities.capability_binding import (
     CapabilityRoleBindingRequirement,
 )
@@ -689,15 +692,20 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
 
 
 def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
-    try:
-        payload = json.loads(
-            args.payload_json,
-            object_pairs_hook=json_object_without_duplicate_keys,
-            parse_constant=reject_json_constant,
-        )
-    except json.JSONDecodeError, ValueError, RecursionError:
-        print("payload_json must be valid JSON.", file=sys.stderr)
-        return 1
+    if args.capability_name == AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME:
+        payload: Any = {}
+        plugin_source_roots = ()
+    else:
+        try:
+            payload = json.loads(
+                args.payload_json,
+                object_pairs_hook=json_object_without_duplicate_keys,
+                parse_constant=reject_json_constant,
+            )
+        except json.JSONDecodeError, ValueError, RecursionError:
+            print("payload_json must be valid JSON.", file=sys.stderr)
+            return 1
+        plugin_source_roots = plugin_source_roots_from_args(args)
 
     try:
         result = invoke_capability_provider_with_trace(
@@ -707,7 +715,7 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             payload=payload,
             provider_id=args.provider_id,
-            plugin_source_roots=plugin_source_roots_from_args(args),
+            plugin_source_roots=plugin_source_roots,
         )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)

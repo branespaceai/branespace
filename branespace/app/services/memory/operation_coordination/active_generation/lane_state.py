@@ -5,18 +5,71 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryRecallParticipantCallerSeal,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryObserveParticipant,
+    _CertifiedUnpinnedMemoryRecallParticipant,
+    _MaterializedMemoryObserveParticipant,
+    _MaterializedMemoryRecallParticipant,
     _pin_unavailable,
+)
+from branespace.app.services.memory.operation_contracts.execution_profiles import (
+    _resolve_memory_observe_execution_profile,
+)
+from branespace.app.services.memory.operation_coordination.plans.models import (
+    PreparedMemoryObserveParticipant,
+    PreparedMemoryRecallParticipant,
 )
 
 from .admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _AdmittedMemoryObserveLane,
     _AdmittedMemoryRecallLane,
+    _MemoryProfileLaneAdmissionCustody,
     _MemoryProfilePreparedCoordinationOwner,
     _MemoryProfileProviderDatabaseActivationAttempt,
     _MemoryProfileProviderDatabaseTransactionAttempt,
     _PreparedMemoryProfileProviderDatabaseAdmission,
 )
+
+
+def _require_memory_profile_database_cleanup_lane_identity(
+    *,
+    custody: _MemoryProfileLaneAdmissionCustody,
+    lane_custody: object,
+    admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+    recall_lane_custody_type: type[object],
+    observe_lane_custody_type: type[object],
+) -> None:
+    """Validate immutable lane identity without reviving semantic authority."""
+
+    if (
+        type(custody) is not _MemoryProfileLaneAdmissionCustody
+        or admitted_lane is not custody.lane
+        or admitted_lane.participant is not custody.participant
+        or admitted_lane.operation_nonce != custody.operation_nonce
+    ):
+        raise _pin_unavailable()
+    participant = custody.participant
+    if type(lane_custody) is recall_lane_custody_type:
+        if type(participant) is not PreparedMemoryRecallParticipant or type(admitted_lane) not in (
+            _MaterializedMemoryRecallParticipant,
+            _CertifiedUnpinnedMemoryRecallParticipant,
+        ):
+            raise _pin_unavailable()
+    elif type(lane_custody) is observe_lane_custody_type:
+        if (
+            type(participant) is not PreparedMemoryObserveParticipant
+            or type(admitted_lane)
+            not in (
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            )
+            or not _resolve_memory_observe_execution_profile(
+                participant=participant
+            ).persistence_admitted
+        ):
+            raise _pin_unavailable()
+    else:
+        raise _pin_unavailable()
 
 
 class _MemoryProfileLaneStateMixin:

@@ -3,25 +3,33 @@ version = 1
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/cli"
-ceiling = 18
-owner = "ADR-123"
-reason = "Keep the public sequential command parser and foreground runtime composition isolated from the existing shared CLI entrypoint and command families."
+ceiling = 22
+owner = "ADR-125"
+reason = "Keep the public sequential command parser, selected-v2 foreground runtime, terminal projection, and exact one-write output/sink adapters isolated from the existing shared CLI entrypoint and command families."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/runtime"
-ceiling = 24
-owner = "ADR-123"
-reason = "Keep the profile-specific clean-exec agent worker split into closed recipe, protocol, process, evidence, context, and parent modules."
+ceiling = 26
+owner = "ADR-125"
+reason = "Keep the profile-specific clean-exec worker and selected-v2 response-construction binding isolated from computer-supervisor close evidence and the existing recipe, protocol, process, evidence, context, and parent modules."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/agent_runs/sequential"
-ceiling = 98
-owner = "ADR-123"
-reason = "Keep the sequential runtime split across lifecycle, composition, challenge and idempotency custody, HTTP authority and command coordination, owner-aware live inspection, CLI control, Memory, model and computer callbacks, trusted approval, cancellation, terminal integrity, and foreground worker ownership."
+ceiling = 179
+owner = "ADR-125"
+reason = "Keep the closed v1 sequential runtime separate from ADR-125 response-construction preparation, approval, challenge, Memory, production, session-recovery, CLI, HTTP, publication, cleanup, and terminal-custody modules."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/services/plugin_runtime"
+ceiling = 18
+owner = "ADR-125"
+reason = "Keep computer challenge-preparation handoff and stop-evidence ownership separate from plugin mount, lifecycle, scope, health, and contribution publication modules."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -35,9 +43,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/kernel/domain/agents"
-ceiling = 35
-owner = "ADR-123"
-reason = "Keep the closed sequential agent, challenge, HTTP idempotency, command-result, computer delegation, approval, inspection, and session contracts as focused profile-specific domain modules."
+ceiling = 42
+owner = "ADR-125"
+reason = "Keep the closed v1 sequential agent contracts and the parallel v2 response-construction values, challenge plans and states, custody, host roles, and command results as focused profile-specific domain modules without widening v1 shapes."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -51,9 +59,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/runs"
-ceiling = 59
-owner = "ADR-123"
-reason = "Keep ADR-123 lifecycle, authority, currentness, Memory, model, challenge, Web approval and cancellation, HTTP command, idempotency, authenticated live inspection, endpoint, terminalization, and public preparation conformance in focused integration modules."
+ceiling = 94
+owner = "ADR-125"
+reason = "Keep ADR-123 sequential-run conformance alongside focused ADR-125 response-construction approval, challenge, Memory, production, recovery, CLI/HTTP custody, persistence, and public provider-runtime integration modules."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -75,7 +83,15 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/system/agents/runs"
-ceiling = 27
-owner = "ADR-123"
-reason = "Keep independently runnable ADR-123 worker execution, public CLI control, cancellation, Memory, computer callback, cross-role, restart-inspection, live HTTP inspection, and dynamic-Move proofs in focused modules."
+ceiling = 36
+owner = "ADR-125"
+reason = "Keep independently runnable ADR-123 worker proofs alongside focused ADR-125 selected-v2 CLI, Memory, operation-fence, command-projection, sink-safety, and public HTTP runtime proofs."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/unit/release"
+ceiling = 17
+owner = "ADR-125"
+reason = "Keep the dedicated zero-skip release unittest runner and exact direct-gate command-shape conformance isolated from the existing release lock, bundle, gate, environment, publication, receipt, repository, and tooling suites."
 review_by = 2026-10-31

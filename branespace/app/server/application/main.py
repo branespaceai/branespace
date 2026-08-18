@@ -83,8 +83,17 @@ from branespace.app.services.agent_runs.sequential.http_live_execution import (
 from branespace.app.services.agent_runs.sequential.http_production_owner import (
     ProductionSequentialHttpChallengeOwnerFactory,
 )
+from branespace.app.services.agent_runs.sequential.http_response_construction_commands import (
+    SequentialHttpResponseConstructionCommandCoordinator,
+)
+from branespace.app.services.agent_runs.sequential.http_response_construction_production_owner import (
+    ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
+)
 from branespace.app.services.agent_runs.sequential.sqlite_http_command_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
+)
+from branespace.app.services.agent_runs.sequential.sqlite_http_response_construction_metadata import (
+    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
@@ -258,8 +267,21 @@ def create_server_app(
         presenter_registry=web_shell_presenter_registry,
         shell_origin=trusted_shell_origin,
     )
+    sequential_http_response_construction_owner_factory = (
+        ProductionSequentialHttpResponseConstructionChallengeOwnerFactory(
+            home=app_home,
+            plugin_source_roots=tuple(Path(root) for root in source_roots),
+            mounted_runtime=mounted_runtime,
+            verified_authority_scope=authority_scope,
+            computer_process_gates=computer_execution_process_gates,
+            metadata_classifier=sequential_http_metadata,
+            presenter_registry=web_shell_presenter_registry,
+            shell_origin=trusted_shell_origin,
+        )
+    )
     sequential_http_challenge_custody = SequentialHttpChallengeCustodyManager(
         owner_factory=sequential_http_owner_factory,
+        response_construction_owner_factory=(sequential_http_response_construction_owner_factory),
         cancellation_preflight_reader=sequential_http_metadata,
     )
     sequential_http_commands = SequentialHttpAgentRunCommandCoordinator(
@@ -269,6 +291,18 @@ def create_server_app(
         start_preflight_reader=sequential_http_metadata,
         cancellation_preflight_reader=sequential_http_metadata,
     )
+    sequential_http_response_construction_metadata = (
+        SQLiteSequentialHttpResponseConstructionMetadataAdapter(
+            app_home=app_home,
+        )
+    )
+    sequential_http_response_construction_commands = (
+        SequentialHttpResponseConstructionCommandCoordinator(
+            custody_manager=sequential_http_challenge_custody,
+            idempotency_coordinator=SequentialHttpIdempotencyCoordinator(home=app_home),
+            metadata_reader=sequential_http_response_construction_metadata,
+        )
+    )
     sequential_http_execution_lanes = SequentialHttpServerExecutionLanes()
     sequential_http_endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
@@ -277,6 +311,7 @@ def create_server_app(
         authority_scope=authority_scope,
         challenge_custody=sequential_http_challenge_custody,
         command_coordinator=sequential_http_commands,
+        response_construction_command_coordinator=(sequential_http_response_construction_commands),
         execution_lanes=sequential_http_execution_lanes,
         shell_origin=trusted_shell_origin,
     )

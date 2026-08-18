@@ -12,6 +12,15 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_provider_result_payload,
     validate_agent_run_request_payload,
 )
+from branespace.kernel.domain.agents.sequential_response_construction import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_STEWARD_PLUGIN_ID,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_RESPONSE_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_SEMANTIC_PROFILE_ID,
+)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
 )
@@ -30,14 +39,50 @@ PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 MANIFEST_PATH = PLUGIN_ROOT / "core.agent_runtime" / "plugin.json"
 STEWARD_PLUGIN_ID = "ai.branespace.core.agent_runtime"
 CONTRACT_ID = "agent.run.sequential.trusted_host.v1"
+TRANSFORM_CONTRACT_ID = "agent.run.sequential.response.transform.public_text.v1"
 
 SEMANTIC_PROFILE_DIGEST = "sha256:fd5db7a7677f9583533356b0f91fb7523ab7894408b7a91b1859aa3bc8664a30"
 REQUEST_SCHEMA_DIGEST = "sha256:b02da89f694c594b3849398eb1e2f42baa95e9e7f3b629cb3bb7cf419bb7672e"
 RESPONSE_SCHEMA_DIGEST = "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70"
 CONTRACT_DIGEST = "sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6"
 
+TRANSFORM_SEMANTIC_PROFILE_DIGEST = (
+    "sha256:422c56f5c3ca02a73402e67435112f0375b45a6747bec52e51b2c3abfd1ffcde"
+)
+TRANSFORM_REQUEST_SCHEMA_DIGEST = (
+    "sha256:750f2b313471a0c8eb28576af2e55e73e49230c7d863e3aaaef5ca1dbb95e854"
+)
+TRANSFORM_RESPONSE_SCHEMA_DIGEST = (
+    "sha256:175d73f65fef7828582f320264a276a0c0a43dfa01f8438dcefb0f828d73fcbe"
+)
+TRANSFORM_CONTRACT_DIGEST = (
+    "sha256:7ed9728c3260937476d825bd7b03d7756ca33e2e44fd264272e4039a1c0f716b"
+)
+
+TRANSFORM_DECLARED_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema_version": {"type": "integer", "const": 1},
+        "blocks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "const": "text"},
+                    "text": {"type": "string", "minLength": 1},
+                },
+                "required": ["type", "text"],
+                "additionalProperties": False,
+            },
+            "maxItems": 4_096,
+        },
+    },
+    "required": ["schema_version", "blocks"],
+    "additionalProperties": False,
+}
+
 VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
-    max_nodes=10_000,
+    max_nodes=20_000,
     max_depth=32,
     max_string_utf8_bytes=2_097_152,
     max_array_items=10_000,
@@ -63,17 +108,23 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
             and package.contract_id == CONTRACT_ID
         )
+        cls.transform_package = next(
+            package
+            for package in catalog.packages()
+            if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
+            and package.contract_id == TRANSFORM_CONTRACT_ID
+        )
 
-    def test_steward_manifest_publishes_one_inert_exact_package(self) -> None:
+    def test_steward_manifest_publishes_two_inert_exact_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(self.manifest.version, "0.1.3")
+        self.assertEqual(self.manifest.version, "0.1.4")
         self.assertEqual(self.manifest.entrypoints, {})
         self.assertEqual(self.manifest.capabilities.provides, ())
         self.assertEqual(self.manifest.capabilities.requires, ())
         self.assertEqual(
             tuple(package.contract_id for package in self.manifest.capabilities.contracts),
-            (CONTRACT_ID,),
+            (CONTRACT_ID, TRANSFORM_CONTRACT_ID),
         )
         self.assertEqual(self.package.capability_name, "agent.run")
         self.assertEqual(
@@ -82,6 +133,31 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         )
         self.assertEqual(self.package.request_schema_id, "agent.run.request.v1")
         self.assertEqual(self.package.response_schema_id, "agent.run.provider_result.v1")
+
+        self.assertEqual(
+            self.transform_package.declared_steward_plugin_id,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_STEWARD_PLUGIN_ID,
+        )
+        self.assertEqual(
+            self.transform_package.capability_name,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+        )
+        self.assertEqual(
+            self.transform_package.contract_id,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID,
+        )
+        self.assertEqual(
+            self.transform_package.profile_id,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_SEMANTIC_PROFILE_ID,
+        )
+        self.assertEqual(
+            self.transform_package.request_schema_id,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_REQUEST_SCHEMA_ID,
+        )
+        self.assertEqual(
+            self.transform_package.response_schema_id,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_RESPONSE_SCHEMA_ID,
+        )
 
     def test_literal_digests_match_independent_standard_library_reproduction(self) -> None:
         raw_package = self.raw_manifest["capabilities"]["contracts"][0]
@@ -103,6 +179,158 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(self.package.request_schema_digest, REQUEST_SCHEMA_DIGEST)
         self.assertEqual(self.package.response_schema_digest, RESPONSE_SCHEMA_DIGEST)
         self.assertEqual(self.package.contract_digest, CONTRACT_DIGEST)
+
+    def test_transform_literal_digests_match_independent_reproduction(self) -> None:
+        raw_package = next(
+            package
+            for package in self.raw_manifest["capabilities"]["contracts"]
+            if package["contract_id"] == TRANSFORM_CONTRACT_ID
+        )
+        independently_reproduced = _independent_digest_vector(
+            steward_plugin_id=STEWARD_PLUGIN_ID,
+            package=raw_package,
+        )
+
+        self.assertEqual(
+            independently_reproduced,
+            {
+                "semantic_profile": TRANSFORM_SEMANTIC_PROFILE_DIGEST,
+                "request_schema": TRANSFORM_REQUEST_SCHEMA_DIGEST,
+                "response_schema": TRANSFORM_RESPONSE_SCHEMA_DIGEST,
+                "package": TRANSFORM_CONTRACT_DIGEST,
+            },
+        )
+        self.assertEqual(
+            self.transform_package.semantic_profile_digest,
+            TRANSFORM_SEMANTIC_PROFILE_DIGEST,
+        )
+        self.assertEqual(
+            self.transform_package.request_schema_digest,
+            TRANSFORM_REQUEST_SCHEMA_DIGEST,
+        )
+        self.assertEqual(
+            self.transform_package.response_schema_digest,
+            TRANSFORM_RESPONSE_SCHEMA_DIGEST,
+        )
+        self.assertEqual(
+            self.transform_package.contract_digest,
+            AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST,
+        )
+
+    def test_transform_semantics_use_exact_media_type_and_lf_text(self) -> None:
+        document = self.transform_package.semantic_profile_document
+
+        self.assertEqual(
+            self.transform_package.media_type,
+            "text/markdown;charset=utf-8",
+        )
+        self.assertTrue(
+            document.startswith(
+                "# agent.run.sequential.response.transform.semantics.public_text.v1\n\n"
+            )
+        )
+        self.assertNotIn("\r", document)
+        self.assertFalse(document.endswith("\n"))
+
+    def test_transform_declared_request_and_response_schema_objects_are_exact(
+        self,
+    ) -> None:
+        raw_package = next(
+            package
+            for package in self.raw_manifest["capabilities"]["contracts"]
+            if package["contract_id"] == TRANSFORM_CONTRACT_ID
+        )
+
+        self.assertEqual(
+            raw_package["request_schema"]["schema"],
+            TRANSFORM_DECLARED_SCHEMA,
+        )
+        self.assertEqual(
+            raw_package["response_schema"]["schema"],
+            TRANSFORM_DECLARED_SCHEMA,
+        )
+
+    def test_transform_request_and_response_schemas_accept_only_the_closed_shape(
+        self,
+    ) -> None:
+        minimal = {"schema_version": 1, "blocks": []}
+        maximum = {
+            "schema_version": 1,
+            "blocks": [{"type": "text", "text": "x"} for _ in range(4_096)],
+        }
+        cases = (
+            (minimal, True),
+            (
+                {
+                    "schema_version": 1,
+                    "blocks": [
+                        {"type": "text", "text": "first"},
+                        {"type": "text", "text": "second"},
+                    ],
+                },
+                True,
+            ),
+            (maximum, True),
+            ({**minimal, "schema_version": 2}, False),
+            ({"schema_version": 1}, False),
+            ({"blocks": []}, False),
+            ({**minimal, "configuration": {}}, False),
+            (
+                {
+                    "schema_version": 1,
+                    "blocks": [{"type": "image", "text": "wrong"}],
+                },
+                False,
+            ),
+            (
+                {
+                    "schema_version": 1,
+                    "blocks": [{"type": "text", "text": ""}],
+                },
+                False,
+            ),
+            (
+                {
+                    "schema_version": 1,
+                    "blocks": [{"type": "text", "text": "ok", "extra": None}],
+                },
+                False,
+            ),
+            (
+                {
+                    "schema_version": 1,
+                    "blocks": [{"type": "text", "text": "\ud800"}],
+                },
+                False,
+            ),
+            (
+                {
+                    "schema_version": 1,
+                    "blocks": [{"type": "text", "text": "x"} for _ in range(4_097)],
+                },
+                False,
+            ),
+            ([], False),
+            (None, False),
+        )
+
+        self.assertEqual(
+            self.transform_package.request_schema,
+            self.transform_package.response_schema,
+        )
+        for schema_id, schema in (
+            (
+                self.transform_package.request_schema_id,
+                self.transform_package.request_schema,
+            ),
+            (
+                self.transform_package.response_schema_id,
+                self.transform_package.response_schema,
+            ),
+        ):
+            for payload, expected in cases:
+                with self.subTest(schema=schema_id, payload_type=type(payload).__name__):
+                    self.assertEqual(_schema_accepts(schema, payload), expected)
 
     def test_request_schema_matches_runtime_validator(self) -> None:
         minimal = {

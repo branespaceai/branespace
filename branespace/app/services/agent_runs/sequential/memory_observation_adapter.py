@@ -282,6 +282,41 @@ class SequentialADR121MemoryObserveOwner:
             with suppress(BaseException):
                 owner._revoke()
 
+    def _revoke_for_sequential_response_construction_cleanup(
+        self,
+        *,
+        prepared_owner: _PreparedMemoryObserveProfileCoordination,
+        pair_currentness: SequentialADR121MemoryPairCurrentness,
+        require_owner_thread: bool = True,
+    ) -> None:
+        """Prove selected-v2 Observe retirement without v1's suppressed API."""
+
+        with self._lock:
+            if (
+                (require_owner_thread and get_ident() != self._owner_thread_id)
+                or self._prepared_owner is not prepared_owner
+                or self._pair_currentness is not pair_currentness
+            ):
+                raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+        pair_currentness._revoke_observe_owner_for_response_construction(
+            wrapper=self,
+            prepared_owner=prepared_owner,
+        )
+        with self._lock:
+            if (
+                self._prepared_owner is not prepared_owner
+                or self._pair_currentness is not pair_currentness
+            ):
+                raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+            self._state = "revoked"
+            self._prepared_owner = None
+            self._pair_currentness = None
+            self._envelope = None
+            self._event_reader = None
+            self._identity = None
+            self._original_input = ()
+            self._vault = None
+
     def _require_ready(self) -> None:
         with self._lock:
             if get_ident() != self._owner_thread_id or self._state != "ready":

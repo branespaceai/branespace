@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import RLock, Timer, get_ident
+from threading import RLock, Timer, current_thread, get_ident
 from typing import Any, NoReturn
 from uuid import RFC_4122, UUID
 from weakref import WeakValueDictionary
@@ -64,11 +64,21 @@ class _LiveComputerChallengeTransitionGate:
     ) -> None:
         self._lock.release()
 
+    def is_owned_by_current_thread(self) -> bool:
+        return self._lock._is_owned()  # type: ignore[attr-defined]
+
 
 class LiveComputerChallengeOwnerTransitionCustody:
     """Thread-affine hold over one exact registered owner's transition gate."""
 
-    __slots__ = ("_gate", "_owner_pid", "_owner_thread_id", "_released")
+    __slots__ = (
+        "_gate",
+        "_owner_pid",
+        "_owner_thread",
+        "_owner_thread_id",
+        "_release_started",
+        "_released",
+    )
 
     def __init__(
         self,
@@ -80,16 +90,33 @@ class LiveComputerChallengeOwnerTransitionCustody:
             raise TypeError("live computer challenge transition custody is invalid.")
         self._gate = gate
         self._owner_pid = os.getpid()
+        self._owner_thread = current_thread()
         self._owner_thread_id = get_ident()
+        self._release_started = False
         self._released = False
 
     def release(self) -> None:
-        if os.getpid() != self._owner_pid or get_ident() != self._owner_thread_id:
+        if (
+            os.getpid() != self._owner_pid
+            or current_thread() is not self._owner_thread
+            or get_ident() != self._owner_thread_id
+        ):
             raise RuntimeError("live computer challenge transition custody is unavailable.")
         if self._released:
             return
+        self._release_started = True
+        try:
+            self._gate.__exit__(None, None, None)
+        except RuntimeError:
+            # The only exact same-thread retry reaches this branch when an
+            # asynchronous exception landed after the RLock released but
+            # before terminal publication.
+            if self._gate.is_owned_by_current_thread():
+                raise
+        else:
+            self._released = True
+            return
         self._released = True
-        self._gate.__exit__(None, None, None)
 
     def __copy__(self) -> NoReturn:
         raise TypeError("live computer challenge transition custody is process-local.")
@@ -473,7 +500,8 @@ def claim_live_computer_challenge_owner_transition(
     physical_resource_lock_id: str,
     challenge_id: str,
     profile: str,
-) -> LiveComputerChallengeOwnerTransitionCustody:
+    _response_construction_handoff: object | None = None,
+) -> LiveComputerChallengeOwnerTransitionCustody | None:
     """Hold the exact registered owner stable across consumption and transfer."""
 
     _require_registry_process()
@@ -485,18 +513,49 @@ def claim_live_computer_challenge_owner_transition(
     identity = (_profile(profile), _canonical_uuid(challenge_id))
     gate = _transition_gate(key)
     gate.__enter__()
+    custody = None
+    deposited = False
     try:
         with _REGISTRY_LOCK:
             current = _REGISTRY.get(key)
             if current is None or current.identity != identity:
                 raise RuntimeError("live computer challenge owner identity drifted.")
         current.require_claimable()
-        return LiveComputerChallengeOwnerTransitionCustody(
+        custody = LiveComputerChallengeOwnerTransitionCustody(
             gate=gate,
             _guard=_OWNER_GUARD,
         )
+        if _response_construction_handoff is None:
+            return custody
+        from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+            _deposit_live_computer_challenge_transition_from_source,
+            _session_initialization_handoff_owns_live_transition,
+        )
+
+        deposited = _deposit_live_computer_challenge_transition_from_source(
+            _response_construction_handoff,
+            transition=custody,
+        )
+        if not deposited:
+            deposited = _session_initialization_handoff_owns_live_transition(
+                _response_construction_handoff,
+                transition=custody,
+            )
+            raise RuntimeError("live computer challenge transition custody is unavailable.")
+        return None
     except BaseException:
-        gate.__exit__(None, None, None)
+        if not deposited and custody is not None and _response_construction_handoff is not None:
+            with suppress(BaseException):
+                from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+                    _session_initialization_handoff_owns_live_transition,
+                )
+
+                deposited = _session_initialization_handoff_owns_live_transition(
+                    _response_construction_handoff,
+                    transition=custody,
+                )
+        if not deposited:
+            gate.__exit__(None, None, None)
         raise
 
 

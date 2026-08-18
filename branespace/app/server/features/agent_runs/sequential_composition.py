@@ -3,25 +3,27 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
+from branespace.app.server.features.agent_runs._sequential_composition_projections import (
+    _exact_mapping,
+    _operation_decision_projection_from_result,
+    _operation_decision_unavailable,
+    _operation_query_projection,
+    _operation_query_projection_from_result,
+    _sequential_memory_scope_candidate_snapshot,
+    _unavailable_preparation,
+    _unavailable_response_construction_preparation,
+    profile_aware_agent_run_inspection_projection_from_result,
+    sequential_run_composition_options_projection_from_result,
+)
 from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.core import (
-    AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
-    AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
     inspect_agent_run_by_profile,
-)
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
-    SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
-    SequentialRunCompositionOptions,
-    SequentialRunCompositionOptionsResult,
-    SequentialRunCompositionOptionsState,
-    SequentialRunMemoryScopeCandidate,
 )
 from branespace.app.services.agent_runs.sequential.composition_options import (
     query_sequential_run_composition_options,
@@ -34,8 +36,8 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpCancellationCommand,
     SequentialHttpInitialApprovalCommand,
     SequentialHttpOperationApprovalDecisionCommand,
-    SequentialHttpOperationApprovalDecisionResult,
-    SequentialHttpOperationApprovalQueryResult,
+    SequentialHttpResponseConstructionInitialApprovalCommand,
+    SequentialHttpResponseConstructionStartCommand,
     SequentialHttpStartCommand,
     canonical_uuid,
     unavailable_sequential_http_initial_approval_result,
@@ -52,8 +54,25 @@ from branespace.app.services.agent_runs.sequential.http_commands import (
 from branespace.app.services.agent_runs.sequential.http_live_inspection import (
     SQLiteSequentialHttpLiveInspector,
 )
+from branespace.app.services.agent_runs.sequential.http_response_construction_commands import (
+    SequentialHttpResponseConstructionCommandCoordinator,
+    _SequentialHttpResponseConstructionPreparedStart,
+)
+from branespace.app.services.agent_runs.sequential.http_response_construction_handoff import (
+    _SequentialHttpResponseConstructionHandoff,
+)
+from branespace.app.services.agent_runs.sequential.http_response_construction_transport_destination import (
+    _acknowledge_sequential_http_response_construction_handoff,
+    _claim_sequential_http_response_construction_handoff,
+    _claim_sequential_http_response_construction_lane_producer,
+    _open_sequential_http_response_construction_response_destination,
+    _SequentialHttpResponseConstructionLaneProducer,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
+    SequentialRunResponseConstructionInitialChallengePreparationState,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
@@ -66,6 +85,11 @@ from branespace.kernel.domain.agents.sequential_command_results import (
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
+from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+    SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_APPROVAL_DECISION_SCHEMA_ID,
+    parse_sequential_run_response_construction_challenge_packet,
+    parse_sequential_run_response_construction_prepare_request,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecisionResult,
@@ -74,18 +98,15 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     parse_sequential_run_prepare_request,
 )
 from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
-    ProfileAwareAgentRunInspectionKind,
     ProfileAwareAgentRunInspectionProjection,
     SequentialComputerOperationApprovalDecisionProjection,
-    SequentialComputerOperationApprovalDecisionState,
     SequentialComputerOperationApprovalQueryProjection,
     SequentialComputerOperationApprovalQueryState,
     SequentialRunChallengePreparationProjection,
     SequentialRunChallengePreparationState,
     SequentialRunCompositionOptionsProjection,
-    SequentialRunComputerOptionProjection,
-    SequentialRunMemoryBoundOptionProjection,
-    SequentialRunModelOptionProjection,
+    SequentialRunResponseConstructionChallengePreparationProjection,
+    SequentialRunResponseConstructionChallengePreparationState,
 )
 
 
@@ -101,6 +122,9 @@ class AppSequentialAgentRunsHttpEndpoint:
         authority_scope: str,
         challenge_custody: SequentialHttpChallengeCustodyManager,
         command_coordinator: SequentialHttpAgentRunCommandCoordinator,
+        response_construction_command_coordinator: (
+            SequentialHttpResponseConstructionCommandCoordinator | None
+        ) = None,
         execution_lanes: SequentialHttpServerExecutionLanes,
         shell_origin: str | None,
     ) -> None:
@@ -112,6 +136,7 @@ class AppSequentialAgentRunsHttpEndpoint:
         self._authority_scope = authority_scope
         self._challenge_custody = challenge_custody
         self._command_coordinator = command_coordinator
+        self._response_construction_command_coordinator = response_construction_command_coordinator
         self._execution_lanes = execution_lanes
         self._shell_origin = shell_origin
         self._live_inspector = SQLiteSequentialHttpLiveInspector(app_home=app_home)
@@ -179,6 +204,54 @@ class AppSequentialAgentRunsHttpEndpoint:
         except Exception:
             return _unavailable_preparation()
 
+    async def prepare_response_construction_challenge(
+        self,
+        *,
+        authority_scope: str,
+        shell_origin: str | None,
+        prepare_request_payload: Mapping[str, Any],
+    ) -> SequentialRunResponseConstructionChallengePreparationProjection:
+        if not self._authority_matches(authority_scope) or not self._origin_admitted(shell_origin):
+            return _unavailable_response_construction_preparation()
+        try:
+            request = parse_sequential_run_response_construction_prepare_request(
+                prepare_request_payload
+            )
+            selected_session = request.payload["presenter_session_id"]
+            if selected_session is not None and shell_origin is None:
+                return _unavailable_response_construction_preparation()
+            if selected_session is None and any(
+                predicate["approval_requirement"] != "run_delegated"
+                for predicate in request.payload["computer_predicates"]
+            ):
+                return _unavailable_response_construction_preparation()
+            result = await asyncio.to_thread(
+                self._challenge_custody.prepare_response_construction,
+                request,
+            )
+            state = SequentialRunResponseConstructionChallengePreparationState(result.state.value)
+            prepare_result = result.prepare_result
+            if (
+                result.state
+                is SequentialRunResponseConstructionInitialChallengePreparationState.PREPARED
+            ):
+                plan = prepare_result.plan.payload if prepare_result is not None else None
+                if (
+                    plan is None
+                    or plan["command_origin"] != "local.http"
+                    or not _constant_time_text_equal(plan["authority_scope"], authority_scope)
+                    or plan["presenter_session_id"] != selected_session
+                ):
+                    raise ValueError("response-construction challenge preparation drifted.")
+            return SequentialRunResponseConstructionChallengePreparationProjection(
+                state=state,
+                prepare_result=prepare_result,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return _unavailable_response_construction_preparation()
+
     async def decide_initial_approval(
         self,
         *,
@@ -195,6 +268,34 @@ class AppSequentialAgentRunsHttpEndpoint:
         try:
             return await self._execution_lanes.run_control(
                 self._decide_initial_approval_sync,
+                authority_scope=authority_scope,
+                shell_origin=shell_origin,
+                exact_challenge_id=exact_challenge_id,
+                decision_payload=decision_payload,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return unavailable_sequential_http_initial_approval_result(
+                challenge_id=exact_challenge_id
+            )
+
+    async def decide_response_construction_initial_approval(
+        self,
+        *,
+        authority_scope: str,
+        shell_origin: str,
+        challenge_id: str,
+        decision_payload: Mapping[str, Any],
+    ) -> SequentialRunApprovalDecisionResult:
+        if not self._authority_matches(authority_scope) or not self._origin_matches(shell_origin):
+            return unavailable_sequential_http_initial_approval_result(
+                challenge_id=canonical_uuid("challenge_id", challenge_id)
+            )
+        exact_challenge_id = canonical_uuid("challenge_id", challenge_id)
+        try:
+            return await self._execution_lanes.run_control(
+                self._decide_response_construction_initial_approval_sync,
                 authority_scope=authority_scope,
                 shell_origin=shell_origin,
                 exact_challenge_id=exact_challenge_id,
@@ -227,6 +328,76 @@ class AppSequentialAgentRunsHttpEndpoint:
             raise
         except Exception:
             return sequential_http_unavailable_result(AgentRunSequentialCommandNamespace.START)
+
+    async def start_response_construction(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        challenge_packet_payload: Mapping[str, Any],
+    ) -> _SequentialHttpResponseConstructionHandoff:
+        coordinator = self._response_construction_command_coordinator
+        if not self._authority_matches(authority_scope) or type(coordinator) is not (
+            SequentialHttpResponseConstructionCommandCoordinator
+        ):
+            raise RuntimeError("response-construction start is unavailable.")
+        command = SequentialHttpResponseConstructionStartCommand(
+            challenge_packet=parse_sequential_run_response_construction_challenge_packet(
+                challenge_packet_payload
+            )
+        )
+        prepared = coordinator.prepare_start(
+            command=command,
+            verified_authority_scope=authority_scope,
+            idempotency_key=idempotency_key,
+        )
+        command_input = coordinator.command_input_for_response_destination(prepared)
+        destination = _open_sequential_http_response_construction_response_destination(
+            command_input=command_input
+        )
+        try:
+            response_producer = _claim_sequential_http_response_construction_lane_producer(
+                destination
+            )
+        except BaseException:
+            response_producer = _claim_sequential_http_response_construction_lane_producer(
+                destination
+            )
+        try:
+            coordinator.bind_response_destination(
+                prepared,
+                response_producer=response_producer,
+            )
+        except BaseException:
+            coordinator.bind_response_destination(
+                prepared,
+                response_producer=response_producer,
+            )
+        try:
+            await self._execution_lanes.run_start(
+                self._start_response_construction_sync,
+                prepared=prepared,
+                response_producer=response_producer,
+            )
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
+            pass
+        try:
+            handoff = _claim_sequential_http_response_construction_handoff(destination)
+        except BaseException:
+            handoff = _claim_sequential_http_response_construction_handoff(destination)
+        try:
+            _acknowledge_sequential_http_response_construction_handoff(
+                destination,
+                handoff=handoff,
+            )
+        except BaseException:
+            _acknowledge_sequential_http_response_construction_handoff(
+                destination,
+                handoff=handoff,
+            )
+        return handoff
 
     async def pending_computer_operation_approval(
         self,
@@ -347,8 +518,55 @@ class AppSequentialAgentRunsHttpEndpoint:
                 presenter_proof=proof,
             ),
         )
-        if result.challenge_id != exact_challenge_id:
+        if result.payload["challenge_id"] != exact_challenge_id:
             raise ValueError("initial approval decision readback drifted.")
+        return result
+
+    def _decide_response_construction_initial_approval_sync(
+        self,
+        *,
+        authority_scope: str,
+        shell_origin: str,
+        exact_challenge_id: str,
+        decision_payload: Mapping[str, Any],
+    ) -> SequentialRunApprovalDecisionResult:
+        payload = _exact_mapping(
+            decision_payload,
+            fields={
+                "schema_id",
+                "schema_version",
+                "challenge_packet",
+                "decision",
+                "presenter_proof",
+            },
+        )
+        if (
+            payload["schema_id"] != SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_APPROVAL_DECISION_SCHEMA_ID
+            or type(payload["schema_version"]) is not int
+            or payload["schema_version"] != 2
+        ):
+            raise ValueError("response-construction approval schema is unavailable.")
+        packet = parse_sequential_run_response_construction_challenge_packet(
+            payload["challenge_packet"]
+        )
+        proof = WebShellPresenterProof.from_payload(payload["presenter_proof"])
+        decision = SequentialRunApprovalDecisionValue(payload["decision"])
+        if (
+            packet.challenge_id != exact_challenge_id
+            or not _constant_time_text_equal(proof.authority_scope, authority_scope)
+            or not _constant_time_text_equal(proof.shell_origin, shell_origin)
+        ):
+            raise ValueError("response-construction approval correlation failed.")
+        result = self._challenge_custody.decide_response_construction_initial_approval(
+            challenge_id=exact_challenge_id,
+            command=SequentialHttpResponseConstructionInitialApprovalCommand(
+                challenge_packet=packet,
+                decision=decision,
+                presenter_proof=proof,
+            ),
+        )
+        if result.payload["challenge_id"] != exact_challenge_id:
+            raise ValueError("response-construction approval readback drifted.")
         return result
 
     def _start_sync(
@@ -365,6 +583,22 @@ class AppSequentialAgentRunsHttpEndpoint:
             verified_authority_scope=authority_scope,
             idempotency_key=idempotency_key,
         )
+
+    def _start_response_construction_sync(
+        self,
+        *,
+        prepared: _SequentialHttpResponseConstructionPreparedStart,
+        response_producer: _SequentialHttpResponseConstructionLaneProducer,
+    ) -> None:
+        coordinator = self._response_construction_command_coordinator
+        if type(coordinator) is not SequentialHttpResponseConstructionCommandCoordinator:
+            raise RuntimeError("response-construction start is unavailable.")
+        result = coordinator.start(
+            prepared=prepared,
+            response_producer=response_producer,
+        )
+        if result is not None:
+            raise RuntimeError("response-construction start is unavailable.")
 
     def _pending_computer_operation_approval_sync(
         self,
@@ -518,268 +752,6 @@ class AppSequentialAgentRunsHttpEndpoint:
 
     def _origin_admitted(self, value: object) -> bool:
         return value is None or self._origin_matches(value)
-
-
-def sequential_run_composition_options_projection_from_result(
-    result: SequentialRunCompositionOptionsResult,
-) -> SequentialRunCompositionOptionsProjection | None:
-    if (
-        type(result) is not SequentialRunCompositionOptionsResult
-        or type(result.state) is not SequentialRunCompositionOptionsState
-    ):
-        raise TypeError("sequential agent Run composition options are unavailable.")
-    if result.state is SequentialRunCompositionOptionsState.UNAVAILABLE:
-        if (
-            result.reason != SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON
-            or result.options is not None
-        ):
-            raise TypeError("sequential agent Run composition options are unavailable.")
-        return None
-    if (
-        result.state is not SequentialRunCompositionOptionsState.READY
-        or result.reason is not None
-        or type(result.options) is not SequentialRunCompositionOptions
-    ):
-        raise TypeError("sequential agent Run composition options are unavailable.")
-
-    options = result.options
-    try:
-        exact_options = SequentialRunCompositionOptions(
-            schema_id=object.__getattribute__(options, "schema_id"),
-            schema_version=object.__getattribute__(options, "schema_version"),
-            execution_profile=object.__getattribute__(options, "execution_profile"),
-            host_generation_id=object.__getattribute__(options, "host_generation_id"),
-            agent_provider_id=object.__getattribute__(options, "agent_provider_id"),
-            model_options=object.__getattribute__(options, "model_options"),
-            memory_disabled_available=object.__getattribute__(
-                options,
-                "memory_disabled_available",
-            ),
-            memory_bound_options=object.__getattribute__(options, "memory_bound_options"),
-            computer_options=object.__getattribute__(options, "computer_options"),
-        )
-    except Exception:
-        raise TypeError("sequential agent Run composition options are unavailable.") from None
-    if exact_options != options:
-        raise TypeError("sequential agent Run composition options are unavailable.")
-    options = exact_options
-
-    return SequentialRunCompositionOptionsProjection(
-        execution_profile=options.execution_profile,
-        host_generation_id=options.host_generation_id,
-        agent_provider_id=options.agent_provider_id,
-        model_options=tuple(
-            SequentialRunModelOptionProjection(
-                model_provider_id=item.model_provider_id,
-                model_id=item.model_id,
-                model_provider_class=item.model_provider_class,
-                model_data_egress_class=item.model_data_egress_class,
-            )
-            for item in options.model_options
-        ),
-        memory_disabled_available=options.memory_disabled_available,
-        memory_bound_options=tuple(
-            SequentialRunMemoryBoundOptionProjection(
-                memory_recall_provider_id=item.memory_recall_provider_id,
-                memory_observe_provider_id=item.memory_observe_provider_id,
-                memory_plugin_id=item.memory_plugin_id,
-                memory_scope_id=item.memory_scope_id,
-            )
-            for item in options.memory_bound_options
-        ),
-        computer_options=tuple(
-            SequentialRunComputerOptionProjection(
-                resource_reference=item.resource_reference,
-                descriptor=item.descriptor,
-            )
-            for item in options.computer_options
-        ),
-    )
-
-
-def _sequential_memory_scope_candidate_snapshot(
-    value: object,
-) -> tuple[SequentialRunMemoryScopeCandidate, ...]:
-    """Validate the HTTP surface's optional one-candidate Memory probe."""
-
-    if type(value) is not tuple or len(value) > 1:
-        raise TypeError("sequential agent Run composition options are unavailable.")
-    candidates: list[SequentialRunMemoryScopeCandidate] = []
-    for raw in value:
-        if type(raw) is not tuple or len(raw) != 3 or any(type(item) is not str for item in raw):
-            raise TypeError("sequential agent Run composition options are unavailable.")
-        candidates.append(
-            SequentialRunMemoryScopeCandidate(
-                memory_recall_provider_id=raw[0],
-                memory_observe_provider_id=raw[1],
-                memory_scope_id=raw[2],
-            )
-        )
-    return tuple(candidates)
-
-
-def profile_aware_agent_run_inspection_projection_from_result(
-    result: ProfileAwareAgentRunInspectionResult,
-) -> ProfileAwareAgentRunInspectionProjection:
-    """Map one exact metadata-only dispatcher result without widening its wire shape."""
-
-    if type(result) is not ProfileAwareAgentRunInspectionResult:
-        raise TypeError("profile-aware agent Run inspection is unavailable.")
-    kind = result.profile_kind
-    if kind is AgentRunInspectionProfileKind.SEQUENTIAL:
-        inspection = result.sequential_inspection
-        if inspection is None:
-            raise ValueError("sequential agent Run inspection is unavailable.")
-        return ProfileAwareAgentRunInspectionProjection(
-            profile_kind=ProfileAwareAgentRunInspectionKind.SEQUENTIAL,
-            execution_profile=result.execution_profile,
-            sequential_payload=MappingProxyType(dict(inspection.to_payload())),
-            legacy_payload=None,
-        )
-    if kind is AgentRunInspectionProfileKind.LEGACY:
-        inspection = result.legacy_inspection
-        if type(inspection) is not AgentRunInspectionResult:
-            raise ValueError("legacy agent Run inspection is unavailable.")
-        payload = _legacy_inspection_payload(inspection)
-        return ProfileAwareAgentRunInspectionProjection(
-            profile_kind=ProfileAwareAgentRunInspectionKind.LEGACY,
-            execution_profile=None,
-            sequential_payload=None,
-            legacy_payload=MappingProxyType(payload),
-        )
-
-    state = "invalid" if kind is AgentRunInspectionProfileKind.INVALID else "unavailable"
-    if kind not in {
-        AgentRunInspectionProfileKind.INVALID,
-        AgentRunInspectionProfileKind.UNAVAILABLE,
-    }:
-        raise ValueError("profile-aware agent Run inspection is unavailable.")
-    reason = _safe_dispatch_reason(result.reason_code, state=state)
-    payload = {
-        "app_home": str(result.app_home),
-        "job_id": result.job_id,
-        "inspection_state": state,
-        "inspection_reason": reason,
-        "agent_run_invocation_id": None,
-        "run_id": None,
-        "move_id": None,
-        "child_model_invocation_id": None,
-        "job_state": None,
-        "run_state": None,
-        "move_state": None,
-        "relation_id": None,
-        "outer_trace_event_id": None,
-        "failure_closure_event_id": None,
-        "errors": [reason],
-    }
-    return ProfileAwareAgentRunInspectionProjection(
-        profile_kind=ProfileAwareAgentRunInspectionKind(kind.value),
-        execution_profile=None,
-        sequential_payload=None,
-        legacy_payload=MappingProxyType(payload),
-    )
-
-
-def _legacy_inspection_payload(result: AgentRunInspectionResult) -> dict[str, Any]:
-    return {
-        "app_home": str(result.app_home),
-        "job_id": result.job_id,
-        "inspection_state": result.inspection_state,
-        "inspection_reason": result.inspection_reason,
-        "agent_run_invocation_id": result.agent_run_invocation_id,
-        "run_id": result.run_id,
-        "move_id": result.move_id,
-        "child_model_invocation_id": result.child_model_invocation_id,
-        "job_state": result.job_state,
-        "run_state": result.run_state,
-        "move_state": result.move_state,
-        "relation_id": result.relation_id,
-        "outer_trace_event_id": result.outer_trace_event_id,
-        "failure_closure_event_id": result.failure_closure_event_id,
-        "errors": list(result.errors),
-    }
-
-
-def _safe_dispatch_reason(
-    value: AgentRunInspectionDispatchReason | None,
-    *,
-    state: str,
-) -> str:
-    allowed = {
-        AgentRunInspectionDispatchReason.DATABASE_MISSING,
-        AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE,
-        AgentRunInspectionDispatchReason.DATABASE_INCOMPATIBLE,
-        AgentRunInspectionDispatchReason.JOB_NOT_FOUND,
-        AgentRunInspectionDispatchReason.PROFILE_INVALID,
-    }
-    if value in allowed:
-        return value.value
-    return "agent_run_profile_invalid" if state == "invalid" else "agent_run_facts_unavailable"
-
-
-def _unavailable_preparation() -> SequentialRunChallengePreparationProjection:
-    return SequentialRunChallengePreparationProjection(
-        state=SequentialRunChallengePreparationState.UNAVAILABLE,
-        prepare_result=None,
-    )
-
-
-def _operation_query_projection_from_result(
-    result: SequentialHttpOperationApprovalQueryResult,
-) -> SequentialComputerOperationApprovalQueryProjection:
-    if type(result) is not SequentialHttpOperationApprovalQueryResult:
-        raise TypeError("computer-operation approval query is unavailable.")
-    state = SequentialComputerOperationApprovalQueryState(result.state.value)
-    if result.packet is None:
-        return _operation_query_projection(state=state)
-    return SequentialComputerOperationApprovalQueryProjection(
-        state=state,
-        approval_id=result.approval_id,
-        packet_payload=result.packet.payload,
-        computer_contract_id=result.packet.plan.contract_id,
-    )
-
-
-def _operation_query_projection(
-    *,
-    state: SequentialComputerOperationApprovalQueryState,
-) -> SequentialComputerOperationApprovalQueryProjection:
-    return SequentialComputerOperationApprovalQueryProjection(
-        state=state,
-        approval_id=None,
-        packet_payload=None,
-        computer_contract_id=None,
-    )
-
-
-def _operation_decision_projection_from_result(
-    result: SequentialHttpOperationApprovalDecisionResult,
-) -> SequentialComputerOperationApprovalDecisionProjection:
-    if type(result) is not SequentialHttpOperationApprovalDecisionResult:
-        raise TypeError("computer-operation approval decision is unavailable.")
-    return SequentialComputerOperationApprovalDecisionProjection(
-        approval_id=result.approval_id,
-        state=SequentialComputerOperationApprovalDecisionState(result.state.value),
-    )
-
-
-def _operation_decision_unavailable(
-    approval_id: str,
-) -> SequentialComputerOperationApprovalDecisionProjection:
-    return SequentialComputerOperationApprovalDecisionProjection(
-        approval_id=approval_id,
-        state=SequentialComputerOperationApprovalDecisionState.UNAVAILABLE,
-    )
-
-
-def _exact_mapping(
-    value: Mapping[str, Any],
-    *,
-    fields: set[str],
-) -> dict[str, Any]:
-    if not isinstance(value, Mapping) or set(value) != fields:
-        raise ValueError("sequential HTTP command shape is unavailable.")
-    return {field: value[field] for field in fields}
 
 
 __all__ = (

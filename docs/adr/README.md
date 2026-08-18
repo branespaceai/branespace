@@ -158,6 +158,10 @@ ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064
 permission and capability execution
 ADR-010 -> ADR-023 -> ADR-028 -> ADR-034
 
+authorized candidate-information construction and release
+ADR-004 -> ADR-023 -> ADR-034 -> ADR-097 -> ADR-117 -> ADR-118 -> ADR-124
+        -> ADR-125
+
 artifact substrate
 ADR-065
 
@@ -248,6 +252,24 @@ source candidates, surfaces, pins, matrices, and release evidence demonstrate
 conformance only for their exact coordinates. They do not amend or broaden the
 accepted architecture by themselves.
 
+ADR-124 admits one shared kernel construction-flow family for bounded,
+synchronous, one-shot, linear transformation of immutable candidate
+information before disclosure or materialization. Operation-specific contracts
+own source, port, subject, and sink meaning; the host seals one exact closed
+plan, revalidates authority before every reveal, applies one mandatory final
+gate, and permits only the destination-bound approved generation to reach the
+sink. Candidate generations are not durable truth, and no concrete adapter is
+production-eligible without its own exact contract and authority.
+
+ADR-125 admits one optional, explicitly selected v2 construction boundary for
+the first live successful ADR-123 sequential response. The unchanged v1
+response becomes transient X0 only after terminal and observation readback;
+exact required local operators produce immutable public-text generations, a
+mandatory host gate controls release, and only a distinct disclosure may reach
+the selected CLI or HTTP sink. Unselected v1 stays byte-exact. HTTP finalizes
+one content-free durable release claim before one handoff; it never persists or
+replays candidate content, and acceptance alone grants no production eligibility.
+
 ## Proposed Decisions
 
 None.
@@ -266,7 +288,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `124`.
+permanently reserved. The next eligible number is `126`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.
@@ -289,8 +311,8 @@ tag `docs-baseline-2026-08-13` preserves the exact clean pre-consolidation tree
 at commit `f9bac48b8003e2ecd1d6bd9d368b999471f7fd6b`. Documentation-architecture
 commit `74944f9364fab84b3a0000a2a94c40f1e5dcc146` records the exact initial
 disposition. The public tree needs no duplicate audit or disposition archive:
-Git history preserves retired supporting records, while the four exact current
-Accepted companions live beside this register under `docs/adr/companions/`.
+Git history preserves retired supporting records, while the exact companions
+incorporated by current Accepted ADRs live under `docs/adr/companions/`.
 This consolidation changes no runtime behavior or architecture authority.
 
 Any future baseline compaction requires the same explicit approval and all of

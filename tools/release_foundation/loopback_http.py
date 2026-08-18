@@ -20,7 +20,7 @@ MAX_HEADER_BYTES = 64 * 1024
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_TIMEOUT_SECONDS = 300.0
-ALLOWED_ENDPOINTS = frozenset(("/api/show", "/api/tags", "/api/version"))
+ALLOWED_ENDPOINTS = frozenset(("/api/ps", "/api/show", "/api/tags", "/api/version"))
 
 
 @dataclass(frozen=True, slots=True)

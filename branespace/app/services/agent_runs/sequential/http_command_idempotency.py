@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from branespace.app.services.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
@@ -19,6 +20,7 @@ from branespace.kernel.domain.agents.sequential_command_results import (
 )
 from branespace.kernel.domain.agents.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
+    SequentialHttpConstructionStartIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
     sequential_http_cancel_request_digest,
     sequential_http_start_request_digest,
@@ -37,6 +39,15 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+
+if TYPE_CHECKING:
+    from branespace.app.services.agent_runs.sequential.http_response_construction_idempotency import (
+        SequentialHttpConstructionIdempotencyReservationEvidence,
+        SequentialHttpConstructionIdempotencyTerminalEvidence,
+    )
+    from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+        AgentRunSequentialResponseConstructionCommandResultState,
+    )
 
 SEQUENTIAL_HTTP_START_COMMAND_NAME = "kernel.agent_runs.invoke"
 SEQUENTIAL_HTTP_CANCEL_COMMAND_NAME = "kernel.agent_runs.cancel_sequential"
@@ -173,12 +184,13 @@ class SequentialHttpIdempotencyFinalizationEvidence:
 class SequentialHttpIdempotencyCoordinator:
     """Reserve/classify and finalize without owning a Run or public result."""
 
-    __slots__ = ("_home",)
+    __slots__ = ("_construction_identity", "_home")
 
     def __init__(self, *, home: Path | None) -> None:
         if home is not None and not isinstance(home, Path):
             raise TypeError("home must be a pathlib.Path or None.")
         self._home = home
+        self._construction_identity = object()
 
     def reserve_start(
         self,
@@ -196,6 +208,57 @@ class SequentialHttpIdempotencyCoordinator:
             idempotency_key=idempotency_key,
             now=now,
             registry_invocation_id=exact.invocation_id,
+        )
+
+    def reserve_construction_start(
+        self,
+        *,
+        value: SequentialHttpConstructionStartIdempotencyInput,
+        idempotency_key: str,
+        now: str,
+    ) -> SequentialHttpConstructionIdempotencyReservationEvidence:
+        from .http_response_construction_idempotency import reserve_construction_start
+
+        return reserve_construction_start(
+            home=self._home,
+            coordinator_identity=self._construction_identity,
+            value=value,
+            idempotency_key=idempotency_key,
+            now=now,
+        )
+
+    def claim_construction_start_release(
+        self,
+        *,
+        reservation: SequentialHttpConstructionIdempotencyReservationEvidence,
+        now: str,
+    ) -> SequentialHttpConstructionIdempotencyTerminalEvidence:
+        from .http_response_construction_idempotency import (
+            claim_construction_start_release,
+        )
+
+        return claim_construction_start_release(
+            home=self._home,
+            coordinator_identity=self._construction_identity,
+            reservation=reservation,
+            now=now,
+        )
+
+    def fail_construction_start(
+        self,
+        *,
+        reservation: SequentialHttpConstructionIdempotencyReservationEvidence,
+        failure_state: AgentRunSequentialResponseConstructionCommandResultState,
+        now: str,
+    ) -> SequentialHttpConstructionIdempotencyTerminalEvidence:
+        from .http_response_construction_idempotency import fail_construction_start
+
+        return fail_construction_start(
+            home=self._home,
+            coordinator_identity=self._construction_identity,
+            reservation=reservation,
+            failure_state=failure_state,
+            now=now,
         )
 
     def reserve_cancellation(

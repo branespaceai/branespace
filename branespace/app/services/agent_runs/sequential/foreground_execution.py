@@ -4,8 +4,7 @@ The caller owns the mounted runtime, its operation scope, shared process-gate
 generation, and event reader for the complete call.  Mode-specific CLI
 wrappers perform trusted presentation, then a mode-agnostic consumed-custody
 tail crosses the existing private production launch bridge once.  This module
-does not mount, stop, close borrowed resources, retry, resume, or format a
-surface response.
+does not mount, stop, close borrowed resources, retry, resume, or format output.
 """
 
 from __future__ import annotations
@@ -17,16 +16,23 @@ from enum import StrEnum
 from threading import Event, Lock, get_ident
 from typing import NoReturn
 
-from branespace.app.services.agent_runs.sequential.cancellation import (
-    SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
-    SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
-    SequentialCancellationResult,
-)
 from branespace.app.services.agent_runs.sequential.coordinator import (
     SequentialAgentRunCoordinator,
 )
+from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+    _SequentialAgentRunExecutionCustody,
+)
 from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
+)
+from branespace.app.services.agent_runs.sequential.foreground_projection import (
+    _cancellation_outcome_unknown,
+    _cancellation_unavailable,
+    _execution_result_from_launch,
+    _initial_outcome,
+    _project_cancellation_result,
+    _project_execution_result,
+    _worker_custody_unproven,
 )
 from branespace.app.services.agent_runs.sequential.http_coordinator_hooks import (
     _SequentialHttpCoordinatorHooks,
@@ -53,8 +59,11 @@ from branespace.app.services.agent_runs.sequential.production_execution_preparat
     _claim_consumed_sequential_run_for_worker_launch,
     _launch_and_prepare_sequential_agent_run_execution,
 )
-from branespace.app.services.agent_runs.sequential.terminalization import (
-    SequentialTerminalizationResult,
+from branespace.app.services.agent_runs.sequential.response_construction_coordinator_result_handoff import (
+    _open_sequential_response_construction_coordinator_result_handoff,
+)
+from branespace.app.services.agent_runs.sequential.response_construction_production_thread_guard import (
+    _open_sequential_response_construction_production_thread_guard,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
@@ -62,9 +71,346 @@ from branespace.app.services.computer_executions.process_gates import (
 from branespace.kernel.services.agent_runs.fact_contracts import AgentRunEventReader
 
 _LIVE_CANCELLATION_GUARD = object()
+_FOREGROUND_EXECUTION_GUARD = object()
 _LIVE_CANCELLATION_UNAVAILABLE = "foreground sequential Run cancellation is unavailable."
-_WORKER_LAUNCH_UNAVAILABLE_REASON = "worker_launch_unavailable"
-_WORKER_CUSTODY_UNPROVEN_REASON = "worker_custody_unproven"
+_FOREGROUND_EXECUTION_UNAVAILABLE = "foreground sequential execution owner is unavailable."
+
+
+class _SequentialAgentForegroundExecutionOwner:
+    """One-use facade over one exactly configured ADR-123 coordinator."""
+
+    __slots__ = (
+        "_claimed",
+        "_coordinator",
+        "_lock",
+        "_owner_thread_id",
+        "_response_construction_custody",
+        "_response_construction_coordinator_result_destination",
+        "_response_construction_destination",
+        "_response_construction_execution",
+        "_response_construction_live_cancellation_slot",
+        "_response_construction_published",
+        "_response_construction_run_journal",
+        "_response_construction_settlement_destination_id",
+        "_response_construction_settlement_execution_id",
+        "_response_construction_settlement_kind",
+        "_response_construction_started",
+        "_response_construction_thread_guard",
+    )
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None,
+        approval_presenter_factory: Callable[..., object] | None,
+        live_control_ready: Callable[..., None] | None,
+    ) -> None:
+        if (
+            _guard is not _FOREGROUND_EXECUTION_GUARD
+            or (
+                cancellation_slot is not None
+                and type(cancellation_slot) is not _SequentialAgentLiveCancellationControlSlot
+            )
+            or (approval_presenter_factory is None) != (live_control_ready is None)
+            or (
+                approval_presenter_factory is not None
+                and (
+                    cancellation_slot is None
+                    or not callable(approval_presenter_factory)
+                    or not callable(live_control_ready)
+                )
+            )
+        ):
+            raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE)
+        self._coordinator = SequentialAgentRunCoordinator(
+            _live_control_slot=cancellation_slot,
+            _http_hooks=(
+                None
+                if approval_presenter_factory is None or live_control_ready is None
+                else _SequentialHttpCoordinatorHooks(
+                    approval_presenter_factory=approval_presenter_factory,
+                    live_control_ready=live_control_ready,
+                )
+            ),
+        )
+        self._owner_thread_id = get_ident()
+        self._lock = Lock()
+        self._claimed = False
+        self._response_construction_custody = None
+        self._response_construction_coordinator_result_destination = (
+            _open_sequential_response_construction_coordinator_result_handoff()
+        )
+        self._response_construction_destination = None
+        self._response_construction_execution = None
+        self._response_construction_live_cancellation_slot = cancellation_slot
+        self._response_construction_published = False
+        self._response_construction_run_journal = None
+        self._response_construction_settlement_destination_id = None
+        self._response_construction_settlement_execution_id = None
+        self._response_construction_settlement_kind = None
+        self._response_construction_started = False
+        self._response_construction_thread_guard = (
+            _open_sequential_response_construction_production_thread_guard()
+        )
+
+    def _run(
+        self,
+        custody: _SequentialAgentRunExecutionCustody,
+    ) -> SequentialAgentRunExecutionResult:
+        claimed = _foreground_execution_claim_attempt(self, custody)
+        del self, custody
+        if claimed is None:
+            raise RuntimeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+        coordinator, exact_custody = claimed
+        return coordinator.run(exact_custody)
+
+    def _close_before_run(self) -> None:
+        coordinator = _foreground_execution_close_attempt(self)
+        del self
+        if coordinator is None:
+            raise RuntimeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+        slot = coordinator._live_control_slot
+        if slot is not None:
+            slot._close_from_owner()
+
+    def _close_before_response_construction_run(self) -> None:
+        """Idempotently retire one exact local.cli coordinator before it starts."""
+
+        from .response_construction_foreground_prelaunch import (
+            _close_local_cli_sequential_foreground_before_response_construction,
+        )
+
+        _close_local_cli_sequential_foreground_before_response_construction(self)
+
+    def _retains_response_construction_cleanup_authority(self) -> bool:
+        self._response_construction_thread_guard.require_current()
+        with self._lock:
+            self._response_construction_thread_guard.require_current()
+            if get_ident() != self._owner_thread_id:
+                raise RuntimeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+            kind = self._response_construction_settlement_kind
+            if kind in {"outcome", "cleanup", "prelaunch_closed"}:
+                return False
+            return kind == "prelaunch_closing" or any(
+                (
+                    self._coordinator,
+                    self._response_construction_custody,
+                    self._response_construction_destination,
+                )
+            )
+
+    def _require_exact_local_cli_owner(self) -> None:
+        self._response_construction_thread_guard.require_current()
+        with self._lock:
+            self._response_construction_thread_guard.require_current()
+            coordinator = self._coordinator
+            slot = self._response_construction_live_cancellation_slot
+            if (
+                get_ident() != self._owner_thread_id
+                or self._claimed
+                or type(coordinator) is not SequentialAgentRunCoordinator
+                or coordinator._live_control_slot is not slot
+                or (
+                    slot is not None
+                    and (
+                        type(slot) is not _SequentialAgentLiveCancellationControlSlot
+                        or slot._owner_thread_id != self._owner_thread_id
+                        or slot._state != "open"
+                    )
+                )
+                or coordinator._http_hooks is not None
+            ):
+                raise RuntimeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+
+    def _run_exact_response_construction_coordinator(
+        self,
+        *,
+        coordinator: object,
+        custody: object,
+        destination: object,
+    ) -> None:
+        from .response_construction_coordinator_result_handoff import (
+            _SequentialResponseConstructionCoordinatorResultHandoff,
+        )
+
+        self._response_construction_thread_guard.require_current()
+        with self._lock:
+            self._response_construction_thread_guard.require_current()
+            if (
+                get_ident() != self._owner_thread_id
+                or type(coordinator) is not SequentialAgentRunCoordinator
+                or coordinator is not self._coordinator
+                or type(custody) is not _SequentialAgentRunExecutionCustody
+                or custody is not self._response_construction_custody
+                or not self._claimed
+                or not self._response_construction_started
+                or type(destination) is not _SequentialResponseConstructionCoordinatorResultHandoff
+                or destination is not self._response_construction_coordinator_result_destination
+            ):
+                raise RuntimeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+        coordinator._run_for_response_construction(custody, destination=destination)
+
+    def _require_coordinator_result_retained(self, *, source: object, claim: object) -> None:
+        from .response_construction_foreground_handoff import (
+            _require_foreground_coordinator_result_retained,
+        )
+
+        _require_foreground_coordinator_result_retained(self, source=source, claim=claim)
+
+    def _require_coordinator_result_absent(self, *, source: object) -> None:
+        from .response_construction_foreground_handoff import (
+            _require_foreground_coordinator_result_absent,
+        )
+
+        _require_foreground_coordinator_result_absent(self, source=source)
+
+    def _run_for_response_construction(
+        self,
+        prepared_owner: object,
+        *,
+        destination: object,
+    ) -> None:
+        from .response_construction_foreground_handoff import (
+            _run_foreground_response_construction_attempt,
+        )
+
+        _run_foreground_response_construction_attempt(
+            self,
+            prepared_owner=prepared_owner,
+            destination=destination,
+        )
+
+    def _acknowledge_response_construction_outcome(
+        self,
+        *,
+        destination: object,
+        execution: SequentialAgentRunExecutionResult | None,
+    ) -> None:
+        from .response_construction_foreground_handoff import (
+            _acknowledge_foreground_response_construction_outcome,
+        )
+
+        _acknowledge_foreground_response_construction_outcome(
+            self,
+            destination=destination,
+            execution=execution,
+        )
+
+    def _reconcile_response_construction_cleanup(
+        self,
+        *,
+        prepared_owner: object,
+        destination: object,
+        source: object,
+    ):
+        from .response_construction_foreground_handoff import (
+            _reconcile_foreground_response_construction_cleanup,
+        )
+
+        return _reconcile_foreground_response_construction_cleanup(
+            self,
+            prepared_owner=prepared_owner,
+            destination=destination,
+            source=source,
+        )
+
+    def _acknowledge_response_construction_cleanup(
+        self,
+        *,
+        destination: object,
+    ) -> None:
+        from .response_construction_foreground_handoff import (
+            _acknowledge_foreground_response_construction_cleanup,
+        )
+
+        _acknowledge_foreground_response_construction_cleanup(
+            self,
+            destination=destination,
+        )
+
+    def __copy__(self) -> NoReturn:
+        del self
+        raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        del self, _memo
+        raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+
+    def __reduce__(self) -> NoReturn:
+        del self
+        raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        del self, _protocol
+        raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+
+    def __repr__(self) -> str:
+        return "<sequential agent foreground execution owner>"
+
+
+def _open_sequential_agent_foreground_execution_owner(
+    *,
+    cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None = None,
+    approval_presenter_factory: Callable[..., object] | None = None,
+    live_control_ready: Callable[..., None] | None = None,
+) -> _SequentialAgentForegroundExecutionOwner:
+    owner = None
+    with suppress(Exception):
+        owner = _SequentialAgentForegroundExecutionOwner(
+            _guard=_FOREGROUND_EXECUTION_GUARD,
+            cancellation_slot=cancellation_slot,
+            approval_presenter_factory=approval_presenter_factory,
+            live_control_ready=live_control_ready,
+        )
+    cancellation_slot = None
+    approval_presenter_factory = None
+    live_control_ready = None
+    if owner is None:
+        raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
+    return owner
+
+
+def _foreground_execution_claim_attempt(
+    owner: object,
+    custody: object,
+) -> tuple[SequentialAgentRunCoordinator, _SequentialAgentRunExecutionCustody] | None:
+    try:
+        if (
+            type(owner) is not _SequentialAgentForegroundExecutionOwner
+            or type(custody) is not _SequentialAgentRunExecutionCustody
+        ):
+            return None
+        with owner._lock:
+            if get_ident() != owner._owner_thread_id or owner._claimed:
+                return None
+            coordinator = owner._coordinator
+            if type(coordinator) is not SequentialAgentRunCoordinator:
+                return None
+            owner._claimed = True
+            owner._coordinator = None
+            return coordinator, custody
+    except Exception:
+        return None
+
+
+def _foreground_execution_close_attempt(
+    owner: object,
+) -> SequentialAgentRunCoordinator | None:
+    try:
+        if type(owner) is not _SequentialAgentForegroundExecutionOwner:
+            return None
+        with owner._lock:
+            if get_ident() != owner._owner_thread_id or owner._claimed:
+                return None
+            coordinator = owner._coordinator
+            if type(coordinator) is not SequentialAgentRunCoordinator:
+                return None
+            owner._claimed = True
+            owner._coordinator = None
+            return coordinator
+    except Exception:
+        return None
 
 
 class LocalCliSequentialRunInitialReason(StrEnum):
@@ -432,150 +778,6 @@ def _require_foreground_execution_inputs(
         )
     ):
         raise TypeError("foreground sequential Run invocation is invalid.")
-
-
-def _initial_outcome(
-    state: SequentialRunInitialChallengeState,
-) -> LocalCliSequentialRunInitialOutcome:
-    try:
-        reason = _INITIAL_REASON_BY_STATE[state]
-    except KeyError, TypeError:
-        raise RuntimeError("foreground sequential Run initial outcome is unavailable.") from None
-    return LocalCliSequentialRunInitialOutcome(state=state, reason=reason)
-
-
-def _execution_result_from_launch(
-    launched: object,
-    *,
-    job_id: str,
-    run_id: str,
-) -> SequentialAgentRunExecutionResult:
-    state = getattr(launched, "state", None)
-    terminalization = getattr(launched, "terminalization", None)
-    observation = getattr(launched, "observation", None)
-    if state == "failed" and terminalization is not None:
-        reason_code = terminalization.reason_code
-    elif state == "unavailable":
-        reason_code = (
-            terminalization.reason_code
-            if terminalization is not None
-            else _WORKER_LAUNCH_UNAVAILABLE_REASON
-        )
-    elif state == "outcome_unknown":
-        reason_code = _WORKER_CUSTODY_UNPROVEN_REASON
-    else:
-        return _worker_custody_unproven(job_id=job_id, run_id=run_id)
-    return SequentialAgentRunExecutionResult(
-        state=state,
-        reason_code=reason_code,
-        job_id=job_id,
-        run_id=run_id,
-        terminalization=_content_free_terminalization(terminalization),
-        observation=observation,
-    )
-
-
-def _project_execution_result(
-    value: object,
-    *,
-    job_id: str,
-    run_id: str,
-) -> SequentialAgentRunExecutionResult:
-    """Drop private continuation custody and nested provider content."""
-
-    if (
-        type(value) is not SequentialAgentRunExecutionResult
-        or value.job_id != job_id
-        or value.run_id != run_id
-    ):
-        return _worker_custody_unproven(job_id=job_id, run_id=run_id)
-    try:
-        terminalization = _content_free_terminalization(value.terminalization)
-        return SequentialAgentRunExecutionResult(
-            state=value.state,
-            reason_code=value.reason_code,
-            job_id=job_id,
-            run_id=run_id,
-            response=value.response if value.state == "succeeded" else None,
-            terminalization=terminalization,
-            observation=value.observation,
-        )
-    except Exception:
-        return _worker_custody_unproven(job_id=job_id, run_id=run_id)
-
-
-def _content_free_terminalization(
-    value: SequentialTerminalizationResult | None,
-) -> SequentialTerminalizationResult | None:
-    if value is None:
-        return None
-    if type(value) is not SequentialTerminalizationResult:
-        raise TypeError("foreground sequential Run terminal evidence is unavailable.")
-    return SequentialTerminalizationResult(
-        state=value.state,
-        reason_code=value.reason_code,
-        response=None,
-        terminal_event_id=value.terminal_event_id,
-        delegation_revision=value.delegation_revision,
-    )
-
-
-def _worker_custody_unproven(
-    *,
-    job_id: str,
-    run_id: str,
-) -> SequentialAgentRunExecutionResult:
-    return SequentialAgentRunExecutionResult(
-        state="outcome_unknown",
-        reason_code=_WORKER_CUSTODY_UNPROVEN_REASON,
-        job_id=job_id,
-        run_id=run_id,
-    )
-
-
-def _project_cancellation_result(
-    value: object,
-) -> SequentialAgentRunLiveCancellationRequestResult:
-    if type(value) is not SequentialCancellationResult:
-        return _cancellation_unavailable()
-    if (
-        value.state == "revoked"
-        and value.reason_code == "operator_cancelled"
-        and type(value.delegation_revision) is int
-        and value.delegation_revision >= 1
-    ):
-        return SequentialAgentRunLiveCancellationRequestResult(
-            state="revoked",
-            reason_code=value.reason_code,
-            delegation_revision=value.delegation_revision,
-        )
-    if (
-        value.state == "outcome_unknown"
-        and value.reason_code == SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON
-        and (
-            value.delegation_revision is None
-            or (type(value.delegation_revision) is int and value.delegation_revision >= 1)
-        )
-    ):
-        return SequentialAgentRunLiveCancellationRequestResult(
-            state="outcome_unknown",
-            reason_code=value.reason_code,
-        )
-    return _cancellation_unavailable()
-
-
-def _cancellation_unavailable() -> SequentialAgentRunLiveCancellationRequestResult:
-    return SequentialAgentRunLiveCancellationRequestResult(
-        state="unavailable",
-        reason_code=SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
-    )
-
-
-def _cancellation_outcome_unknown() -> SequentialAgentRunLiveCancellationRequestResult:
-    return SequentialAgentRunLiveCancellationRequestResult(
-        state="outcome_unknown",
-        reason_code=SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
-    )
 
 
 __all__ = (
