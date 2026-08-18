@@ -27,10 +27,12 @@ from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.python_environment import LockedWheel
 from tools.release_gate_runner import execution, publication
 from tools.release_gate_runner.coordinates import (
+    MAX_DIRECT_GATE_TIMEOUT_SECONDS,
     InputSnapshot,
     RolePaths,
     digest,
     load_input_snapshot,
+    procedure_timeout,
     render_command,
 )
 from tools.release_gate_runner.execution import (
@@ -399,6 +401,13 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                     placeholders=placeholders,
                     expected_python=Path("/qualified/python"),
                 )
+
+        self.assertEqual(
+            procedure_timeout({"timeout_seconds": MAX_DIRECT_GATE_TIMEOUT_SECONDS}),
+            21_600,
+        )
+        with self.assertRaisesRegex(ReleaseValidationError, "registry-owned timeout"):
+            procedure_timeout({"timeout_seconds": MAX_DIRECT_GATE_TIMEOUT_SECONDS + 1})
 
 
 class DirectGateExecutionTests(unittest.TestCase):

@@ -13,6 +13,13 @@ from tools.compatibility_lock import (
     canonical_json_bytes,
     load_acceptance_procedures,
 )
+from tools.release_gate_runner.coordinates import MAX_DIRECT_GATE_TIMEOUT_SECONDS
+from tools.release_support.non_live import (
+    AGGREGATE_ENVELOPE_SECONDS,
+    EXTENDED_PHASE_TIMEOUT_SECONDS,
+    FAST_PHASE_TIMEOUT_SECONDS,
+    INVENTORY_PHASE_TIMEOUT_SECONDS,
+)
 
 ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
 DEPENDENCY_WHEELHOUSE_GATES = {
@@ -112,10 +119,15 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         "--dependency-wheelhouse {dependency_wheelhouse} "
         "--artifact-dir {artifact_directory}",
     )
+    core_non_live_timeout = procedures["core_non_live_test_suite"]["timeout_seconds"]
     test.assertEqual(
-        procedures["core_non_live_test_suite"]["timeout_seconds"],
-        14400,
+        core_non_live_timeout,
+        INVENTORY_PHASE_TIMEOUT_SECONDS
+        + FAST_PHASE_TIMEOUT_SECONDS
+        + EXTENDED_PHASE_TIMEOUT_SECONDS
+        + AGGREGATE_ENVELOPE_SECONDS,
     )
+    test.assertEqual(core_non_live_timeout, MAX_DIRECT_GATE_TIMEOUT_SECONDS)
     qualified_templates = {
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()

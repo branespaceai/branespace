@@ -30,10 +30,20 @@ _TEST_CHILD_PRIVATE_PATHS = {
     "XDG_DATA_HOME": ".local/share",
 }
 _TEST_CHILD_UMASK = 0o022
+INVENTORY_PHASE_TIMEOUT_SECONDS = 900
+FAST_PHASE_TIMEOUT_SECONDS = 1_800
+EXTENDED_PHASE_TIMEOUT_SECONDS = 18_000
+AGGREGATE_ENVELOPE_SECONDS = 900
+CORE_NON_LIVE_GATE_TIMEOUT_SECONDS = (
+    INVENTORY_PHASE_TIMEOUT_SECONDS
+    + FAST_PHASE_TIMEOUT_SECONDS
+    + EXTENDED_PHASE_TIMEOUT_SECONDS
+    + AGGREGATE_ENVELOPE_SECONDS
+)
 _TEST_PHASES = (
-    ("inventory", ("validate",), 900),
-    ("fast", ("run", "fast", "-v"), 1800),
-    ("extended", ("run", "extended", "-v"), 12600),
+    ("inventory", ("validate",), INVENTORY_PHASE_TIMEOUT_SECONDS),
+    ("fast", ("run", "fast", "-v"), FAST_PHASE_TIMEOUT_SECONDS),
+    ("extended", ("run", "extended", "-v"), EXTENDED_PHASE_TIMEOUT_SECONDS),
 )
 
 

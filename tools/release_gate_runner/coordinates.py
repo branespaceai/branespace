@@ -25,6 +25,7 @@ from tools.repository_paths import REPOSITORY_ROOT
 PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
 MAX_INPUT_BYTES = 1024 * 1024
+MAX_DIRECT_GATE_TIMEOUT_SECONDS = 21_600
 
 _GATE_ID_PATTERN = re.compile(r"[a-z0-9_]+")
 _GIT_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
@@ -139,7 +140,7 @@ def direct_procedure(
 
 def procedure_timeout(procedure: Mapping[str, object]) -> int:
     timeout = procedure.get("timeout_seconds")
-    if type(timeout) is not int or not 1 <= timeout <= 14400:
+    if type(timeout) is not int or not 1 <= timeout <= MAX_DIRECT_GATE_TIMEOUT_SECONDS:
         raise ReleaseValidationError("direct gate has no valid registry-owned timeout")
     return timeout
 

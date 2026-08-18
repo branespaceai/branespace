@@ -345,9 +345,11 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             [item.kwargs["child_umask"] for item in run.call_args_list],
             [0o022] * 3,
         )
+        phase_timeouts = [item.kwargs["timeout_seconds"] for item in run.call_args_list]
+        self.assertEqual(phase_timeouts, [900, 1800, 18000])
         self.assertEqual(
-            [item.kwargs["timeout_seconds"] for item in run.call_args_list],
-            [900, 1800, 12600],
+            sum(phase_timeouts) + non_live.AGGREGATE_ENVELOPE_SECONDS,
+            non_live.CORE_NON_LIVE_GATE_TIMEOUT_SECONDS,
         )
         self.assertEqual(
             [item.kwargs["stream_output"] for item in run.call_args_list],
@@ -360,7 +362,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "branespace-release-phase-v1 phase=inventory state=passed",
                 "branespace-release-phase-v1 phase=fast state=start timeout_seconds=1800",
                 "branespace-release-phase-v1 phase=fast state=passed",
-                "branespace-release-phase-v1 phase=extended state=start timeout_seconds=12600",
+                "branespace-release-phase-v1 phase=extended state=start timeout_seconds=18000",
                 "branespace-release-phase-v1 phase=extended state=passed",
             ],
         )
