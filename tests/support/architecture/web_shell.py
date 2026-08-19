@@ -18,6 +18,7 @@ SHELL_WEB_PACKAGE_JSON = SHELL_WEB_ROOT / "package.json"
 ADR_010_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
         "bridge/permissionPromptabilityClient.ts",
+        "bridge/trustedShellSession.ts",
         "contracts/permissionPromptability.ts",
         "host/PermissionPromptabilityPanel.tsx",
         "host/ShellRoot.tsx",
@@ -30,6 +31,7 @@ WEB_SHELL_PERMISSION_RECOVERY_ROUTE = "/api/v1/permission-recovery/system-gate"
 ADR_040_WEB_SHELL_RECOVERY_FILES = frozenset(
     {
         "bridge/permissionRecoveryClient.ts",
+        "bridge/trustedShellSession.ts",
         "contracts/permissionRecovery.ts",
         "host/PermissionPromptabilityPanel.tsx",
         "styles/layout.css",

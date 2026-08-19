@@ -435,27 +435,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "bridge/permissionPromptabilityClient.ts",
         )
-        self.assertEqual(
-            shell_web_function_option_names(
-                client_source,
-                "fetchPermissionPromptability",
-            ),
-            frozenset({"authorityToken", "apiBase", "signal"}),
-        )
-        self.assertIn("fetchJson<unknown>(", client_source)
-        fetch_path_match = re.search(
-            r"fetchJson<unknown>\(\s*(?P<quote>[\"'])"
-            r"(?P<path>[^\"']+)(?P=quote)\s*,",
+        self.assertIn("createPermissionPromptabilityOperations", client_source)
+        self.assertIn("async fetchPermissionPromptability(", client_source)
+        self.assertIn("client.get(", client_source)
+        self.assertIn(
+            '"/api/v1/permission-promptability/system-gate"',
             client_source,
-            flags=re.DOTALL,
         )
-        self.assertIsNotNone(fetch_path_match)
-        assert fetch_path_match is not None
-        self.assertEqual(
-            fetch_path_match.group("path"),
-            "/api/v1/permission-promptability/system-gate",
-        )
-        self.assertIn("Authorization: `Bearer ${authorityToken}`", client_source)
+        self.assertNotIn("Authorization", client_source)
         self.assertIn("parsePermissionPromptabilityResponse", client_source)
         forbidden_symbols = (
             "postJson",
@@ -488,22 +475,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "bridge/permissionRecoveryClient.ts",
         )
-        self.assertEqual(
-            shell_web_function_option_names(client_source, "recoverPermissionGate"),
-            frozenset({"authorityToken", "apiBase", "signal"}),
-        )
+        self.assertIn("createPermissionRecoveryOperations", client_source)
+        self.assertIn("async recoverPermissionGate(", client_source)
         self.assertIn(
             f'const SYSTEM_GATE_RECOVERY_PATH = "{WEB_SHELL_PERMISSION_RECOVERY_ROUTE}";',
             client_source,
         )
         self.assertIn(
-            "postBodylessRecoveryJson(SYSTEM_GATE_RECOVERY_PATH, {",
+            "client.postWithoutBody(SYSTEM_GATE_RECOVERY_PATH, {",
             client_source,
         )
         self.assertIn(WEB_SHELL_PERMISSION_RECOVERY_ROUTE, client_source)
-        self.assertIn('method: "POST"', client_source)
-        self.assertIn('Accept: "application/json"', client_source)
-        self.assertIn("Authorization: `Bearer ${authorityToken}`", client_source)
+        self.assertNotIn("Authorization", client_source)
         self.assertIn("parsePermissionRecoveryResponse", client_source)
         self.assertNotIn("postJson", client_source)
         self.assertIsNone(

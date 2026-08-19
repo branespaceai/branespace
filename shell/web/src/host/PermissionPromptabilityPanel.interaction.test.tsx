@@ -1,30 +1,19 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { fetchPermissionPromptability } from "../bridge/permissionPromptabilityClient";
-import { recoverPermissionGate } from "../bridge/permissionRecoveryClient";
+import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type { PermissionPromptabilityResponse } from "../contracts/permissionPromptability";
 import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";
 import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
-import { getCommandAuthorityToken } from "./shellAuthority";
 
-vi.mock("../bridge/permissionPromptabilityClient", () => ({
-  fetchPermissionPromptability: vi.fn(),
-}));
-
-vi.mock("../bridge/permissionRecoveryClient", () => ({
-  recoverPermissionGate: vi.fn(),
-}));
-
-vi.mock("./shellAuthority", () => ({
-  getCommandAuthorityToken: vi.fn(),
-}));
-
-const COMMAND_AUTHORITY = "test-command-authority";
-
-const fetchPromptability = vi.mocked(fetchPermissionPromptability);
-const recoverGate = vi.mocked(recoverPermissionGate);
-const commandAuthority = vi.mocked(getCommandAuthorityToken);
+const fetchPromptability = vi.fn<TrustedCommandOperations["fetchPermissionPromptability"]>();
+const recoverGate = vi.fn<TrustedCommandOperations["recoverPermissionGate"]>();
+const commands: TrustedCommandOperations = {
+  preflightSystemProviderProbe: vi.fn(),
+  invokeSystemProviderProbe: vi.fn(),
+  fetchPermissionPromptability: fetchPromptability,
+  recoverPermissionGate: recoverGate,
+};
 const activeDisposers: Array<() => void> = [];
 
 describe("PermissionPromptabilityPanel interaction boundary", () => {
@@ -32,7 +21,6 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
     document.body.replaceChildren();
     fetchPromptability.mockReset();
     recoverGate.mockReset();
-    commandAuthority.mockReset();
   });
 
   afterEach(() => {
@@ -41,8 +29,6 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
   });
 
   test("hides the recovery action when command authority is unavailable", async () => {
-    commandAuthority.mockReturnValue(undefined);
-
     const { host, dispose } = renderUnavailablePanel();
     await waitFor(() => host.textContent?.includes("Command authority unavailable."));
 
@@ -54,7 +40,6 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
   });
 
   test("hides the recovery action when the snapshot is not promptable", async () => {
-    commandAuthority.mockReturnValue(COMMAND_AUTHORITY);
     fetchPromptability.mockResolvedValueOnce(promptabilitySnapshot("not_promptable"));
 
     const { host, dispose } = renderRedeemedPanel();
@@ -68,7 +53,6 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
   });
 
   test("invokes fixed recovery once and refreshes promptability after recovery", async () => {
-    commandAuthority.mockReturnValue(COMMAND_AUTHORITY);
     fetchPromptability
       .mockResolvedValueOnce(promptabilitySnapshot("promptable"))
       .mockResolvedValueOnce(promptabilitySnapshot("not_promptable"));
@@ -85,7 +69,7 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
     await waitFor(() => fetchPromptability.mock.calls.length === 2);
 
     expect(recoverGate).toHaveBeenCalledTimes(1);
-    expect(recoverGate).toHaveBeenCalledWith({ authorityToken: COMMAND_AUTHORITY });
+    expect(recoverGate).toHaveBeenCalledWith();
     expect(fetchPromptability).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain("not_promptable");
 
@@ -97,7 +81,7 @@ function renderUnavailablePanel() {
   const host = document.createElement("div");
   document.body.append(host);
   const disposeSolid = render(
-    () => <PermissionPromptabilityPanel authorityState="absent" />,
+    () => <PermissionPromptabilityPanel commands={undefined} />,
     host,
   );
   const dispose = trackDisposer(() => {
@@ -114,7 +98,7 @@ function renderRedeemedPanel() {
   const host = document.createElement("div");
   document.body.append(host);
   const disposeSolid = render(
-    () => <PermissionPromptabilityPanel authorityState="redeemed" />,
+    () => <PermissionPromptabilityPanel commands={commands} />,
     host,
   );
   const dispose = trackDisposer(() => {

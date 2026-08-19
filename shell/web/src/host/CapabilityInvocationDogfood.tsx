@@ -1,23 +1,16 @@
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
 import { ApiClientError } from "../bridge/apiClient";
-import {
-  invokeSystemProviderProbe,
-  preflightSystemProviderProbe,
-} from "../bridge/capabilityInvocationClient";
+import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type {
   CapabilityInvocationPreflightResponse,
   CapabilityInvocationResponse,
 } from "../contracts/capabilityInvocation";
-import {
-  type ShellAuthorityBootstrapState,
-  getCommandAuthorityToken,
-} from "./shellAuthority";
 
 type ProbeState = "idle" | "running" | "succeeded" | "failed";
 
 interface CapabilityInvocationDogfoodProps {
-  authorityState: ShellAuthorityBootstrapState;
+  commands: TrustedCommandOperations | undefined;
 }
 
 export function CapabilityInvocationDogfood(
@@ -30,19 +23,15 @@ export function CapabilityInvocationDogfood(
     createSignal<CapabilityInvocationPreflightResponse>();
   const [preflightError, setPreflightError] = createSignal<string>();
   const [preflightLoading, setPreflightLoading] = createSignal(false);
-  const authorityAvailable = createMemo(
-    () =>
-      props.authorityState === "redeemed" &&
-      getCommandAuthorityToken() !== undefined,
-  );
+  const authorityAvailable = createMemo(() => props.commands !== undefined);
   const running = createMemo(() => probeState() === "running");
   const preflightReady = createMemo(
     () => preflight()?.preflightState === "ready",
   );
 
   createEffect(() => {
-    const authorityToken = getCommandAuthorityToken();
-    if (!authorityAvailable() || authorityToken === undefined) {
+    const commands = props.commands;
+    if (commands === undefined) {
       setPreflight(undefined);
       setPreflightError(undefined);
       setPreflightLoading(false);
@@ -52,7 +41,7 @@ export function CapabilityInvocationDogfood(
     setPreflight(undefined);
     setPreflightError(undefined);
     setPreflightLoading(true);
-    void preflightSystemProviderProbe({ authorityToken })
+    void commands.preflightSystemProviderProbe()
       .then((response) => {
         setPreflight(response);
       })
@@ -66,8 +55,8 @@ export function CapabilityInvocationDogfood(
   });
 
   async function invokeProbe() {
-    const authorityToken = getCommandAuthorityToken();
-    if (authorityToken === undefined) {
+    const commands = props.commands;
+    if (commands === undefined) {
       setProbeState("failed");
       setResult(undefined);
       setError("Command authority unavailable.");
@@ -79,8 +68,7 @@ export function CapabilityInvocationDogfood(
     setError(undefined);
 
     try {
-      const response = await invokeSystemProviderProbe({
-        authorityToken,
+      const response = await commands.invokeSystemProviderProbe({
         idempotencyKey: generateCapabilityInvocationIdempotencyKey(),
       });
       setResult(response);

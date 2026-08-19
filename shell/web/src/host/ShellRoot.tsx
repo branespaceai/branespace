@@ -1,26 +1,32 @@
-import { For, Show, createSignal, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
+import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
 import type { KernelStatus } from "../contracts/status";
 import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
 import { PermissionDecisionPanel } from "./PermissionDecisionPanel";
 import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";
 import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
-import {
-  type ShellAuthorityBootstrapState,
-  bootstrapShellAuthorityFromLocation,
-} from "./shellAuthority";
 import { SurfaceHost } from "./SurfaceHost";
 
-export function ShellRoot() {
+interface ShellRootProps {
+  bootstrap: ShellBootstrapResult;
+}
+
+export function ShellRoot(props: ShellRootProps) {
+  const session =
+    props.bootstrap.state === "redeemed" ? props.bootstrap.session : undefined;
+  const [authorityActive, setAuthorityActive] = createSignal(
+    session?.isActive() ?? false,
+  );
+  const commandOperations = createMemo(() =>
+    authorityActive() ? session?.commands : undefined,
+  );
   const [status, setStatus] = createSignal<KernelStatus>();
   const [error, setError] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
-  const [authorityState, setAuthorityState] =
-    createSignal<ShellAuthorityBootstrapState>("absent");
-
   async function refreshStatus() {
     setLoading(true);
     setError(undefined);
@@ -35,11 +41,17 @@ export function ShellRoot() {
     }
   }
 
+  let unsubscribeInvalidation: () => void = () => {};
   onMount(() => {
-    void bootstrapShellAuthorityFromLocation().then((result) => {
-      setAuthorityState(result.state);
-    });
+    if (session !== undefined) {
+      unsubscribeInvalidation = session.subscribeInvalidation(() => {
+        setAuthorityActive(false);
+      });
+    }
     void refreshStatus();
+  });
+  onCleanup(() => {
+    unsubscribeInvalidation();
   });
 
   return (
@@ -118,9 +130,9 @@ export function ShellRoot() {
             )}
           </Show>
         </section>
-        <CapabilityInvocationDogfood authorityState={authorityState()} />
+        <CapabilityInvocationDogfood commands={commandOperations()} />
         <PermissionDecisionPanel />
-        <PermissionPromptabilityPanel authorityState={authorityState()} />
+        <PermissionPromptabilityPanel commands={commandOperations()} />
         <PermissionGrantAuditPanel />
         <SurfaceHost />
         <OverlayHost />

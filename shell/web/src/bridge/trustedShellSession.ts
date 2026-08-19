@@ -1,0 +1,171 @@
+import {
+  ApiClientError,
+  fetchJson,
+  postJson,
+  postJsonWithoutBody,
+} from "./apiClient";
+import {
+  createCapabilityInvocationOperations,
+  type CapabilityInvocationOperations,
+} from "./capabilityInvocationClient";
+import {
+  createPermissionPromptabilityOperations,
+  type PermissionPromptabilityOperations,
+} from "./permissionPromptabilityClient";
+import {
+  createPermissionRecoveryOperations,
+  type PermissionRecoveryOperations,
+} from "./permissionRecoveryClient";
+import type {
+  TrustedRouteClient,
+  TrustedRoutePostOptions,
+  TrustedRouteRequestOptions,
+} from "./trustedRouteClient";
+import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+
+export interface TrustedCommandOperations
+  extends CapabilityInvocationOperations,
+    PermissionPromptabilityOperations,
+    PermissionRecoveryOperations {}
+
+export interface TrustedShellSession {
+  readonly commands: TrustedCommandOperations;
+  isActive(): boolean;
+  invalidate(): void;
+  subscribeInvalidation(listener: () => void): () => void;
+}
+
+interface TrustedSessionOptions {
+  apiBase?: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Owns both credentials inside one closure. Callers receive only the fixed,
+ * typed host operations admitted by Core; no raw bearer, key, signer, or
+ * generic authenticated transport escapes this module.
+ */
+export function createTrustedShellSession(
+  authorityToken: string,
+  presenterMetadata: WebShellPresenterSessionMetadata,
+  presenterKey: CryptoKey,
+  options: TrustedSessionOptions = {},
+): TrustedShellSession {
+  let retainedAuthorityToken: string | undefined = authorityToken;
+  let retainedPresenterMetadata: WebShellPresenterSessionMetadata | undefined =
+    presenterMetadata;
+  let retainedPresenterKey: CryptoKey | undefined = presenterKey;
+  const invalidationListeners = new Set<() => void>();
+
+  // Best-effort release of the factory arguments. JavaScript strings cannot be
+  // wiped, but the long-lived closure retains only the revocable references.
+  authorityToken = "";
+  presenterMetadata = undefined as never;
+  presenterKey = undefined as never;
+
+  function invalidate(): void {
+    if (
+      retainedAuthorityToken === undefined &&
+      retainedPresenterMetadata === undefined &&
+      retainedPresenterKey === undefined
+    ) {
+      return;
+    }
+    retainedAuthorityToken = undefined;
+    retainedPresenterMetadata = undefined;
+    retainedPresenterKey = undefined;
+    for (const listener of invalidationListeners) {
+      listener();
+    }
+    invalidationListeners.clear();
+  }
+
+  function isActive(): boolean {
+    return (
+      retainedAuthorityToken !== undefined &&
+      retainedPresenterMetadata !== undefined &&
+      retainedPresenterKey !== undefined
+    );
+  }
+
+  function subscribeInvalidation(listener: () => void): () => void {
+    if (!isActive()) {
+      listener();
+      return () => undefined;
+    }
+    invalidationListeners.add(listener);
+    return () => {
+      invalidationListeners.delete(listener);
+    };
+  }
+
+  function authorizedHeaders(
+    headers: Record<string, string> = {},
+  ): Record<string, string> {
+    const token = retainedAuthorityToken;
+    if (!isActive() || token === undefined) {
+      throw new Error("Command authority unavailable.");
+    }
+    return { ...headers, Authorization: `Bearer ${token}` };
+  }
+
+  async function withAuthority<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        invalidate();
+      }
+      throw error;
+    }
+  }
+
+  const routeClient: TrustedRouteClient = Object.freeze({
+    get(path: string, requestOptions: TrustedRouteRequestOptions = {}) {
+      return withAuthority(() =>
+        fetchJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+        }),
+      );
+    },
+    post(path: string, requestOptions: TrustedRoutePostOptions) {
+      return withAuthority(() =>
+        postJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          body: requestOptions.body,
+        }),
+      );
+    },
+    postWithoutBody(
+      path: string,
+      requestOptions: TrustedRouteRequestOptions = {},
+    ) {
+      return withAuthority(() =>
+        postJsonWithoutBody<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+        }),
+      );
+    },
+  });
+  const commands: TrustedCommandOperations = Object.freeze({
+    ...createCapabilityInvocationOperations(routeClient),
+    ...createPermissionPromptabilityOperations(routeClient),
+    ...createPermissionRecoveryOperations(routeClient),
+  });
+
+  return Object.freeze({
+    commands,
+    isActive,
+    invalidate,
+    subscribeInvalidation,
+  });
+}

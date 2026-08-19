@@ -1,17 +1,11 @@
 import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 
 import { ApiClientError } from "../bridge/apiClient";
-import { fetchPermissionPromptability } from "../bridge/permissionPromptabilityClient";
-import { recoverPermissionGate } from "../bridge/permissionRecoveryClient";
+import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type { PermissionPromptabilityResponse } from "../contracts/permissionPromptability";
 import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";
-import {
-  type ShellAuthorityBootstrapState,
-  getCommandAuthorityToken,
-} from "./shellAuthority";
-
 interface PermissionPromptabilityPanelProps {
-  authorityState: ShellAuthorityBootstrapState;
+  commands: TrustedCommandOperations | undefined;
 }
 
 export function PermissionPromptabilityPanel(
@@ -27,11 +21,7 @@ export function PermissionPromptabilityPanel(
   let recoverySequence = 0;
   let readSequence = 0;
 
-  const authorityAvailable = createMemo(
-    () =>
-      props.authorityState === "redeemed" &&
-      getCommandAuthorityToken() !== undefined,
-  );
+  const authorityAvailable = createMemo(() => props.commands !== undefined);
 
   const recoveryAvailable = createMemo(
     () =>
@@ -65,8 +55,8 @@ export function PermissionPromptabilityPanel(
       return;
     }
 
-    const authorityToken = getCommandAuthorityToken();
-    if (authorityToken === undefined) {
+    const commands = props.commands;
+    if (commands === undefined) {
       setSnapshot(undefined);
       setError(undefined);
       setLoading(false);
@@ -79,7 +69,7 @@ export function PermissionPromptabilityPanel(
     setError(undefined);
 
     try {
-      const response = await fetchPermissionPromptability({ authorityToken });
+      const response = await commands.fetchPermissionPromptability();
       if (readSequence === sequence) {
         setSnapshot(response);
       }
@@ -105,8 +95,8 @@ export function PermissionPromptabilityPanel(
       return;
     }
 
-    const authorityToken = getCommandAuthorityToken();
-    if (authorityToken === undefined) {
+    const commands = props.commands;
+    if (commands === undefined) {
       setRecoveryResult(undefined);
       setRecoveryError("Command authority unavailable.");
       setRecoveryLoading(false);
@@ -120,7 +110,7 @@ export function PermissionPromptabilityPanel(
     setRecoveryError(undefined);
 
     try {
-      const response = await recoverPermissionGate({ authorityToken });
+      const response = await commands.recoverPermissionGate();
       if (recoverySequence === sequence) {
         setRecoveryResult(response);
       }

@@ -1,4 +1,4 @@
-import { fetchJson, postJson } from "./apiClient";
+import type { TrustedRouteClient } from "./trustedRouteClient";
 import {
   type CapabilityInvocationPreflightResponse,
   type CapabilityInvocationResponse,
@@ -11,59 +11,56 @@ const SYSTEM_PROVIDER_PROBE_CAPABILITY = "system.provider_probe.observe";
 const SYSTEM_PROVIDER_PROBE_PROVIDER_ID =
   "ai.branespace.system.provider_probe.default";
 
-export async function invokeSystemProviderProbe(options: {
-  authorityToken: string;
-  idempotencyKey: string;
-  apiBase?: string;
-}): Promise<CapabilityInvocationResponse> {
-  const authorityToken = requireUnpaddedHeaderValue(
-    options.authorityToken,
-    "authority token",
-  );
-  const idempotencyKey = requireUnpaddedHeaderValue(
-    options.idempotencyKey,
-    "idempotency key",
-  );
-
-  const payload = await postJson<unknown>("/api/v1/capability-invocations", {
-    apiBase: options.apiBase,
-    headers: {
-      Authorization: `Bearer ${authorityToken}`,
-      "Idempotency-Key": idempotencyKey,
-    },
-    body: {
-      caller_plugin_id: SYSTEM_CALLER_PROBE_PLUGIN_ID,
-      capability_name: SYSTEM_PROVIDER_PROBE_CAPABILITY,
-      provider_id: SYSTEM_PROVIDER_PROBE_PROVIDER_ID,
-      payload: {},
-    },
-  });
-  return parseCapabilityInvocationResponse(payload);
+export interface CapabilityInvocationOperations {
+  preflightSystemProviderProbe(options?: {
+    signal?: AbortSignal;
+  }): Promise<CapabilityInvocationPreflightResponse>;
+  invokeSystemProviderProbe(options: {
+    idempotencyKey: string;
+    signal?: AbortSignal;
+  }): Promise<CapabilityInvocationResponse>;
 }
 
-export async function preflightSystemProviderProbe(options: {
-  authorityToken: string;
-  apiBase?: string;
-}): Promise<CapabilityInvocationPreflightResponse> {
-  const authorityToken = requireUnpaddedHeaderValue(
-    options.authorityToken,
-    "authority token",
-  );
-  const query = new URLSearchParams({
-    caller_plugin_id: SYSTEM_CALLER_PROBE_PLUGIN_ID,
-    capability_name: SYSTEM_PROVIDER_PROBE_CAPABILITY,
-    provider_id: SYSTEM_PROVIDER_PROBE_PROVIDER_ID,
-  });
-  const payload = await fetchJson<unknown>(
-    `/api/v1/capability-invocations/local-http-preflight?${query.toString()}`,
-    {
-      apiBase: options.apiBase,
-      headers: {
-        Authorization: `Bearer ${authorityToken}`,
-      },
+export function createCapabilityInvocationOperations(
+  client: TrustedRouteClient,
+): CapabilityInvocationOperations {
+  return Object.freeze({
+    async preflightSystemProviderProbe(
+      options: { signal?: AbortSignal } = {},
+    ) {
+      const query = new URLSearchParams({
+        caller_plugin_id: SYSTEM_CALLER_PROBE_PLUGIN_ID,
+        capability_name: SYSTEM_PROVIDER_PROBE_CAPABILITY,
+        provider_id: SYSTEM_PROVIDER_PROBE_PROVIDER_ID,
+      });
+      const payload = await client.get(
+        `/api/v1/capability-invocations/local-http-preflight?${query.toString()}`,
+        { signal: options.signal },
+      );
+      return parseCapabilityInvocationPreflightResponse(payload);
     },
-  );
-  return parseCapabilityInvocationPreflightResponse(payload);
+
+    async invokeSystemProviderProbe(options: {
+      idempotencyKey: string;
+      signal?: AbortSignal;
+    }) {
+      const idempotencyKey = requireUnpaddedHeaderValue(
+        options.idempotencyKey,
+        "idempotency key",
+      );
+      const payload = await client.post("/api/v1/capability-invocations", {
+        signal: options.signal,
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: {
+          caller_plugin_id: SYSTEM_CALLER_PROBE_PLUGIN_ID,
+          capability_name: SYSTEM_PROVIDER_PROBE_CAPABILITY,
+          provider_id: SYSTEM_PROVIDER_PROBE_PROVIDER_ID,
+          payload: {},
+        },
+      });
+      return parseCapabilityInvocationResponse(payload);
+    },
+  });
 }
 
 function requireUnpaddedHeaderValue(value: string, fieldName: string): string {

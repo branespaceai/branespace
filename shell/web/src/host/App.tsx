@@ -1,5 +1,10 @@
 import { ShellRoot } from "./ShellRoot";
+import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
 
-export function App() {
-  return <ShellRoot />;
+interface AppProps {
+  bootstrap: ShellBootstrapResult;
+}
+
+export function App(props: AppProps) {
+  return <ShellRoot bootstrap={props.bootstrap} />;
 }

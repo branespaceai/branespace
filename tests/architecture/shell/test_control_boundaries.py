@@ -257,7 +257,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             shell_root_source,
         )
         self.assertIn(
-            "<PermissionPromptabilityPanel authorityState={authorityState()} />",
+            "<PermissionPromptabilityPanel commands={commandOperations()} />",
             shell_root_source,
         )
         shell_root_forbidden_exact_symbols = (
@@ -446,25 +446,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path in sources
             if shell_web_is_test_source(SHELL_WEB_SRC_ROOT / relative_path)
         }
-        self.assertEqual(test_source_paths, {ADR_040_INTERACTION_TEST})
+        self.assertIn(ADR_040_INTERACTION_TEST, test_source_paths)
         test_source = shell_web_required_source(sources, ADR_040_INTERACTION_TEST)
 
         required_snippets = (
             'import { render } from "solid-js/web";',
             'from "vitest"',
-            'vi.mock("../bridge/permissionPromptabilityClient"',
-            'vi.mock("../bridge/permissionRecoveryClient"',
-            'vi.mock("./shellAuthority"',
+            'import type { TrustedCommandOperations } from "../bridge/trustedShellSession";',
             "<PermissionPromptabilityPanel",
-            'authorityState="redeemed"',
+            "commands={commands}",
+            "commands={undefined}",
             '"not_promptable"',
             '"promptable"',
             "queryRecoveryAction",
-            "recoverPermissionGate",
-            "fetchPermissionPromptability",
-            "getCommandAuthorityToken",
+            "recoverGate",
+            "fetchPromptability",
             "toHaveBeenCalledTimes(1)",
-            "toHaveBeenCalledWith({ authorityToken: COMMAND_AUTHORITY })",
+            "toHaveBeenCalledWith()",
             "expect(fetchPromptability).toHaveBeenCalledTimes(2)",
         )
         self.assertEqual(
@@ -501,9 +499,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "document.cookie",
             "window.location.hash",
             "branespace_handoff",
-            "invokeSystemProviderProbe",
-            "preflightSystemProviderProbe",
-            "capabilityInvocationClient",
             "/api/v1/capability-invocations",
             "Retry",
             "Replay",
@@ -531,15 +526,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             shell_root_source,
         )
         self.assertIn(
-            "<PermissionPromptabilityPanel authorityState={authorityState()} />",
+            "<PermissionPromptabilityPanel commands={commandOperations()} />",
             shell_root_source,
         )
         self.assertIn("fetchPermissionPromptability", panel_source)
-        self.assertIn("getCommandAuthorityToken", panel_source)
+        self.assertIn("props.commands", panel_source)
         self.assertIn("Permission promptability", panel_source)
         self.assertIn("Refresh", panel_source)
         self.assertIn(
-            'import { recoverPermissionGate } from "../bridge/permissionRecoveryClient";',
+            'import type { TrustedCommandOperations } from "../bridge/trustedShellSession";',
             panel_source,
         )
         self.assertIn(
@@ -581,8 +576,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert recover_gate_match is not None
         recover_gate_source = recover_gate_match.group("body")
         recover_gate_snippets = (
-            "getCommandAuthorityToken()",
-            "recoverPermissionGate({ authorityToken })",
+            "const commands = props.commands",
+            "commands.recoverPermissionGate()",
             "await refreshPromptability();",
         )
         self.assertEqual(

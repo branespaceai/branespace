@@ -1,13 +1,9 @@
-import { render } from "solid-js/web";
+import { captureAndScrubLaunchFragment } from "./bootstrap/launchFragment";
 
-import { App } from "./host/App";
-import "./styles/tokens.css";
-import "./styles/layout.css";
+const launch = captureAndScrubLaunchFragment(
+  window.location,
+  window.history,
+  document.title,
+);
 
-const root = document.getElementById("root");
-
-if (!(root instanceof HTMLElement)) {
-  throw new Error("branespace shell root element was not found.");
-}
-
-render(() => <App />, root);
+void import("./bootstrap/startShell").then(({ startShell }) => startShell(launch));

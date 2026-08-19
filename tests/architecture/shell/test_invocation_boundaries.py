@@ -10,7 +10,6 @@ from tests.support.architecture.boundary_references import (
 from tests.support.architecture.paths import (
     HTTP_FEATURES_ROOT,
     PACKAGE_ROOT,
-    PROJECT_ROOT,
 )
 from tests.support.architecture.web_shell import (
     shell_web_files_containing,
@@ -39,39 +38,59 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_web_shell_authority_handoff_is_memory_only(self) -> None:
-        shell_authority_path = PROJECT_ROOT / "shell" / "web" / "src" / "host" / "shellAuthority.ts"
-        bridge_path = PROJECT_ROOT / "shell" / "web" / "src" / "bridge" / "shellAuthorityClient.ts"
-        api_client_path = PROJECT_ROOT / "shell" / "web" / "src" / "bridge" / "apiClient.ts"
-        shell_authority_source = shell_authority_path.read_text(encoding="utf-8")
-        bridge_source = bridge_path.read_text(encoding="utf-8")
-        source = (
-            shell_authority_source + bridge_source + api_client_path.read_text(encoding="utf-8")
+        sources = shell_web_source_map()
+        launch_source = shell_web_required_source(
+            sources,
+            "bootstrap/launchFragment.ts",
         )
+        bootstrap_source = shell_web_required_source(
+            sources,
+            "bootstrap/trustedShellBootstrap.ts",
+        )
+        main_source = shell_web_required_source(sources, "main.tsx")
+        bridge_source = shell_web_required_source(
+            sources,
+            "bridge/shellAuthorityClient.ts",
+        )
+        session_source = shell_web_required_source(
+            sources,
+            "bridge/trustedShellSession.ts",
+        )
+        source = launch_source + bootstrap_source + bridge_source + session_source
         forbidden_symbols = (
             "localStorage",
             "sessionStorage",
             "indexedDB",
             "document.cookie",
-            "Authorization",
+            "getCommandAuthorityToken",
+            "getPresenterSigningKey",
+            "signPresenterBytes",
         )
 
         offenders = [symbol for symbol in forbidden_symbols if symbol in source]
 
         self.assertEqual(offenders, [])
-        self.assertIn('credentials: "omit"', source)
-        self.assertIn('cache: "no-store"', source)
-        self.assertIn("history.replaceState", source)
-        self.assertIn("branespace_handoff", source)
-        self.assertIn("/^[A-Za-z0-9_-]+$/", shell_authority_source)
-        self.assertIn("/^[A-Za-z0-9_-]+$/.test(payload.authority_token)", bridge_source)
-        valid_handoff_source = shell_authority_source.split(
-            'return { state: "absent" };',
-            maxsplit=1,
-        )[1]
+        self.assertIn("history.replaceState", launch_source)
+        self.assertIn("branespace_handoff", launch_source)
+        self.assertIn("branespace_presenter_handoff", launch_source)
+        self.assertIn("CANONICAL_BASE64URL_32", launch_source)
+        self.assertIn("commandHandoff === presenterHandoff", launch_source)
         self.assertLess(
-            valid_handoff_source.index("clearHandoffFragment(window.location, window.history);"),
-            valid_handoff_source.index("await redeemShellAuthorityHandoff(handoffCode)"),
+            main_source.index("captureAndScrubLaunchFragment("),
+            main_source.index('import("./bootstrap/startShell")'),
         )
+        self.assertLess(
+            bootstrap_source.index("await redeemShellAuthorityHandoff("),
+            bootstrap_source.index("await redeemWebShellPresenterHandoff("),
+        )
+        self.assertIn("expectedStatus: 200 | 201", bridge_source)
+        self.assertLess(
+            bridge_source.index("requireNoStore(response);"),
+            bridge_source.index("payload = await response.json();"),
+        )
+        self.assertIn('false,\n        ["sign"]', bootstrap_source)
+        self.assertIn("key.extractable", bootstrap_source)
+        self.assertNotIn("export function authorized", session_source)
 
     def test_web_shell_capability_invocation_authorization_is_narrow(self) -> None:
         sources = shell_web_source_map()
@@ -92,9 +111,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             authorization_files,
             (
-                "bridge/capabilityInvocationClient.ts",
-                "bridge/permissionPromptabilityClient.ts",
-                "bridge/permissionRecoveryClient.ts",
+                "bridge/shellAuthorityClient.ts",
+                "bridge/trustedShellSession.ts",
             ),
         )
         self.assertEqual(idempotency_files, ("bridge/capabilityInvocationClient.ts",))
@@ -169,7 +187,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = [symbol for symbol in forbidden_symbols if symbol in combined_source]
 
         self.assertEqual(offenders, [])
-        self.assertIn("getCommandAuthorityToken", dogfood_source)
+        self.assertNotIn("getCommandAuthorityToken", dogfood_source)
+        self.assertIn("props.commands", dogfood_source)
         self.assertIn("crypto.randomUUID", dogfood_source)
         self.assertIn("crypto.getRandomValues", dogfood_source)
         self.assertIn("invokeSystemProviderProbe", dogfood_source)
@@ -204,44 +223,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             self.assertEqual(symbol_offenders, ())
             self.assertIn("bridge/capabilityInvocationClient.ts", symbol_files)
 
-        option_names = shell_web_function_option_names(
-            client_source,
-            "invokeSystemProviderProbe",
-        )
-        preflight_option_names = shell_web_function_option_names(
-            client_source,
-            "preflightSystemProviderProbe",
-        )
-        generic_command_option_names = frozenset(
-            {
-                "request",
-                "body",
-                "payload",
-                "provider",
-                "providerId",
-                "provider_id",
-                "capability",
-                "capabilityName",
-                "capability_name",
-                "caller",
-                "callerPluginId",
-                "caller_plugin_id",
-            }
-        )
-
-        self.assertEqual(
-            option_names,
-            frozenset({"authorityToken", "idempotencyKey", "apiBase"}),
-        )
-        self.assertEqual(
-            preflight_option_names,
-            frozenset({"authorityToken", "apiBase"}),
-        )
-        self.assertEqual(option_names & generic_command_option_names, frozenset())
-        self.assertEqual(
-            preflight_option_names & generic_command_option_names,
-            frozenset(),
-        )
+        self.assertIn("export interface CapabilityInvocationOperations", client_source)
+        self.assertIn("idempotencyKey: string", client_source)
+        self.assertIn("signal?: AbortSignal", client_source)
+        self.assertNotIn("authorityToken", client_source)
+        self.assertNotIn("apiBase", client_source)
         self.assertRegex(client_source, r"\bpayload\s*:\s*\{\s*\}")
 
         forbidden_ui_symbols = (
@@ -297,13 +283,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             preflight_route_files,
             ("bridge/capabilityInvocationClient.ts",),
         )
-        self.assertEqual(
-            shell_web_function_option_names(
-                client_source,
-                "preflightSystemProviderProbe",
-            ),
-            frozenset({"authorityToken", "apiBase"}),
-        )
+        self.assertIn("async preflightSystemProviderProbe(", client_source)
+        self.assertNotIn("authorityToken", client_source)
         self.assertIn("preflightSystemProviderProbe", dogfood_source)
         self.assertIn("CapabilityInvocationPreflightResponse", contract_source)
         self.assertIn("preflightState: string", contract_source)
