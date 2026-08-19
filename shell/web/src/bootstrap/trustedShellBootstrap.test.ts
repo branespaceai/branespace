@@ -80,8 +80,10 @@ describe("trusted Web Shell bootstrap", () => {
     expect(Object.keys(result.session.commands).sort()).toEqual([
       "fetchPermissionPromptability",
       "invokeSystemProviderProbe",
+      "listPluginSettings",
       "preflightSystemProviderProbe",
       "recoverPermissionGate",
+      "replacePluginSettings",
     ]);
 
     const invalidated = vi.fn();

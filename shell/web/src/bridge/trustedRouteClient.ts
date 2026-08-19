@@ -15,6 +15,7 @@ export interface TrustedRoutePostOptions extends TrustedRouteRequestOptions {
 export interface TrustedRouteClient {
   get(path: string, options?: TrustedRouteRequestOptions): Promise<unknown>;
   post(path: string, options: TrustedRoutePostOptions): Promise<unknown>;
+  put(path: string, options: TrustedRoutePostOptions): Promise<unknown>;
   postWithoutBody(
     path: string,
     options?: TrustedRouteRequestOptions,

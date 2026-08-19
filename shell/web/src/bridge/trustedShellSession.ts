@@ -3,6 +3,7 @@ import {
   fetchJson,
   postJson,
   postJsonWithoutBody,
+  putJson,
 } from "./apiClient";
 import {
   createCapabilityInvocationOperations,
@@ -16,6 +17,10 @@ import {
   createPermissionRecoveryOperations,
   type PermissionRecoveryOperations,
 } from "./permissionRecoveryClient";
+import {
+  createPluginSettingsOperations,
+} from "./pluginSettingsClient";
+import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type {
   TrustedRouteClient,
   TrustedRoutePostOptions,
@@ -26,7 +31,8 @@ import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthori
 export interface TrustedCommandOperations
   extends CapabilityInvocationOperations,
     PermissionPromptabilityOperations,
-    PermissionRecoveryOperations {}
+    PermissionRecoveryOperations,
+    PluginSettingsOperations {}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -142,6 +148,17 @@ export function createTrustedShellSession(
         }),
       );
     },
+    put(path: string, requestOptions: TrustedRoutePostOptions) {
+      return withAuthority(() =>
+        putJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          body: requestOptions.body,
+        }),
+      );
+    },
     postWithoutBody(
       path: string,
       requestOptions: TrustedRouteRequestOptions = {},
@@ -160,6 +177,7 @@ export function createTrustedShellSession(
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),
+    ...createPluginSettingsOperations(routeClient),
   });
 
   return Object.freeze({

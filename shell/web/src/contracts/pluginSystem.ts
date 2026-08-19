@@ -1,0 +1,61 @@
+import type { JsonValue } from "./pluginSettings";
+
+export interface PluginLifecycleProjection {
+  readonly pluginId: string;
+  readonly name: string;
+  readonly version: string;
+  readonly sourceDiscovered: boolean;
+  readonly installed: boolean | null;
+  readonly lifecycleState: string | null;
+  readonly enabled: boolean | null;
+  readonly activated: boolean;
+  readonly runtimeLoaded: boolean;
+  readonly preflightState: string | null;
+  readonly preflightBlockers: readonly {
+    readonly code: string;
+    readonly detail: string;
+  }[];
+  readonly runtimeState: string | null;
+  readonly runtimeDetail: string | null;
+}
+
+export interface PluginInventory {
+  readonly sourceDiscoveredCount: number;
+  readonly sourceErrorCount: number;
+  readonly sourceConflictCount: number;
+  readonly lifecycleRecordCount: number;
+  readonly lifecycleError: string | null;
+  readonly activationError: string | null;
+  readonly runtimeStarted: boolean;
+  readonly entries: readonly PluginLifecycleProjection[];
+}
+
+export interface ActivatedPluginSettingsSchema {
+  readonly pluginId: string;
+  readonly schema: JsonValue;
+}
+
+export interface ActivatedSettingsCatalog {
+  readonly activatedPluginCount: number;
+  readonly settingsSchemaCount: number;
+  readonly lifecycleError: string | null;
+  readonly activationError: string | null;
+  readonly schemas: readonly ActivatedPluginSettingsSchema[];
+}
+
+export interface ContractProfile {
+  readonly profileId: string;
+  readonly contractId: string;
+  readonly capabilityName: string;
+  readonly stewardPluginId: string;
+  readonly mediaType: string;
+  readonly contractDigest: string;
+  readonly requestSchemaId: string;
+  readonly responseSchemaId: string;
+}
+
+export interface ContractProfileCatalog {
+  readonly structurallyValid: boolean;
+  readonly allReferencesResolved: boolean;
+  readonly profiles: readonly ContractProfile[];
+}

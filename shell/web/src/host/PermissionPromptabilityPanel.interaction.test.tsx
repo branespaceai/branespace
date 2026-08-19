@@ -13,6 +13,8 @@ const commands: TrustedCommandOperations = {
   invokeSystemProviderProbe: vi.fn(),
   fetchPermissionPromptability: fetchPromptability,
   recoverPermissionGate: recoverGate,
+  listPluginSettings: vi.fn(),
+  replacePluginSettings: vi.fn(),
 };
 const activeDisposers: Array<() => void> = [];
 
