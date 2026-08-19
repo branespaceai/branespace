@@ -30,6 +30,10 @@ import {
   AGENTIC_WORKSPACE_CONTRIBUTION_ID,
   agenticModuleDescriptor,
 } from "../modules/agentic/descriptor";
+import {
+  SPATIAL_FRONTEND_MODULE_ID,
+  spatialModuleDescriptor,
+} from "../modules/spatial/descriptor";
 
 interface ShellCompositionWorkspaceProps {
   agenticHost: AgenticHostOperations | undefined;
@@ -52,6 +56,13 @@ export function ShellCompositionWorkspace(
           runtime: agenticRuntimeOperations,
           commands: props.agenticHost,
         });
+      },
+    },
+    {
+      descriptor: spatialModuleDescriptor,
+      load: async () => {
+        const { createSpatialModule } = await import("../modules/spatial/module");
+        return createSpatialModule();
       },
     },
   ]);
@@ -128,6 +139,32 @@ export function ShellCompositionWorkspace(
     );
     if (descriptor !== undefined) {
       openView(descriptor, focusTab);
+    }
+  }
+
+  async function toggleSpatialModule(): Promise<void> {
+    if (busy() || safeMode()) {
+      return;
+    }
+    setBusy(true);
+    setMessage(undefined);
+    try {
+      const state = moduleSnapshots().get(SPATIAL_FRONTEND_MODULE_ID)?.state;
+      if (state === "loaded") {
+        await modules.disposeModule(SPATIAL_FRONTEND_MODULE_ID);
+        setMessage(
+          "Spatial presentation was removed without reconstructing Agentic views.",
+        );
+      } else {
+        await modules.load(SPATIAL_FRONTEND_MODULE_ID);
+        setMessage(
+          "Spatial presentation is active. This dependency-free build is using its honest DOM fallback renderer.",
+        );
+      }
+    } catch {
+      setMessage("The bundled spatial presentation could not be loaded.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -304,6 +341,16 @@ export function ShellCompositionWorkspace(
           <button
             class="workspace-action"
             type="button"
+            disabled={busy() || safeMode()}
+            onClick={() => void toggleSpatialModule()}
+          >
+            {spatialActionLabel(
+              moduleSnapshots().get(SPATIAL_FRONTEND_MODULE_ID),
+            )}
+          </button>
+          <button
+            class="workspace-action"
+            type="button"
             disabled={busy()}
             onClick={() => void toggleSafeMode()}
           >
@@ -315,6 +362,9 @@ export function ShellCompositionWorkspace(
       <div class="workspace-runtime" aria-live="polite">
         <span>
           Module: {moduleStateLabel(moduleSnapshots().get(AGENTIC_FRONTEND_MODULE_ID))}
+        </span>
+        <span>
+          Spatial: {moduleStateLabel(moduleSnapshots().get(SPATIAL_FRONTEND_MODULE_ID))}
         </span>
         <span>{viewIds().length} open view{viewIds().length === 1 ? "" : "s"}</span>
         <span>{props.agenticHost === undefined ? "Read-only" : "Command authority active"}</span>
@@ -464,4 +514,14 @@ function viewStateLabel(snapshot: FrontendViewSnapshot | undefined): string {
     return "Closing workspace…";
   }
   return "";
+}
+
+function spatialActionLabel(snapshot: FrontendModuleSnapshot | undefined): string {
+  if (snapshot?.state === "loaded") {
+    return "Disable spatial";
+  }
+  if (snapshot?.state === "loading" || snapshot?.state === "disposing") {
+    return "Spatial changing…";
+  }
+  return "Enable spatial";
 }

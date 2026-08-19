@@ -18,6 +18,13 @@
     linear-gradient(155deg, #081318 0%, #050b0e 100%);
 }
 
+.agentic-spatial-outlet {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+}
+
 .agentic-workspace::before {
   position: absolute;
   inset: 0;

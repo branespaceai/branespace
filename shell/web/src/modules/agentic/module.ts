@@ -14,6 +14,11 @@ import type {
   ModelOnlyAgentRunSubmission,
   ModelOptionCatalog,
 } from "../../contracts/agentic";
+import {
+  AGENTIC_SPATIAL_EXTENSION_TARGET,
+  type AgenticSpatialSurfaceV1,
+  type SpatialSemanticItem,
+} from "../../contracts/spatial";
 import { ApiClientError } from "../../bridge/apiClient";
 import {
   AGENTIC_FRONTEND_MODULE_ID,
@@ -56,6 +61,9 @@ export function createAgenticModule(
 
 interface WorkspaceElements {
   readonly root: HTMLElement;
+  readonly reader: HTMLElement;
+  readonly composer: HTMLElement;
+  readonly spatialOutlet: HTMLElement;
   readonly status: HTMLElement;
   readonly providerMessage: HTMLElement;
   readonly agentProvider: HTMLSelectElement;
@@ -65,6 +73,7 @@ interface WorkspaceElements {
   readonly goal: HTMLTextAreaElement;
   readonly run: HTMLButtonElement;
   readonly result: HTMLElement;
+  readonly resultSection: HTMLElement;
   readonly resultFacts: HTMLElement;
   readonly history: HTMLElement;
   readonly historyStatus: HTMLElement;
@@ -77,6 +86,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   readonly #lifecycle = new AbortController();
   readonly #requests = new Set<AbortController>();
   readonly #operations: AgenticViewOperations | undefined;
+  readonly #spatialListeners = new Set<() => void>();
   #elements: WorkspaceElements | undefined;
   #disposed = false;
   #providerSequence = 0;
@@ -102,6 +112,13 @@ class AgenticWorkspaceController implements FrontendViewController {
     const elements = buildWorkspace(this.context.view.id);
     this.#elements = elements;
     container.append(elements.root);
+    this.context.extensions.createOutlet<AgenticSpatialSurfaceV1>({
+      target: AGENTIC_SPATIAL_EXTENSION_TARGET,
+      instanceId: "agentic-spatial-surface",
+      container: elements.spatialOutlet,
+      cardinality: "one",
+      getSnapshot: () => this.spatialSurface(elements),
+    });
     this.context.abortSignal.addEventListener(
       "abort",
       () => this.abortRequests(),
@@ -150,6 +167,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   private unmount(): void {
     this.abortRequests();
     this.#lifecycle.abort();
+    this.#spatialListeners.clear();
     this.#elements?.root.remove();
     this.#elements = undefined;
   }
@@ -283,6 +301,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       "Core is admitting and executing this model-only Agent Run.",
       "working",
     );
+    this.notifySpatialChange();
     clearNode(elements.resultFacts);
     const request = this.request(RUN_DEADLINE_MS);
     try {
@@ -299,7 +318,8 @@ class AgenticWorkspaceController implements FrontendViewController {
         return;
       }
       renderSubmission(elements, submission);
-    if (submission.state === "outcome_unknown") {
+      this.notifySpatialChange();
+      if (submission.state === "outcome_unknown") {
         this.#uncertainLock = true;
       } else {
         void this.refreshHistory();
@@ -307,6 +327,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     } catch (error) {
       if (!this.#disposed) {
         renderNotice(elements.result, commandError(error), "error");
+        this.notifySpatialChange();
       }
     } finally {
       request.finish();
@@ -344,10 +365,12 @@ class AgenticWorkspaceController implements FrontendViewController {
         return;
       }
       renderHistory(elements, catalog);
+      this.notifySpatialChange();
     } catch (error) {
       if (sequence === this.#historySequence && !this.#disposed) {
         clearNode(elements.history);
         elements.historyStatus.textContent = queryError(error);
+        this.notifySpatialChange();
       }
     } finally {
       request.finish();
@@ -375,6 +398,34 @@ class AgenticWorkspaceController implements FrontendViewController {
       !elements.agentProvider.value ||
       !elements.modelProvider.value ||
       !elements.model.value;
+  }
+
+  private spatialSurface(elements: WorkspaceElements): AgenticSpatialSurfaceV1 {
+    return {
+      apiVersion: 1,
+      viewId: this.context.view.id,
+      readerRoot: elements.reader,
+      composerRoot: elements.composer,
+      getItems: () => collectSpatialItems(elements),
+      subscribe: (listener) => {
+        this.#spatialListeners.add(listener);
+        return {
+          dispose: () => {
+            this.#spatialListeners.delete(listener);
+          },
+        };
+      },
+    };
+  }
+
+  private notifySpatialChange(): void {
+    for (const listener of this.#spatialListeners) {
+      try {
+        listener();
+      } catch {
+        // A presentation enhancement cannot break the Agentic reader.
+      }
+    }
   }
 }
 
@@ -487,9 +538,14 @@ function buildWorkspace(viewId: string): WorkspaceElements {
   composer.append(form);
 
   layout.append(reader, composer);
-  root.append(header, layout);
+  const spatialOutlet = element("div", "agentic-spatial-outlet");
+  spatialOutlet.setAttribute("aria-label", "Optional spatial presentation");
+  root.append(header, layout, spatialOutlet);
   return {
     root,
+    reader,
+    composer,
+    spatialOutlet,
     status,
     providerMessage,
     agentProvider,
@@ -499,6 +555,7 @@ function buildWorkspace(viewId: string): WorkspaceElements {
     goal,
     run,
     result,
+    resultSection,
     resultFacts,
     history,
     historyStatus,
@@ -577,6 +634,7 @@ function renderSubmission(
 ): void {
   clearNode(elements.result);
   clearNode(elements.resultFacts);
+  elements.result.dataset.spatialReady = "true";
   if (submission.state === "outcome_unknown") {
     const warning = element(
       "div",
@@ -662,6 +720,9 @@ function renderHistory(
   }
   for (const run of catalog.runs) {
     const card = element("article", "agentic-history-item");
+    card.dataset.spatialId = run.jobId;
+    card.dataset.spatialTitle = `Agent Run · ${run.inspectionState}`;
+    card.dataset.spatialSummary = boundedSpatialText(run.inspectionReason);
     const header = element("header", "agentic-history-item__header");
     const state = element(
       "span",
@@ -791,4 +852,49 @@ function clearNode(node: Node): void {
   while (node.firstChild !== null) {
     node.removeChild(node.firstChild);
   }
+}
+
+function collectSpatialItems(
+  elements: WorkspaceElements,
+): readonly SpatialSemanticItem[] {
+  const items: SpatialSemanticItem[] = [];
+  if (elements.result.dataset.spatialReady === "true") {
+    items.push({
+      id: "current-agent-run-result",
+      type: "agent.run.result",
+      role: "assistant",
+      title: "Current Agent Run",
+      summary: boundedSpatialText(
+        elements.result.textContent ?? "Current Agent Run result",
+      ),
+      element: elements.resultSection,
+    });
+  }
+  for (const child of Array.from(elements.history.children).slice(0, 50)) {
+    if (!(child instanceof HTMLElement)) {
+      continue;
+    }
+    const id = child.dataset.spatialId;
+    const title = child.dataset.spatialTitle;
+    const summary = child.dataset.spatialSummary;
+    if (id === undefined || title === undefined || summary === undefined) {
+      continue;
+    }
+    items.push({
+      id: `durable-agent-run:${id}`,
+      type: "agent.run.lifecycle",
+      role: "neutral",
+      title,
+      summary,
+      element: child,
+    });
+  }
+  return items;
+}
+
+function boundedSpatialText(value: string): string {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  return normalized.length <= 280
+    ? normalized
+    : `${normalized.slice(0, 277)}…`;
 }

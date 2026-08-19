@@ -19,6 +19,65 @@ from tests.support.architecture.web_shell import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_spatial_module_is_lazy_presentation_only_and_authority_free(self) -> None:
+        sources = shell_web_source_map()
+        workspace_source = shell_web_required_source(
+            sources,
+            "host/ShellCompositionWorkspace.tsx",
+        )
+        spatial_source = shell_web_required_source(
+            sources,
+            "modules/spatial/module.ts",
+        )
+        spatial_contract_source = shell_web_required_source(
+            sources,
+            "contracts/spatial.ts",
+        )
+        descriptor_source = shell_web_required_source(
+            sources,
+            "modules/spatial/descriptor.ts",
+        )
+        target_files = shell_web_files_containing(
+            sources,
+            "ai.branespace.agentic.spatial-surface.v1",
+        )
+
+        self.assertEqual(
+            target_files,
+            ("contracts/spatial.ts",),
+        )
+        self.assertIn(
+            'await import("../modules/spatial/module")',
+            workspace_source,
+        )
+        self.assertNotIn(
+            'from "../modules/spatial/module"',
+            workspace_source,
+        )
+        self.assertIn("views: []", descriptor_source)
+        self.assertIn("AGENTIC_SPATIAL_EXTENSION_TARGET", spatial_source)
+        self.assertIn("presentation-only seam", spatial_contract_source)
+        guarded_source = spatial_source + spatial_contract_source
+        forbidden_symbols = (
+            "/api/",
+            "fetch(",
+            "Authorization",
+            "Idempotency-Key",
+            "AgenticHostOperations",
+            "TrustedRouteClient",
+            "innerHTML",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "branespace_handoff",
+            "WebShellPresenter",
+        )
+        self.assertEqual(
+            [symbol for symbol in forbidden_symbols if symbol in guarded_source],
+            [],
+        )
+
     def test_web_shell_does_not_expose_permission_prompt_or_recovery_controls(
         self,
     ) -> None:
