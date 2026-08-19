@@ -347,9 +347,53 @@ class HttpAgentRunTests(unittest.TestCase):
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             content="not-json",
         )
+        duplicate_authority = client.post(
+            PATH,
+            headers=[
+                ("Authorization", "Bearer local-secret"),
+                ("Authorization", "Bearer wrong"),
+                ("Idempotency-Key", "agent-http-request-1"),
+            ],
+            json=request_body(goal="goal"),
+        )
+        duplicate_idempotency = client.post(
+            PATH,
+            headers=[
+                ("Authorization", "Bearer local-secret"),
+                ("Idempotency-Key", "agent-http-request-1"),
+                ("Idempotency-Key", "agent-http-request-2"),
+            ],
+            json=request_body(goal="goal"),
+        )
+        authority_collision = client.post(
+            PATH,
+            headers={
+                **AUTHORIZATION,
+                "Idempotency-Key": "local-secret",
+            },
+            json=request_body(goal="goal"),
+        )
+        oversized = client.post(
+            PATH,
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            content=b"{" + (b" " * 65_536),
+        )
 
         self.assertEqual(missing_key.status_code, 422)
         self.assertEqual(malformed.status_code, 400)
+        self.assertEqual(duplicate_authority.status_code, 401)
+        self.assertEqual(duplicate_idempotency.status_code, 422)
+        self.assertEqual(authority_collision.status_code, 422)
+        self.assertEqual(oversized.status_code, 413)
+        for response in (
+            missing_key,
+            malformed,
+            duplicate_authority,
+            duplicate_idempotency,
+            authority_collision,
+            oversized,
+        ):
+            self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("not-json", malformed.text)
 
     def test_generic_capability_endpoint_still_rejects_agent_run(self) -> None:
@@ -434,6 +478,9 @@ class _AllowingVerifier:
             reason="allowed",
             authority_scope="test",
         )
+
+    def idempotency_key_collides_with_authority(self, *, idempotency_key: str) -> bool:
+        return idempotency_key in {"local-secret", "Bearer local-secret"}
 
 
 class _FailIfInvokedCommand:

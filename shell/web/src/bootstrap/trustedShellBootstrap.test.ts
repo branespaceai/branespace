@@ -78,6 +78,7 @@ describe("trusted Web Shell bootstrap", () => {
       "subscribeInvalidation",
     ]);
     expect(Object.keys(result.session.commands).sort()).toEqual([
+      "bindAgenticView",
       "fetchPermissionPromptability",
       "invokeSystemProviderProbe",
       "listPluginSettings",

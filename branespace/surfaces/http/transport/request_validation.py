@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
@@ -43,6 +45,55 @@ async def parse_json_body(
             detail="Malformed JSON request body.",
             headers=_copy_headers(headers),
         ) from exc
+
+
+async def parse_bounded_json_body(
+    request: Request,
+    *,
+    maximum_bytes: int,
+    headers: dict[str, str] | None = None,
+) -> object:
+    if type(maximum_bytes) is not int or maximum_bytes < 1:
+        raise ValueError("maximum_bytes must be a positive integer.")
+    body = bytearray()
+    try:
+        try:
+            async for chunk in request.stream():
+                if type(chunk) is not bytes:
+                    raise ValueError("request body chunk is invalid.")
+                if len(body) + len(chunk) > maximum_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="JSON request body is too large.",
+                        headers=_copy_headers(headers),
+                    )
+                body.extend(chunk)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Malformed JSON request body.",
+                headers=_copy_headers(headers),
+            ) from exc
+        if not body:
+            raise HTTPException(
+                status_code=400,
+                detail="Malformed JSON request body.",
+                headers=_copy_headers(headers),
+            )
+        try:
+            return json.loads(bytes(body))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Malformed JSON request body.",
+                headers=_copy_headers(headers),
+            ) from exc
+    finally:
+        for index in range(len(body)):
+            body[index] = 0
+        body.clear()
 
 
 def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:

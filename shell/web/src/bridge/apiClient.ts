@@ -1,4 +1,11 @@
-export type ApiClientErrorKind = "http" | "invalid_json" | "network";
+export type ApiClientErrorKind =
+  | "http"
+  | "invalid_json"
+  | "network"
+  | "aborted"
+  | "response_too_large";
+
+const DEFAULT_MAX_RESPONSE_BYTES = 4_194_304;
 
 export class ApiClientError extends Error {
   readonly kind: ApiClientErrorKind;
@@ -17,6 +24,8 @@ export interface JsonRequestOptions {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  acceptedStatuses?: readonly number[];
+  maxResponseBytes?: number;
 }
 
 export interface JsonPostRequestOptions extends JsonRequestOptions {
@@ -44,26 +53,10 @@ export async function fetchJson<T>(
       signal: options.signal,
     });
   } catch {
-    throw new ApiClientError("Unable to reach the local branespace node.", "network");
+    throw requestFailure(options.signal);
   }
 
-  if (!response.ok) {
-    throw new ApiClientError(
-      `The local branespace node returned HTTP ${response.status}.`,
-      "http",
-      response.status,
-    );
-  }
-
-  try {
-    return (await response.json()) as T;
-  } catch {
-    throw new ApiClientError(
-      "The local branespace node returned invalid JSON.",
-      "invalid_json",
-      response.status,
-    );
-  }
+  return parseJsonResponse<T>(response, options);
 }
 
 export async function postJson<T>(
@@ -87,26 +80,10 @@ export async function postJson<T>(
       signal: options.signal,
     });
   } catch {
-    throw new ApiClientError("Unable to reach the local branespace node.", "network");
+    throw requestFailure(options.signal);
   }
 
-  if (!response.ok) {
-    throw new ApiClientError(
-      `The local branespace node returned HTTP ${response.status}.`,
-      "http",
-      response.status,
-    );
-  }
-
-  try {
-    return (await response.json()) as T;
-  } catch {
-    throw new ApiClientError(
-      "The local branespace node returned invalid JSON.",
-      "invalid_json",
-      response.status,
-    );
-  }
+  return parseJsonResponse<T>(response, options);
 }
 
 export async function putJson<T>(
@@ -135,10 +112,10 @@ export async function postJsonWithoutBody<T>(
       signal: options.signal,
     });
   } catch {
-    throw new ApiClientError("Unable to reach the local branespace node.", "network");
+    throw requestFailure(options.signal);
   }
 
-  return parseJsonResponse<T>(response);
+  return parseJsonResponse<T>(response, options);
 }
 
 async function sendJson<T>(
@@ -163,14 +140,20 @@ async function sendJson<T>(
       signal: options.signal,
     });
   } catch {
-    throw new ApiClientError("Unable to reach the local branespace node.", "network");
+    throw requestFailure(options.signal);
   }
 
-  return parseJsonResponse<T>(response);
+  return parseJsonResponse<T>(response, options);
 }
 
-async function parseJsonResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
+async function parseJsonResponse<T>(
+  response: Response,
+  options: JsonRequestOptions,
+): Promise<T> {
+  if (
+    !response.ok &&
+    !(options.acceptedStatuses ?? []).includes(response.status)
+  ) {
     throw new ApiClientError(
       `The local branespace node returned HTTP ${response.status}.`,
       "http",
@@ -178,8 +161,26 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
     );
   }
 
+  const maximum = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isInteger(maximum) || maximum < 1) {
+    throw new TypeError("JSON response bound is invalid.");
+  }
+  const declaredLength = response.headers.get("Content-Length");
+  if (
+    declaredLength !== null &&
+    /^[0-9]+$/.test(declaredLength) &&
+    Number(declaredLength) > maximum
+  ) {
+    throw new ApiClientError(
+      "The local branespace node returned an oversized response.",
+      "response_too_large",
+      response.status,
+    );
+  }
+
+  let source: string;
   try {
-    return (await response.json()) as T;
+    source = await response.text();
   } catch {
     throw new ApiClientError(
       "The local branespace node returned invalid JSON.",
@@ -187,6 +188,31 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
       response.status,
     );
   }
+  if (new TextEncoder().encode(source).byteLength > maximum) {
+    throw new ApiClientError(
+      "The local branespace node returned an oversized response.",
+      "response_too_large",
+      response.status,
+    );
+  }
+  try {
+    return JSON.parse(source) as T;
+  } catch {
+    throw new ApiClientError(
+      "The local branespace node returned invalid JSON.",
+      "invalid_json",
+      response.status,
+    );
+  }
+}
+
+function requestFailure(signal: AbortSignal | undefined): ApiClientError {
+  return signal?.aborted === true
+    ? new ApiClientError("The local request was cancelled.", "aborted")
+    : new ApiClientError(
+        "Unable to reach the local branespace node.",
+        "network",
+      );
 }
 
 function requestUrl(path: string, apiBase = ""): string {

@@ -226,15 +226,29 @@ class HttpEventSurfaceTests(unittest.TestCase):
                 "/api/v1/events?after_sequence=private-query-sentinel&limit=0",
                 headers=AUTHORIZATION,
             )
+            duplicate_authority = client.get(
+                "/api/v1/events",
+                headers=[
+                    ("Authorization", "Bearer local-secret"),
+                    ("Authorization", "Bearer wrong"),
+                ],
+            )
             authorized = client.get("/api/v1/events", headers=AUTHORIZATION)
 
         self.assertEqual(unauthorized.status_code, 401)
         self.assertEqual(authorized_invalid.status_code, 422)
-        for response in (unauthorized, authorized_invalid, authorized):
+        self.assertEqual(duplicate_authority.status_code, 401)
+        for response in (
+            unauthorized,
+            authorized_invalid,
+            duplicate_authority,
+            authorized,
+        ):
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertNotIn("private-query-sentinel", response.text)
         self.assertNotIn("private-settings-sentinel", unauthorized.text)
         self.assertNotIn("private-settings-sentinel", authorized_invalid.text)
+        self.assertNotIn("private-settings-sentinel", duplicate_authority.text)
         self.assertEqual(authorized.status_code, 200)
         self.assertIn("private-settings-sentinel", authorized.text)
 

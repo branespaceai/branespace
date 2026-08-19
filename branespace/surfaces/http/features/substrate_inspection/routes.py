@@ -51,7 +51,7 @@ MAX_SQLITE_INTEGER = 2**63 - 1
 def get_events(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     require_authority(services, authorization)
     after_sequence = require_query_integer(
@@ -80,14 +80,22 @@ def get_events(
     )
 
 
-def require_authority(services: HttpServices, authorization: str | None) -> str:
+def require_authority(services: HttpServices, authorization: list[str] | None) -> str:
     verifier = services.local_http_command_authority_verifier
     if verifier is None:
         raise_http_error(
             503,
             "Local HTTP command authority verifier was not configured.",
         )
-    authority = verifier.verify(authorization_header=authorization)
+    if type(authorization) is not list or len(authorization) != 1:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    authorization_header = authorization[0]
+    if type(authorization_header) is not str:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    try:
+        authority = verifier.verify(authorization_header=authorization_header)
+    except Exception:
+        raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
     if not authority.allowed:
         raise_http_error(401, authority.reason)
     if authority.authority_scope is None:

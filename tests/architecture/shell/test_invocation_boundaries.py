@@ -106,8 +106,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "/api/v1/capability-invocations",
         )
+        agent_run_route_files = shell_web_files_containing(
+            sources,
+            '"/api/v1/agent-runs"',
+        )
 
         self.assertEqual(invocation_route_files, ("bridge/capabilityInvocationClient.ts",))
+        self.assertEqual(agent_run_route_files, ("bridge/agenticClient.ts",))
         self.assertEqual(
             authorization_files,
             (
@@ -115,7 +120,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "bridge/trustedShellSession.ts",
             ),
         )
-        self.assertEqual(idempotency_files, ("bridge/capabilityInvocationClient.ts",))
+        self.assertEqual(
+            idempotency_files,
+            (
+                "bridge/agenticClient.ts",
+                "bridge/capabilityInvocationClient.ts",
+            ),
+        )
         capability_client_source = shell_web_required_source(
             sources,
             "bridge/capabilityInvocationClient.ts",

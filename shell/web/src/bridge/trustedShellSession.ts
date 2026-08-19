@@ -20,6 +20,8 @@ import {
 import {
   createPluginSettingsOperations,
 } from "./pluginSettingsClient";
+import { createAgenticHostOperations } from "./agenticClient";
+import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type {
   TrustedRouteClient,
@@ -32,7 +34,8 @@ export interface TrustedCommandOperations
   extends CapabilityInvocationOperations,
     PermissionPromptabilityOperations,
     PermissionRecoveryOperations,
-    PluginSettingsOperations {}
+    PluginSettingsOperations,
+    AgenticHostOperations {}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -61,6 +64,7 @@ export function createTrustedShellSession(
   let retainedPresenterMetadata: WebShellPresenterSessionMetadata | undefined =
     presenterMetadata;
   let retainedPresenterKey: CryptoKey | undefined = presenterKey;
+  let clearAgenticAttempts: () => void = () => undefined;
   const invalidationListeners = new Set<() => void>();
 
   // Best-effort release of the factory arguments. JavaScript strings cannot be
@@ -80,6 +84,7 @@ export function createTrustedShellSession(
     retainedAuthorityToken = undefined;
     retainedPresenterMetadata = undefined;
     retainedPresenterKey = undefined;
+    clearAgenticAttempts();
     for (const listener of invalidationListeners) {
       listener();
     }
@@ -134,6 +139,8 @@ export function createTrustedShellSession(
           fetchImpl: options.fetchImpl,
           signal: requestOptions.signal,
           headers: authorizedHeaders(requestOptions.headers),
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
         }),
       );
     },
@@ -145,6 +152,8 @@ export function createTrustedShellSession(
           signal: requestOptions.signal,
           headers: authorizedHeaders(requestOptions.headers),
           body: requestOptions.body,
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
         }),
       );
     },
@@ -156,6 +165,8 @@ export function createTrustedShellSession(
           signal: requestOptions.signal,
           headers: authorizedHeaders(requestOptions.headers),
           body: requestOptions.body,
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
         }),
       );
     },
@@ -169,15 +180,20 @@ export function createTrustedShellSession(
           fetchImpl: options.fetchImpl,
           signal: requestOptions.signal,
           headers: authorizedHeaders(requestOptions.headers),
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
         }),
       );
     },
   });
+  const agentic = createAgenticHostOperations(routeClient);
+  clearAgenticAttempts = agentic.clear;
   const commands: TrustedCommandOperations = Object.freeze({
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
+    ...agentic.operations,
   });
 
   return Object.freeze({

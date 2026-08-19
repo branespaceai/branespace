@@ -134,7 +134,10 @@ export function ShellRoot(props: ShellRootProps) {
         <PermissionDecisionPanel />
         <PermissionPromptabilityPanel commands={commandOperations()} />
         <PermissionGrantAuditPanel />
-        <SurfaceHost pluginSettings={commandOperations()} />
+        <SurfaceHost
+          pluginSettings={commandOperations()}
+          agenticHost={commandOperations()}
+        />
         <OverlayHost />
       </main>
     </div>

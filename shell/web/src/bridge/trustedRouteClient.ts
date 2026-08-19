@@ -1,6 +1,8 @@
 export interface TrustedRouteRequestOptions {
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  acceptedStatuses?: readonly number[];
+  maxResponseBytes?: number;
 }
 
 export interface TrustedRoutePostOptions extends TrustedRouteRequestOptions {
