@@ -25,6 +25,7 @@ from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.services.plugins.activation import (
     PluginActivationStatus,
     activation_statuses_from_events,
+    manifest_contract_digest,
     plugin_is_currently_activated,
 )
 from branespace.kernel.services.plugins.activation_preflight import (
@@ -222,7 +223,12 @@ def plugin_list_entry(
         version=plugin_version(source_record, lifecycle_record),
         source_discovered=source_record is not None,
         manifest_path=None if source_record is None else source_record.manifest_path,
+        source_version=None if source_record is None else source_record.manifest.version,
+        source_manifest_digest=(
+            None if source_record is None else manifest_contract_digest(source_record.manifest)
+        ),
         installed=installed,
+        lifecycle_version=None if lifecycle_record is None else lifecycle_record.version,
         lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
         enabled=enabled,
         activated=activated,

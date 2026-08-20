@@ -149,7 +149,7 @@ kernel truth, storage, and package boundaries
 ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005
 
 human-facing local surfaces
-ADR-005 -> ADR-006 -> ADR-040 -> ADR-042
+ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126
 
 plugin source, lifecycle, runtime, and contracts
 ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064
@@ -173,6 +173,9 @@ ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105
 
 composite providers, durable agent runs, and plugin-owned Memory
 ADR-115 -> ADR-116 -> ADR-121 -> ADR-123
+
+contract-specific Agentic composition presets
+ADR-097 -> ADR-116 -> ADR-127
 
 plugin-owned computer execution
 ADR-004 -> ADR-097 -> ADR-122 -> ADR-123
@@ -270,6 +273,19 @@ the selected CLI or HTTP sink. Unselected v1 stays byte-exact. HTTP finalizes
 one content-free durable release claim before one handoff; it never persists or
 replays candidate content, and acceptance alone grants no production eligibility.
 
+ADR-126 makes the production Web Shell a separately pinned artifact served by
+its own loopback process. The browser uses that process as its sole Origin and
+reaches Core only through a relative same-origin `/api` proxy. Core artifacts
+do not absorb the Shell asset tree, and Node/Vite remain build-time rather than
+ordinary-user runtime requirements.
+
+ADR-127 admits the first saved binding-profile family only for
+`agent.run.single_move.model_only.v1`. Its event-first presets and optional
+global default retain exact agent-provider and model-provider/model intent,
+but are never authority, connection selection, runtime compatibility, or an
+operation binding. It creates no universal profile table or precedence
+lattice.
+
 ## Proposed Decisions
 
 None.
@@ -288,7 +304,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `126`.
+permanently reserved. The next eligible number is `128`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

@@ -9,13 +9,25 @@ import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 const fetchPromptability = vi.fn<TrustedCommandOperations["fetchPermissionPromptability"]>();
 const recoverGate = vi.fn<TrustedCommandOperations["recoverPermissionGate"]>();
 const commands: TrustedCommandOperations = {
+  installPlugin: vi.fn(),
+  enablePlugin: vi.fn(),
+  disablePlugin: vi.fn(),
+  activatePlugin: vi.fn(),
   bindAgenticView: vi.fn(),
   preflightSystemProviderProbe: vi.fn(),
   invokeSystemProviderProbe: vi.fn(),
   fetchPermissionPromptability: fetchPromptability,
   recoverPermissionGate: recoverGate,
   listPluginSettings: vi.fn(),
-  replacePluginSettings: vi.fn(),
+      replacePluginSettings: vi.fn(),
+      inspectOnboarding: vi.fn(),
+      onboardConnection: vi.fn(),
+      listCompositionPresets: vi.fn(),
+      createCompositionPreset: vi.fn(),
+      setDefaultCompositionPreset: vi.fn(),
+      replaceCompositionPreset: vi.fn(),
+      deleteCompositionPreset: vi.fn(),
+      clearDefaultCompositionPreset: vi.fn(),
 };
 const activeDisposers: Array<() => void> = [];
 

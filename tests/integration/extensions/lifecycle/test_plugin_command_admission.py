@@ -7,9 +7,6 @@ from json import dumps
 from pathlib import Path
 
 from branespace.app.services.plugin_management.lifecycle.commands import (
-    PluginActivationCommandError,
-    PluginInstallError,
-    PluginLifecycleChangeError,
     activate_plugin,
     disable_plugin,
     enable_plugin,
@@ -39,7 +36,7 @@ class PluginCommandAdmissionTests(unittest.TestCase):
         self.assertEqual(plugins.PLUGIN_DISABLE_COMMAND, "kernel.plugins.disable")
         self.assertEqual(plugins.PLUGIN_ACTIVATE_COMMAND, "kernel.plugins.activate")
 
-    def test_install_denies_http_origin_before_lifecycle_or_event_writes(self) -> None:
+    def test_install_admits_http_origin_through_the_existing_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -49,21 +46,18 @@ class PluginCommandAdmissionTests(unittest.TestCase):
                 plugin_id=PLUGIN_ID,
             )
 
-            with self.assertRaisesRegex(
-                PluginInstallError,
-                "command kernel.plugins.install is not allowed from origin local.http",
-            ):
-                install_plugin(
-                    home=app_home,
-                    plugin_id=PLUGIN_ID,
-                    plugin_source_roots=(plugin_source_root,),
-                    command_origin=HTTP_ORIGIN,
-                )
+            result = install_plugin(
+                home=app_home,
+                plugin_id=PLUGIN_ID,
+                plugin_source_roots=(plugin_source_root,),
+                command_origin=HTTP_ORIGIN,
+            )
 
-            self.assertEqual(lifecycle_records(app_home), ())
-            self.assertEqual(event_types(app_home), ())
+            self.assertEqual(result.plugin_id, PLUGIN_ID)
+            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED})
+            self.assertEqual(event_types(app_home), ("kernel.plugin.installed",))
 
-    def test_enable_denies_http_origin_before_lifecycle_or_event_writes(self) -> None:
+    def test_enable_admits_http_origin_through_the_existing_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -79,22 +73,19 @@ class PluginCommandAdmissionTests(unittest.TestCase):
                 state=PluginLifecycleState.INSTALLED,
             )
 
-            with self.assertRaisesRegex(
-                PluginLifecycleChangeError,
-                "command kernel.plugins.enable is not allowed from origin local.http",
-            ):
-                enable_plugin(
-                    home=app_home,
-                    plugin_id=PLUGIN_ID,
-                    command_origin=HTTP_ORIGIN,
-                )
+            result = enable_plugin(
+                home=app_home,
+                plugin_id=PLUGIN_ID,
+                command_origin=HTTP_ORIGIN,
+            )
 
             self.assertEqual(
-                lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED}
+                lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED}
             )
-            self.assertEqual(event_types(app_home), ())
+            self.assertTrue(result.changed)
+            self.assertEqual(event_types(app_home), ("kernel.plugin.enabled",))
 
-    def test_disable_denies_http_origin_before_lifecycle_or_event_writes(self) -> None:
+    def test_disable_admits_http_origin_through_the_existing_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -110,20 +101,17 @@ class PluginCommandAdmissionTests(unittest.TestCase):
                 state=PluginLifecycleState.ENABLED,
             )
 
-            with self.assertRaisesRegex(
-                PluginLifecycleChangeError,
-                "command kernel.plugins.disable is not allowed from origin local.http",
-            ):
-                disable_plugin(
-                    home=app_home,
-                    plugin_id=PLUGIN_ID,
-                    command_origin=HTTP_ORIGIN,
-                )
+            result = disable_plugin(
+                home=app_home,
+                plugin_id=PLUGIN_ID,
+                command_origin=HTTP_ORIGIN,
+            )
 
-            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
-            self.assertEqual(event_types(app_home), ())
+            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.DISABLED})
+            self.assertTrue(result.changed)
+            self.assertEqual(event_types(app_home), ("kernel.plugin.disabled",))
 
-    def test_activate_denies_http_origin_before_plugin_migration_database_is_created(
+    def test_activate_admits_http_origin_through_the_existing_command(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -154,20 +142,23 @@ class PluginCommandAdmissionTests(unittest.TestCase):
             )
             plugin_db_path = plugin_database_path(app_home, plugin_id=PLUGIN_ID)
 
-            with self.assertRaisesRegex(
-                PluginActivationCommandError,
-                "command kernel.plugins.activate is not allowed from origin local.http",
-            ):
-                activate_plugin(
-                    home=app_home,
-                    plugin_id=PLUGIN_ID,
-                    plugin_source_roots=(plugin_source_root,),
-                    command_origin=HTTP_ORIGIN,
-                )
+            result = activate_plugin(
+                home=app_home,
+                plugin_id=PLUGIN_ID,
+                plugin_source_roots=(plugin_source_root,),
+                command_origin=HTTP_ORIGIN,
+            )
 
-            self.assertFalse(plugin_db_path.exists())
+            self.assertTrue(result.activated)
+            self.assertTrue(plugin_db_path.exists())
             self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
-            self.assertEqual(event_types(app_home), ())
+            self.assertEqual(
+                event_types(app_home),
+                (
+                    "kernel.plugin.migration.succeeded",
+                    "kernel.plugin.activation.succeeded",
+                ),
+            )
 
 
 def initialized_home(root: Path) -> Path:
@@ -190,7 +181,7 @@ def write_manifest(
                 "name": "Fixture Provider",
                 "version": "0.1.0",
                 "type": "feature",
-                "entrypoints": {},
+                "entrypoints": {"python": "fixture_runtime:Plugin"},
                 "capabilities": {
                     "provides": [],
                     "requires": [],

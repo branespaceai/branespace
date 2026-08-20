@@ -41,7 +41,7 @@ describe("Shell contribution workspace", () => {
     queryButton(host, "Enable spatial")?.click();
     await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
     expect(host.textContent).toContain("Spatial: loaded");
-    expect(host.textContent).toContain("fallback renderer");
+    expect(host.textContent).toContain("accessible DOM fallback");
     const menuItem = host.querySelector<HTMLButtonElement>("[role='menuitem']");
     expect(menuItem?.textContent).toContain("Agentic");
     menuItem?.click();

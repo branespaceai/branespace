@@ -4,13 +4,16 @@ from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsValidationError as DomainPluginSettingsValidationError,
 )
 from branespace.kernel.domain.extensions.plugin_settings import validate_plugin_settings_plugin_id
+from branespace.kernel.domain.governance.http_command_authority import (
+    LocalHttpCommandAuthorityDecision,
+)
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.plugin_management.catalog_schemas import (
@@ -21,11 +24,20 @@ from branespace.surfaces.http.features.plugin_management.catalog_schemas import 
 )
 from branespace.surfaces.http.features.plugin_management.contracts import (
     PluginContractCatalogProjectionLimitExceeded,
+    PluginLifecycleCommand,
+    PluginLifecycleCommandRejected,
+    PluginLifecycleIdentityConflict,
     PluginSettingsEndpoint,
     PluginSettingsNotFound,
     PluginSettingsRevisionConflict,
     PluginSettingsUnavailable,
     PluginSettingsValidationRejected,
+)
+from branespace.surfaces.http.features.plugin_management.lifecycle_schemas import (
+    PluginActivationCommandResponse,
+    PluginInstallCommandResponse,
+    PluginLifecycleChangeResponse,
+    PluginLifecycleIdentityRequest,
 )
 from branespace.surfaces.http.features.plugin_management.settings_schemas import (
     PluginSettingsListResponse,
@@ -34,6 +46,7 @@ from branespace.surfaces.http.features.plugin_management.settings_schemas import
     PluginSettingsSchemaCatalogResponse,
 )
 from branespace.surfaces.http.transport.request_validation import (
+    parse_bounded_json_body,
     parse_json_body,
     require_optional_unpadded_request_string,
     sanitized_validation_errors,
@@ -85,13 +98,14 @@ plugin_settings_router = APIRouter(prefix="/api/v1/plugin-settings", tags=["plug
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 DEFAULT_PLUGIN_SETTINGS_LIST_LIMIT = 50
 MAX_PLUGIN_SETTINGS_LIST_LIMIT = 100
+MAX_PLUGIN_LIFECYCLE_REQUEST_BYTES = 2_048
 
 
 @plugin_settings_router.get("", response_model=PluginSettingsListResponse)
 def get_plugin_settings_list(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     require_authority(services, authorization)
     limit = require_list_limit(request)
@@ -108,7 +122,7 @@ def get_plugin_settings_list(
 def get_plugin_settings(
     plugin_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     require_authority(services, authorization)
     validated_plugin_id = require_plugin_id(plugin_id)
@@ -128,7 +142,7 @@ async def put_plugin_settings(
     request: Request,
     plugin_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     require_authority(services, authorization)
     validated_plugin_id = require_plugin_id(plugin_id)
@@ -159,14 +173,24 @@ def require_plugin_settings_service(services: HttpServices) -> PluginSettingsEnd
     return service
 
 
-def require_authority(services: HttpServices, authorization: str | None) -> str:
+def require_authority(services: HttpServices, authorization: list[str] | None) -> str:
     verifier = services.local_http_command_authority_verifier
     if verifier is None:
         raise_http_error(
             503,
             "Local HTTP command authority verifier was not configured.",
         )
-    authority = verifier.verify(authorization_header=authorization)
+    if type(authorization) is not list or len(authorization) != 1:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    authorization_header = authorization[0]
+    if type(authorization_header) is not str:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    try:
+        authority = verifier.verify(authorization_header=authorization_header)
+        if type(authority) is not LocalHttpCommandAuthorityDecision:
+            raise TypeError
+    except Exception:
+        raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
     if not authority.allowed:
         raise_http_error(401, authority.reason)
     if authority.authority_scope is None:
@@ -284,3 +308,175 @@ def get_plugin_preflight(
             detail="Plugin preflight service was not configured.",
         )
     return PluginPreflightResponse.from_projection(reader.preflight())
+
+
+@plugins_router.post(
+    "/plugins/{plugin_id}/install",
+    response_model=PluginInstallCommandResponse,
+)
+async def post_plugin_install(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    validated_plugin_id = require_plugin_id(plugin_id)
+    identity = await parse_plugin_lifecycle_identity(request)
+    command = require_plugin_lifecycle_command(services)
+    try:
+        projection = await run_in_threadpool(
+            command.install,
+            plugin_id=validated_plugin_id,
+            **plugin_lifecycle_identity_arguments(identity),
+        )
+    except PluginLifecycleIdentityConflict:
+        raise_http_error(409, "Plugin lifecycle identity conflict.")
+    except PluginLifecycleCommandRejected:
+        raise_http_error(422, "Plugin install was rejected.")
+    return no_store_model(PluginInstallCommandResponse.from_projection(projection))
+
+
+@plugins_router.post(
+    "/plugins/{plugin_id}/enable",
+    response_model=PluginLifecycleChangeResponse,
+)
+async def post_plugin_enable(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    return await post_plugin_lifecycle_change(
+        request=request,
+        plugin_id=plugin_id,
+        services=services,
+        authorization=authorization,
+        operation="enable",
+    )
+
+
+@plugins_router.post(
+    "/plugins/{plugin_id}/disable",
+    response_model=PluginLifecycleChangeResponse,
+)
+async def post_plugin_disable(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    return await post_plugin_lifecycle_change(
+        request=request,
+        plugin_id=plugin_id,
+        services=services,
+        authorization=authorization,
+        operation="disable",
+    )
+
+
+async def post_plugin_lifecycle_change(
+    *,
+    request: Request,
+    plugin_id: str,
+    services: HttpServices,
+    authorization: list[str] | None,
+    operation: str,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    validated_plugin_id = require_plugin_id(plugin_id)
+    identity = await parse_plugin_lifecycle_identity(request)
+    command = require_plugin_lifecycle_command(services)
+    change = command.enable if operation == "enable" else command.disable
+    try:
+        projection = await run_in_threadpool(
+            change,
+            plugin_id=validated_plugin_id,
+            **plugin_lifecycle_identity_arguments(identity),
+        )
+    except PluginLifecycleIdentityConflict:
+        raise_http_error(409, "Plugin lifecycle identity conflict.")
+    except PluginLifecycleCommandRejected:
+        raise_http_error(422, f"Plugin {operation} was rejected.")
+    return no_store_model(PluginLifecycleChangeResponse.from_projection(projection))
+
+
+@plugins_router.post(
+    "/plugins/{plugin_id}/activate",
+    response_model=PluginActivationCommandResponse,
+)
+async def post_plugin_activate(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    validated_plugin_id = require_plugin_id(plugin_id)
+    identity = await parse_plugin_lifecycle_identity(request)
+    command = require_plugin_lifecycle_command(services)
+    try:
+        projection = await run_in_threadpool(
+            command.activate,
+            plugin_id=validated_plugin_id,
+            **plugin_lifecycle_identity_arguments(identity),
+        )
+    except PluginLifecycleIdentityConflict:
+        raise_http_error(409, "Plugin lifecycle identity conflict.")
+    except PluginLifecycleCommandRejected:
+        raise_http_error(422, "Plugin activation was rejected.")
+    return no_store_model(PluginActivationCommandResponse.from_projection(projection))
+
+
+def require_plugin_lifecycle_command(services: HttpServices) -> PluginLifecycleCommand:
+    command = services.plugin_lifecycle_command
+    if command is None:
+        raise_http_error(503, "Plugin lifecycle command service was not configured.")
+    return command
+
+
+async def parse_plugin_lifecycle_identity(
+    request: Request,
+) -> PluginLifecycleIdentityRequest:
+    body = await parse_bounded_json_body(
+        request,
+        maximum_bytes=MAX_PLUGIN_LIFECYCLE_REQUEST_BYTES,
+        headers=NO_STORE_HEADERS,
+    )
+    try:
+        identity = PluginLifecycleIdentityRequest.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=NO_STORE_HEADERS,
+        ) from None
+    require_optional_unpadded_request_string(
+        "expected_source_version",
+        identity.expected_source_version,
+        headers=NO_STORE_HEADERS,
+    )
+    require_optional_unpadded_request_string(
+        "expected_lifecycle_version",
+        identity.expected_lifecycle_version,
+        headers=NO_STORE_HEADERS,
+    )
+    return identity
+
+
+def plugin_lifecycle_identity_arguments(
+    identity: PluginLifecycleIdentityRequest,
+) -> dict[str, str | None]:
+    return {
+        "expected_source_version": identity.expected_source_version,
+        "expected_source_manifest_digest": identity.expected_source_manifest_digest,
+        "expected_lifecycle_version": identity.expected_lifecycle_version,
+        "expected_lifecycle_state": identity.expected_lifecycle_state,
+    }
+
+
+def no_store_model(response: BaseModel) -> JSONResponse:
+    return JSONResponse(
+        content=response.model_dump(mode="json"),
+        headers=NO_STORE_HEADERS,
+    )

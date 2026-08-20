@@ -203,6 +203,7 @@ function routeClient(
     get,
     post,
     put: vi.fn(),
+    delete: vi.fn(),
     postWithoutBody: vi.fn(),
   };
 }

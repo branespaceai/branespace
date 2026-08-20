@@ -458,7 +458,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             scripts.get("test:interaction"),
             "vitest run --environment jsdom",
         )
-        self.assertEqual(set(dependencies), {"solid-js"})
+        self.assertEqual(set(dependencies), {"solid-js", "three"})
+        self.assertEqual(dependencies.get("three"), "0.185.1")
+        self.assertEqual(dev_dependencies.get("@types/three"), "0.185.3")
         self.assertIn("vitest", dev_dependencies)
         self.assertIn("jsdom", dev_dependencies)
 

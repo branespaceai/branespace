@@ -2,6 +2,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ApiClientError } from "../bridge/apiClient";
+import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type {
   PluginSettingsList,
   PluginSettingsOperations,
@@ -45,23 +46,56 @@ describe("SystemSurface Core projection boundary", () => {
     expect(phaseText(card, "Activated")).toContain("no");
     expect(phaseText(card, "Runtime")).toContain("no");
     expect(host.textContent).toContain(
-      "The Web Shell does not invent install, enable, disable, or activate authority.",
+      "Restart Core after a changed enable, disable, or activation command",
     );
-    expect(
-      Array.from(host.querySelectorAll("button")).map((button) =>
-        button.textContent?.trim(),
-      ),
-    ).not.toEqual(expect.arrayContaining(["Install", "Enable", "Disable", "Activate"]));
+    const install = buttonByLabel(host, "Install");
+    expect(install.disabled).toBe(true);
+    expect(host.textContent).toContain("Command authority is unavailable");
 
     clickButton(host, "Profiles");
     expect(host.textContent).toContain("model-only.v1");
-    expect(host.textContent).toContain("not user-saved binding profiles");
-    expect(host.textContent).toContain("no universal profile CRUD store");
+    expect(host.textContent).toContain("Agentic composition presets");
+    expect(host.textContent).toContain("Capability contract profiles");
 
     expect(fetchMock).toHaveBeenCalledTimes(5);
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ cache: "no-store", credentials: "omit" });
     }
+  });
+
+  test("sends the exact projected lifecycle identity and refreshes without retry", async () => {
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue({
+        operation: "install",
+        pluginId: PLUGIN_ID,
+        state: "installed",
+        activated: null,
+        alreadyApplied: false,
+        runtimeRestartRequired: false,
+        failureCode: null,
+        failureDetail: null,
+      });
+    const operations = lifecycleOperations({ installPlugin });
+    const { host } = renderSystem(undefined, operations);
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Install");
+
+    await waitFor(() => installPlugin.mock.calls.length === 1);
+    expect(installPlugin).toHaveBeenCalledWith({
+      plugin: expect.objectContaining({
+        pluginId: PLUGIN_ID,
+        sourceVersion: "1.0.0",
+        sourceManifestDigest: DIGEST,
+        lifecycleVersion: null,
+        lifecycleState: null,
+      }),
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => host.textContent?.includes("Install completed"));
+    expect(installPlugin).toHaveBeenCalledTimes(1);
   });
 
   test("replaces the complete settings document against the current revision", async () => {
@@ -123,11 +157,19 @@ describe("SystemSurface Core projection boundary", () => {
   });
 });
 
-function renderSystem(pluginSettings: PluginSettingsOperations | undefined) {
+function renderSystem(
+  pluginSettings: PluginSettingsOperations | undefined,
+  pluginLifecycle: PluginLifecycleOperations | undefined = undefined,
+) {
   const host = document.createElement("div");
   document.body.append(host);
   const disposeSolid = render(
-    () => <SystemSurface pluginSettings={pluginSettings} />,
+    () => (
+      <SystemSurface
+        pluginLifecycle={pluginLifecycle}
+        pluginSettings={pluginSettings}
+      />
+    ),
     host,
   );
   const dispose = () => {
@@ -158,8 +200,11 @@ function readProjection(path: string): unknown {
           version: "1.0.0",
           source_discovered: true,
           manifest_path: "/not-rendered/plugin.json",
+          source_version: "1.0.0",
+          source_manifest_digest: DIGEST,
           installed: false,
-          lifecycle_state: "discovered",
+          lifecycle_version: null,
+          lifecycle_state: null,
           enabled: null,
           activated: false,
           runtime_loaded: false,
@@ -270,13 +315,29 @@ function jsonResponse(value: unknown): Response {
 }
 
 function clickButton(root: ParentNode, label: string): void {
+  buttonByLabel(root, label).click();
+}
+
+function buttonByLabel(root: ParentNode, label: string): HTMLButtonElement {
   const button = Array.from(root.querySelectorAll("button")).find(
     (candidate) => candidate.textContent?.trim() === label,
   );
   if (button === undefined) {
     throw new Error(`Missing button: ${label}`);
   }
-  button.click();
+  return button;
+}
+
+function lifecycleOperations(
+  overrides: Partial<PluginLifecycleOperations>,
+): PluginLifecycleOperations {
+  const rejected = vi.fn(() => Promise.reject(new Error("unexpected operation")));
+  return {
+    installPlugin: overrides.installPlugin ?? rejected,
+    enablePlugin: overrides.enablePlugin ?? rejected,
+    disablePlugin: overrides.disablePlugin ?? rejected,
+    activatePlugin: overrides.activatePlugin ?? rejected,
+  };
 }
 
 function phaseText(root: ParentNode | null, label: string): string {

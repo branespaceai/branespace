@@ -24,6 +24,7 @@ describe("plugin settings HTTP adapter", () => {
       put,
       post: vi.fn(),
       postWithoutBody: vi.fn(),
+      delete: vi.fn(),
     });
 
     const listed = await operations.listPluginSettings();

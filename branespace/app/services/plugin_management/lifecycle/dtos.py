@@ -23,11 +23,22 @@ class PluginListEntry:
     version: str
     source_discovered: bool
     manifest_path: str | None
+    source_version: str | None
+    source_manifest_digest: str | None
     installed: bool | None
+    lifecycle_version: str | None
     lifecycle_state: str | None
     enabled: bool | None
     activated: bool = False
     runtime_loaded: bool = False
+
+
+@dataclass(frozen=True)
+class PluginLifecycleExpectedIdentity:
+    source_version: str | None
+    source_manifest_digest: str | None
+    lifecycle_version: str | None
+    lifecycle_state: str | None
 
 
 @dataclass(frozen=True)

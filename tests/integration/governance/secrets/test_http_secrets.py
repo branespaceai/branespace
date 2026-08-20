@@ -325,6 +325,33 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertNotIn("raw-secret-sentinel", response.text)
         self.assertNotIn("secret_value", response.text)
 
+    def test_secret_store_rejects_duplicate_authority_and_idempotency_headers(self) -> None:
+        command = FakeSecretCommand()
+        client = TestClient(create_secret_route_app(command=command))
+        body = {"secret_ref": "os:shared.openai", "secret_value": "test-only"}
+
+        duplicate_authority = client.post(
+            "/api/v1/secrets/store",
+            headers=[
+                ("Authorization", "Bearer local-secret"),
+                ("Authorization", "Bearer second"),
+                ("Idempotency-Key", "secret-duplicate-auth"),
+            ],
+            json=body,
+        )
+        duplicate_idempotency = client.post(
+            "/api/v1/secrets/store",
+            headers=[
+                ("Authorization", "Bearer local-secret"),
+                ("Idempotency-Key", "secret-one"),
+                ("Idempotency-Key", "secret-two"),
+            ],
+            json=body,
+        )
+        self.assertEqual(duplicate_authority.status_code, 401)
+        self.assertEqual(duplicate_idempotency.status_code, 422)
+        self.assertEqual(command.calls, [])
+
     def test_secret_store_requires_idempotency_key_before_body_parse(self) -> None:
         command = FakeSecretCommand()
 

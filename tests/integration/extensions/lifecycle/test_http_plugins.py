@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.plugin_management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -24,6 +25,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from tests.support.plugins.lifecycle import install_lifecycle_record
 
 
@@ -125,7 +127,12 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "version": "0.1.0",
                             "source_discovered": True,
                             "manifest_path": str(enabled_manifest),
+                            "source_version": "0.1.0",
+                            "source_manifest_digest": source_manifest_digest(
+                                plugin_source_root, enabled_plugin_id
+                            ),
                             "installed": True,
+                            "lifecycle_version": "0.1.0",
                             "lifecycle_state": "enabled",
                             "enabled": True,
                             "activated": False,
@@ -137,7 +144,12 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "version": "0.1.0",
                             "source_discovered": True,
                             "manifest_path": str(source_only_manifest),
+                            "source_version": "0.1.0",
+                            "source_manifest_digest": source_manifest_digest(
+                                plugin_source_root, source_only_plugin_id
+                            ),
                             "installed": False,
+                            "lifecycle_version": None,
                             "lifecycle_state": None,
                             "enabled": False,
                             "activated": False,
@@ -221,7 +233,12 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "version": "0.1.0",
                         "source_discovered": True,
                         "manifest_path": str(manifest_path),
+                        "source_version": "0.1.0",
+                        "source_manifest_digest": source_manifest_digest(
+                            plugin_source_root, plugin_id
+                        ),
                         "installed": True,
+                        "lifecycle_version": "0.1.0",
                         "lifecycle_state": "enabled",
                         "enabled": True,
                         "activated": True,
@@ -970,6 +987,15 @@ def write_manifest(
 def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> None:
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / f"{module_name}.py").write_text(source, encoding="utf-8")
+
+
+def source_manifest_digest(source_root: Path, plugin_id: str) -> str:
+    record = next(
+        record
+        for record in discover_source_plugins((source_root,)).records
+        if record.manifest.id == plugin_id
+    )
+    return manifest_contract_digest(record.manifest)
 
 
 def runtime_register_count(marker_path: Path) -> int:

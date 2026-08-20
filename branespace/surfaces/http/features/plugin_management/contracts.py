@@ -318,7 +318,10 @@ class PluginListEntryProjection:
     version: str
     source_discovered: bool
     manifest_path: str | None
+    source_version: str | None
+    source_manifest_digest: str | None
     installed: bool | None
+    lifecycle_version: str | None
     lifecycle_state: str | None
     enabled: bool | None
     activated: bool
@@ -381,3 +384,89 @@ class PluginListReader(Protocol):
 
 class PluginPreflightReader(Protocol):
     def preflight(self) -> PluginPreflightProjection: ...
+
+
+class PluginLifecycleCommandRejected(RuntimeError):
+    """Raised when a lifecycle transition is invalid for the current state."""
+
+
+class PluginLifecycleIdentityConflict(RuntimeError):
+    """Raised when the echoed catalog identity is no longer current."""
+
+
+@dataclass(frozen=True)
+class PluginInstallCommandProjection:
+    plugin_id: str
+    name: str
+    version: str
+    state: str
+    enabled: bool
+    already_installed: bool
+    release_replaced: bool
+
+
+@dataclass(frozen=True)
+class PluginLifecycleChangeProjection:
+    plugin_id: str
+    name: str
+    version: str
+    state: str
+    enabled: bool
+    changed: bool
+
+
+@dataclass(frozen=True)
+class PluginActivationCommandProjection:
+    plugin_id: str
+    name: str
+    version: str
+    activated: bool
+    already_activated: bool
+    event_appended: bool
+    manifest_path: str | None
+    manifest_digest: str | None
+    runtime_artifact_revision: str | None
+    failure_code: str | None
+    failure_detail: str | None
+
+
+class PluginLifecycleCommand(Protocol):
+    def install(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginInstallCommandProjection: ...
+
+    def enable(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection: ...
+
+    def disable(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection: ...
+
+    def activate(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginActivationCommandProjection: ...

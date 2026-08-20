@@ -242,6 +242,34 @@ class HttpConnectionRouteTests(unittest.TestCase):
         self.assertEqual(command.calls, [])
         self.assertNotIn("raw-secret-sentinel-not-json", response.text)
 
+    def test_post_connection_rejects_duplicate_authority_headers(self) -> None:
+        command = FakeConnectionCommand()
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers=[
+                ("Authorization", "Bearer local-secret"),
+                ("Authorization", "Bearer second"),
+                ("Idempotency-Key", "connection-duplicate-auth"),
+            ],
+            json=valid_connection_create_body(),
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(command.calls, [])
+
+    def test_post_connection_rejects_duplicate_idempotency_headers(self) -> None:
+        command = FakeConnectionCommand()
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers=[
+                ("Authorization", "Bearer local-secret"),
+                ("Idempotency-Key", "connection-one"),
+                ("Idempotency-Key", "connection-two"),
+            ],
+            json=valid_connection_create_body(),
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(command.calls, [])
+
     def test_post_connection_requires_idempotency_key_before_body_parse(self) -> None:
         command = FakeConnectionCommand()
 

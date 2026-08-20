@@ -310,6 +310,13 @@ def build_parser() -> argparse.ArgumentParser:
         run_memory_aware_agent_run_authority_revoke=(
             agents.run_memory_aware_agent_run_authority_revoke
         ),
+        run_agent_run_presets_list=agents.run_agent_run_presets_list,
+        run_agent_run_presets_show=agents.run_agent_run_presets_show,
+        run_agent_run_presets_create=agents.run_agent_run_presets_create,
+        run_agent_run_presets_replace=agents.run_agent_run_presets_replace,
+        run_agent_run_presets_delete=agents.run_agent_run_presets_delete,
+        run_agent_run_presets_set_default=agents.run_agent_run_presets_set_default,
+        run_agent_run_presets_clear_default=agents.run_agent_run_presets_clear_default,
     )
 
     agents.register_model_parsers(
@@ -542,10 +549,25 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
         "authority",
         "memory-aware-invoke",
         "memory-authority",
+        "presets",
         "-h",
         "--help",
     }:
         return True
+    if argv[1] == "presets":
+        if len(argv) < 3:
+            return False
+        return argv[2] not in {
+            "list",
+            "show",
+            "create",
+            "replace",
+            "delete",
+            "set-default",
+            "clear-default",
+            "-h",
+            "--help",
+        }
     if argv[1] not in {"authority", "memory-authority"} or len(argv) < 3:
         return False
     return argv[2] not in {"grant", "revoke", "-h", "--help"}

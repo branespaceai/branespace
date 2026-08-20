@@ -78,13 +78,25 @@ describe("trusted Web Shell bootstrap", () => {
       "subscribeInvalidation",
     ]);
     expect(Object.keys(result.session.commands).sort()).toEqual([
+      "activatePlugin",
       "bindAgenticView",
+      "clearDefaultCompositionPreset",
+      "createCompositionPreset",
+      "deleteCompositionPreset",
+      "disablePlugin",
+      "enablePlugin",
       "fetchPermissionPromptability",
+      "inspectOnboarding",
+      "installPlugin",
       "invokeSystemProviderProbe",
+      "listCompositionPresets",
       "listPluginSettings",
+      "onboardConnection",
       "preflightSystemProviderProbe",
       "recoverPermissionGate",
+      "replaceCompositionPreset",
       "replacePluginSettings",
+      "setDefaultCompositionPreset",
     ]);
 
     const invalidated = vi.fn();

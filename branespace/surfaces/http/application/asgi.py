@@ -13,6 +13,9 @@ from branespace.surfaces.http.application.services import (
     HttpServices,
     LifespanStartupService,
 )
+from branespace.surfaces.http.features.agent_run_composition_presets.routes import (
+    router as agent_run_composition_presets_router,
+)
 from branespace.surfaces.http.features.agent_runs.memory_aware_routes import (
     router as memory_aware_agent_runs_router,
 )
@@ -47,6 +50,7 @@ from branespace.surfaces.http.features.memory.routes import (
 from branespace.surfaces.http.features.models.routes import (
     router as model_provider_options_router,
 )
+from branespace.surfaces.http.features.onboarding.routes import router as onboarding_router
 from branespace.surfaces.http.features.permissions.routes import (
     router as permissions_router,
 )
@@ -110,6 +114,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 
     app.state.services = services
     app.include_router(activated_plugin_contracts_router)
+    app.include_router(agent_run_composition_presets_router)
     app.include_router(agent_runs_router)
     app.include_router(branes_router)
     app.include_router(capabilities_router)
@@ -128,6 +133,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(memory_revectorizations_router)
     app.include_router(model_provider_options_router)
     app.include_router(objects_router)
+    app.include_router(onboarding_router)
     app.include_router(permissions_router)
     app.include_router(plugin_contracts_router)
     app.include_router(plugin_settings_router)
@@ -146,11 +152,17 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 def _requires_no_store(path: str) -> bool:
     protected_paths = (
         "/api/v1/agent-runs",
+        "/api/v1/agent-run-composition-presets",
         "/api/v1/computer-execution-challenges",
         "/api/v1/computer-executions",
         "/api/v1/computer-resources",
+        "/api/v1/connections",
+        "/api/v1/connection-defaults",
         "/api/v1/model-provider-options",
-        "/api/v1/plugins/runtime",
+        "/api/v1/onboarding",
+        "/api/v1/plugin-settings",
+        "/api/v1/plugins",
+        "/api/v1/secrets",
         "/api/v1/shell/presenter-sessions",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
@@ -159,6 +171,10 @@ def _requires_no_store(path: str) -> bool:
 def _sensitive_surface_unavailable_detail(path: str) -> str:
     if path == "/api/v1/agent-runs/sequential" or path.startswith("/api/v1/agent-runs/sequential/"):
         return "Sequential agent Run endpoint is unavailable."
+    if path == "/api/v1/agent-run-composition-presets" or path.startswith(
+        "/api/v1/agent-run-composition-presets/"
+    ):
+        return "Agent Run composition preset endpoint is unavailable."
     if any(
         path == prefix or path.startswith(f"{prefix}/")
         for prefix in (
@@ -176,8 +192,22 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
         return "Web Shell presenter bootstrap is unavailable."
+    if path == "/api/v1/onboarding":
+        return "Onboarding status is unavailable."
+    if path == "/api/v1/connections" or path.startswith("/api/v1/connections/"):
+        return "Connection endpoint is unavailable."
+    if path == "/api/v1/connection-defaults" or path.startswith(
+        "/api/v1/connection-defaults/"
+    ):
+        return "Connection default endpoint is unavailable."
+    if path == "/api/v1/secrets" or path.startswith("/api/v1/secrets/"):
+        return "Secret endpoint is unavailable."
+    if path == "/api/v1/plugin-settings" or path.startswith("/api/v1/plugin-settings/"):
+        return "Plugin settings endpoint is unavailable."
     if path == "/api/v1/plugins/runtime" or path.startswith("/api/v1/plugins/runtime/"):
         return "Plugin runtime inspection endpoint is unavailable."
+    if path == "/api/v1/plugins" or path.startswith("/api/v1/plugins/"):
+        return "Plugin management endpoint is unavailable."
     return "Model provider options endpoint is unavailable."
 
 

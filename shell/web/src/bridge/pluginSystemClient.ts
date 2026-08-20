@@ -92,7 +92,10 @@ function parsePluginList(value: unknown) {
         "version",
         "source_discovered",
         "manifest_path",
+        "source_version",
+        "source_manifest_digest",
         "installed",
+        "lifecycle_version",
         "lifecycle_state",
         "enabled",
         "activated",
@@ -106,7 +109,21 @@ function parsePluginList(value: unknown) {
           item.source_discovered,
           "Source discovery state",
         ),
+        sourceVersion: requireNullableString(
+          item.source_version,
+          255,
+          "Source version",
+        ),
+        sourceManifestDigest:
+          item.source_manifest_digest === null
+            ? null
+            : requireDigest(item.source_manifest_digest, "Source manifest digest"),
         installed: requireNullableBoolean(item.installed, "Installed state"),
+        lifecycleVersion: requireNullableString(
+          item.lifecycle_version,
+          255,
+          "Lifecycle version",
+        ),
         lifecycleState: requireNullableString(
           item.lifecycle_state,
           64,

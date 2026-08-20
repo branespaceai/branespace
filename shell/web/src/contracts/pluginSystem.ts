@@ -5,7 +5,10 @@ export interface PluginLifecycleProjection {
   readonly name: string;
   readonly version: string;
   readonly sourceDiscovered: boolean;
+  readonly sourceVersion: string | null;
+  readonly sourceManifestDigest: string | null;
   readonly installed: boolean | null;
+  readonly lifecycleVersion: string | null;
   readonly lifecycleState: string | null;
   readonly enabled: boolean | null;
   readonly activated: boolean;

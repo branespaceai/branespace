@@ -1,0 +1,121 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { access, realpath } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { dirname, extname, join, normalize, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url));
+const DIST_DIRECTORY = resolve(process.env.BRANESPACE_SHELL_DIST || join(SCRIPT_DIRECTORY, "dist"));
+const HOST = process.env.BRANESPACE_SHELL_HOST || "127.0.0.1";
+const PORT = exactPort(process.env.BRANESPACE_SHELL_PORT || "4173", "BRANESPACE_SHELL_PORT");
+const CORE_ORIGIN = exactCoreOrigin(process.env.BRANESPACE_CORE_ORIGIN || "http://127.0.0.1:8765");
+const INDEX = join(DIST_DIRECTORY, "index.html");
+
+if (!isLoopback(HOST)) throw new Error("The production Web Shell may bind only to loopback.");
+await access(INDEX);
+const DIST_REAL = await realpath(DIST_DIRECTORY);
+
+const server = createServer((incoming, outgoing) => {
+  void handle(incoming, outgoing).catch(() => {
+    if (!outgoing.headersSent) sendText(outgoing, 500, "Web Shell request failed.");
+    else outgoing.destroy();
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  process.stdout.write(`Branespace Web Shell: http://${HOST}:${PORT}\n`);
+  process.stdout.write(`Core proxy: ${CORE_ORIGIN.origin}\n`);
+});
+
+async function handle(incoming, outgoing) {
+  if (!validHost(incoming.headers.host)) return sendText(outgoing, 421, "Misdirected request.");
+  const url = new URL(incoming.url || "/", `http://${HOST}:${PORT}`);
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+    proxyCore(incoming, outgoing, url);
+    return;
+  }
+  if (incoming.method !== "GET" && incoming.method !== "HEAD") {
+    outgoing.setHeader("Allow", "GET, HEAD");
+    return sendText(outgoing, 405, "Method not allowed.");
+  }
+  const candidate = await staticCandidate(url.pathname);
+  if (candidate === undefined) return sendText(outgoing, 404, "Not found.");
+  const stats = statSync(candidate);
+  securityHeaders(outgoing);
+  outgoing.statusCode = 200;
+  outgoing.setHeader("Content-Type", contentType(candidate));
+  outgoing.setHeader("Content-Length", String(stats.size));
+  outgoing.setHeader(
+    "Cache-Control",
+    candidate === INDEX ? "no-store" : "public, max-age=31536000, immutable",
+  );
+  if (incoming.method === "HEAD") return outgoing.end();
+  createReadStream(candidate).pipe(outgoing);
+}
+
+async function staticCandidate(pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); } catch { return undefined; }
+  if (decoded.includes("\0") || decoded.includes("\\")) return undefined;
+  const relativePath = normalize(decoded).replace(/^[/]+/, "");
+  let candidate = resolve(DIST_DIRECTORY, relativePath || "index.html");
+  if (!insideDist(candidate) || !existsSync(candidate) || !statSync(candidate).isFile()) {
+    if (extname(relativePath)) return undefined;
+    candidate = INDEX;
+  }
+  const exact = await realpath(candidate);
+  return insideDist(exact) ? exact : undefined;
+}
+
+function proxyCore(incoming, outgoing, url) {
+  const headers = {};
+  for (const name of ["accept", "authorization", "content-length", "content-type", "idempotency-key", "origin", "user-agent"]) {
+    const value = incoming.headers[name];
+    if (value !== undefined) headers[name] = value;
+  }
+  const upstream = httpRequest({
+    protocol: CORE_ORIGIN.protocol,
+    hostname: CORE_ORIGIN.hostname,
+    port: CORE_ORIGIN.port,
+    method: incoming.method,
+    path: `${url.pathname}${url.search}`,
+    headers,
+  }, (response) => {
+    outgoing.statusCode = response.statusCode || 502;
+    for (const name of ["cache-control", "content-type", "content-length", "retry-after"]) {
+      const value = response.headers[name];
+      if (value !== undefined) outgoing.setHeader(name, value);
+    }
+    securityHeaders(outgoing);
+    response.pipe(outgoing);
+  });
+  upstream.on("error", () => sendText(outgoing, 502, "Core is unavailable."));
+  incoming.pipe(upstream);
+}
+
+function securityHeaders(response) {
+  response.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+}
+
+function sendText(response, status, body) {
+  if (response.headersSent) return response.destroy();
+  securityHeaders(response);
+  response.statusCode = status;
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("Content-Type", "text/plain; charset=utf-8");
+  response.end(body);
+}
+
+function validHost(value) {
+  if (typeof value !== "string") return false;
+  const normalizedHost = HOST.includes(":") ? `[${HOST}]` : HOST;
+  return value.toLowerCase() === `${normalizedHost.toLowerCase()}:${PORT}`;
+}
+function insideDist(candidate) { const path = relative(DIST_REAL, candidate); return path === "" || (!path.startsWith("..") && !path.startsWith("/")); }
+function isLoopback(host) { return host === "127.0.0.1" || host === "::1" || host === "localhost"; }
+function exactPort(value, name) { if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error(`${name} is invalid.`); return Number(value); }
+function exactCoreOrigin(value) { const url = new URL(value); if (url.protocol !== "http:" || !isLoopback(url.hostname) || !url.port || url.pathname !== "/" || url.search || url.hash || url.username || url.password) throw new Error("BRANESPACE_CORE_ORIGIN must be an exact loopback HTTP origin with an explicit port."); return url; }
+function contentType(path) { return ({ ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" })[extname(path)] || "application/octet-stream"; }

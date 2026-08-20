@@ -52,6 +52,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
+            (
+                "features/agent_run_composition_presets/routes.py",
+                "",
+                "post",
+            ): 1,
+            (
+                "features/agent_run_composition_presets/routes.py",
+                "/{preset_id}",
+                "put",
+            ): 1,
+            (
+                "features/agent_run_composition_presets/routes.py",
+                "/{preset_id}",
+                "delete",
+            ): 1,
+            (
+                "features/agent_run_composition_presets/routes.py",
+                "/default",
+                "put",
+            ): 1,
+            (
+                "features/agent_run_composition_presets/routes.py",
+                "/default",
+                "delete",
+            ): 1,
             ("features/agent_runs/model_only_routes.py", "/agent-runs", "post"): 1,
             ("features/agent_runs/memory_aware_routes.py", "/memory-aware", "post"): 1,
             (
@@ -119,6 +144,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "post",
             ): 1,
             ("features/plugin_management/routes.py", "/{plugin_id}", "put"): 1,
+            (
+                "features/plugin_management/routes.py",
+                "/plugins/{plugin_id}/install",
+                "post",
+            ): 1,
+            (
+                "features/plugin_management/routes.py",
+                "/plugins/{plugin_id}/enable",
+                "post",
+            ): 1,
+            (
+                "features/plugin_management/routes.py",
+                "/plugins/{plugin_id}/disable",
+                "post",
+            ): 1,
+            (
+                "features/plugin_management/routes.py",
+                "/plugins/{plugin_id}/activate",
+                "post",
+            ): 1,
             ("features/secrets/routes.py", "/connections/onboard", "post"): 1,
             ("features/secrets/routes.py", "/secrets/delete", "post"): 1,
             ("features/secrets/routes.py", "/secrets/store", "post"): 1,
@@ -186,7 +231,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            57,
+            69,
         )
         self.assertEqual(
             tuple(

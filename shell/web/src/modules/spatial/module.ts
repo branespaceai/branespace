@@ -10,6 +10,10 @@ import {
   type SpatialSemanticItem,
 } from "../../contracts/spatial";
 import "./spatial.css";
+import {
+  mountThreeSpatialRenderer,
+  type ThreeSpatialRenderer,
+} from "./threeRenderer";
 
 const MAX_SPATIAL_ITEMS = 64;
 const MAX_IDENTITY_LENGTH = 255;
@@ -93,6 +97,7 @@ class SpatialFallbackController implements Disposable {
   #dragPointer: number | undefined;
   #dragX = 0;
   #disposed = false;
+  #threeRenderer: ThreeSpatialRenderer | undefined;
 
   constructor(
     readonly container: HTMLElement,
@@ -145,6 +150,15 @@ class SpatialFallbackController implements Disposable {
       this.#live,
     );
     this.container.append(this.#root);
+    void mountThreeSpatialRenderer(this.#field).then((renderer) => {
+      if (this.#disposed) {
+        renderer?.dispose();
+        return;
+      }
+      this.#threeRenderer = renderer;
+      renderer?.setItems(this.#items, this.#layoutMode);
+      this.updateStatus();
+    });
 
     const signal = this.#abort.signal;
     this.#mode.addEventListener("click", () => this.toggleMode(), { signal });
@@ -204,6 +218,7 @@ class SpatialFallbackController implements Disposable {
     this.#abort.abort();
     this.#surfaceSubscription.dispose();
     this.#resizeObserver?.disconnect();
+    this.#threeRenderer?.dispose();
     if (this.#layoutFrame !== undefined) {
       cancelFrame(this.#layoutFrame);
       this.#layoutFrame = undefined;
@@ -225,6 +240,7 @@ class SpatialFallbackController implements Disposable {
       this.#status.textContent = "Semantic projection unavailable";
     }
     this.#items = items;
+    this.#threeRenderer?.setItems(items, this.#layoutMode);
     this.#itemById.clear();
     for (const item of items) {
       this.#itemById.set(item.id, item);
@@ -373,6 +389,7 @@ class SpatialFallbackController implements Disposable {
   private toggleLayout(): void {
     this.#layoutMode = this.#layoutMode === "helix" ? "sphere" : "helix";
     this.#layout.textContent = `Layout: ${this.#layoutMode}`;
+    this.#threeRenderer?.setItems(this.#items, this.#layoutMode);
     this.announce(`${this.#layoutMode} layout active.`);
     this.scheduleLayout();
   }
@@ -446,7 +463,8 @@ class SpatialFallbackController implements Disposable {
     const mode = this.#fullSpatial
       ? `Full spatial · ${this.#layoutMode}`
       : "DOM reader · semantic satellites";
-    this.#status.textContent = `${mode} · ${this.#items.length} object${this.#items.length === 1 ? "" : "s"} · fallback renderer`;
+    const renderer = this.#threeRenderer?.backend ?? "accessible DOM fallback";
+    this.#status.textContent = `${mode} · ${this.#items.length} object${this.#items.length === 1 ? "" : "s"} · ${renderer}`;
   }
 
   private scheduleLayout(): void {
@@ -522,6 +540,7 @@ class SpatialFallbackController implements Disposable {
   private updateFieldTransform(): void {
     this.#field.style.setProperty("--spatial-rotation", `${this.#rotation}deg`);
     this.#field.style.setProperty("--spatial-zoom", String(this.#zoom));
+    this.#threeRenderer?.setTransform(this.#rotation, this.#zoom);
   }
 
   private onWheel(event: WheelEvent): void {

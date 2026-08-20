@@ -9,6 +9,10 @@ Accepted
 Clarified on 2026-07-14 to distinguish plugin-contributed surface intent from
 HTTP command authority.
 
+Clarified on 2026-08-20 to classify first-run onboarding as a bundled trusted
+Shell contribution rather than a backend lifecycle plugin or public frontend
+package.
+
 ## Context
 
 The browser experience needs a clear source and authority boundary so it does
@@ -42,6 +46,15 @@ SQLite schemas, migration mechanics, Python service internals, raw runtime
 callables, or plugin implementation modules. Browser state may support
 interaction, but it must not silently duplicate or override durable backend
 truth.
+
+A first-run onboarding experience that must exist before ordinary plugins are
+installed may ship as an audited bundled frontend contribution in the Shell
+TCB. Its transport-neutral workflow and recommendations belong in application
+services, while every mutation still crosses its existing typed lifecycle,
+connection, secret, settings, or contract-specific profile command. Calling
+that bundled contribution an onboarding plugin in product UI does not make it
+a backend plugin, let it install itself, admit a public frontend package
+format, or give it bearer, presenter, vault, or generic command authority.
 
 ## Consequences
 

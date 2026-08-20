@@ -20,19 +20,21 @@ recovery, and fixed capability-probe controls and adds:
   options, submission, event, and inspection routes;
 - reload-safe lifecycle inspection reconstructed from Core events while goals
   and model output remain transient;
-- a host-owned System surface for plugin phase inspection, plugin-settings
-  whole-document compare-and-swap, and exact contract-profile inspection;
+- a host-owned System surface for plugin lifecycle commands, plugin-settings
+  whole-document compare-and-swap, and durable Agentic composition presets;
+- a bundled first-run contribution that installs and activates exact discovered
+  plugin releases, onboards one provider connection without exposing secrets,
+  and compiles an explicit model-only default preset;
 - an optional late-bound spatial presentation with selectable semantic
   satellites, inspector, deterministic helix/sphere layouts, keyboard
   orbit/zoom controls, full-mode DOM restoration, and a narrow-screen semantic
   object list.
 
-This remains an R&D candidate, not a production-qualified frontend. The current
-spatial implementation is the dependency-free DOM/CSS fallback. A pinned
-Three.js/WebGPU renderer, device-loss rehearsal, real-browser conformance, and
-production asset serving are still open work. Spatial coordinates, selection,
-camera-like transforms, tabs, and open views are memory-only presentation
-state.
+This remains an R&D candidate, not a production-qualified frontend. Spatial is
+lazy and uses pinned Three.js with WebGPU when available, WebGL otherwise, and
+an accessible DOM fallback if acceleration cannot initialize. Device-loss and
+real-browser conformance remain open. Spatial coordinates, selection,
+camera-like transforms, tabs, and open views are memory-only presentation state.
 
 Bundled native modules execute in the Shell's JavaScript realm and are part of
 its trusted computing base. They are not sandboxed. There is no public
@@ -45,12 +47,12 @@ The System surface reports backend lifecycle phases separately:
 source discovered -> installed -> enabled -> activated -> runtime loaded
 ```
 
-It does not invent Web authority for lifecycle mutations that Core currently
-admits only from the local CLI. Settings edits require redeemed command
-authority and the exact activated settings schema; secrets remain references,
-never settings values. Profile identities are contract semantics, not a
-universal saved-profile store, so the current profile UI is deliberately
-read-only.
+The same lifecycle application commands are admitted from the CLI and trusted
+local HTTP. Settings edits require redeemed command authority and the exact
+activated settings schema; secrets remain references, never settings values.
+The only saved profile family is the exact model-only Agentic composition
+preset contract; capability-contract profile identities remain read-only
+semantics.
 
 ## Development
 
@@ -138,6 +140,24 @@ The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to
 `vite.config.ts`, not by browser runtime code, so it does not need a `VITE_`
 prefix.
 
+## Production-style local serving
+
+Build the separately pinned Shell artifact, then serve it from the loopback-only
+static server. The server proxies same-origin `/api` requests to an exact
+loopback Core origin and rejects unexpected Host headers.
+
+```sh
+npm --prefix shell/web ci
+npm --prefix shell/web run build
+BRANESPACE_CORE_ORIGIN=http://127.0.0.1:8774 \
+  npm --prefix shell/web run serve:production
+```
+
+Start Core with `--shell-url http://127.0.0.1:4173/` and open the one-use launch
+URL it prints. `BRANESPACE_SHELL_HOST`, `BRANESPACE_SHELL_PORT`, and
+`BRANESPACE_SHELL_DIST` are process-only server settings; the host must remain
+loopback and the Core origin must be exact loopback HTTP with an explicit port.
+
 Vite uses port `5173` with `strictPort: true`. If the port is already occupied,
 stop the old dev server or pass a different port explicitly:
 
@@ -181,9 +201,7 @@ production packaging, or a release candidate.
 
 ## Packaging boundary
 
-`npm run build` produces deterministic content-hashed assets from the current
-lockfile, but Vite development serving is not the ordinary-user runtime
-topology. The durable release choice between an exact Core-embedded asset tree
-and a separately pinned Shell artifact remains intentionally unresolved. Do
-not copy `dist` into Core or freeze a serving contract without the architecture
-admission and explicit ownership decision for that boundary.
+`npm run build` produces content-hashed assets from the exact lockfile. The
+Shell remains a separately pinned artifact and is never copied into Core. Core
+owns command authority and the API; the loopback Shell server owns only static
+assets and the narrow same-origin proxy.

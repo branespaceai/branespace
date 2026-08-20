@@ -36,11 +36,13 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_EVENT_SOURCE,
     PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
     PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
+    PluginLifecycleRecord,
     PluginLifecycleState,
     PluginLifecycleValidationError,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
@@ -61,12 +63,17 @@ from branespace.kernel.services.plugins.activation_preflight import (
     build_activation_preflight_report,
 )
 from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
-from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
+from branespace.kernel.services.plugins.source_catalog import (
+    SourceManifestConflict,
+    SourcePluginDiscovery,
+    SourcePluginRecord,
+)
 
 from .dtos import (
     PluginActivationCommandResult,
     PluginInstallResult,
     PluginLifecycleChangeResult,
+    PluginLifecycleExpectedIdentity,
 )
 
 
@@ -82,6 +89,10 @@ class PluginActivationCommandError(RuntimeError):
     """Raised when a plugin activation command cannot be attempted."""
 
 
+class PluginLifecycleIdentityConflict(RuntimeError):
+    """Raised when a caller's exact catalog identity is no longer current."""
+
+
 PLUGIN_INSTALL_COMMAND = "kernel.plugins.install"
 PLUGIN_ENABLE_COMMAND = "kernel.plugins.enable"
 PLUGIN_DISABLE_COMMAND = "kernel.plugins.disable"
@@ -91,19 +102,19 @@ PLUGIN_COMMAND_POLICY = CommandPolicy(
     descriptors=(
         CommandDescriptor(
             name=PLUGIN_INSTALL_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
         ),
         CommandDescriptor(
             name=PLUGIN_ENABLE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
         ),
         CommandDescriptor(
             name=PLUGIN_DISABLE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
         ),
         CommandDescriptor(
             name=PLUGIN_ACTIVATE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
         ),
     )
 )
@@ -144,6 +155,7 @@ def install_plugin(
     plugin_source_roots: Iterable[Path],
     command_origin: str | None,
     actor_id: str | None = None,
+    expected_identity: PluginLifecycleExpectedIdentity | None = None,
 ) -> PluginInstallResult:
     require_plugin_command_allowed(
         PLUGIN_INSTALL_COMMAND,
@@ -160,6 +172,12 @@ def install_plugin(
     try:
         with closing(connect_database(db_path)) as connection:
             lifecycle = SQLitePluginLifecycleStore(connection)
+            require_current_plugin_identity(
+                plugin_id=plugin_id,
+                discovery=discovery,
+                lifecycle_record=lifecycle.get(plugin_id),
+                expected_identity=expected_identity,
+            )
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
                 events=SQLiteEventStore(connection),
@@ -191,6 +209,8 @@ def enable_plugin(
     plugin_id: str,
     command_origin: str | None,
     actor_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    expected_identity: PluginLifecycleExpectedIdentity | None = None,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
         PLUGIN_ENABLE_COMMAND,
@@ -203,6 +223,8 @@ def enable_plugin(
         plugin_id=plugin_id,
         actor_id=actor_id,
         target_state=PluginLifecycleState.ENABLED,
+        plugin_source_roots=plugin_source_roots,
+        expected_identity=expected_identity,
     )
 
 
@@ -212,6 +234,8 @@ def disable_plugin(
     plugin_id: str,
     command_origin: str | None,
     actor_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    expected_identity: PluginLifecycleExpectedIdentity | None = None,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
         PLUGIN_DISABLE_COMMAND,
@@ -224,6 +248,8 @@ def disable_plugin(
         plugin_id=plugin_id,
         actor_id=actor_id,
         target_state=PluginLifecycleState.DISABLED,
+        plugin_source_roots=plugin_source_roots,
+        expected_identity=expected_identity,
     )
 
 
@@ -233,6 +259,8 @@ def _change_plugin_lifecycle_state(
     plugin_id: str,
     actor_id: str | None,
     target_state: PluginLifecycleState,
+    plugin_source_roots: Iterable[Path],
+    expected_identity: PluginLifecycleExpectedIdentity | None,
 ) -> PluginLifecycleChangeResult:
     app_home = resolve_home(home)
     db_path = database_path(app_home)
@@ -241,10 +269,21 @@ def _change_plugin_lifecycle_state(
             "Branespace home is not initialized; run `branespace init` first."
         )
 
+    discovery = (
+        discover_source_plugins(plugin_source_roots)
+        if expected_identity is not None
+        else SourcePluginDiscovery()
+    )
     try:
         with closing(connect_database(db_path)) as connection:
             lifecycle = SQLitePluginLifecycleStore(connection)
             before = lifecycle.get(plugin_id)
+            require_current_plugin_identity(
+                plugin_id=plugin_id,
+                discovery=discovery,
+                lifecycle_record=before,
+                expected_identity=expected_identity,
+            )
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
                 events=SQLiteEventStore(connection),
@@ -278,6 +317,7 @@ def activate_plugin(
     plugin_source_roots: Iterable[Path],
     command_origin: str | None,
     actor_id: str | None = None,
+    expected_identity: PluginLifecycleExpectedIdentity | None = None,
 ) -> PluginActivationCommandResult:
     require_plugin_command_allowed(
         PLUGIN_ACTIVATE_COMMAND,
@@ -293,6 +333,13 @@ def activate_plugin(
         )
 
     discovery = discover_source_plugins(plugin_source_roots)
+    with closing(connect_database(db_path)) as connection:
+        require_current_plugin_identity(
+            plugin_id=plugin_id,
+            discovery=discovery,
+            lifecycle_record=SQLitePluginLifecycleStore(connection).get(plugin_id),
+            expected_identity=expected_identity,
+        )
     activation_candidates = discover_activation_manifest_candidates(discovery)
     runtime_artifact_phase_result = activation_runtime_artifact_phase_result(
         app_home=app_home,
@@ -360,6 +407,41 @@ def activate_plugin(
         runtime_artifact_revision=result.runtime_artifact_revision,
         failure_code=result.failure_code,
         failure_detail=result.failure_detail,
+    )
+
+
+def require_current_plugin_identity(
+    *,
+    plugin_id: str,
+    discovery: SourcePluginDiscovery,
+    lifecycle_record: PluginLifecycleRecord | None,
+    expected_identity: PluginLifecycleExpectedIdentity | None,
+) -> None:
+    if expected_identity is None:
+        return
+    if any(conflict.canonical_id == plugin_id for conflict in discovery.conflicts):
+        raise PluginLifecycleIdentityConflict("plugin lifecycle identity conflict")
+    source_record = source_record_for(plugin_id=plugin_id, discovery=discovery)
+    current_identity = PluginLifecycleExpectedIdentity(
+        source_version=None if source_record is None else source_record.manifest.version,
+        source_manifest_digest=(
+            None if source_record is None else manifest_contract_digest(source_record.manifest)
+        ),
+        lifecycle_version=None if lifecycle_record is None else lifecycle_record.version,
+        lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
+    )
+    if current_identity != expected_identity:
+        raise PluginLifecycleIdentityConflict("plugin lifecycle identity conflict")
+
+
+def source_record_for(
+    *,
+    plugin_id: str,
+    discovery: SourcePluginDiscovery,
+) -> SourcePluginRecord | None:
+    return next(
+        (record for record in discovery.records if record.manifest.id == plugin_id),
+        None,
     )
 
 

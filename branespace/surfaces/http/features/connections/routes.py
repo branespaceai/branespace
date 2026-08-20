@@ -22,8 +22,10 @@ from branespace.surfaces.http.features.connections.schemas import (
     ConnectionUpdateRequest,
 )
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
+from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
 router = APIRouter(prefix="/api/v1", tags=["connections"])
+MAX_CONNECTION_REQUEST_BYTES = 65_536
 
 
 @router.post(
@@ -33,14 +35,11 @@ router = APIRouter(prefix="/api/v1", tags=["connections"])
 async def post_connection(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     body = await parse_json_body(request)
     connection_request = validate_create_request(body)
     command = require_connection_command(services)
@@ -73,14 +72,11 @@ async def put_connection(
     request: Request,
     connection_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
     body = await parse_json_body(request)
     connection_request = validate_update_request(body)
@@ -110,14 +106,11 @@ async def put_connection(
 def post_connection_disable(
     connection_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
     command = require_connection_command(services)
 
@@ -139,14 +132,11 @@ def post_connection_disable(
 def delete_connection(
     connection_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
     command = require_connection_command(services)
 
@@ -168,14 +158,11 @@ def delete_connection(
 async def put_global_connection_default(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     body = await parse_json_body(request)
     default_request = validate_default_set_request(body)
     command = require_connection_command(services)
@@ -210,7 +197,7 @@ def require_connection_command(services: HttpServices) -> ConnectionCommand:
 
 def require_authority(
     services: HttpServices,
-    authorization: str | None,
+    authorization: list[str] | None,
 ) -> str:
     verifier = services.local_http_command_authority_verifier
     if verifier is None:
@@ -218,7 +205,9 @@ def require_authority(
             status_code=503,
             detail="Local HTTP command authority verifier was not configured.",
         )
-    authority = verifier.verify(authorization_header=authorization)
+    if authorization is None or len(authorization) != 1:
+        raise HTTPException(status_code=401, detail="Exactly one Authorization header is required.")
+    authority = verifier.verify(authorization_header=authorization[0])
     if not authority.allowed:
         raise HTTPException(status_code=401, detail=authority.reason)
     if authority.authority_scope is None:
@@ -248,10 +237,25 @@ def require_unpadded_request_string(field_name: str, value: str) -> str:
 
 
 async def parse_json_body(request: Request) -> object:
-    try:
-        return await request.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Malformed JSON request body.") from exc
+    return await parse_bounded_json_body(
+        request,
+        maximum_bytes=MAX_CONNECTION_REQUEST_BYTES,
+    )
+
+
+def require_exact_idempotency_key(
+    services: HttpServices,
+    values: list[str] | None,
+) -> str:
+    if values is None or len(values) != 1:
+        raise HTTPException(status_code=422, detail="Exactly one Idempotency-Key header is required.")
+    key = require_idempotency_key("Idempotency-Key", values[0])
+    verifier = services.local_http_command_authority_verifier
+    if verifier is not None and verifier.idempotency_key_collides_with_authority(
+        idempotency_key=key
+    ):
+        raise HTTPException(status_code=422, detail="Idempotency-Key must be unrelated to command authority.")
+    return key
 
 
 def validate_create_request(body: object) -> ConnectionCreateRequest:

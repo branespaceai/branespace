@@ -71,6 +71,8 @@ CURRENT_ADR_NUMBERS = frozenset(
         "123",
         "124",
         "125",
+        "126",
+        "127",
     )
 )
 ADR_BASELINE_TAG = "adr-baseline-2026-07-12"

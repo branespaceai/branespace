@@ -93,6 +93,13 @@ export async function putJson<T>(
   return sendJson<T>("PUT", path, options);
 }
 
+export async function deleteJson<T>(
+  path: string,
+  options: JsonPostRequestOptions,
+): Promise<T> {
+  return sendJson<T>("DELETE", path, options);
+}
+
 export async function postJsonWithoutBody<T>(
   path: string,
   options: JsonRequestOptions = {},
@@ -119,7 +126,7 @@ export async function postJsonWithoutBody<T>(
 }
 
 async function sendJson<T>(
-  method: "PUT",
+  method: "PUT" | "DELETE",
   path: string,
   options: JsonPostRequestOptions,
 ): Promise<T> {

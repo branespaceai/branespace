@@ -1,5 +1,6 @@
 import {
   ApiClientError,
+  deleteJson,
   fetchJson,
   postJson,
   postJsonWithoutBody,
@@ -20,9 +21,13 @@ import {
 import {
   createPluginSettingsOperations,
 } from "./pluginSettingsClient";
+import { createPluginLifecycleOperations } from "./pluginLifecycleClient";
+import { createOnboardingOperations } from "./onboardingClient";
 import { createAgenticHostOperations } from "./agenticClient";
 import type { AgenticHostOperations } from "../contracts/agentic";
+import type { OnboardingOperations } from "../contracts/onboarding";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
+import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type {
   TrustedRouteClient,
   TrustedRoutePostOptions,
@@ -35,6 +40,8 @@ export interface TrustedCommandOperations
     PermissionPromptabilityOperations,
     PermissionRecoveryOperations,
     PluginSettingsOperations,
+    PluginLifecycleOperations,
+    OnboardingOperations,
     AgenticHostOperations {}
 
 export interface TrustedShellSession {
@@ -170,6 +177,19 @@ export function createTrustedShellSession(
         }),
       );
     },
+    delete(path: string, requestOptions: TrustedRoutePostOptions) {
+      return withAuthority(() =>
+        deleteJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          body: requestOptions.body,
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
+        }),
+      );
+    },
     postWithoutBody(
       path: string,
       requestOptions: TrustedRouteRequestOptions = {},
@@ -192,7 +212,9 @@ export function createTrustedShellSession(
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),
+    ...createPluginLifecycleOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
+    ...createOnboardingOperations(routeClient),
     ...agentic.operations,
   });
 

@@ -55,3 +55,11 @@ class FakeAuthorityVerifier:
             reason="allowed" if self.allowed else "invalid authority",
             authority_scope=self._authority_scope,
         )
+
+    def idempotency_key_collides_with_authority(
+        self,
+        *,
+        idempotency_key: str,
+    ) -> bool:
+        del idempotency_key
+        return False

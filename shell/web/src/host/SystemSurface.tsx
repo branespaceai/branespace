@@ -28,6 +28,15 @@ import type {
   PluginSettingsOperations,
   PluginSettingsSnapshot,
 } from "../contracts/pluginSettings";
+import type {
+  PluginLifecycleOperation,
+  PluginLifecycleOperations,
+} from "../contracts/pluginLifecycle";
+import type {
+  CompositionPresetList,
+  OnboardingOperations,
+} from "../contracts/onboarding";
+import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 
 type SystemSection = "overview" | "plugins" | "settings" | "profiles";
 
@@ -44,7 +53,9 @@ const QUERY_DEADLINE_MS = 8_000;
 const MAX_DRAFT_BYTES = 65_536;
 
 interface SystemSurfaceProps {
+  pluginLifecycle: PluginLifecycleOperations | undefined;
   pluginSettings: PluginSettingsOperations | undefined;
+  compositionPresets?: OnboardingOperations;
 }
 
 export function SystemSurface(props: SystemSurfaceProps) {
@@ -56,12 +67,23 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [settingsCatalogError, setSettingsCatalogError] = createSignal<string>();
   const [profiles, setProfiles] = createSignal<ContractProfileCatalog>();
   const [profilesError, setProfilesError] = createSignal<string>();
+  const [compositionPresets, setCompositionPresets] =
+    createSignal<CompositionPresetList>();
+  const [compositionPresetError, setCompositionPresetError] = createSignal<string>();
+  const [compositionPresetBusy, setCompositionPresetBusy] = createSignal<string>();
+  const [presetDeleteConfirmation, setPresetDeleteConfirmation] = createSignal<string>();
   const [systemLoading, setSystemLoading] = createSignal(false);
   const [settingsList, setSettingsList] = createSignal<PluginSettingsList>();
   const [settingsError, setSettingsError] = createSignal<string>();
   const [settingsLoading, setSettingsLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [saveStatus, setSaveStatus] = createSignal<string>();
+  const [lifecycleBusyPluginId, setLifecycleBusyPluginId] =
+    createSignal<string>();
+  const [lifecycleError, setLifecycleError] = createSignal<string>();
+  const [lifecycleStatus, setLifecycleStatus] = createSignal<string>();
+  const [activationConfirmation, setActivationConfirmation] =
+    createSignal<string>();
   const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
   const [drafts, setDrafts] = createSignal<Record<string, string>>({});
   let systemSequence = 0;
@@ -69,6 +91,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let queryController: AbortController | undefined;
   let settingsController: AbortController | undefined;
   let saveController: AbortController | undefined;
+  let lifecycleController: AbortController | undefined;
+  let lifecycleSequence = 0;
 
   const settingsSnapshots = createMemo(
     () =>
@@ -98,6 +122,72 @@ export function SystemSurface(props: SystemSurfaceProps) {
     queryController?.abort();
     settingsController?.abort();
     saveController?.abort();
+    lifecycleSequence += 1;
+    lifecycleController?.abort();
+  });
+
+  createEffect(() => {
+    const operations = props.compositionPresets;
+    if (operations === undefined) {
+      setCompositionPresets(undefined);
+      return;
+    }
+    void refreshCompositionPresets(operations);
+  });
+
+  async function refreshCompositionPresets(operations = props.compositionPresets) {
+    if (operations === undefined) return;
+    setCompositionPresetError(undefined);
+    try {
+      setCompositionPresets(await operations.listCompositionPresets());
+    } catch (caught) {
+      setCompositionPresetError(systemErrorMessage(caught));
+    }
+  }
+
+  async function setDefaultPreset(presetId: string, revision: string) {
+    const operations = props.compositionPresets;
+    if (operations === undefined || compositionPresetBusy() !== undefined) return;
+    setCompositionPresetBusy(presetId);
+    setCompositionPresetError(undefined);
+    try {
+      await operations.setDefaultCompositionPreset({ presetId, expectedRevision: revision });
+      await refreshCompositionPresets(operations);
+    } catch (caught) {
+      setCompositionPresetError(systemErrorMessage(caught));
+    } finally {
+      setCompositionPresetBusy(undefined);
+    }
+  }
+
+  async function deletePreset(presetId: string, revision: string) {
+    const operations = props.compositionPresets;
+    if (operations === undefined || compositionPresetBusy() !== undefined) return;
+    if (presetDeleteConfirmation() !== presetId) {
+      setPresetDeleteConfirmation(presetId);
+      return;
+    }
+    setPresetDeleteConfirmation(undefined);
+    setCompositionPresetBusy(presetId);
+    setCompositionPresetError(undefined);
+    try {
+      await operations.deleteCompositionPreset({ presetId, expectedRevision: revision });
+      await refreshCompositionPresets(operations);
+    } catch (caught) {
+      setCompositionPresetError(systemErrorMessage(caught));
+    } finally {
+      setCompositionPresetBusy(undefined);
+    }
+  }
+
+  createEffect(() => {
+    if (props.pluginLifecycle === undefined) {
+      lifecycleSequence += 1;
+      lifecycleController?.abort();
+      lifecycleController = undefined;
+      setLifecycleBusyPluginId(undefined);
+      setActivationConfirmation(undefined);
+    }
   });
 
   createEffect(() => {
@@ -315,6 +405,86 @@ export function SystemSurface(props: SystemSurfaceProps) {
     }
   }
 
+  async function runPluginLifecycle(
+    plugin: PluginLifecycleProjection,
+    operation: PluginLifecycleOperation,
+  ) {
+    const operations = props.pluginLifecycle;
+    if (operations === undefined || lifecycleBusyPluginId() !== undefined) {
+      return;
+    }
+    if (
+      operation === "activate" &&
+      activationConfirmation() !== plugin.pluginId
+    ) {
+      setActivationConfirmation(plugin.pluginId);
+      setLifecycleError(undefined);
+      setLifecycleStatus(undefined);
+      return;
+    }
+
+    const sequence = lifecycleSequence + 1;
+    lifecycleSequence = sequence;
+    lifecycleController?.abort();
+    const controller = new AbortController();
+    lifecycleController = controller;
+    const timeout = window.setTimeout(
+      () => controller.abort(),
+      QUERY_DEADLINE_MS,
+    );
+    setLifecycleBusyPluginId(plugin.pluginId);
+    setActivationConfirmation(undefined);
+    setLifecycleError(undefined);
+    setLifecycleStatus(undefined);
+
+    try {
+      const invoke = {
+        install: operations.installPlugin,
+        enable: operations.enablePlugin,
+        disable: operations.disablePlugin,
+        activate: operations.activatePlugin,
+      }[operation];
+      const result = await invoke({ plugin, signal: controller.signal });
+      if (sequence !== lifecycleSequence) {
+        return;
+      }
+      await refreshSystem();
+      if (result.failureCode !== null || result.activated === false) {
+        setLifecycleError(
+          result.failureDetail ??
+            `Core rejected activation (${result.failureCode ?? "unknown failure"}).`,
+        );
+      } else {
+        const restart = result.runtimeRestartRequired
+          ? " Restart Core to reconcile the process-local runtime."
+          : "";
+        setLifecycleStatus(
+          `${lifecycleOperationLabel(operation)} completed for ${plugin.pluginId}.${restart}`,
+        );
+      }
+    } catch (error) {
+      if (sequence !== lifecycleSequence) {
+        return;
+      }
+      if (error instanceof ApiClientError && error.status === 409) {
+        await refreshSystem();
+        setLifecycleError(
+          "Core has a newer plugin lifecycle identity. The projection was refreshed and the command was not retried.",
+        );
+      } else {
+        setLifecycleError(systemErrorMessage(error));
+      }
+    } finally {
+      window.clearTimeout(timeout);
+      if (lifecycleController === controller) {
+        lifecycleController = undefined;
+      }
+      if (sequence === lifecycleSequence) {
+        setLifecycleBusyPluginId(undefined);
+      }
+    }
+  }
+
   return (
     <section class="system-surface" aria-labelledby="system-surface-title">
       <header class="system-surface__hero">
@@ -367,9 +537,17 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="plugins" active={section() === "plugins"}>
         <PluginsPanel
+          authorityAvailable={props.pluginLifecycle !== undefined}
           inventory={inventory()}
           error={inventoryError()}
           loading={systemLoading()}
+          busyPluginId={lifecycleBusyPluginId()}
+          lifecycleError={lifecycleError()}
+          lifecycleStatus={lifecycleStatus()}
+          activationConfirmation={activationConfirmation()}
+          onAction={(plugin, operation) =>
+            void runPluginLifecycle(plugin, operation)
+          }
         />
       </SystemPanel>
 
@@ -403,7 +581,18 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="profiles" active={section() === "profiles"}>
-        <ProfilesPanel profiles={profiles()} error={profilesError()} />
+        <ProfilesPanel
+          profiles={profiles()}
+          error={profilesError()}
+          presets={compositionPresets()}
+          presetError={compositionPresetError()}
+          authorityAvailable={props.compositionPresets !== undefined}
+          busyPresetId={compositionPresetBusy()}
+          deleteConfirmation={presetDeleteConfirmation()}
+          onRefresh={() => void refreshCompositionPresets()}
+          onSetDefault={(presetId, revision) => void setDefaultPreset(presetId, revision)}
+          onDelete={(presetId, revision) => void deletePreset(presetId, revision)}
+        />
       </SystemPanel>
     </section>
   );
@@ -492,9 +681,18 @@ function OverviewPanel(props: {
 }
 
 function PluginsPanel(props: {
+  authorityAvailable: boolean;
   inventory: PluginInventory | undefined;
   error: string | undefined;
   loading: boolean;
+  busyPluginId: string | undefined;
+  lifecycleError: string | undefined;
+  lifecycleStatus: string | undefined;
+  activationConfirmation: string | undefined;
+  onAction(
+    plugin: PluginLifecycleProjection,
+    operation: PluginLifecycleOperation,
+  ): void;
 }) {
   return (
     <>
@@ -508,10 +706,23 @@ function PluginsPanel(props: {
         </div>
       </div>
       <div class="system-note system-note--attention">
-        This Core version admits plugin lifecycle mutations through the local
-        CLI only. The Web Shell does not invent install, enable, disable, or
-        activate authority.
+        Activation stages the exact discovered release but cannot load it into
+        this already-running Core process. Restart Core after a changed enable,
+        disable, or activation command to reconcile runtime state.
       </div>
+      <Show when={!props.authorityAvailable}>
+        <SystemError message="Command authority is unavailable. Plugin lifecycle controls remain disabled until the Shell is launched from Core." />
+      </Show>
+      <Show when={props.lifecycleError}>
+        {(message) => <SystemError message={message()} />}
+      </Show>
+      <Show when={props.lifecycleStatus}>
+        {(message) => (
+          <p class="system-success" role="status">
+            {message()}
+          </p>
+        )}
+      </Show>
       <Show when={props.error}>
         {(message) => <SystemError message={message()} />}
       </Show>
@@ -603,6 +814,47 @@ function PluginsPanel(props: {
                     </For>
                   </ul>
                 </Show>
+                <Show when={pluginLifecycleActions(plugin).length > 0}>
+                  <div class="plugin-actions">
+                    <For each={pluginLifecycleActions(plugin)}>
+                      {(operation) => (
+                        <button
+                          class="system-action system-action--quiet"
+                          type="button"
+                          disabled={
+                            !props.authorityAvailable ||
+                            props.loading ||
+                            props.busyPluginId !== undefined ||
+                            !pluginLifecycleOperationAvailable(plugin, operation)
+                          }
+                          title={
+                            operation === "activate" &&
+                            plugin.preflightState !== "eligible"
+                              ? "Resolve Core preflight blockers before activation."
+                              : undefined
+                          }
+                          onClick={() => props.onAction(plugin, operation)}
+                        >
+                          {props.busyPluginId === plugin.pluginId
+                            ? "Working…"
+                            : operation === "activate" &&
+                                props.activationConfirmation === plugin.pluginId
+                              ? "Confirm activation"
+                              : lifecycleOperationLabel(operation)}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                  <Show
+                    when={props.activationConfirmation === plugin.pluginId}
+                  >
+                    <p class="plugin-confirmation" role="status">
+                      Activation may stage artifacts and run plugin migrations.
+                      Select Confirm activation to proceed; disconnecting is not
+                      rollback.
+                    </p>
+                  </Show>
+                </Show>
               </article>
             )}
           </For>
@@ -610,6 +862,38 @@ function PluginsPanel(props: {
       </Show>
     </>
   );
+}
+
+function pluginLifecycleActions(
+  plugin: PluginLifecycleProjection,
+): readonly PluginLifecycleOperation[] {
+  if (plugin.sourceDiscovered && plugin.installed === false) {
+    return ["install"];
+  }
+  if (plugin.installed !== true) {
+    return [];
+  }
+  if (plugin.enabled === false) {
+    return ["enable"];
+  }
+  if (plugin.enabled === true) {
+    return plugin.activated ? ["disable"] : ["activate", "disable"];
+  }
+  return [];
+}
+
+function pluginLifecycleOperationAvailable(
+  plugin: PluginLifecycleProjection,
+  operation: PluginLifecycleOperation,
+): boolean {
+  if (operation === "activate") {
+    return plugin.preflightState === "eligible";
+  }
+  return true;
+}
+
+function lifecycleOperationLabel(operation: PluginLifecycleOperation): string {
+  return operation[0]?.toUpperCase() + operation.slice(1);
 }
 
 interface SettingsPanelProps {
@@ -744,23 +1028,50 @@ function SettingsPanel(props: SettingsPanelProps) {
 function ProfilesPanel(props: {
   profiles: ContractProfileCatalog | undefined;
   error: string | undefined;
+  presets: CompositionPresetList | undefined;
+  presetError: string | undefined;
+  authorityAvailable: boolean;
+  busyPresetId: string | undefined;
+  deleteConfirmation: string | undefined;
+  onRefresh(): void;
+  onSetDefault(presetId: string, revision: string): void;
+  onDelete(presetId: string, revision: string): void;
 }) {
   return (
     <>
       <div class="system-section-heading">
         <div>
-          <h3>Contract profiles</h3>
+          <h3>Agentic composition presets</h3>
           <p>
-            These are semantic identities from capability contracts, not
-            user-saved binding profiles.
+            Durable model-only provider and model bindings. Onboarding creates
+            the initial preset; Core owns revisions and the explicit default.
           </p>
         </div>
       </div>
-      <div class="system-note system-note--attention">
-        Core deliberately has no universal profile CRUD store or precedence
-        model. Configuration is contract-specific; this view is authoritative
-        inspection only.
-      </div>
+      <Show when={!props.authorityAvailable}><SystemError message="Trusted command authority is required to manage composition presets." /></Show>
+      <Show when={props.presetError}>{(message) => <SystemError message={message()} />}</Show>
+      <div class="settings-actions"><button class="system-action system-action--quiet" type="button" onClick={props.onRefresh}>Refresh presets</button></div>
+      <Show when={(props.presets?.presets.length ?? 0) > 0} fallback={<p class="system-empty">No Agentic composition presets. Use First-run setup to create one.</p>}>
+        <div class="profile-list">
+          <For each={props.presets?.presets ?? []}>{(preset) => (
+            <article class="profile-card">
+              <header><h4>{preset.displayName}</h4><span>{props.presets?.defaultPresetId === preset.presetId ? "Default" : preset.availability}</span></header>
+              <dl>
+                <div><dt>Agent provider</dt><dd>{preset.agentProviderId}</dd></div>
+                <div><dt>Model provider</dt><dd>{preset.modelProviderId}</dd></div>
+                <div><dt>Model</dt><dd>{preset.modelId}</dd></div>
+                <div><dt>Revision</dt><dd>{preset.revision}</dd></div>
+              </dl>
+              <Show when={preset.availabilityReason}><p class="system-note system-note--attention">{preset.availabilityReason}</p></Show>
+              <div class="plugin-actions">
+                <button class="system-action system-action--quiet" type="button" disabled={!props.authorityAvailable || props.busyPresetId !== undefined || props.presets?.defaultPresetId === preset.presetId} onClick={() => props.onSetDefault(preset.presetId, preset.revision)}>Set default</button>
+                <button class="system-action system-action--quiet" type="button" disabled={!props.authorityAvailable || props.busyPresetId !== undefined} onClick={() => props.onDelete(preset.presetId, preset.revision)}>{props.deleteConfirmation === preset.presetId ? "Confirm delete" : "Delete"}</button>
+              </div>
+            </article>
+          )}</For>
+        </div>
+      </Show>
+      <div class="system-section-heading"><div><h3>Capability contract profiles</h3><p>Read-only semantic identities declared by capability contracts.</p></div></div>
       <Show when={props.error}>
         {(message) => <SystemError message={message()} />}
       </Show>

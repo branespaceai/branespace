@@ -481,7 +481,10 @@ class PluginListEntryResponse(BaseModel):
     version: str
     source_discovered: bool
     manifest_path: str | None
+    source_version: str | None
+    source_manifest_digest: str | None
     installed: bool | None
+    lifecycle_version: str | None
     lifecycle_state: str | None
     enabled: bool | None
     activated: bool
@@ -498,7 +501,10 @@ class PluginListEntryResponse(BaseModel):
             version=entry.version,
             source_discovered=entry.source_discovered,
             manifest_path=entry.manifest_path,
+            source_version=entry.source_version,
+            source_manifest_digest=entry.source_manifest_digest,
             installed=entry.installed,
+            lifecycle_version=entry.lifecycle_version,
             lifecycle_state=entry.lifecycle_state,
             enabled=entry.enabled,
             activated=entry.activated,

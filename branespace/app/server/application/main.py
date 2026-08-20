@@ -9,6 +9,9 @@ from urllib.parse import urlsplit
 
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.application.lifespan import AppServerLifespan
+from branespace.app.server.features.agent_run_composition_presets.composition import (
+    AppAgentRunCompositionPresetEndpoint,
+)
 from branespace.app.server.features.agent_runs.composition import (
     AppAgentRunCommand,
     AppMemoryAwareAgentRunCommand,
@@ -38,6 +41,7 @@ from branespace.app.server.features.memory.composition import (
     AppMemoryRevectorizationEndpoint,
 )
 from branespace.app.server.features.models.composition import AppModelProviderOptionsReader
+from branespace.app.server.features.onboarding.composition import AppOnboardingReader
 from branespace.app.server.features.permissions.composition import (
     AppPermissionDecisionReader,
     AppPermissionGrantAuditReader,
@@ -48,6 +52,7 @@ from branespace.app.server.features.permissions.composition import (
 from branespace.app.server.features.plugin_management.composition import (
     AppActivatedPluginContractReader,
     AppPluginContractCatalogReader,
+    AppPluginLifecycleCommand,
     AppPluginListReader,
     AppPluginPreflightReader,
     AppPluginSettingsService,
@@ -342,6 +347,11 @@ def create_server_app(
             plugin_source_roots=source_roots,
             runtime_loading_result=mounted_runtime.loading_result,
         ),
+        agent_run_composition_preset_endpoint=AppAgentRunCompositionPresetEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_snapshot=mounted_runtime.loading_result,
+        ),
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
         capability_catalog_reader=AppCapabilityCatalogReader(
             plugin_source_roots=source_roots,
@@ -389,6 +399,11 @@ def create_server_app(
             mounted_runtime=mounted_runtime,
         ),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
+        onboarding_reader=AppOnboardingReader(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_loaded_plugin_ids=runtime_loaded_plugin_ids(runtime_inspection),
+        ),
         permission_decision_reader=AppPermissionDecisionReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -406,6 +421,10 @@ def create_server_app(
         permission_grant_audit_reader=AppPermissionGrantAuditReader(app_home=app_home),
         permission_grant_reader=AppPermissionGrantReader(app_home=app_home),
         plugin_contract_catalog_reader=AppPluginContractCatalogReader(
+            plugin_source_roots=source_roots,
+        ),
+        plugin_lifecycle_command=AppPluginLifecycleCommand(
+            app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         plugin_settings_service=AppPluginSettingsService(

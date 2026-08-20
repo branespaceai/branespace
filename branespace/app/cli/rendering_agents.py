@@ -3,7 +3,14 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from branespace.app.cli.rendering_values import yes_no
+from branespace.app.cli.rendering_values import format_cli_value, yes_no
+from branespace.app.services.agent_run_composition_presets import (
+    AgentRunCompositionPresetDefaultMutationResult,
+    AgentRunCompositionPresetDefaultResult,
+    AgentRunCompositionPresetListResult,
+    AgentRunCompositionPresetMutationResult,
+    AgentRunCompositionPresetResult,
+)
 from branespace.app.services.agent_runs.core import (
     AgentRunAuthorityCommandResult,
     AgentRunInspectionResult,
@@ -31,6 +38,75 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+
+def print_agent_run_composition_preset_result(
+    result: AgentRunCompositionPresetResult,
+    *,
+    prefix: str = "",
+) -> None:
+    values = (
+        ("family", result.family),
+        ("execution_profile", result.execution_profile),
+        ("preset_id", result.preset_id),
+        ("display_name", result.display_name),
+        ("agent_provider_id", result.agent_provider_id),
+        ("agent_provider_plugin_id", result.agent_provider_plugin_id),
+        ("model_provider_id", result.model_provider_id),
+        ("model_provider_plugin_id", result.model_provider_plugin_id),
+        ("model_id", result.model_id),
+        ("revision", result.revision),
+        ("status", result.status),
+        ("created_at", result.created_at),
+        ("updated_at", result.updated_at),
+        ("deleted_at", result.deleted_at),
+    )
+    for label, value in values:
+        print(f"{prefix}{label}: {format_cli_value(value)}")
+
+
+def print_agent_run_composition_preset_mutation_result(
+    result: AgentRunCompositionPresetMutationResult,
+) -> None:
+    print(f"changed: {yes_no(result.changed)}")
+    print_agent_run_composition_preset_result(result.preset)
+
+
+def print_agent_run_composition_preset_default_result(
+    result: AgentRunCompositionPresetDefaultResult | None,
+) -> None:
+    if result is None:
+        print("default: none")
+        return
+    print(f"default_preset_id: {format_cli_value(result.preset_id)}")
+    print(f"default_preset_revision: {format_cli_value(result.preset_revision)}")
+    print(f"default_set_at: {format_cli_value(result.set_at)}")
+
+
+def print_agent_run_composition_preset_default_mutation_result(
+    result: AgentRunCompositionPresetDefaultMutationResult,
+) -> None:
+    print(f"changed: {yes_no(result.changed)}")
+    print_agent_run_composition_preset_default_result(result.default)
+
+
+def print_agent_run_composition_preset_list_result(
+    result: AgentRunCompositionPresetListResult,
+) -> None:
+    print(f"family: {format_cli_value(result.family)}")
+    print(f"execution_profile: {format_cli_value(result.execution_profile)}")
+    print(f"returned_count: {result.returned_count}")
+    print(
+        "next_after_preset_id: "
+        f"{format_cli_value(result.next_after_preset_id)}"
+    )
+    print_agent_run_composition_preset_default_result(result.default)
+    if not result.presets:
+        print("presets: none")
+        return
+    for index, preset in enumerate(result.presets):
+        print(f"preset_{index}:")
+        print_agent_run_composition_preset_result(preset, prefix="  ")
 
 
 def print_local_model_inference_result(result: LocalModelInferenceInvocationResult) -> None:

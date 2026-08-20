@@ -48,6 +48,10 @@ hashes persist. Generic HTTP invocation rejects the exact construction-only
 work; every other generic capability, namespace, and unselected v1 remain
 unchanged. The HTTP bearer remains origin authority, never consent.
 
+Amended in place on 2026-08-20 to admit the four existing plugin lifecycle
+commands through authority-verified `local.http` without adding runtime reload,
+remote package acquisition, or a generic plugin command dispatcher.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -228,6 +232,49 @@ This endpoint is not an arbitrary plugin endpoint dispatcher. Future shell
 ergonomics may expose one client facade or a host-owned catalog of typed
 surface operations, but the backend must retain contract-specific admission
 and may not accept a bare plugin id plus opaque payload as authority.
+
+### Dedicated Plugin Lifecycle Commands
+
+Authenticated local HTTP may reach exactly these existing application
+commands:
+
+```text
+kernel.plugins.install
+kernel.plugins.enable
+kernel.plugins.disable
+kernel.plugins.activate
+```
+
+The trusted adapter supplies `local.http` and the fixed local-node operator
+initiator. Each request names one exact plugin id and echoes the bounded source
+and lifecycle identity projected by the current plugin catalog. The
+application command re-resolves that identity and rejects stale, missing,
+ambiguous, conflicting, or source-drifted input before the requested lifecycle
+transition. Request data cannot select source roots, manifest paths outside
+the configured catalog, command origin, actor, runtime loaders, migration
+paths, artifact stages, or activation outcomes.
+
+The four commands retain ADR-008 and ADR-012 phase meaning. Install does not
+enable; enable does not activate; activate does not import code into the
+already mounted process; disable does not erase history or claim that already
+running same-user code was contained. Runtime load, unload, reload, process
+restart, marketplace acquisition, URLs, arbitrary filesystem paths, and a
+generic settings-action dispatcher remain unavailable through this family.
+
+These local lifecycle transitions are state-reconcilable and already
+idempotent for the same exact current identity, so they do not enter the
+bounded HTTP command-idempotency registry. A Shell does not automatically
+retry after transport ambiguity. It refetches authoritative lifecycle,
+activation, and runtime projections and presents an unresolved outcome when
+those projections cannot prove the resulting phase. Activation may stage
+artifacts and run separately governed plugin migrations; a disconnected
+client never treats cancellation as rollback.
+
+Every response and error is bounded and `no-store`. Bearer verification occurs
+before request-body parsing, source discovery, home access, lifecycle
+mutation, migration work, artifact staging, or event append. The bearer is
+origin authority only: it does not establish plugin trust, grant a capability,
+approve egress, or make same-user plugin execution contained.
 
 ### Dedicated Computer Execution
 

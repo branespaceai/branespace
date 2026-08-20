@@ -158,7 +158,7 @@ export function ShellCompositionWorkspace(
       } else {
         await modules.load(SPATIAL_FRONTEND_MODULE_ID);
         setMessage(
-          "Spatial presentation is active. This dependency-free build is using its honest DOM fallback renderer.",
+          "Spatial presentation is active. Its status reports WebGPU, WebGL, or the accessible DOM fallback actually in use.",
         );
       }
     } catch {

@@ -135,6 +135,8 @@ export function ShellRoot(props: ShellRootProps) {
         <PermissionPromptabilityPanel commands={commandOperations()} />
         <PermissionGrantAuditPanel />
         <SurfaceHost
+          onboarding={commandOperations()}
+          pluginLifecycle={commandOperations()}
           pluginSettings={commandOperations()}
           agenticHost={commandOperations()}
         />

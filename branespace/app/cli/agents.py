@@ -12,6 +12,10 @@ from branespace.app.cli.administration import (
 )
 from branespace.app.cli.rendering_agents import (
     print_agent_run_authority_command_result,
+    print_agent_run_composition_preset_default_mutation_result,
+    print_agent_run_composition_preset_list_result,
+    print_agent_run_composition_preset_mutation_result,
+    print_agent_run_composition_preset_result,
     print_agent_run_invocation_result,
     print_local_model_inference_result,
     print_memory_aware_agent_run_authority_result,
@@ -20,6 +24,17 @@ from branespace.app.cli.rendering_agents import (
     print_model_provider_options_result,
 )
 from branespace.app.cli.sequential_agent_runs import register_sequential_agent_run_parsers
+from branespace.app.services.agent_run_composition_presets import (
+    AgentRunCompositionPresetCommandError,
+    AgentRunCompositionPresetQueryError,
+    clear_default_agent_run_composition_preset,
+    create_agent_run_composition_preset,
+    delete_agent_run_composition_preset,
+    get_agent_run_composition_preset,
+    list_agent_run_composition_presets,
+    replace_agent_run_composition_preset,
+    set_default_agent_run_composition_preset,
+)
 from branespace.app.services.agent_runs.core import (
     grant_agent_run_authority,
     invoke_agent_run,
@@ -72,6 +87,13 @@ def register_agent_run_parsers(
     run_memory_aware_agent_run_invoke: CommandHandler,
     run_memory_aware_agent_run_authority_grant: CommandHandler,
     run_memory_aware_agent_run_authority_revoke: CommandHandler,
+    run_agent_run_presets_list: CommandHandler,
+    run_agent_run_presets_show: CommandHandler,
+    run_agent_run_presets_create: CommandHandler,
+    run_agent_run_presets_replace: CommandHandler,
+    run_agent_run_presets_delete: CommandHandler,
+    run_agent_run_presets_set_default: CommandHandler,
+    run_agent_run_presets_clear_default: CommandHandler,
 ) -> None:
     agent_runs_parser = subcommands.add_parser(
         "agent-runs",
@@ -118,6 +140,18 @@ def register_agent_run_parsers(
         help="Ordered goal text block. May be repeated.",
     )
     agent_runs_invoke_parser.set_defaults(func=run_agent_runs_invoke)
+
+    register_agent_run_composition_preset_parsers(
+        agent_runs_subcommands,
+        add_home_argument=add_home_argument,
+        run_list=run_agent_run_presets_list,
+        run_show=run_agent_run_presets_show,
+        run_create=run_agent_run_presets_create,
+        run_replace=run_agent_run_presets_replace,
+        run_delete=run_agent_run_presets_delete,
+        run_set_default=run_agent_run_presets_set_default,
+        run_clear_default=run_agent_run_presets_clear_default,
+    )
 
     register_sequential_agent_run_parsers(
         agent_runs_subcommands,
@@ -180,6 +214,156 @@ def register_agent_run_parsers(
     add_memory_aware_agent_run_authority_arguments(memory_agent_authority_revoke_parser)
     memory_agent_authority_revoke_parser.set_defaults(
         func=run_memory_aware_agent_run_authority_revoke
+    )
+
+
+def register_agent_run_composition_preset_parsers(
+    agent_runs_subcommands: Any,
+    *,
+    add_home_argument: ParserArgumentAdder,
+    run_list: CommandHandler,
+    run_show: CommandHandler,
+    run_create: CommandHandler,
+    run_replace: CommandHandler,
+    run_delete: CommandHandler,
+    run_set_default: CommandHandler,
+    run_clear_default: CommandHandler,
+) -> None:
+    presets_parser = agent_runs_subcommands.add_parser(
+        "presets",
+        help="Manage model-only Agent Run composition presets.",
+    )
+    preset_subcommands = presets_parser.add_subparsers(
+        dest="agent_run_preset_command",
+        required=True,
+    )
+
+    list_parser = preset_subcommands.add_parser(
+        "list",
+        help="List active model-only composition presets and the explicit default.",
+    )
+    add_home_argument(list_parser)
+    list_parser.add_argument("--limit", default="50", help="Maximum presets to return (1-100).")
+    list_parser.add_argument(
+        "--after-preset-id",
+        default=None,
+        help="Optional exclusive preset id cursor.",
+    )
+    list_parser.set_defaults(func=run_list)
+
+    show_parser = preset_subcommands.add_parser(
+        "show",
+        help="Show one active or deleted composition preset.",
+    )
+    show_parser.add_argument("preset_id", help="Opaque composition preset id.")
+    add_home_argument(show_parser)
+    show_parser.set_defaults(func=run_show)
+
+    create_parser = preset_subcommands.add_parser(
+        "create",
+        help="Create one model-only composition preset.",
+    )
+    add_home_argument(create_parser)
+    add_agent_run_composition_preset_document_arguments(create_parser)
+    add_agent_run_composition_preset_actor_argument(create_parser)
+    create_parser.set_defaults(func=run_create)
+
+    replace_parser = preset_subcommands.add_parser(
+        "replace",
+        help="Replace one complete composition preset document by revision.",
+    )
+    replace_parser.add_argument("preset_id", help="Opaque composition preset id.")
+    replace_parser.add_argument(
+        "--expected-revision",
+        required=True,
+        help="Exact revision read before replacement.",
+    )
+    add_home_argument(replace_parser)
+    add_agent_run_composition_preset_document_arguments(replace_parser)
+    add_agent_run_composition_preset_actor_argument(replace_parser)
+    replace_parser.set_defaults(func=run_replace)
+
+    delete_parser = preset_subcommands.add_parser(
+        "delete",
+        help="Tombstone one composition preset by revision.",
+    )
+    delete_parser.add_argument("preset_id", help="Opaque composition preset id.")
+    delete_parser.add_argument(
+        "--expected-revision",
+        required=True,
+        help="Exact revision read before deletion.",
+    )
+    add_home_argument(delete_parser)
+    add_agent_run_composition_preset_actor_argument(delete_parser)
+    delete_parser.set_defaults(func=run_delete)
+
+    set_default_parser = preset_subcommands.add_parser(
+        "set-default",
+        help="Set the explicit model-only composition default by revision.",
+    )
+    set_default_parser.add_argument("preset_id", help="Opaque composition preset id.")
+    set_default_parser.add_argument(
+        "--expected-revision",
+        required=True,
+        help="Exact active preset revision read before selection.",
+    )
+    add_home_argument(set_default_parser)
+    add_agent_run_composition_preset_actor_argument(set_default_parser)
+    set_default_parser.set_defaults(func=run_set_default)
+
+    clear_default_parser = preset_subcommands.add_parser(
+        "clear-default",
+        help="Clear the explicit default using the last-read default identity.",
+    )
+    clear_default_parser.add_argument(
+        "--expected-preset-id",
+        default=None,
+        help="Last-read default preset id; omit only to assert no default.",
+    )
+    clear_default_parser.add_argument(
+        "--expected-preset-revision",
+        default=None,
+        help="Last-read default preset revision; omit only to assert no default.",
+    )
+    add_home_argument(clear_default_parser)
+    add_agent_run_composition_preset_actor_argument(clear_default_parser)
+    clear_default_parser.set_defaults(func=run_clear_default)
+
+
+def add_agent_run_composition_preset_document_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    parser.add_argument("--display-name", required=True, help="Human-readable preset name.")
+    parser.add_argument(
+        "--agent-provider-id",
+        required=True,
+        help="Exact active agent provider id intended by the preset.",
+    )
+    parser.add_argument(
+        "--agent-provider-plugin-id",
+        required=True,
+        help="Exact plugin that must own the intended agent provider.",
+    )
+    parser.add_argument(
+        "--model-provider-id",
+        required=True,
+        help="Exact leaf model provider id intended by the preset.",
+    )
+    parser.add_argument(
+        "--model-provider-plugin-id",
+        required=True,
+        help="Exact plugin that must own the intended model provider.",
+    )
+    parser.add_argument("--model-id", required=True, help="Exact intended provider model id.")
+
+
+def add_agent_run_composition_preset_actor_argument(
+    parser: argparse.ArgumentParser,
+) -> None:
+    parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recorded on the canonical event.",
     )
 
 
@@ -387,6 +571,129 @@ def run_agent_runs_authority_grant(args: argparse.Namespace) -> int:
 
 def run_agent_runs_authority_revoke(args: argparse.Namespace) -> int:
     return run_agent_runs_authority_command(args, operation="revoke")
+
+
+def run_agent_run_presets_list(args: argparse.Namespace) -> int:
+    try:
+        result = list_agent_run_composition_presets(
+            home=args.home,
+            limit=parse_positive_cli_int("limit", args.limit, max_value=100),
+            after_preset_id=args.after_preset_id,
+        )
+    except (AgentRunCompositionPresetQueryError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_list_result(result)
+    return 0
+
+
+def run_agent_run_presets_show(args: argparse.Namespace) -> int:
+    try:
+        result = get_agent_run_composition_preset(
+            home=args.home,
+            preset_id=args.preset_id,
+        )
+    except (AgentRunCompositionPresetQueryError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_result(result)
+    return 0
+
+
+def run_agent_run_presets_create(args: argparse.Namespace) -> int:
+    try:
+        result = create_agent_run_composition_preset(
+            home=args.home,
+            **agent_run_composition_preset_document_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (AgentRunCompositionPresetCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_mutation_result(result)
+    return 0
+
+
+def run_agent_run_presets_replace(args: argparse.Namespace) -> int:
+    try:
+        result = replace_agent_run_composition_preset(
+            home=args.home,
+            preset_id=args.preset_id,
+            expected_revision=args.expected_revision,
+            **agent_run_composition_preset_document_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (AgentRunCompositionPresetCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_mutation_result(result)
+    return 0
+
+
+def run_agent_run_presets_delete(args: argparse.Namespace) -> int:
+    try:
+        result = delete_agent_run_composition_preset(
+            home=args.home,
+            preset_id=args.preset_id,
+            expected_revision=args.expected_revision,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (AgentRunCompositionPresetCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_mutation_result(result)
+    return 0
+
+
+def run_agent_run_presets_set_default(args: argparse.Namespace) -> int:
+    try:
+        result = set_default_agent_run_composition_preset(
+            home=args.home,
+            preset_id=args.preset_id,
+            expected_revision=args.expected_revision,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (AgentRunCompositionPresetCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_default_mutation_result(result)
+    return 0
+
+
+def run_agent_run_presets_clear_default(args: argparse.Namespace) -> int:
+    if (args.expected_preset_id is None) != (args.expected_preset_revision is None):
+        print("default preset identity must be supplied together.", file=sys.stderr)
+        return 1
+    try:
+        result = clear_default_agent_run_composition_preset(
+            home=args.home,
+            expected_preset_id=args.expected_preset_id,
+            expected_preset_revision=args.expected_preset_revision,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (AgentRunCompositionPresetCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print_agent_run_composition_preset_default_mutation_result(result)
+    return 0
+
+
+def agent_run_composition_preset_document_from_args(
+    args: argparse.Namespace,
+) -> dict[str, str]:
+    return {
+        "display_name": args.display_name,
+        "agent_provider_id": args.agent_provider_id,
+        "agent_provider_plugin_id": args.agent_provider_plugin_id,
+        "model_provider_id": args.model_provider_id,
+        "model_provider_plugin_id": args.model_provider_plugin_id,
+        "model_id": args.model_id,
+    }
 
 
 def run_agent_runs_authority_command(

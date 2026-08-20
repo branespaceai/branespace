@@ -14,10 +14,24 @@ from branespace.app.services.plugin_management.contract_inspection import (
     list_plugin_contracts,
 )
 from branespace.app.services.plugin_management.lifecycle import (
+    PluginActivationCommandError,
+    PluginActivationCommandResult,
+    PluginInstallError,
+    PluginInstallResult,
+    PluginLifecycleChangeError,
+    PluginLifecycleChangeResult,
+    PluginLifecycleExpectedIdentity,
     PluginListResult,
     PluginPreflightResult,
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+    install_plugin,
     list_plugins,
     preflight_plugins,
+)
+from branespace.app.services.plugin_management.lifecycle import (
+    PluginLifecycleIdentityConflict as AppPluginLifecycleIdentityConflict,
 )
 from branespace.app.services.plugin_management.settings import (
     PluginSettingsCommandValidationError,
@@ -44,11 +58,16 @@ from branespace.surfaces.http.features.plugin_management.contracts import (
     CapabilityContractDiagnosticProjection,
     CapabilityContractPackageProjection,
     CapabilityContractReferenceProjection,
+    PluginActivationCommandProjection,
     PluginContractCatalogProjection,
     PluginContractCatalogProjectionLimitExceeded,
     PluginContractDeclarationProjection,
     PluginContractSourceConflictProjection,
     PluginContractSourceErrorProjection,
+    PluginInstallCommandProjection,
+    PluginLifecycleChangeProjection,
+    PluginLifecycleCommandRejected,
+    PluginLifecycleIdentityConflict,
     PluginListEntryProjection,
     PluginListProjection,
     PluginPreflightBlockerProjection,
@@ -63,6 +82,8 @@ from branespace.surfaces.http.features.plugin_management.contracts import (
     PluginSourceConflictProjection,
     PluginSourceErrorProjection,
 )
+
+LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID = "local.node.operator"
 
 
 class AppActivatedPluginContractReader:
@@ -305,6 +326,202 @@ class AppPluginListReader:
         )
 
 
+class AppPluginLifecycleCommand:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def install(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginInstallCommandProjection:
+        try:
+            result = install_plugin(
+                home=self._app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=self._plugin_source_roots,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
+                expected_identity=plugin_lifecycle_expected_identity(
+                    source_version=expected_source_version,
+                    source_manifest_digest=expected_source_manifest_digest,
+                    lifecycle_version=expected_lifecycle_version,
+                    lifecycle_state=expected_lifecycle_state,
+                ),
+            )
+        except AppPluginLifecycleIdentityConflict:
+            raise PluginLifecycleIdentityConflict from None
+        except PluginInstallError:
+            raise PluginLifecycleCommandRejected from None
+        return plugin_install_command_projection(result)
+
+    def enable(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection:
+        return self._change(
+            enable=True,
+            plugin_id=plugin_id,
+            expected_source_version=expected_source_version,
+            expected_source_manifest_digest=expected_source_manifest_digest,
+            expected_lifecycle_version=expected_lifecycle_version,
+            expected_lifecycle_state=expected_lifecycle_state,
+        )
+
+    def disable(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection:
+        return self._change(
+            enable=False,
+            plugin_id=plugin_id,
+            expected_source_version=expected_source_version,
+            expected_source_manifest_digest=expected_source_manifest_digest,
+            expected_lifecycle_version=expected_lifecycle_version,
+            expected_lifecycle_state=expected_lifecycle_state,
+        )
+
+    def _change(
+        self,
+        *,
+        enable: bool,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection:
+        command = enable_plugin if enable else disable_plugin
+        try:
+            result = command(
+                home=self._app_home,
+                plugin_id=plugin_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
+                plugin_source_roots=self._plugin_source_roots,
+                expected_identity=plugin_lifecycle_expected_identity(
+                    source_version=expected_source_version,
+                    source_manifest_digest=expected_source_manifest_digest,
+                    lifecycle_version=expected_lifecycle_version,
+                    lifecycle_state=expected_lifecycle_state,
+                ),
+            )
+        except AppPluginLifecycleIdentityConflict:
+            raise PluginLifecycleIdentityConflict from None
+        except PluginLifecycleChangeError:
+            raise PluginLifecycleCommandRejected from None
+        return plugin_lifecycle_change_projection(result)
+
+    def activate(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginActivationCommandProjection:
+        try:
+            result = activate_plugin(
+                home=self._app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=self._plugin_source_roots,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
+                expected_identity=plugin_lifecycle_expected_identity(
+                    source_version=expected_source_version,
+                    source_manifest_digest=expected_source_manifest_digest,
+                    lifecycle_version=expected_lifecycle_version,
+                    lifecycle_state=expected_lifecycle_state,
+                ),
+            )
+        except AppPluginLifecycleIdentityConflict:
+            raise PluginLifecycleIdentityConflict from None
+        except PluginActivationCommandError:
+            raise PluginLifecycleCommandRejected from None
+        return plugin_activation_command_projection(result)
+
+
+def plugin_lifecycle_expected_identity(
+    *,
+    source_version: str | None,
+    source_manifest_digest: str | None,
+    lifecycle_version: str | None,
+    lifecycle_state: str | None,
+) -> PluginLifecycleExpectedIdentity:
+    return PluginLifecycleExpectedIdentity(
+        source_version=source_version,
+        source_manifest_digest=source_manifest_digest,
+        lifecycle_version=lifecycle_version,
+        lifecycle_state=lifecycle_state,
+    )
+
+
+def plugin_install_command_projection(
+    result: PluginInstallResult,
+) -> PluginInstallCommandProjection:
+    return PluginInstallCommandProjection(
+        plugin_id=result.plugin_id,
+        name=result.name,
+        version=result.version,
+        state=result.state,
+        enabled=result.enabled,
+        already_installed=result.already_installed,
+        release_replaced=result.release_replaced,
+    )
+
+
+def plugin_lifecycle_change_projection(
+    result: PluginLifecycleChangeResult,
+) -> PluginLifecycleChangeProjection:
+    return PluginLifecycleChangeProjection(
+        plugin_id=result.plugin_id,
+        name=result.name,
+        version=result.version,
+        state=result.state,
+        enabled=result.enabled,
+        changed=result.changed,
+    )
+
+
+def plugin_activation_command_projection(
+    result: PluginActivationCommandResult,
+) -> PluginActivationCommandProjection:
+    return PluginActivationCommandProjection(
+        plugin_id=result.plugin_id,
+        name=result.name,
+        version=result.version,
+        activated=result.activated,
+        already_activated=result.already_activated,
+        event_appended=result.event_appended,
+        manifest_path=result.manifest_path,
+        manifest_digest=result.manifest_digest,
+        runtime_artifact_revision=result.runtime_artifact_revision,
+        failure_code=result.failure_code,
+        failure_detail=result.failure_detail,
+    )
+
+
 def plugin_list_projection_from_result(
     result: PluginListResult,
 ) -> PluginListProjection:
@@ -338,7 +555,10 @@ def plugin_list_projection_from_result(
                 version=entry.version,
                 source_discovered=entry.source_discovered,
                 manifest_path=entry.manifest_path,
+                source_version=entry.source_version,
+                source_manifest_digest=entry.source_manifest_digest,
                 installed=entry.installed,
+                lifecycle_version=entry.lifecycle_version,
                 lifecycle_state=entry.lifecycle_state,
                 enabled=entry.enabled,
                 activated=entry.activated,

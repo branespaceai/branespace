@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from branespace.surfaces.http.features.agent_run_composition_presets.contracts import (
+    AgentRunCompositionPresetEndpoint,
+)
 from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunCommand,
     MemoryAwareAgentRunCommand,
@@ -27,6 +30,7 @@ from branespace.surfaces.http.features.local_access.contracts import (
 )
 from branespace.surfaces.http.features.memory.contracts import MemoryRevectorizationEndpoint
 from branespace.surfaces.http.features.models.contracts import ModelProviderOptionsReader
+from branespace.surfaces.http.features.onboarding.contracts import OnboardingReader
 from branespace.surfaces.http.features.permissions.contracts import (
     PermissionDecisionReader,
     PermissionGrantAuditReader,
@@ -37,6 +41,7 @@ from branespace.surfaces.http.features.permissions.contracts import (
 from branespace.surfaces.http.features.plugin_management.contracts import (
     ActivatedPluginContractReader,
     PluginContractCatalogReader,
+    PluginLifecycleCommand,
     PluginListReader,
     PluginPreflightReader,
     PluginSettingsEndpoint,
@@ -70,6 +75,7 @@ class HttpServices:
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     agent_run_command: AgentRunCommand | None = None
+    agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     brane_registry_reader: BraneRegistryReader | None = None
     capability_catalog_reader: CapabilityCatalogReader | None = None
     capability_invocation_command: CapabilityInvocationCommand | None = None
@@ -85,12 +91,14 @@ class HttpServices:
     memory_revectorization_endpoint: MemoryRevectorizationEndpoint | None = None
     model_provider_options_reader: ModelProviderOptionsReader | None = None
     object_store_reader: ObjectStoreReader | None = None
+    onboarding_reader: OnboardingReader | None = None
     permission_decision_reader: PermissionDecisionReader | None = None
     permission_promptability_reader: PermissionPromptabilityReader | None = None
     permission_recovery_command: PermissionRecoveryCommand | None = None
     permission_grant_audit_reader: PermissionGrantAuditReader | None = None
     permission_grant_reader: PermissionGrantReader | None = None
     plugin_contract_catalog_reader: PluginContractCatalogReader | None = None
+    plugin_lifecycle_command: PluginLifecycleCommand | None = None
     plugin_settings_service: PluginSettingsEndpoint | None = None
     plugin_settings_schema_catalog_reader: PluginSettingsSchemaCatalogReader | None = None
     plugin_list_reader: PluginListReader | None = None

@@ -6,14 +6,17 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "serve:production": "node server.mjs",
     "typecheck": "tsc --noEmit",
     "test:interaction": "vitest run --environment jsdom"
   },
   "dependencies": {
-    "solid-js": "1.9.13"
+    "solid-js": "1.9.13",
+    "three": "0.185.1"
   },
   "devDependencies": {
     "@types/node": "25.9.3",
+    "@types/three": "0.185.3",
     "jsdom": "^29.1.1",
     "typescript": "6.0.3",
     "vite": "8.0.16",

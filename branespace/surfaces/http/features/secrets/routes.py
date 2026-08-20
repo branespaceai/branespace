@@ -23,8 +23,10 @@ from branespace.surfaces.http.features.secrets.schemas import (
     SecretUpdateRequest,
 )
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
+from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
 router = APIRouter(prefix="/api/v1", tags=["secrets"])
+MAX_SECRET_REQUEST_BYTES = 131_072
 
 
 @router.post(
@@ -34,14 +36,11 @@ router = APIRouter(prefix="/api/v1", tags=["secrets"])
 async def post_secret_store(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     command = require_secret_command(services)
     body = await parse_json_body(request)
     secret_request = validate_store_request(body)
@@ -68,14 +67,11 @@ async def post_secret_store(
 async def post_secret_update(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     command = require_secret_command(services)
     body = await parse_json_body(request)
     secret_request = validate_update_request(body)
@@ -102,14 +98,11 @@ async def post_secret_update(
 async def post_secret_delete(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     command = require_secret_command(services)
     body = await parse_json_body(request)
     secret_request = validate_delete_request(body)
@@ -135,14 +128,11 @@ async def post_secret_delete(
 async def post_connection_onboard(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    validated_idempotency_key = require_idempotency_key(
-        "Idempotency-Key",
-        idempotency_key,
-    )
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
     command = require_secret_command(services)
     body = await parse_json_body(request)
     onboard_request = validate_onboard_request(body)
@@ -181,7 +171,7 @@ def require_secret_command(services: HttpServices) -> SecretCommand:
 
 def require_authority(
     services: HttpServices,
-    authorization: str | None,
+    authorization: list[str] | None,
 ) -> str:
     verifier = services.local_http_command_authority_verifier
     if verifier is None:
@@ -189,7 +179,9 @@ def require_authority(
             status_code=503,
             detail="Local HTTP command authority verifier was not configured.",
         )
-    authority = verifier.verify(authorization_header=authorization)
+    if authorization is None or len(authorization) != 1:
+        raise HTTPException(status_code=401, detail="Exactly one Authorization header is required.")
+    authority = verifier.verify(authorization_header=authorization[0])
     if not authority.allowed:
         raise HTTPException(status_code=401, detail=authority.reason)
     if authority.authority_scope is None:
@@ -210,10 +202,22 @@ def require_unpadded_request_string(field_name: str, value: str) -> str:
 
 
 async def parse_json_body(request: Request) -> object:
-    try:
-        return await request.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Malformed JSON request body.") from exc
+    return await parse_bounded_json_body(request, maximum_bytes=MAX_SECRET_REQUEST_BYTES)
+
+
+def require_exact_idempotency_key(
+    services: HttpServices,
+    values: list[str] | None,
+) -> str:
+    if values is None or len(values) != 1:
+        raise HTTPException(status_code=422, detail="Exactly one Idempotency-Key header is required.")
+    key = require_idempotency_key("Idempotency-Key", values[0])
+    verifier = services.local_http_command_authority_verifier
+    if verifier is not None and verifier.idempotency_key_collides_with_authority(
+        idempotency_key=key
+    ):
+        raise HTTPException(status_code=422, detail="Idempotency-Key must be unrelated to command authority.")
+    return key
 
 
 def validate_store_request(body: object) -> SecretStoreRequest:
