@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.cli import computer_executions as computer_cli
+from branespace.app.cli.commands import computer_executions as computer_cli
 from branespace.app.cli.main import main
 from branespace.app.services.computer_executions.dtos import (
     ExecuteSupervisedComputerCommand,
@@ -167,7 +167,7 @@ class ComputerExecutionCliTests(unittest.TestCase):
             with (
                 self.subTest(argv=argv),
                 patch(
-                    "branespace.app.cli.computer_executions.load_and_mount_plugin_runtime",
+                    "branespace.app.cli.commands.computer_executions.load_and_mount_plugin_runtime",
                     side_effect=AssertionError("invalid input must not mount"),
                 ) as load,
             ):
@@ -218,32 +218,32 @@ class ComputerExecutionCliTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.cli.computer_executions.load_and_mount_plugin_runtime",
+                "branespace.app.cli.commands.computer_executions.load_and_mount_plugin_runtime",
                 side_effect=lambda **_kwargs: calls.append("runtime.load") or runtime,
             ) as load,
             patch(
-                "branespace.app.cli.computer_executions.ComputerExecutionProcessGates",
+                "branespace.app.cli.commands.computer_executions.ComputerExecutionProcessGates",
                 return_value=object(),
             ) as gates_type,
             patch(
-                "branespace.app.cli.computer_executions.DirectSupervisedComputerExecutionService",
+                "branespace.app.cli.commands.computer_executions.DirectSupervisedComputerExecutionService",
                 return_value=service,
             ) as service_type,
             patch(
-                "branespace.app.cli.computer_executions.list_mounted_computer_resources",
+                "branespace.app.cli.commands.computer_executions.list_mounted_computer_resources",
                 side_effect=lambda **_kwargs: calls.append("resources.list") or records,
             ) as list_resources,
             patch(
-                "branespace.app.cli.computer_executions."
+                "branespace.app.cli.commands.computer_executions."
                 "open_local_computer_execution_controlling_terminal",
                 return_value=terminal,
             ) as open_terminal,
             patch(
-                "branespace.app.cli.computer_executions._require_prepared_result",
+                "branespace.app.cli.commands.computer_executions._require_prepared_result",
                 return_value=prepare_result,
             ),
             patch(
-                "branespace.app.cli.computer_executions."
+                "branespace.app.cli.commands.computer_executions."
                 "approve_prepared_supervised_computer_execution_from_local_controlling_terminal",
                 side_effect=lambda **_kwargs: (
                     calls.append("presenter.approve")
@@ -356,19 +356,19 @@ class ComputerExecutionCliTests(unittest.TestCase):
         service.prepare_supervised.side_effect = fail_prepare
         with (
             patch(
-                "branespace.app.cli.computer_executions.load_and_mount_plugin_runtime",
+                "branespace.app.cli.commands.computer_executions.load_and_mount_plugin_runtime",
                 return_value=runtime,
             ),
             patch(
-                "branespace.app.cli.computer_executions.DirectSupervisedComputerExecutionService",
+                "branespace.app.cli.commands.computer_executions.DirectSupervisedComputerExecutionService",
                 return_value=service,
             ),
             patch(
-                "branespace.app.cli.computer_executions.list_mounted_computer_resources",
+                "branespace.app.cli.commands.computer_executions.list_mounted_computer_resources",
                 return_value=(safe_record(RESOURCE_ONE, "one"),),
             ),
             patch(
-                "branespace.app.cli.computer_executions."
+                "branespace.app.cli.commands.computer_executions."
                 "open_local_computer_execution_controlling_terminal",
                 return_value=terminal,
             ),
@@ -407,7 +407,7 @@ class ComputerExecutionCliTests(unittest.TestCase):
         )
         payloads = computer_cli._resource_record_payloads(records)
         with patch(
-            "branespace.app.cli.computer_executions."
+            "branespace.app.cli.commands.computer_executions."
             "open_local_computer_execution_controlling_terminal",
             return_value=terminal,
         ):
@@ -431,15 +431,15 @@ class ComputerExecutionCliTests(unittest.TestCase):
         records = (safe_record(RESOURCE_ONE, "one"),)
         with (
             patch(
-                "branespace.app.cli.computer_executions.load_and_mount_plugin_runtime",
+                "branespace.app.cli.commands.computer_executions.load_and_mount_plugin_runtime",
                 side_effect=lambda **_kwargs: calls.append("runtime.load") or runtime,
             ),
             patch(
-                "branespace.app.cli.computer_executions.list_mounted_computer_resources",
+                "branespace.app.cli.commands.computer_executions.list_mounted_computer_resources",
                 side_effect=lambda **_kwargs: calls.append("resources.list") or records,
             ),
             patch(
-                "branespace.app.cli.computer_executions.DirectSupervisedComputerExecutionService"
+                "branespace.app.cli.commands.computer_executions.DirectSupervisedComputerExecutionService"
             ) as service_type,
         ):
             code, stdout, stderr = self.run_cli(
@@ -472,16 +472,16 @@ class ComputerExecutionCliTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.cli.computer_executions."
+                "branespace.app.cli.commands.computer_executions."
                 "approve_supervised_computer_execution_from_local_controlling_terminal",
                 return_value=LocalComputerExecutionPresenterState.APPROVED,
             ) as approve,
             patch(
-                "branespace.app.cli.computer_executions.inspect_computer_execution_operation",
+                "branespace.app.cli.commands.computer_executions.inspect_computer_execution_operation",
                 return_value=inspection,
             ) as inspect,
             patch(
-                "branespace.app.cli.computer_executions.load_and_mount_plugin_runtime",
+                "branespace.app.cli.commands.computer_executions.load_and_mount_plugin_runtime",
                 side_effect=AssertionError("approve/show must not mount"),
             ) as load,
         ):

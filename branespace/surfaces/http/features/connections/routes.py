@@ -248,13 +248,17 @@ def require_exact_idempotency_key(
     values: list[str] | None,
 ) -> str:
     if values is None or len(values) != 1:
-        raise HTTPException(status_code=422, detail="Exactly one Idempotency-Key header is required.")
+        raise HTTPException(
+            status_code=422, detail="Exactly one Idempotency-Key header is required."
+        )
     key = require_idempotency_key("Idempotency-Key", values[0])
     verifier = services.local_http_command_authority_verifier
     if verifier is not None and verifier.idempotency_key_collides_with_authority(
         idempotency_key=key
     ):
-        raise HTTPException(status_code=422, detail="Idempotency-Key must be unrelated to command authority.")
+        raise HTTPException(
+            status_code=422, detail="Idempotency-Key must be unrelated to command authority."
+        )
     return key
 
 

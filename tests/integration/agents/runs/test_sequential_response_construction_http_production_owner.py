@@ -60,7 +60,7 @@ from tests.support.memory.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 
 class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):

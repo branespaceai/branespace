@@ -49,9 +49,7 @@ def get_agent_run_composition_preset(
             "composition preset registry is unavailable."
         ) from exc
     if record is None:
-        raise AgentRunCompositionPresetQueryNotFound(
-            "composition preset was not found."
-        )
+        raise AgentRunCompositionPresetQueryNotFound("composition preset was not found.")
     return preset_result(record)
 
 

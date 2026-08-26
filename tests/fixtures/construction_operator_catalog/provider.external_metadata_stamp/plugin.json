@@ -1,0 +1,36 @@
+{
+  "id": "org.example.metadata_stamp",
+  "name": "External Metadata Classification Stamp",
+  "version": "0.1.0",
+  "type": "provider",
+  "entrypoints": {
+    "python": "external_metadata_stamp_operator:register"
+  },
+  "runtime_artifacts": [
+    "external_metadata_stamp_operator.py"
+  ],
+  "capabilities": {
+    "contracts": [],
+    "provides": [
+      {
+        "name": "construction.transform",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "com.example.metadata",
+            "contract_id": "construction.transform.asset_metadata.v1",
+            "contract_digest": "sha256:3da6210604d28750e4cf2445412c21ffe6d136853ed5e3c135a27edb1972edec"
+          }
+        ]
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

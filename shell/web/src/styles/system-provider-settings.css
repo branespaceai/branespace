@@ -1,0 +1,256 @@
+.settings-editor {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--system-border);
+  border-radius: 14px;
+  background: var(--system-panel);
+}
+.plugin-settings-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.settings-icon-action {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.settings-icon-action svg {
+  width: 15px;
+  height: 15px;
+}
+
+.settings-workbench {
+  display: grid;
+  grid-template-columns: clamp(178px, 20vw, 220px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.settings-plugin-list,
+.settings-document {
+  min-width: 0;
+  border: 1px solid var(--system-border);
+  border-radius: 12px;
+  background: var(--system-panel);
+}
+
+.settings-plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
+.settings-plugin-list > .ui-tooltip-anchor {
+  width: 100%;
+}
+
+.settings-plugin-list__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--system-text);
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-plugin-list__item:hover,
+.settings-plugin-list__item:focus-visible {
+  border-color: color-mix(in srgb, var(--system-cyan) 22%, var(--system-border));
+  background: color-mix(in srgb, var(--system-cyan) 5%, var(--system-panel));
+}
+
+.settings-plugin-list__item--active {
+  border-color: color-mix(in srgb, var(--system-cyan) 38%, var(--system-border));
+  background: color-mix(in srgb, var(--system-cyan) 9%, var(--system-panel));
+}
+
+.settings-plugin-list__item .plugin-icon {
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
+}
+
+.settings-plugin-list__item .plugin-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.settings-plugin-list__item strong {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+}
+
+.settings-document {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+}
+
+.settings-document__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--system-border);
+}
+
+.settings-document__header h4 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-document__controls {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.settings-document__editor {
+  margin-top: 9px;
+}
+
+.settings-document__editor textarea {
+  width: 100%;
+  min-height: 190px;
+  padding: 10px;
+  resize: vertical;
+  border: 1px solid var(--system-border);
+  border-radius: 9px;
+  color: var(--system-text);
+  background: color-mix(in srgb, var(--system-bg) 82%, var(--system-panel-strong) 18%);
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+.settings-document__editor textarea:focus-visible {
+  border-color: color-mix(in srgb, var(--system-cyan) 55%, var(--system-border));
+  outline: 2px solid color-mix(in srgb, var(--system-cyan) 16%, transparent);
+  outline-offset: 1px;
+}
+
+.settings-schema-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+  color: var(--system-muted);
+  background: color-mix(in srgb, var(--system-cyan) 4%, var(--system-panel));
+  cursor: help;
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+}
+
+.settings-schema-summary:hover,
+.settings-schema-summary:focus-visible {
+  border-color: color-mix(in srgb, var(--system-cyan) 42%, var(--system-border));
+  color: var(--system-text);
+}
+
+.settings-schema-summary:focus-visible {
+  outline: 2px solid var(--system-cyan);
+  outline-offset: 2px;
+}
+
+.settings-schema-summary svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.55;
+}
+
+.settings-revision {
+  display: block;
+  max-width: min(180px, 22vw);
+  margin: 0;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+  color: var(--system-muted);
+  background: color-mix(in srgb, var(--system-bg) 76%, var(--system-panel) 24%);
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.62rem;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-revision:focus-visible {
+  outline: 2px solid var(--system-cyan);
+  outline-offset: 2px;
+}
+
+.settings-save-action {
+  min-height: 30px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.settings-editor label {
+  display: grid;
+  gap: 8px;
+  color: var(--system-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.settings-editor select,
+.settings-editor textarea {
+  width: 100%;
+  border: 1px solid rgba(161, 205, 214, 0.24);
+  border-radius: 9px;
+  color: var(--system-text);
+  background: color-mix(in srgb, var(--system-bg) 82%, var(--system-panel-strong) 18%);
+}
+
+.settings-editor select {
+  min-height: 42px;
+  padding: 0 12px;
+}
+
+.settings-editor textarea {
+  min-height: 230px;
+  padding: 14px;
+  resize: vertical;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  tab-size: 2;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+}

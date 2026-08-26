@@ -39,6 +39,13 @@ class _IndexSnapshot:
     stage: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class GitObjectAuthoritySnapshot:
+    """Stable local Git metadata custody surrounding one object read."""
+
+    identities: tuple[tuple[str, tuple[int, ...] | None], ...]
+
+
 @dataclass(slots=True)
 class _ScanState:
     files: set[str]
@@ -486,7 +493,7 @@ def _git_bytes(
     input_bytes: bytes | None = None,
     max_stdout: int = _MAX_GIT_METADATA_BYTES,
 ) -> bytes:
-    reject_git_alternates(repository)
+    authority = git_object_authority_snapshot(repository)
     output = run_captured_process_bytes(
         (
             trusted_git_executable(),
@@ -502,21 +509,78 @@ def _git_bytes(
         maximum_bytes=max_stdout,
         input_bytes=input_bytes,
     )
-    reject_git_alternates(repository)
+    require_git_object_authority_current(repository, authority)
     return output
 
 
-def reject_git_alternates(repository: Path) -> None:
-    """Reject repository-local object-store redirection before Git object reads."""
+def git_object_authority_snapshot(repository: Path) -> GitObjectAuthoritySnapshot:
+    """Capture closed local Git object authority and reject redirect metadata."""
 
-    path = repository / ".git/objects/info/alternates"
+    required_directories = (
+        (repository, "repository root"),
+        (repository / ".git", "Git metadata directory"),
+        (repository / ".git/objects", "Git object directory"),
+        (repository / ".git/objects/info", "Git object-info directory"),
+        (repository / ".git/info", "Git info directory"),
+        (repository / ".git/refs", "Git refs directory"),
+    )
+    identities: list[tuple[str, tuple[int, ...] | None]] = []
+    root_device: int | None = None
+    for path, label in required_directories:
+        try:
+            status = path.lstat()
+        except OSError as exc:
+            raise ReleaseValidationError(f"{label} is unavailable") from exc
+        if root_device is None:
+            root_device = status.st_dev
+        _validate_directory_status(status, root_device=root_device, label=label)
+        identities.append((path.relative_to(repository).as_posix(), _stable_identity(status)))
+
+    forbidden = (
+        (repository / ".git/commondir", "common-directory"),
+        (repository / ".git/objects/info/alternates", "alternate-object"),
+        (repository / ".git/info/grafts", "graft"),
+        (repository / ".git/refs/replace", "replacement-ref"),
+    )
+    for path, label in forbidden:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ReleaseValidationError(f"Git {label} authority is unavailable") from exc
+        raise ReleaseValidationError(f"Git {label} authority is forbidden for release pins")
+
+    packed_refs = repository / ".git/packed-refs"
     try:
-        path.lstat()
+        packed_status = packed_refs.lstat()
     except FileNotFoundError:
-        return
+        packed_identity = None
     except OSError as exc:
-        raise ReleaseValidationError("Git alternate-object authority is unavailable") from exc
-    raise ReleaseValidationError("Git alternate-object stores are forbidden for release pins")
+        raise ReleaseValidationError("Git packed-ref authority is unavailable") from exc
+    else:
+        if (
+            not stat.S_ISREG(packed_status.st_mode)
+            or packed_status.st_dev != root_device
+            or packed_status.st_uid != os.geteuid()
+            or packed_status.st_nlink != 1
+            or stat.S_IMODE(packed_status.st_mode) & 0o7022
+            or getattr(packed_status, "st_flags", 0) != 0
+        ):
+            raise ReleaseValidationError("Git packed-ref authority has an unsafe identity")
+        packed_identity = _stable_identity(packed_status)
+    identities.append((".git/packed-refs", packed_identity))
+    return GitObjectAuthoritySnapshot(tuple(identities))
+
+
+def require_git_object_authority_current(
+    repository: Path,
+    expected: GitObjectAuthoritySnapshot,
+) -> None:
+    """Require unchanged local Git object authority after one object read."""
+
+    if git_object_authority_snapshot(repository) != expected:
+        raise ReleaseValidationError("Git object authority changed during inspection")
 
 
 def _safe_relative(value: str, *, label: str) -> str:

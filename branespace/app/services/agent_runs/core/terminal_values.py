@@ -93,6 +93,13 @@ class _AgentRunTerminalizationProfile:
         return self.memory_aware_binding is not None
 
     @property
+    def execution_profile(self) -> str:
+        if self.model_only_prepared is not None:
+            return self.model_only_prepared.execution_profile
+        assert self.memory_aware_binding is not None
+        return self.memory_aware_binding.payload["execution_profile"]
+
+    @property
     def initiator(self) -> AgentRunInitiator:
         if self.model_only_prepared is not None:
             return self.model_only_prepared.initiator

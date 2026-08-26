@@ -11,12 +11,14 @@ release-contract repair before a fresh qualification. No
 `v0.1.0rc1` tag exists. The private pretag candidate completed on 2026-08-13 is
 superseded: its compatibility lock L, evidence E, acceptance audit A, closeout
 commit K, bundle B, and pretag receipt are invalid for the repaired source and
-must not be reused. Public distribution is blocked pending owner-selected
-licensing terms.
+must not be reused. The source is licensed under `AGPL-3.0-only`, but public
+distribution remains blocked until the exact source coordinates are frozen,
+the complete release contract passes, and publication is separately authorized.
 
 A complete tagged candidate exists only after a new immutable
 multi-repository runtime coordinate R and compatibility lock L are frozen, the
-closed 46-gate ledger is rerun without skips, and L, E, A, K, B,
+closed 48-gate ledger is rerun with no unauthorized skips (the macOS source
+verifier alone freezes exactly seven historical Debian skips), and L, E, A, K, B,
 `SHA256SUMS`, qualified bundle verification, annotated tag, and closeout
 receipt all agree. Creating or publishing that annotated tag remains a
 separate owner-authorized action.
@@ -37,6 +39,8 @@ compatibility lock.
 - [Stopped-node backup, restore, and rollback](0.1.0rc1-backup-restore-rollback.md)
 - [Operator recovery](0.1.0rc1-operator-recovery.md)
 - [Web Shell integration contract v1](0.1.0rc1-web-shell-integration-v1.md)
+- [Web Shell candidate preparation](0.1.0rc1-web-shell-candidate-preparation.md)
+- [Web Shell independent accessibility review](0.1.0rc1-web-shell-accessibility-review.md)
 - [Release notes](0.1.0rc1-release-notes.md)
 - [Support envelope](0.1.0rc1-support-envelope.md)
 - [Security policy](../../.github/SECURITY.md)

@@ -41,17 +41,40 @@ _ALLOWED_PLACEHOLDERS = frozenset(
         "artifact_directory",
         "verified_rebuild_directory",
         "evidence_directory",
+        "diagnostic_directory",
         "core_runtime",
         "release_tool",
+        "ollama_provider_repository",
+        "openai_provider_repository",
+        "public_text_link_filter_repository",
+        "spatial_local_lexical_repository",
         "agentic_engine_repository",
         "memory_repository",
         "macos_computer_repository",
+        "core_wheel",
+        "web_shell_archive",
+        "web_shell_compatibility",
+        "expected_web_shell_compatibility_sha256",
+        "node_executable",
+        "npm_cli",
+        "npm_cache",
+        "web_shell_integration_contract",
+        "accessibility_review",
+        "accessibility_review_signature",
+        "rollback_record",
+        "web_shell_result",
     }
 )
 _FORBIDDEN_TOKENS = frozenset({"&&", "||", ";", "|", "<", ">", "&"})
 _FORBIDDEN_FRAGMENTS = ("&&", "||", ";", "|", "<", ">", "&", "`", "$(", "\0")
 _ZERO_SKIP_TEST_SELECTOR_PATTERN = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _ZERO_SKIP_RUNNER_NAME = "release_zero_skip_unittest.py"
+_REPOSITORY_VERIFY_ARGUMENTS = (
+    "-I",
+    "-B",
+    "scripts/verify.py",
+    "--installed-core",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +88,10 @@ class InputSnapshot:
 @dataclass(frozen=True, slots=True)
 class RolePaths:
     core_runtime: Path
+    ollama_provider: Path
+    openai_provider: Path
+    public_text_link_filter: Path
+    spatial_local_lexical: Path
     agentic_engine: Path
     memory: Path
     macos_computer: Path
@@ -72,6 +99,10 @@ class RolePaths:
     def for_working_role(self, role: str) -> Path:
         values = {
             "core_runtime": self.core_runtime,
+            "ollama_provider": self.ollama_provider,
+            "openai_provider": self.openai_provider,
+            "public_text_link_filter": self.public_text_link_filter,
+            "spatial_local_lexical": self.spatial_local_lexical,
             "agentic_engine": self.agentic_engine,
             "memory": self.memory,
             "macos_computer": self.macos_computer,
@@ -83,9 +114,48 @@ class RolePaths:
                 "direct gate has an unsupported working-directory role"
             ) from exc
 
-    def pinned_roles(self, *, working_role: str, final_gate: bool) -> tuple[str, ...]:
+    def pinned_roles(
+        self,
+        *,
+        gate_id: str,
+        working_role: str,
+        final_gate: bool,
+    ) -> tuple[str, ...]:
         if final_gate:
-            return ("core_runtime", "agentic_engine", "memory", "macos_computer")
+            return (
+                "core_runtime",
+                "ollama_provider",
+                "openai_provider",
+                "public_text_link_filter",
+                "spatial_local_lexical",
+                "agentic_engine",
+                "memory",
+                "macos_computer",
+            )
+        if gate_id == "agentic_engine_test_suite":
+            return (
+                "core_runtime",
+                "agentic_engine",
+                "openai_provider",
+                "ollama_provider",
+            )
+        if gate_id == "plugin_boundaries":
+            return (
+                "core_runtime",
+                "public_text_link_filter",
+                "spatial_local_lexical",
+            )
+        if gate_id == "web_shell_presenter_contract":
+            return (
+                "core_runtime",
+                "ollama_provider",
+                "openai_provider",
+                "public_text_link_filter",
+                "spatial_local_lexical",
+                "agentic_engine",
+                "memory",
+                "macos_computer",
+            )
         if working_role == "core_runtime":
             return ("core_runtime",)
         return ("core_runtime", working_role)
@@ -132,8 +202,11 @@ def direct_procedure(
 ) -> Mapping[str, object]:
     values = required_mapping(procedures, "procedures")
     procedure = required_mapping(values, gate_id)
-    if procedure.get("details_kind") != "generic" or procedure.get("evidence_source") != "direct":
-        raise ReleaseValidationError("gate is not owned by the direct generic evidence runner")
+    if (
+        procedure.get("details_kind") not in {"generic", "web_shell"}
+        or procedure.get("evidence_source") != "direct"
+    ):
+        raise ReleaseValidationError("gate is not owned by the direct evidence runner")
     procedure_timeout(procedure)
     return procedure
 
@@ -154,12 +227,32 @@ def require_runtime_pin(lock: Mapping[str, object], runtime_pin: str) -> None:
 
 def role_paths(
     *,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
+    spatial_local_lexical_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
 ) -> RolePaths:
     roles = RolePaths(
         core_runtime=REPOSITORY_ROOT.resolve(strict=True),
+        ollama_provider=canonical_directory(
+            ollama_provider_repository,
+            label="Ollama provider repository",
+        ),
+        openai_provider=canonical_directory(
+            openai_provider_repository,
+            label="OpenAI provider repository",
+        ),
+        public_text_link_filter=canonical_directory(
+            public_text_link_filter_repository,
+            label="public-text link-filter repository",
+        ),
+        spatial_local_lexical=canonical_directory(
+            spatial_local_lexical_repository,
+            label="spatial local-lexical repository",
+        ),
         agentic_engine=canonical_directory(
             agentic_engine_repository,
             label="Agentic Engine repository",
@@ -172,6 +265,10 @@ def role_paths(
     )
     values = (
         roles.core_runtime,
+        roles.ollama_provider,
+        roles.openai_provider,
+        roles.public_text_link_filter,
+        roles.spatial_local_lexical,
         roles.agentic_engine,
         roles.memory,
         roles.macos_computer,
@@ -192,6 +289,10 @@ def require_repositories_current(
     pins = required_mapping(lock, "source_pins")
     lock_roles = {
         "core_runtime": "core",
+        "ollama_provider": "ollama_provider",
+        "openai_provider": "openai_provider",
+        "public_text_link_filter": "public_text_link_filter",
+        "spatial_local_lexical": "spatial_local_lexical",
         "agentic_engine": "agentic_engine",
         "memory": "memory",
         "macos_computer": "macos_computer_resource",
@@ -267,7 +368,9 @@ def render_command(
         if argument == f"tools/{_ZERO_SKIP_RUNNER_NAME}"
         or argument.endswith(f"/tools/{_ZERO_SKIP_RUNNER_NAME}")
     )
-    if zero_skip_positions:
+    if tuple(arguments[1:]) == _REPOSITORY_VERIFY_ARGUMENTS:
+        pass
+    elif zero_skip_positions:
         if not _valid_zero_skip_command(
             arguments,
             positions=zero_skip_positions,
@@ -331,12 +434,25 @@ def placeholder_values(
     compatibility_lock: Path,
     dependency_wheelhouse: Path,
     evidence_directory: Path,
+    diagnostic_directory: Path | None = None,
     runtime_pin: str,
     runtime_python: Path,
     external_python: Path,
     installed_python: Path | None,
     artifact_directory: Path | None,
     verified_rebuild_directory: Path | None,
+    core_wheel: Path | None = None,
+    web_shell_archive: Path | None = None,
+    web_shell_compatibility: Path | None = None,
+    expected_web_shell_compatibility_sha256: str | None = None,
+    node_executable: Path | None = None,
+    npm_cli: Path | None = None,
+    npm_cache: Path | None = None,
+    web_shell_integration_contract: Path | None = None,
+    accessibility_review: Path | None = None,
+    accessibility_review_signature: Path | None = None,
+    rollback_record: Path | None = None,
+    web_shell_result: Path | None = None,
 ) -> Mapping[str, str | None]:
     return {
         "runtime_python": str(runtime_python),
@@ -350,11 +466,38 @@ def placeholder_values(
             None if verified_rebuild_directory is None else str(verified_rebuild_directory)
         ),
         "evidence_directory": str(evidence_directory),
+        "diagnostic_directory": (
+            None if diagnostic_directory is None else str(diagnostic_directory)
+        ),
         "core_runtime": str(roles.core_runtime),
         "release_tool": str(roles.core_runtime / "tools/release.py"),
+        "ollama_provider_repository": str(roles.ollama_provider),
+        "openai_provider_repository": str(roles.openai_provider),
+        "public_text_link_filter_repository": str(roles.public_text_link_filter),
+        "spatial_local_lexical_repository": str(roles.spatial_local_lexical),
         "agentic_engine_repository": str(roles.agentic_engine),
         "memory_repository": str(roles.memory),
         "macos_computer_repository": str(roles.macos_computer),
+        "core_wheel": None if core_wheel is None else str(core_wheel),
+        "web_shell_archive": (None if web_shell_archive is None else str(web_shell_archive)),
+        "web_shell_compatibility": (
+            None if web_shell_compatibility is None else str(web_shell_compatibility)
+        ),
+        "expected_web_shell_compatibility_sha256": (expected_web_shell_compatibility_sha256),
+        "node_executable": None if node_executable is None else str(node_executable),
+        "npm_cli": None if npm_cli is None else str(npm_cli),
+        "npm_cache": None if npm_cache is None else str(npm_cache),
+        "web_shell_integration_contract": (
+            None if web_shell_integration_contract is None else str(web_shell_integration_contract)
+        ),
+        "accessibility_review": (
+            None if accessibility_review is None else str(accessibility_review)
+        ),
+        "accessibility_review_signature": (
+            None if accessibility_review_signature is None else str(accessibility_review_signature)
+        ),
+        "rollback_record": None if rollback_record is None else str(rollback_record),
+        "web_shell_result": None if web_shell_result is None else str(web_shell_result),
     }
 
 

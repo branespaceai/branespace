@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -25,6 +24,12 @@ from branespace.surfaces.http.features.agent_runs.model_only_routes import (
 from branespace.surfaces.http.features.agent_runs.sequential_routes import (
     router as sequential_agent_runs_router,
 )
+from branespace.surfaces.http.features.agent_sessions.routes import (
+    router as agent_sessions_router,
+)
+from branespace.surfaces.http.features.artifacts.routes import (
+    router as artifact_imports_router,
+)
 from branespace.surfaces.http.features.capabilities.routes import (
     capabilities_router,
     capability_invocation_local_http_preflights_router,
@@ -47,6 +52,12 @@ from branespace.surfaces.http.features.local_access.routes import (
 from branespace.surfaces.http.features.memory.routes import (
     router as memory_revectorizations_router,
 )
+from branespace.surfaces.http.features.model_embedding_target_presets.routes import (
+    router as model_embedding_target_presets_router,
+)
+from branespace.surfaces.http.features.models.account_catalog_routes import (
+    router as model_provider_account_catalog_router,
+)
 from branespace.surfaces.http.features.models.routes import (
     router as model_provider_options_router,
 )
@@ -61,10 +72,19 @@ from branespace.surfaces.http.features.plugin_management.routes import (
     plugin_settings_schemas_router,
     plugins_router,
 )
+from branespace.surfaces.http.features.plugin_registry_sources.routes import (
+    router as plugin_registry_sources_router,
+)
 from branespace.surfaces.http.features.plugin_runtime.routes import (
     plugin_runtime_router,
 )
 from branespace.surfaces.http.features.secrets.routes import router as secrets_router
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.routes import (
+    router as sequential_agent_run_composition_presets_router,
+)
+from branespace.surfaces.http.features.spatial_semantic_neighborhoods.routes import (
+    router as spatial_semantic_neighborhoods_router,
+)
 from branespace.surfaces.http.features.substrate_inspection.routes import (
     branes_router,
     events_router,
@@ -92,14 +112,6 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         requires_no_store = _requires_no_store(request.url.path)
         try:
             response = await call_next(request)
-        except asyncio.CancelledError:
-            if not requires_no_store:
-                raise
-            return JSONResponse(
-                status_code=503,
-                content={"detail": _sensitive_surface_unavailable_detail(request.url.path)},
-                headers={"Cache-Control": "no-store"},
-            )
         except Exception:
             if not requires_no_store:
                 raise
@@ -116,6 +128,8 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(activated_plugin_contracts_router)
     app.include_router(agent_run_composition_presets_router)
     app.include_router(agent_runs_router)
+    app.include_router(agent_sessions_router)
+    app.include_router(artifact_imports_router)
     app.include_router(branes_router)
     app.include_router(capabilities_router)
     app.include_router(capability_invocations_router)
@@ -123,6 +137,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(capability_invocation_preflights_router)
     app.include_router(capability_invocation_traces_router)
     app.include_router(secrets_router)
+    app.include_router(sequential_agent_run_composition_presets_router)
     app.include_router(connections_router)
     app.include_router(computer_executions_router)
     app.include_router(events_router)
@@ -131,7 +146,9 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     # ``/agent-runs/{job_id}`` inspection route.
     app.include_router(sequential_agent_runs_router)
     app.include_router(memory_revectorizations_router)
+    app.include_router(model_embedding_target_presets_router)
     app.include_router(model_provider_options_router)
+    app.include_router(model_provider_account_catalog_router)
     app.include_router(objects_router)
     app.include_router(onboarding_router)
     app.include_router(permissions_router)
@@ -139,11 +156,13 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(plugin_settings_router)
     app.include_router(plugin_settings_schemas_router)
     app.include_router(plugins_router)
+    app.include_router(plugin_registry_sources_router)
     app.include_router(plugin_runtime_router)
     app.include_router(relations_router)
     app.include_router(runtime_router)
     app.include_router(settings_router)
     app.include_router(shell_authority_handoff_router)
+    app.include_router(spatial_semantic_neighborhoods_router)
     app.include_router(status_router)
     app.include_router(web_shell_presenter_router)
     return app
@@ -152,18 +171,25 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 def _requires_no_store(path: str) -> bool:
     protected_paths = (
         "/api/v1/agent-runs",
+        "/api/v1/agent-sessions",
         "/api/v1/agent-run-composition-presets",
+        "/api/v1/agent-run-sequential-composition-presets",
+        "/api/v1/artifact-imports",
         "/api/v1/computer-execution-challenges",
         "/api/v1/computer-executions",
         "/api/v1/computer-resources",
         "/api/v1/connections",
         "/api/v1/connection-defaults",
         "/api/v1/model-provider-options",
+        "/api/v1/model-embedding-target-presets",
         "/api/v1/onboarding",
+        "/api/v1/plugin-registries",
         "/api/v1/plugin-settings",
         "/api/v1/plugins",
         "/api/v1/secrets",
         "/api/v1/shell/presenter-sessions",
+        "/api/v1/shell/session-reattachments",
+        "/api/v1/spatial-semantic-neighborhoods",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
 
@@ -171,10 +197,18 @@ def _requires_no_store(path: str) -> bool:
 def _sensitive_surface_unavailable_detail(path: str) -> str:
     if path == "/api/v1/agent-runs/sequential" or path.startswith("/api/v1/agent-runs/sequential/"):
         return "Sequential agent Run endpoint is unavailable."
+    if path == "/api/v1/agent-sessions" or path.startswith("/api/v1/agent-sessions/"):
+        return "Durable Agentic session endpoint is unavailable."
     if path == "/api/v1/agent-run-composition-presets" or path.startswith(
         "/api/v1/agent-run-composition-presets/"
     ):
         return "Agent Run composition preset endpoint is unavailable."
+    if path == "/api/v1/agent-run-sequential-composition-presets" or path.startswith(
+        "/api/v1/agent-run-sequential-composition-presets/"
+    ):
+        return "Sequential Agent Run composition preset endpoint is unavailable."
+    if path == "/api/v1/artifact-imports":
+        return "Artifact import endpoint is unavailable."
     if any(
         path == prefix or path.startswith(f"{prefix}/")
         for prefix in (
@@ -192,18 +226,30 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
         return "Web Shell presenter bootstrap is unavailable."
+    if path == "/api/v1/shell/session-reattachments" or path.startswith(
+        "/api/v1/shell/session-reattachments/"
+    ):
+        return "Shell reattachment is unavailable."
+    if path == "/api/v1/spatial-semantic-neighborhoods" or path.startswith(
+        "/api/v1/spatial-semantic-neighborhoods/"
+    ):
+        return "Spatial semantic-neighborhood endpoint is unavailable."
     if path == "/api/v1/onboarding":
         return "Onboarding status is unavailable."
+    if path == "/api/v1/model-embedding-target-presets" or path.startswith(
+        "/api/v1/model-embedding-target-presets/"
+    ):
+        return "Model embedding target preset endpoint is unavailable."
     if path == "/api/v1/connections" or path.startswith("/api/v1/connections/"):
         return "Connection endpoint is unavailable."
-    if path == "/api/v1/connection-defaults" or path.startswith(
-        "/api/v1/connection-defaults/"
-    ):
+    if path == "/api/v1/connection-defaults" or path.startswith("/api/v1/connection-defaults/"):
         return "Connection default endpoint is unavailable."
     if path == "/api/v1/secrets" or path.startswith("/api/v1/secrets/"):
         return "Secret endpoint is unavailable."
     if path == "/api/v1/plugin-settings" or path.startswith("/api/v1/plugin-settings/"):
         return "Plugin settings endpoint is unavailable."
+    if path == "/api/v1/plugin-registries" or path.startswith("/api/v1/plugin-registries/"):
+        return "Plugin registry source endpoint is unavailable."
     if path == "/api/v1/plugins/runtime" or path.startswith("/api/v1/plugins/runtime/"):
         return "Plugin runtime inspection endpoint is unavailable."
     if path == "/api/v1/plugins" or path.startswith("/api/v1/plugins/"):

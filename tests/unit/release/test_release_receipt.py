@@ -83,9 +83,13 @@ class ReleaseTagObjectTests(unittest.TestCase):
                 inputs[0],
                 runtime_pin="d" * 40,
                 closeout=closeout,
+                ollama_provider_repository=Path("/private/tmp/ollama"),
+                openai_provider_repository=Path("/private/tmp/openai"),
+                public_text_link_filter_repository=Path("/private/tmp/public-text-link-filter"),
                 agentic_engine_repository=Path("/private/tmp/engine"),
                 memory_repository=Path("/private/tmp/memory"),
                 macos_computer_repository=Path("/private/tmp/computer"),
+                spatial_local_lexical_repository=(Path("/private/tmp/spatial-local-lexical")),
                 tag_name="v0.1.0rc1",
             )
 
@@ -115,9 +119,13 @@ class ReleaseTagObjectTests(unittest.TestCase):
                 initial[0],
                 runtime_pin="d" * 40,
                 closeout=closeout,
+                ollama_provider_repository=Path("/private/tmp/ollama"),
+                openai_provider_repository=Path("/private/tmp/openai"),
+                public_text_link_filter_repository=Path("/private/tmp/public-text-link-filter"),
                 agentic_engine_repository=Path("/private/tmp/engine"),
                 memory_repository=Path("/private/tmp/memory"),
                 macos_computer_repository=Path("/private/tmp/computer"),
+                spatial_local_lexical_repository=(Path("/private/tmp/spatial-local-lexical")),
                 tag_name="v0.1.0rc1",
             )
 

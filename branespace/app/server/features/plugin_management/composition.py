@@ -44,7 +44,12 @@ from branespace.app.services.plugin_management.settings import (
     list_plugin_settings,
     replace_plugin_settings,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    PluginRuntimeLoadState,
+    current_runtime_loading_result,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.plugin_management.contracts import (
     ActivatedCapabilityDeclarationProjection,
@@ -311,18 +316,29 @@ class AppPluginListReader:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         runtime_loaded_plugin_ids: Iterable[str] = (),
+        mounted_runtime: MountedPluginRuntime | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
+        self._mounted_runtime = mounted_runtime
 
     def list_plugins(self) -> PluginListProjection:
         return plugin_list_projection_from_result(
             list_plugins(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
-                runtime_loaded_plugin_ids=self._runtime_loaded_plugin_ids,
+                runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
             )
+        )
+
+    def _current_runtime_loaded_plugin_ids(self) -> tuple[str, ...]:
+        if self._mounted_runtime is None:
+            return self._runtime_loaded_plugin_ids
+        return tuple(
+            result.plugin_id
+            for result in self._mounted_runtime.loading_result.plugin_results
+            if result.state is PluginRuntimeLoadState.LOADED
         )
 
 
@@ -644,7 +660,7 @@ class AppPluginSettingsService:
         *,
         app_home: Path | None,
         plugin_source_roots: Iterable[str | Path],
-        runtime_snapshot: PluginRuntimeLoadingResult,
+        runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -689,7 +705,7 @@ class AppPluginSettingsService:
                 expected_revision=expected_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=None,
-                runtime_snapshot=self._runtime_snapshot,
+                runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),
             )
         except PluginSettingsRevisionConflictError:
             raise PluginSettingsRevisionConflict from None

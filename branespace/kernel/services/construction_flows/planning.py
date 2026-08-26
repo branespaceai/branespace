@@ -114,7 +114,11 @@ def _blocked_reason(request: ConstructionPlanRequest) -> ConstructionPlanReason 
         operator = stage.operator
         if (
             operator.transform_protocol != request.port.transform_protocol
-            or operator.handler_shape is not ConstructionHandlerShape.IMMUTABLE_SUBJECT_TRANSFORM_V1
+            or operator.handler_shape
+            not in {
+                ConstructionHandlerShape.IMMUTABLE_SUBJECT_TRANSFORM_V1,
+                ConstructionHandlerShape.FROZEN_MAPPING_TRANSFORM_V1,
+            }
         ):
             return ConstructionPlanReason.OPERATOR_PROTOCOL_MISMATCH
         if (

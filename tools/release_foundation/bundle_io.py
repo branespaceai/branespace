@@ -10,7 +10,10 @@ from typing import Protocol
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
-from tools.release_foundation.repository import reject_git_alternates
+from tools.release_foundation.repository import (
+    git_object_authority_snapshot,
+    require_git_object_authority_current,
+)
 from tools.release_foundation.trusted_tools import (
     trusted_git_environment,
     trusted_git_executable,
@@ -63,7 +66,7 @@ def git_text(repository: Path, *arguments: str) -> str:
 
 
 def git_bytes(repository: Path, *arguments: str) -> bytes:
-    reject_git_alternates(repository)
+    authority = git_object_authority_snapshot(repository)
     contents = run_captured_process_bytes(
         (
             trusted_git_executable(),
@@ -78,7 +81,7 @@ def git_bytes(repository: Path, *arguments: str) -> bytes:
         label="exact release Git object inspection",
         maximum_bytes=MAX_PINNED_FILE_BYTES,
     )
-    reject_git_alternates(repository)
+    require_git_object_authority_current(repository, authority)
     return contents
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.cli import computer_executions as computer_cli
+from branespace.app.cli.commands import computer_executions as computer_cli
 from branespace.app.cli.main import main
 from branespace.app.services.agent_runs.sequential.memory_observation import (
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,

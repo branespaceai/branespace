@@ -21,9 +21,8 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretValue,
 )
 from branespace.surfaces.http.features.connections.contracts import ConnectionRecordProjection
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 
-PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 RAW_SECRET = "local-http-generated-delete-secret"

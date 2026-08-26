@@ -743,6 +743,7 @@ def core_launcher_bytes(wheel_bytes: bytes, *, python: Path) -> bytes:
     return (
         f"#!{launcher}\n"
         "import sys\n"
+        "sys.dont_write_bytecode = True\n"
         "from branespace.app.cli.main import main\n"
         "if __name__ == '__main__':\n"
         "    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n"

@@ -182,7 +182,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             self.assertEqual(trace_event.payload["provider_error_type"], "ProviderError")
             self.assertEqual(
                 trace_event.payload["provider_error_reason"],
-                "provider handler raised an exception.",
+                "provider_failed",
             )
             self.assertNotIn("secret-token-123", str(trace_event.payload))
 

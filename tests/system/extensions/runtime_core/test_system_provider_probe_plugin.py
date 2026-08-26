@@ -33,9 +33,9 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
-PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
+PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_DIR = PLUGIN_SOURCE_ROOT / "system.provider_probe"
 MANIFEST_PATH = PLUGIN_DIR / "plugin.json"
 PLUGIN_ID = "ai.branespace.system.provider_probe"

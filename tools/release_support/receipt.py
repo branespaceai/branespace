@@ -49,9 +49,13 @@ def create_tag_receipt(
     bundle_root: Path,
     runtime_pin: str,
     closeout: BundleRepository,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
+    spatial_local_lexical_repository: Path,
     tag_name: str,
     _clock: Callable[[], datetime] | None = None,
 ) -> Path:
@@ -63,18 +67,26 @@ def create_tag_receipt(
         bundle_root,
         runtime_pin=runtime_pin,
         closeout=closeout,
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
     root, lock, lock_bytes, audit_bytes, checksums_bytes = _bundle_receipt_inputs(bundle_root)
     _verify_qualified(
         root,
         runtime_pin=runtime_pin,
         closeout=closeout,
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
     final_inputs = _bundle_receipt_inputs(root)
     if final_inputs[2:] != (lock_bytes, audit_bytes, checksums_bytes):
@@ -84,9 +96,13 @@ def create_tag_receipt(
         closeout=closeout,
         forbidden_roots=(
             root,
+            ollama_provider_repository,
+            openai_provider_repository,
+            public_text_link_filter_repository,
             agentic_engine_repository,
             memory_repository,
             macos_computer_repository,
+            spatial_local_lexical_repository,
         ),
     )
 
@@ -131,9 +147,13 @@ def create_tag_receipt(
             root,
             runtime_pin=runtime_pin,
             closeout=closeout,
+            ollama_provider_repository=ollama_provider_repository,
+            openai_provider_repository=openai_provider_repository,
+            public_text_link_filter_repository=public_text_link_filter_repository,
             agentic_engine_repository=agentic_engine_repository,
             memory_repository=memory_repository,
             macos_computer_repository=macos_computer_repository,
+            spatial_local_lexical_repository=spatial_local_lexical_repository,
         )
         post_publication = _bundle_receipt_inputs(root)
         if post_publication[2:] != (lock_bytes, audit_bytes, checksums_bytes):
@@ -151,9 +171,13 @@ def verify_tag_receipt(
     *,
     runtime_pin: str,
     closeout: BundleRepository,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
+    spatial_local_lexical_repository: Path,
     tag_name: str,
 ) -> dict[str, object]:
     """Verify an annotated tag target/message and its still-qualified bundle."""
@@ -164,9 +188,13 @@ def verify_tag_receipt(
         bundle_root,
         runtime_pin=runtime_pin,
         closeout=closeout,
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
     root, lock, lock_bytes, audit_bytes, checksums_bytes = _bundle_receipt_inputs(bundle_root)
     initial_tag = _read_annotated_tag_snapshot(closeout, tag_name=tag_name)
@@ -184,9 +212,13 @@ def verify_tag_receipt(
         root,
         runtime_pin=runtime_pin,
         closeout=closeout,
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
     post_verification = _bundle_receipt_inputs(root)
     if post_verification[2:] != (lock_bytes, audit_bytes, checksums_bytes):
@@ -201,17 +233,25 @@ def _verify_qualified(
     *,
     runtime_pin: str,
     closeout: BundleRepository,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
+    spatial_local_lexical_repository: Path,
 ) -> None:
     verify_release_bundle(
         root,
         runtime_pin=runtime_pin,
         closeout=closeout,
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
 
 

@@ -85,6 +85,7 @@ class ModelInvocationTerminalEventResult:
     event_id: str
     event_type: str
     terminal_state: str
+    provider_failure_code: str | None
 
 
 def read_model_invocation_terminal_event_after(
@@ -118,6 +119,7 @@ def read_model_invocation_terminal_event_after(
             event_id=result.event_id,
             event_type=result.event_type,
             terminal_state=payload["terminal_state"],
+            provider_failure_code=payload["provider_error_reason"],
         )
     return latest
 

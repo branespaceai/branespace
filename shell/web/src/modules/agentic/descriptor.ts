@@ -14,8 +14,8 @@ export const agenticModuleDescriptor: FrontendModuleDescriptor = Object.freeze({
   views: [
     {
       id: AGENTIC_WORKSPACE_CONTRIBUTION_ID,
-      title: "Agentic",
-      description: "Run and inspect one real Core-backed model-only Agent journey.",
+      title: "Agentic Workspace",
+      description: "Start a durable conversation with an Agent.",
       category: "Workspaces",
       hostId: NATIVE_DOM_HOST_ID,
     },

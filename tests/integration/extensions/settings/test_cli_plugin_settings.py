@@ -75,7 +75,7 @@ class PluginSettingsCliTests(unittest.TestCase):
     def test_absent_snapshot_is_a_sanitized_nonzero_query_result(self) -> None:
         app_home = Path("/tmp/plugin-settings-cli-home")
         with patch(
-            "branespace.app.cli.administration.get_plugin_settings",
+            "branespace.app.cli.commands.administration.get_plugin_settings",
             side_effect=PluginSettingsQueryError("plugin settings snapshot not found."),
         ) as get_settings:
             code, stdout, stderr = self.run_cli(
@@ -101,7 +101,7 @@ class PluginSettingsCliTests(unittest.TestCase):
         result = snapshot(revision=FIRST_REVISION, event_type="kernel.plugin_settings.replaced")
 
         with patch(
-            "branespace.app.cli.administration.replace_plugin_settings",
+            "branespace.app.cli.commands.administration.replace_plugin_settings",
             return_value=result,
         ) as replace:
             code, stdout, stderr = self.run_cli(
@@ -139,7 +139,7 @@ class PluginSettingsCliTests(unittest.TestCase):
         result = snapshot(revision=SECOND_REVISION, updated_at=UPDATED_AT)
 
         with patch(
-            "branespace.app.cli.administration.replace_plugin_settings",
+            "branespace.app.cli.commands.administration.replace_plugin_settings",
             return_value=result,
         ) as replace:
             code, stdout, stderr = self.run_cli(
@@ -174,7 +174,7 @@ class PluginSettingsCliTests(unittest.TestCase):
         private_value = "PRIVATE_SETTING_VALUE_MUST_NOT_APPEAR"
         settings = {"ordinary_label": private_value}
         with patch(
-            "branespace.app.cli.administration.replace_plugin_settings",
+            "branespace.app.cli.commands.administration.replace_plugin_settings",
             side_effect=PluginSettingsCommandError("plugin settings revision conflict."),
         ):
             code, stdout, stderr = self.run_cli(
@@ -283,7 +283,7 @@ class PluginSettingsCliTests(unittest.TestCase):
             snapshots=(first, second),
         )
         with patch(
-            "branespace.app.cli.administration.list_plugin_settings",
+            "branespace.app.cli.commands.administration.list_plugin_settings",
             return_value=result,
         ) as list_settings:
             code, stdout, stderr = self.run_cli(["plugin-settings", "list"])
@@ -310,11 +310,11 @@ class PluginSettingsCliTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.cli.administration.replace_plugin_settings",
+                "branespace.app.cli.commands.administration.replace_plugin_settings",
                 return_value=result,
             ),
             patch(
-                "branespace.app.cli.administration.get_plugin_settings",
+                "branespace.app.cli.commands.administration.get_plugin_settings",
                 return_value=inspect_result,
             ),
         ):

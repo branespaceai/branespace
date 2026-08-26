@@ -10,6 +10,24 @@ Amended by ADR-121 on 2026-07-17 to add exact vector-space-scoped
 `model.embed` authority and separate metadata-only embedding facts without
 widening `model.infer` authority or facts.
 
+Amended in place on 2026-08-21 to admit a dedicated trusted-Shell operation
+that derives and manages only the exact leaf-model authority of one prepared
+direct-Agent-Run profile, without widening generic HTTP model authority.
+
+Amended by ADR-136 on 2026-08-23 to require exact per-turn recipient and
+artifact-version confirmation in addition to the unchanged provider/model
+authority before contextual material reaches provider custody.
+
+Amended by ADR-138 on 2026-08-24 to require a second exact
+`agent.run.conversation_history_egress_authority_scope.v1` grant for its two
+history-bearing profiles without widening or replacing the existing exact
+leaf-model grant.
+
+Amended by ADR-139 on 2026-08-24 to carry one closed, provider-independent
+failure code through metadata-only failed model facts and a derived
+`provider_failure_code` projection. Exact model authority, terminal state,
+content exclusion, and no-automatic-retry semantics remain unchanged.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad
@@ -126,6 +144,16 @@ The scoped grant is the permission grant. A second generic high-risk grant is
 not required. Conversely, an unscoped `model.infer` grant never authorizes an
 active runtime provider.
 
+That rule remains exact for ordinary inference. ADR-138's two history-bearing
+profiles additionally require the contract-specific
+`agent.run.conversation_history_egress_authority_scope.v1` grant keyed to the
+same agent-provider caller and `model.infer` capability. It seals the exact
+history execution profile, agent provider, complete unchanged v1 model scope,
+Agent Run binding digest, completed-conversation-text disclosure class, and
+closed selection-contract digest. The two records are conjunctive: an old v1
+grant cannot authorize history, and the history grant cannot authorize model
+inference by itself or change v1 meaning.
+
 ### 4. Model Identity Is Exact
 
 The invocation model id is the non-empty
@@ -170,6 +198,29 @@ derived from active runtime contracts. The operation accepts neither raw scope
 JSON nor a caller-supplied digest or classification. It persists only the
 ordinary scoped-permission lifecycle facts and does not execute a provider,
 resolve a secret, or mutate a connection.
+
+For the ADR-116 direct local-operator profile only, the ADR-040 trusted-Shell
+operation accepts the exact prepared Agentic preset selectors and expected
+provider owners. Core derives the model-inference caller from the bound agent
+provider plugin, prepares the same exact leaf-model scope, and rejects owner or
+runtime drift. It accepts no caller, risk, provider class, egress class,
+connection type, raw scope, digest, origin, or actor from the client.
+
+For either explicit ADR-138 history profile, that same dedicated operation is
+a required-set projection. Core additionally derives the exact history-egress
+scope from the prepared binding and closed selection contract. Inspection
+reports both records; one history-profile grant action atomically activates
+both, with an active leaf as a no-op; history-profile revoke changes only the
+history record. The separately reusable leaf grant retains its existing revoke
+operation. Omitting the execution profile retains only the legacy model-only
+derivation, so an old client cannot silently grant history disclosure.
+
+Inspection is read-only. Grant and revoke require separate explicit user
+actions, persist only the ordinary exact scoped-permission fact, and never
+invoke a provider or submit an Agent Run. On uncertain mutation outcome the
+client may inspect current state once, but must not retry the mutation or the
+external model effect automatically. Generic HTTP model-authority mutation
+remains unadmitted.
 
 ## Durable Invocation Facts
 
@@ -254,6 +305,19 @@ generic or model response invalidity -> response_invalid
 Terminal reasons and errors are bounded sanitized codes. The v1 summaries are
 empty closed objects; provider-specific usage, request ids, pricing, safety
 annotations, and diagnostics are not accepted durable metadata.
+
+For a provider failure recognized under ADR-139, `terminal_state` remains
+`failed`, `terminal_reason` remains `model_provider_failed`, and
+`provider_error_type` remains the fixed host category. The existing
+`provider_error_reason` position contains exactly one
+`capability.provider_failure.v1` code. It contains no provider body, raw code,
+HTTP status, header, SDK type, exception detail, retry hint, or request id.
+
+When the same invocation also has a generic capability trace, the normalized
+codes must agree. Strict Agent Run child-fact inspection rejects an unknown or
+contradictory code. The legacy fixed `model_provider_failed` reason remains
+readable and normalizes to `provider_failed` in a new
+`provider_failure_code` projection; durable history is not rewritten.
 
 ### 11. Invocation Facts Never Persist Content Or Secrets
 

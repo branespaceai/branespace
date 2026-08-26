@@ -4,10 +4,10 @@ import inspect
 import unittest
 from unittest.mock import patch
 
-from branespace.app.cli.sequential_response_construction_output import (
+from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
 )
-from branespace.app.cli.sequential_response_construction_sink import (
+from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletionState,
     _execute_local_cli_sequential_response_construction,
 )

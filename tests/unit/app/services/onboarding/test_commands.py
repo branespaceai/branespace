@@ -1,0 +1,482 @@
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from branespace.app.services.model_embedding_target_presets import (
+    ModelEmbeddingTargetPresetCommandOutcomeUnknown,
+)
+from branespace.app.services.onboarding import (
+    OnboardingCommandError,
+    OnboardingCommandOutcomeUnknown,
+    apply_onboarding,
+    compile_onboarding_plan,
+    prepare_onboarding_provider,
+)
+from branespace.app.services.onboarding import commands as onboarding_commands
+from branespace.app.services.plugin_runtime import OnboardingRuntimeExpansionError
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+
+COMMANDS = "branespace.app.services.onboarding.commands"
+
+
+class OnboardingCommandTests(unittest.TestCase):
+    def test_plan_keeps_inference_and_embedding_providers_independent(self) -> None:
+        plan = compile_onboarding_plan(
+            inference_provider_key="openai",
+            inference_model_id="gpt-5.5",
+            inference_settings={"organization_id": "org_test"},
+            inference_secret_values={"api_key": "test-only-secret"},
+            embedding_provider_key="ollama",
+            embedding_model_id="pplx-embed-context-v1-4B",
+            embedding_settings={"base_url": "http://127.0.0.1:11434"},
+            embedding_secret_values={},
+        )
+
+        self.assertEqual(plan.schema_version, 1)
+        self.assertEqual(
+            plan.required_plugin_ids[:5],
+            (
+                "ai.branespace.core.models",
+                "ai.branespace.core.agent_runtime",
+                "ai.branespace.core.spatial_semantics",
+                "ai.branespace.core.agentic_engine",
+                "ai.branespace.spatial.local_lexical",
+            ),
+        )
+        self.assertEqual(
+            plan.inference_preset.model_provider_id,
+            "ai.branespace.provider.openai.default",
+        )
+        self.assertEqual(
+            plan.embedding_preset.embedding_provider_id,
+            "ai.branespace.provider.ollama.embedding",
+        )
+        self.assertEqual(len(plan.connections), 2)
+        self.assertEqual(plan.connections[0].provided_secret_names, ("api_key",))
+        self.assertNotIn("test-only-secret", repr(plan))
+
+    def test_plan_merges_two_roles_that_share_one_connection(self) -> None:
+        plan = compile_onboarding_plan(
+            inference_provider_key="openai",
+            inference_model_id="gpt-5.5",
+            inference_settings={"organization_id": "org_test"},
+            inference_secret_values={"api_key": "test-only-secret"},
+            embedding_provider_key="openai",
+            embedding_model_id="text-embedding-3-small",
+            embedding_settings={"organization_id": "org_test"},
+            embedding_secret_values={"api_key": "test-only-secret"},
+        )
+
+        self.assertEqual(len(plan.connections), 1)
+        self.assertEqual(plan.connections[0].provider_keys, ("openai",))
+        self.assertEqual(plan.connections[0].settings, {"organization_id": "org_test"})
+
+    def test_enable_reconciles_a_changed_source_release_before_activation(self) -> None:
+        before = plugin_entry(enabled=True, lifecycle_version="0.1.6")
+        after_install = plugin_entry(enabled=False, lifecycle_version="0.1.7")
+        with (
+            patch(
+                f"{COMMANDS}._current_plugin",
+                side_effect=(before, after_install),
+            ),
+            patch(
+                f"{COMMANDS}.install_plugin",
+                return_value=SimpleNamespace(
+                    release_replaced=True,
+                    already_installed=False,
+                ),
+            ) as install,
+            patch(f"{COMMANDS}.enable_plugin") as enable,
+        ):
+            changed = onboarding_commands._ensure_plugin_enabled(
+                home=None,
+                roots=(),
+                plugin_id="ai.branespace.provider.openai",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+            )
+
+        self.assertTrue(changed)
+        install.assert_called_once()
+        enable.assert_called_once()
+
+    def test_enable_rechecks_an_exact_installed_release_without_mutation(self) -> None:
+        current = plugin_entry(enabled=True, lifecycle_version="0.1.7")
+        with (
+            patch(
+                f"{COMMANDS}._current_plugin",
+                side_effect=(current, current),
+            ),
+            patch(
+                f"{COMMANDS}.install_plugin",
+                return_value=SimpleNamespace(
+                    release_replaced=False,
+                    already_installed=True,
+                ),
+            ) as install,
+            patch(f"{COMMANDS}.enable_plugin") as enable,
+        ):
+            changed = onboarding_commands._ensure_plugin_enabled(
+                home=None,
+                roots=(),
+                plugin_id="ai.branespace.provider.openai",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+            )
+
+        self.assertFalse(changed)
+        install.assert_called_once()
+        enable.assert_not_called()
+
+    def test_apply_uses_one_preflight_then_the_shared_mutation_services(self) -> None:
+        lifecycle_calls: list[tuple[str, str]] = []
+
+        def reconcile_source_only_plugin(**kwargs: object) -> bool:
+            plugin_id = str(kwargs["plugin_id"])
+            lifecycle_calls.append(("source", plugin_id))
+            return plugin_id == "ai.branespace.core.models"
+
+        def ensure_plugin_enabled(**kwargs: object) -> bool:
+            lifecycle_calls.append(("enable", str(kwargs["plugin_id"])))
+            return True
+
+        def ensure_plugin_activated(**kwargs: object) -> bool:
+            lifecycle_calls.append(("activate", str(kwargs["plugin_id"])))
+            return True
+
+        with (
+            patch(f"{COMMANDS}._preflight_apply") as preflight,
+            patch(
+                f"{COMMANDS}._reconcile_source_only_plugin",
+                side_effect=reconcile_source_only_plugin,
+            ) as reconcile_source,
+            patch(
+                f"{COMMANDS}._ensure_plugin_enabled",
+                side_effect=ensure_plugin_enabled,
+            ) as ensure_enabled,
+            patch(
+                f"{COMMANDS}._ensure_plugin_activated",
+                side_effect=ensure_plugin_activated,
+            ) as ensure_activated,
+            patch(f"{COMMANDS}._should_reuse_default", return_value=False),
+            patch(
+                f"{COMMANDS}.onboard_connection",
+                side_effect=(
+                    SimpleNamespace(connection_id="conn_openai"),
+                    SimpleNamespace(connection_id="conn_ollama"),
+                ),
+            ) as onboard_connection,
+            patch(f"{COMMANDS}._ensure_inference_preset", return_value="preset_test"),
+            patch(
+                f"{COMMANDS}._ensure_embedding_preset",
+                return_value="embed_preset_test",
+            ),
+        ):
+            result = apply_onboarding(
+                home=None,
+                plugin_source_roots=(),
+                inference_provider_key="openai",
+                inference_model_id="gpt-5.5",
+                inference_settings={},
+                inference_secret_values={"api_key": "test-only-secret"},
+                embedding_provider_key="ollama",
+                embedding_model_id="pplx-embed-context-v1-4B",
+                embedding_settings={},
+                embedding_secret_values={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        preflight.assert_called_once()
+        self.assertEqual(reconcile_source.call_count, 3)
+        self.assertEqual(ensure_enabled.call_count, 4)
+        self.assertEqual(ensure_activated.call_count, 4)
+        self.assertEqual(
+            lifecycle_calls,
+            [
+                ("source", "ai.branespace.core.models"),
+                ("source", "ai.branespace.core.agent_runtime"),
+                ("source", "ai.branespace.core.spatial_semantics"),
+                ("enable", "ai.branespace.core.agentic_engine"),
+                ("enable", "ai.branespace.spatial.local_lexical"),
+                ("enable", "ai.branespace.provider.openai"),
+                ("enable", "ai.branespace.provider.ollama"),
+                ("activate", "ai.branespace.core.agentic_engine"),
+                ("activate", "ai.branespace.spatial.local_lexical"),
+                ("activate", "ai.branespace.provider.openai"),
+                ("activate", "ai.branespace.provider.ollama"),
+            ],
+        )
+        self.assertEqual(onboard_connection.call_count, 2)
+        self.assertEqual(result.state, "configured")
+        self.assertTrue(result.restart_required)
+        self.assertEqual(result.inference_preset_id, "preset_test")
+        self.assertEqual(result.embedding_preset_id, "embed_preset_test")
+        self.assertEqual(
+            result.completed_steps[:8],
+            (
+                "plugin:ai.branespace.core.models:disabled",
+                "source:ai.branespace.core.models",
+                "source:ai.branespace.core.agent_runtime",
+                "source:ai.branespace.core.spatial_semantics",
+                "plugin:ai.branespace.core.agentic_engine:enabled",
+                "plugin:ai.branespace.spatial.local_lexical:enabled",
+                "plugin:ai.branespace.provider.openai:enabled",
+                "plugin:ai.branespace.provider.ollama:enabled",
+            ),
+        )
+
+    def test_prepare_provider_reconciles_lifecycle_and_connection_without_importing(self) -> None:
+        with (
+            patch(f"{COMMANDS}._preflight_provider_preparation") as preflight,
+            patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=True) as enable,
+            patch(f"{COMMANDS}._ensure_plugin_activated", return_value=True) as activate,
+            patch(f"{COMMANDS}._should_reuse_default", return_value=False),
+            patch(
+                f"{COMMANDS}.onboard_connection",
+                return_value=SimpleNamespace(connection_id="conn_ollama"),
+            ) as onboard,
+        ):
+            result = prepare_onboarding_provider(
+                home=None,
+                plugin_source_roots=(),
+                provider_key="ollama",
+                settings={"base_url": "http://127.0.0.1:11434"},
+                secret_values={},
+                runtime_loaded_plugin_ids=(),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        preflight.assert_called_once()
+        enable.assert_called_once()
+        activate.assert_called_once()
+        onboard.assert_called_once()
+        self.assertEqual(result.state, "prepared")
+        self.assertTrue(result.restart_required)
+        self.assertEqual(
+            result.completed_steps,
+            (
+                "plugin:ai.branespace.provider.ollama:enabled",
+                "plugin:ai.branespace.provider.ollama:activated",
+                "connection:conn_ollama",
+            ),
+        )
+
+    def test_prepare_provider_requires_restart_when_activation_is_durable_but_not_loaded(
+        self,
+    ) -> None:
+        with (
+            patch(f"{COMMANDS}._preflight_provider_preparation"),
+            patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_activated", return_value=False),
+            patch(f"{COMMANDS}._should_reuse_default", return_value=True),
+            patch(f"{COMMANDS}.onboard_connection") as onboard,
+        ):
+            result = prepare_onboarding_provider(
+                home=None,
+                plugin_source_roots=(),
+                provider_key="ollama",
+                settings={},
+                secret_values={},
+                runtime_loaded_plugin_ids=(),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertTrue(result.restart_required)
+        self.assertIn(
+            "connection:ai.branespace.provider.ollama.connection.runtime:reused",
+            result.completed_steps,
+        )
+        onboard.assert_not_called()
+
+    def test_prepare_runtime_failure_does_not_store_a_connection(self) -> None:
+        with (
+            patch(f"{COMMANDS}._preflight_provider_preparation"),
+            patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_activated", return_value=False),
+            patch(
+                f"{COMMANDS}.expand_mounted_onboarding_runtime",
+                side_effect=OnboardingRuntimeExpansionError("runtime rejected"),
+            ),
+            patch(f"{COMMANDS}.onboard_connection") as onboard,
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            prepare_onboarding_provider(
+                home=None,
+                plugin_source_roots=(),
+                provider_key="openai",
+                settings={},
+                secret_values={"api_key": "test-only-secret"},
+                runtime_loaded_plugin_ids=(),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                mounted_runtime=SimpleNamespace(),
+            )
+
+        onboard.assert_not_called()
+        self.assertNotIn("connection:", " ".join(raised.exception.completed_steps))
+        self.assertEqual(raised.exception.failure_code, "runtime_expansion_unavailable")
+
+    def test_apply_runtime_failure_does_not_store_connections_or_presets(self) -> None:
+        with (
+            patch(f"{COMMANDS}._preflight_apply"),
+            patch(f"{COMMANDS}._reconcile_source_only_plugin", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_activated", return_value=False),
+            patch(
+                f"{COMMANDS}.expand_mounted_onboarding_runtime",
+                side_effect=OnboardingRuntimeExpansionError("runtime rejected"),
+            ),
+            patch(f"{COMMANDS}.onboard_connection") as onboard,
+            patch(f"{COMMANDS}._ensure_inference_preset") as inference_preset,
+            patch(f"{COMMANDS}._ensure_embedding_preset") as embedding_preset,
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            apply_onboarding(
+                home=None,
+                plugin_source_roots=(),
+                inference_provider_key="openai",
+                inference_model_id="gpt-5.5",
+                inference_settings={},
+                inference_secret_values={"api_key": "test-only-secret"},
+                embedding_provider_key="ollama",
+                embedding_model_id="pplx-embed-context-v1-4B",
+                embedding_settings={},
+                embedding_secret_values={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                mounted_runtime=SimpleNamespace(),
+            )
+
+        onboard.assert_not_called()
+        inference_preset.assert_not_called()
+        embedding_preset.assert_not_called()
+        self.assertNotIn("connection:", " ".join(raised.exception.completed_steps))
+        self.assertEqual(raised.exception.failure_code, "runtime_expansion_unavailable")
+
+    def test_prepare_provider_rejects_missing_secret_before_lifecycle_mutation(self) -> None:
+        with (
+            patch(f"{COMMANDS}._require_plugin_sources"),
+            patch(
+                f"{COMMANDS}.resolve_global_default_connection",
+                return_value=SimpleNamespace(available=False),
+            ),
+            patch(f"{COMMANDS}._ensure_plugin_enabled") as enable,
+            patch(f"{COMMANDS}._ensure_plugin_activated") as activate,
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            prepare_onboarding_provider(
+                home=None,
+                plugin_source_roots=(),
+                provider_key="openai",
+                settings={},
+                secret_values={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertIn("requires secret input", str(raised.exception))
+        enable.assert_not_called()
+        activate.assert_not_called()
+
+    def test_unknown_late_effect_preserves_steps_and_is_never_replayed(self) -> None:
+        embedding = patch(
+            f"{COMMANDS}._ensure_embedding_preset",
+            side_effect=ModelEmbeddingTargetPresetCommandOutcomeUnknown("unknown"),
+        )
+        with (
+            patch(f"{COMMANDS}._preflight_apply"),
+            patch(f"{COMMANDS}._reconcile_source_only_plugin", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_activated", return_value=False),
+            patch(f"{COMMANDS}._should_reuse_default", return_value=False),
+            patch(
+                f"{COMMANDS}.onboard_connection",
+                side_effect=(
+                    SimpleNamespace(connection_id="conn_openai"),
+                    SimpleNamespace(connection_id="conn_ollama"),
+                ),
+            ),
+            patch(f"{COMMANDS}._ensure_inference_preset", return_value="preset_test"),
+            embedding as ensure_embedding,
+            self.assertRaises(OnboardingCommandOutcomeUnknown) as raised,
+        ):
+            apply_onboarding(
+                home=None,
+                plugin_source_roots=(),
+                inference_provider_key="openai",
+                inference_model_id="gpt-5.5",
+                inference_settings={},
+                inference_secret_values={"api_key": "test-only-secret"},
+                embedding_provider_key="ollama",
+                embedding_model_id="pplx-embed-context-v1-4B",
+                embedding_settings={},
+                embedding_secret_values={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(ensure_embedding.call_count, 1)
+        self.assertIn("inference_preset:preset_test", raised.exception.completed_steps)
+        self.assertNotIn("embed_preset", " ".join(raised.exception.completed_steps))
+
+    def test_partial_local_failure_keeps_prior_completed_steps(self) -> None:
+        with (
+            patch(f"{COMMANDS}._preflight_apply"),
+            patch(f"{COMMANDS}._reconcile_source_only_plugin", return_value=False),
+            patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
+            patch(
+                f"{COMMANDS}._ensure_plugin_activated",
+                side_effect=(
+                    False,
+                    OnboardingCommandError(
+                        "activation failed",
+                        failure_code="activation_runtime_artifact_drift",
+                    ),
+                ),
+            ),
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            apply_onboarding(
+                home=None,
+                plugin_source_roots=(),
+                inference_provider_key="openai",
+                inference_model_id="gpt-5.5",
+                inference_settings={},
+                inference_secret_values={"api_key": "test-only-secret"},
+                embedding_provider_key="ollama",
+                embedding_model_id="pplx-embed-context-v1-4B",
+                embedding_settings={},
+                embedding_secret_values={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(
+            raised.exception.completed_steps,
+            (
+                "source:ai.branespace.core.models",
+                "source:ai.branespace.core.agent_runtime",
+                "source:ai.branespace.core.spatial_semantics",
+                "plugin:ai.branespace.core.agentic_engine:enabled",
+                "plugin:ai.branespace.spatial.local_lexical:enabled",
+                "plugin:ai.branespace.provider.openai:enabled",
+                "plugin:ai.branespace.provider.ollama:enabled",
+                "plugin:ai.branespace.core.agentic_engine:activated",
+            ),
+        )
+        self.assertEqual(
+            raised.exception.failure_code,
+            "activation_runtime_artifact_drift",
+        )
+
+
+def plugin_entry(*, enabled: bool, lifecycle_version: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        source_version="0.1.7",
+        source_manifest_digest="sha256:" + "a" * 64,
+        lifecycle_version=lifecycle_version,
+        lifecycle_state="enabled" if enabled else "installed",
+        installed=True,
+        enabled=enabled,
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

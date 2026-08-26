@@ -1,12 +1,20 @@
 import {
+  redeemShellSessionReattachment,
   redeemShellAuthorityHandoff,
   redeemWebShellPresenterHandoff,
+  registerShellSessionReattachment,
 } from "../bridge/shellAuthorityClient";
 import {
   createTrustedShellSession,
   type TrustedShellSession,
 } from "../bridge/trustedShellSession";
 import type { CapturedLaunchFragment } from "./launchFragment";
+import {
+  createBrowserTrustedShellReattachmentStore,
+  reattachmentRecordFromMaterial,
+  signShellSessionReattachmentProof,
+  type TrustedShellReattachmentStore,
+} from "./trustedShellReattachment";
 
 const BOOTSTRAP_DEADLINE_MS = 10_000;
 
@@ -14,6 +22,7 @@ interface BootstrapOptions {
   apiBase?: string;
   fetchImpl?: typeof fetch;
   shellOrigin?: string;
+  reattachmentStore?: TrustedShellReattachmentStore;
 }
 
 export type ShellBootstrapResult =
@@ -25,8 +34,15 @@ export async function bootstrapShellSession(
   launch: CapturedLaunchFragment,
   options: BootstrapOptions = {},
 ): Promise<ShellBootstrapResult> {
+  const shellOrigin = options.shellOrigin ?? window.location.origin;
+  const reattachmentStore =
+    options.reattachmentStore ?? createBrowserTrustedShellReattachmentStore();
   if (launch.state === "absent") {
-    return { state: "absent" };
+    return bootstrapReattachedShellSession(
+      shellOrigin,
+      reattachmentStore,
+      options,
+    );
   }
   if (launch.state === "invalid") {
     return { state: "failed" };
@@ -56,7 +72,7 @@ export async function bootstrapShellSession(
     const presenter = await redeemWebShellPresenterHandoff(
       presenterHandoff,
       commandAuthorityToken,
-      options.shellOrigin ?? window.location.origin,
+      shellOrigin,
       {
         apiBase: options.apiBase,
         fetchImpl: options.fetchImpl,
@@ -67,21 +83,20 @@ export async function bootstrapShellSession(
     presenter.presenterSessionKey = "";
     presenterHandoff = undefined;
 
-    const keyBytes = decodeCanonicalBase64Url32(presenterSessionKey);
+    const presenterKey = await importPresenterKey(presenterSessionKey);
     presenterSessionKey = undefined;
-    let presenterKey: CryptoKey;
-    try {
-      presenterKey = await crypto.subtle.importKey(
-        "raw",
-        keyBytes,
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["sign"],
-      );
-      assertNonExtractablePresenterKey(presenterKey);
-    } finally {
-      keyBytes.fill(0);
-    }
+
+    await registerReloadReattachmentBestEffort(
+      presenter.presenterSessionId,
+      commandAuthorityToken,
+      shellOrigin,
+      reattachmentStore,
+      {
+        apiBase: options.apiBase,
+        fetchImpl: options.fetchImpl,
+        signal: controller.signal,
+      },
+    );
 
     const session = createTrustedShellSession(
       commandAuthorityToken,
@@ -106,6 +121,119 @@ export async function bootstrapShellSession(
     presenterHandoff = undefined;
     commandAuthorityToken = undefined;
     presenterSessionKey = undefined;
+  }
+}
+
+async function bootstrapReattachedShellSession(
+  shellOrigin: string,
+  store: TrustedShellReattachmentStore,
+  options: BootstrapOptions,
+): Promise<ShellBootstrapResult> {
+  let stored;
+  try {
+    stored = await store.load(shellOrigin);
+  } catch {
+    return { state: "absent" };
+  }
+  if (stored === undefined) {
+    return { state: "absent" };
+  }
+
+  const controller = new AbortController();
+  const deadline = window.setTimeout(() => controller.abort(), BOOTSTRAP_DEADLINE_MS);
+  let authorityToken: string | undefined;
+  let presenterKeyText: string | undefined;
+  try {
+    const proof = await signShellSessionReattachmentProof(stored, shellOrigin);
+    const result = await redeemShellSessionReattachment(proof, shellOrigin, {
+      apiBase: options.apiBase,
+      fetchImpl: options.fetchImpl,
+      signal: controller.signal,
+    });
+    authorityToken = result.authorityToken;
+    result.authorityToken = "";
+    presenterKeyText = result.presenterSession.presenterSessionKey;
+    result.presenterSession.presenterSessionKey = "";
+
+    const presenterKey = await importPresenterKey(presenterKeyText);
+    presenterKeyText = undefined;
+    const replacement = await reattachmentRecordFromMaterial(result.reattachment);
+    try {
+      await store.replace(replacement);
+    } catch {
+      // The active in-memory session remains usable. A later reload will
+      // require a fresh host launch if Origin-scoped custody is unavailable.
+    }
+    const session = createTrustedShellSession(
+      authorityToken,
+      {
+        presenterSessionId: result.presenterSession.presenterSessionId,
+        shellOrigin: result.presenterSession.shellOrigin,
+        actorId: result.presenterSession.actorId,
+        authorityScope: result.presenterSession.authorityScope,
+        issuedAt: result.presenterSession.issuedAt,
+        expiresAt: result.presenterSession.expiresAt,
+      },
+      presenterKey,
+      { apiBase: options.apiBase, fetchImpl: options.fetchImpl },
+    );
+    authorityToken = undefined;
+    return { state: "redeemed", session };
+  } catch {
+    try {
+      await store.clearIfMatches(stored.reattachmentId);
+    } catch {
+      // Failure remains closed even when best-effort stale-record cleanup fails.
+    }
+    return { state: "failed" };
+  } finally {
+    window.clearTimeout(deadline);
+    authorityToken = undefined;
+    presenterKeyText = undefined;
+  }
+}
+
+async function registerReloadReattachmentBestEffort(
+  presenterSessionId: string,
+  authorityToken: string,
+  shellOrigin: string,
+  store: TrustedShellReattachmentStore,
+  options: {
+    apiBase?: string;
+    fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+  },
+): Promise<void> {
+  try {
+    const material = await registerShellSessionReattachment(
+      presenterSessionId,
+      authorityToken,
+      shellOrigin,
+      options,
+    );
+    const record = await reattachmentRecordFromMaterial(material);
+    await store.replace(record);
+  } catch {
+    // Reattachment is a continuity enhancement. Never discard the already
+    // established memory-only trusted session when persistent proof custody
+    // is unavailable.
+  }
+}
+
+async function importPresenterKey(value: string): Promise<CryptoKey> {
+  const keyBytes = decodeCanonicalBase64Url32(value);
+  try {
+    const presenterKey = await crypto.subtle.importKey(
+      "raw",
+      keyBytes,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    assertNonExtractablePresenterKey(presenterKey);
+    return presenterKey;
+  } finally {
+    keyBytes.fill(0);
   }
 }
 

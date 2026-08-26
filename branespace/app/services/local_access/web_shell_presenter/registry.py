@@ -173,39 +173,45 @@ class InMemoryWebShellPresenterRegistry:
             if self._monotonic_snapshot() >= self._handoff_expires_at:
                 raise _unavailable()
 
-            issued = self._utc_snapshot()
-            expires = issued + timedelta(seconds=WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS)
-            session_id = _uuid("presenter_session_id", self._new_uuid())
-            if session_id in self._sessions:
-                raise _unavailable()
-            session_key = self._entropy(WEB_SHELL_PRESENTER_SESSION_KEY_BYTES)
-            session_key_text = _encode_base64url_32("presenter_session_key", session_key)
-            issued_at = _format_timestamp(issued)
-            expires_at = _format_timestamp(expires)
-            session = WebShellPresenterSession(
-                presenter_session_id=session_id,
-                presenter_session_key=session_key_text,
-                shell_origin=self._shell_origin,
-                actor_id=self._actor_id,
-                authority_scope=self._authority_scope,
-                issued_at=issued_at,
-                expires_at=expires_at,
-            )
-            binding = WebShellPresenterSessionBinding(
-                presenter_session_id=session_id,
-                shell_origin=self._shell_origin,
-                actor_id=self._actor_id,
-                authority_scope=self._authority_scope,
-                host_generation_id=self._host_generation_id,
-                issued_at=issued_at,
-                expires_at=expires_at,
-            )
-            self._sessions[session_id] = _PresenterSessionRecord(
-                binding=binding,
-                key=bytearray(session_key),
-            )
+            session = self._issue_session_locked(issued=self._utc_snapshot())
             self._handoff_consumed = True
             _wipe(self._handoff_code)
+            return session
+
+    def reissue_from_active_session(
+        self,
+        *,
+        presenter_session_id: str,
+        shell_origin: str,
+        actor_id: str,
+        authority_scope: str,
+        host_generation_id: str,
+    ) -> WebShellPresenterSession:
+        """Rotate one already-proven live binding without extending its lifetime."""
+
+        exact_session_id = _uuid("presenter_session_id", presenter_session_id)
+        exact_origin = _shell_origin(shell_origin)
+        exact_actor = _text("actor_id", actor_id)
+        exact_scope = _authority_scope(authority_scope)
+        exact_generation = _uuid("host_generation_id", host_generation_id)
+        with self._lock:
+            now = self._utc_snapshot()
+            source = self._active_record(exact_session_id, now=now)
+            if source is None or not _binding_matches(
+                source.binding,
+                shell_origin=exact_origin,
+                actor_id=exact_actor,
+                authority_scope=exact_scope,
+                host_generation_id=exact_generation,
+            ):
+                raise _unavailable()
+            session = self._issue_session_locked(
+                issued=_timestamp("issued_at", source.binding.issued_at)
+            )
+            retired = self._sessions.pop(exact_session_id, None)
+            if retired is None:
+                raise _unavailable()
+            retired.wipe()
             return session
 
     def resolve_session(
@@ -323,6 +329,39 @@ class InMemoryWebShellPresenterRegistry:
             record.wipe()
             return None
         return record
+
+    def _issue_session_locked(self, *, issued: datetime) -> WebShellPresenterSession:
+        expires = issued + timedelta(seconds=WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS)
+        session_id = _uuid("presenter_session_id", self._new_uuid())
+        if session_id in self._sessions:
+            raise _unavailable()
+        session_key = self._entropy(WEB_SHELL_PRESENTER_SESSION_KEY_BYTES)
+        session_key_text = _encode_base64url_32("presenter_session_key", session_key)
+        issued_at = _format_timestamp(issued)
+        expires_at = _format_timestamp(expires)
+        session = WebShellPresenterSession(
+            presenter_session_id=session_id,
+            presenter_session_key=session_key_text,
+            shell_origin=self._shell_origin,
+            actor_id=self._actor_id,
+            authority_scope=self._authority_scope,
+            issued_at=issued_at,
+            expires_at=expires_at,
+        )
+        binding = WebShellPresenterSessionBinding(
+            presenter_session_id=session_id,
+            shell_origin=self._shell_origin,
+            actor_id=self._actor_id,
+            authority_scope=self._authority_scope,
+            host_generation_id=self._host_generation_id,
+            issued_at=issued_at,
+            expires_at=expires_at,
+        )
+        self._sessions[session_id] = _PresenterSessionRecord(
+            binding=binding,
+            key=bytearray(session_key),
+        )
+        return session
 
     def _monotonic_snapshot(self) -> float:
         value = self._monotonic_now()

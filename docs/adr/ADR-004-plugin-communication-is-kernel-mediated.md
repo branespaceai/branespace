@@ -6,15 +6,26 @@ Date: 2026-06-08
 
 Accepted
 
-Amended in place on 2026-07-28: four exact versioned
-`branespace.plugin_api` leaves are the only approved Core import surface for
-external production plugin artifacts.
+Amended in place on 2026-07-28: the initial four exact versioned
+`branespace.plugin_api` leaves established the only approved Core import
+surface for external production plugin artifacts.
 
 Amended by ADR-124 on 2026-08-14 to admit one kernel-mediated,
 operation-scoped construction flow over immutable candidate generations before
 an exact sink. The host seals source support, participants, order, authority,
 failure, the mandatory gate, and the sink; this creates no ambient
 interception, direct plugin coupling, shared mutation, or durable truth.
+
+Amended by ADR-139 on 2026-08-24 to add one fifth exact versioned plugin-author
+leaf for the closed immutable `capability.provider_failure.v1` alternate
+provider outcome. It exposes neither a generic result channel nor arbitrary
+exception, diagnostic, registry, service, or authority access.
+
+Amended by ADR-136 on 2026-08-23, with facade alignment recorded on
+2026-08-25, to add one sixth exact versioned plugin-author leaf for the
+contextual model-inference contract. It exposes only exact contract objects
+and bounds, with no artifact access or materialization, egress authority,
+routing, registry, generic invocation, or broader SDK surface.
 
 ## Context
 
@@ -109,9 +120,11 @@ production plugin artifacts:
 | Versioned leaf | Exact aliases |
 | --- | --- |
 | `branespace.plugin_api.contracts.models.infer_v1` | `MODEL_INFER_CAPABILITY_NAME`, `MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_INFER_CONTRACT_ID`, `MODEL_INFER_CONTRACT_DIGEST`, `MODEL_INFER_REQUEST_SCHEMA_ID`, `MODEL_INFER_RESPONSE_SCHEMA_ID`, `ModelInferenceContractValidationError`, `ModelInferenceRequest`, `ModelInferenceResponse`, `selected_model_id` |
+| `branespace.plugin_api.contracts.models.infer_contextual_v1` | `MODEL_INFER_CAPABILITY_NAME`, `MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_INFER_CONTEXTUAL_CONTRACT_ID`, `MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST`, `MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID`, `MODEL_INFER_RESPONSE_SCHEMA_ID`, `ContextualModelInferenceContractValidationError`, `ContextualModelInferenceRequest`, `ModelInferenceResponse`, `MAX_CONTEXTUAL_ARTIFACTS`, `MAX_CONTEXTUAL_ARTIFACT_BYTES`, `MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES` |
 | `branespace.plugin_api.contracts.models.embed_v1` | `MODEL_EMBED_CAPABILITY_NAME`, `MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_EMBED_CONTRACT_ID`, `MODEL_EMBED_CONTRACT_DIGEST`, `ModelEmbeddingContractValidationError`, `ModelEmbeddingRequest`, `ModelEmbeddingResponse`, `ModelEmbeddingVectorSpace`, `validate_model_embed_response_for_vector_space` |
 | `branespace.plugin_api.contracts.computer.trusted_host_v1` | `COMPUTER_EXECUTE_CAPABILITY_NAME`, `COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST`, `COMPUTER_EXECUTE_REQUIRED_RISK_CLASS`, `COMPUTER_EXECUTE_MAX_STREAM_BYTES`, `COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION`, `ComputerExecutionRequest`, `ComputerExecutionResponse`, `COMPUTER_EXECUTION_LIMITS_SCHEMA_ID`, `COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID`, `ComputerExecutionLimits`, `ComputerResourceAffordances`, `ComputerResourceDescriptorDeclaration`, `ComputerResourceShellProfile` |
 | `branespace.plugin_api.runtime.computer.execution_v1` | `ComputerExecutionProviderContext` |
+| `branespace.plugin_api.runtime.provider_failure_v1` | `CapabilityProviderFailure`, `CapabilityProviderFailureCode` |
 
 Every named export is the exact underlying Core object, not a copy, subclass,
 wrapper, or independently maintained constant. Each versioned leaf declares a
@@ -121,7 +134,7 @@ closed `__all__`; every intermediate `plugin_api` package declares an empty
 dependency direction is external plugin artifact to versioned facade leaf to
 canonical private Core owner. External production plugin artifacts must not
 import any `branespace.kernel.*` path; their only approved Core plugin-author
-import surface is the four exact versioned leaves above.
+import surface is the six exact versioned leaves above.
 
 This is a narrow import facade, not a broad plugin SDK. It exposes no generic
 `RiskClass`, registry, loader, mounted runtime, app service, store, port,
@@ -131,11 +144,35 @@ the approved alias. They grant no source trust, activation, compatibility,
 artifact identity, semantic or runtime conformance, provider registration,
 binding, routing, policy decision, permission, authority, or invocation.
 
+ADR-139's fifth leaf is the sole closed alternate provider-outcome value. A
+handler success still uses its exact capability response contract. The value
+contains only one fixed enum member and creates no free-form diagnostic,
+exception side channel, provider-health claim, retry right, or generic plugin
+SDK. All other non-contract objects and arbitrary exceptions retain their
+existing rejection or collapse semantics.
+
 **Reason:** deployed provider artifacts need stable access to exact shared
 contract identities while Core's private package topology evolves. A closed
 alias-only edge surface removes their dependency on physical kernel layout
 without duplicating contract objects, creating a second invocation path, or
 weakening the Interaction Membrane.
+
+## Amendment — ADR-136 Contextual Model Contract Facade (2026-08-25)
+
+**Old rule:** the five then-current leaves did not expose ADR-136's additive
+`model.infer.contextual.v1` objects. A conforming external contextual provider
+would therefore have needed a private Core import or a duplicate contract
+object, both of which violate this decision.
+
+**New rule:**
+`branespace.plugin_api.contracts.models.infer_contextual_v1` is the sixth and
+only additional leaf. Its closed exports are the exact canonical contextual
+request, unchanged response, identities, validation error, and material
+bounds named in the table above. It provides no artifact reader, object-store
+handle, materializer, connection, secret, egress grant, provider route,
+registry, invoker, or generic plugin context. Import availability alone proves
+neither provider compatibility nor authority, disclosure admission, native
+encoding correctness, or successful materialization.
 
 ## Consequences
 

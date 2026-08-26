@@ -1,0 +1,127 @@
+{
+  "id": "com.example.metadata",
+  "name": "Structured Publication Metadata Example",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {
+    "python": "structured_publication_operator:register",
+    "web": "structured_publication_operator:web_mount"
+  },
+  "runtime_artifacts": [
+    "structured_publication_operator.py"
+  ],
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "construction.transform.asset_metadata.v1",
+        "capability_name": "construction.transform",
+        "semantic_profile": {
+          "profile_id": "construction.transform.semantics.asset_metadata.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# Structured publication metadata transform\n\n- Subject: one bounded structured metadata record owned by this plugin.\n- Transform: synchronously replace the record with another value of the exact same contract.\n- Example behavior: map an internal classification to a shared local-disclosure candidate without publishing it.\n- Authority: receipt and replacement of the current payload only; no source, destination, persistence, event, network, filesystem, secret, callback, registry, or nested capability authority.\n- Failure: malformed input or uncertainty produces no replacement and never authorizes release."
+        },
+        "request_schema": {
+          "schema_id": "construction.transform.request.asset_metadata.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "record": {
+                "type": "object",
+                "properties": {
+                  "classification": {
+                    "type": "string",
+                    "enum": [
+                      "internal",
+                      "shared"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "classification",
+                  "title"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "record"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "construction.transform.response.asset_metadata.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "record": {
+                "type": "object",
+                "properties": {
+                  "classification": {
+                    "type": "string",
+                    "enum": [
+                      "internal",
+                      "shared"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "classification",
+                  "title"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "record"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [
+      {
+        "name": "construction.transform",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "com.example.metadata",
+            "contract_id": "construction.transform.asset_metadata.v1",
+            "contract_digest": "sha256:3da6210604d28750e4cf2445412c21ffe6d136853ed5e3c135a27edb1972edec"
+          }
+        ]
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

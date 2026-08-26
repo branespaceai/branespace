@@ -22,14 +22,14 @@ from tests.support.models.scoped_authority import (
     SCOPED_MODEL_PROVIDER_PLUGIN_ID,
     write_scoped_model_provider_fixture,
 )
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.plugins.lifecycle import (
     LOCAL_MODEL_CALLER_PLUGIN_ID,
     install_enable_activate_plugin,
 )
 from tests.support.substrate.home import initialized_home
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
-LOCAL_MODEL_CALLER_PLUGIN_DIR = PROJECT_ROOT / "plugins" / "core.local_model_caller"
+LOCAL_MODEL_CALLER_PLUGIN_DIR = conformance_plugin_directory("core.local_model_caller")
 
 
 class LocalModelCallerPluginTests(unittest.TestCase):

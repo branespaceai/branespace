@@ -33,6 +33,7 @@ from branespace.kernel.domain.construction_flows.primitives import (
 )
 
 from .json_custody import (
+    _ConstructionCustodyUnavailable,
     _freeze_bounded_json_object,
     _require_construction_json_budget,
 )
@@ -422,8 +423,6 @@ def _verify_subject_snapshot(
             or snapshot.subject_contract != codec.subject_contract
             or type(snapshot.payload) is not bytes
             or len(snapshot.payload) > _MAX_CONSTRUCTION_SUBJECT_SNAPSHOT_BYTES
-            or _subject_snapshot_commitment(snapshot.subject_contract, snapshot.payload)
-            != snapshot.commitment
         ):
             return False
         before = (
@@ -432,6 +431,10 @@ def _verify_subject_snapshot(
             snapshot.commitment,
         )
         codec.validate_snapshot(snapshot)
+        retained = False
+        retainer = getattr(codec, "_retain_operation_snapshot", None)
+        if callable(retainer):
+            retained = retainer(snapshot) is snapshot
         return (
             type(snapshot.subject_contract) is ConstructionContractIdentity
             and type(snapshot.payload) is bytes
@@ -442,8 +445,15 @@ def _verify_subject_snapshot(
                 snapshot.commitment,
             )
             == before
-            and _subject_snapshot_commitment(snapshot.subject_contract, snapshot.payload)
-            == snapshot.commitment
+            and (
+                retained
+                or _subject_snapshot_commitment(snapshot.subject_contract, snapshot.payload)
+                == snapshot.commitment
+            )
         )
-    except BaseException:
+    except _ConstructionCustodyUnavailable:
+        raise
+    except ValueError:
         return False
+    except BaseException:
+        raise _ConstructionCustodyUnavailable from None

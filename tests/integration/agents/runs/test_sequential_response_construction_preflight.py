@@ -58,9 +58,12 @@ from branespace.kernel.services.plugins.source_catalog import (
     SourceManifestError,
     SourcePluginRecord,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import (
+    CONFORMANCE_PLUGIN_SOURCE_ROOT,
+    PLUGIN_SOURCE_ROOTS,
+)
 
-PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
+PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
 PROVIDER_ID = "ai.branespace.provider.public_text_link_filter.default"
 STEWARD_ID = contract.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_STEWARD_PLUGIN_ID
@@ -114,7 +117,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
         install_plugin(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,
-            plugin_source_roots=(PLUGIN_ROOT,),
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id="test-user",
         )
@@ -127,7 +130,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
         activation = activate_plugin(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,
-            plugin_source_roots=(PLUGIN_ROOT,),
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id="test-user",
         )
@@ -135,9 +138,9 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
             raise AssertionError("response-construction provider activation failed")
         cls.runtime = load_plugin_runtime_providers(
             home=cls.app_home,
-            plugin_source_roots=(PLUGIN_ROOT,),
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         )
-        discovery = discover_source_plugins((PLUGIN_ROOT,))
+        discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         if discovery.errors or discovery.conflicts:
             raise AssertionError("response-construction source discovery failed")
         cls.records = discovery.records
@@ -294,7 +297,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
         )
 
         evidence = self._resolve(_selection(PROVIDER_ID))
-        discovery = discover_source_plugins((PLUGIN_ROOT,))
+        discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         missing = replace(
             discovery,
             records=tuple(
@@ -358,16 +361,18 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
     def test_revalidation_preserves_unavailable_and_ignores_unrelated_source_noise(self) -> None:
         evidence = self._resolve(_selection(PROVIDER_ID))
         with patch.object(
-            evidence._runtime_fence.mounted_runtime,
-            "loading_result_for_host",
-            side_effect=RuntimeError,
+            preflight_module,
+            "discover_source_plugins",
+            side_effect=RuntimeError(_PRIVATE_CANARY),
         ):
+            reason = _revalidate_sequential_response_construction_preflight(evidence)
             self.assertIs(
-                _revalidate_sequential_response_construction_preflight(evidence),
+                reason,
                 ConstructionAdmissionReason.UNAVAILABLE,
             )
+            self.assertNotIn(_PRIVATE_CANARY, repr(reason))
 
-        discovery = discover_source_plugins((PLUGIN_ROOT,))
+        discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         selected_error = SourceManifestError(
             source_root=evidence._steward_record.source_root,
             manifest_path=evidence._steward_record.manifest_path,
@@ -404,7 +409,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
         self.assertIs(reason, ConstructionAdmissionReason.IDENTITY_DRIFT)
         admitted = self._resolve(_selection(PROVIDER_ID))
         entered, release, stop_started = Event(), Event(), Event()
-        discovery = discover_source_plugins((PLUGIN_ROOT,))
+        discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
 
         def blocked_discovery(_roots):
             entered.set()
@@ -598,7 +603,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
         mounted = mount_plugin_runtime(
             home=self.app_home,
             loading_result=snapshot,
-            source_roots=(PLUGIN_ROOT,),
+            source_roots=PLUGIN_SOURCE_ROOTS,
         )
         self._mounted.append(mounted)
         return _resolve_sequential_response_construction_preflight(
@@ -608,7 +613,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
             mounted_runtime=mounted,
             runtime_snapshot=snapshot,
             app_home=self.app_home,
-            source_roots=(PLUGIN_ROOT,),
+            source_roots=PLUGIN_SOURCE_ROOTS,
         )
 
     def _assert_unavailable(

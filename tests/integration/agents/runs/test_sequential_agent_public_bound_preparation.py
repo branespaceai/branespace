@@ -67,7 +67,7 @@ from tests.support.memory.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
     _provider_id,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _PRIVATE_GOAL = "public-bound-preparation-private-goal-fdb3b2aa"
 _RECALLED_CONTEXT = "public-bound-recalled-context-05e569aa"

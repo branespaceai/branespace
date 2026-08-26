@@ -24,9 +24,7 @@ class AgentRunCompositionPresetEndpointUnavailable(AgentRunCompositionPresetEndp
     pass
 
 
-class AgentRunCompositionPresetEndpointOutcomeUnknown(
-    AgentRunCompositionPresetEndpointUnavailable
-):
+class AgentRunCompositionPresetEndpointOutcomeUnknown(AgentRunCompositionPresetEndpointUnavailable):
     pass
 
 

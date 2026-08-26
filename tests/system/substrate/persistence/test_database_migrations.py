@@ -24,7 +24,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             migrations = load_migrations()
             self.assertEqual(
                 tuple(migration.version for migration in migrations),
-                tuple(f"{version:04d}" for version in range(1, 16)),
+                tuple(f"{version:04d}" for version in range(1, 24)),
             )
 
             with closing(connect_database(db_path)) as connection:
@@ -43,10 +43,10 @@ class DatabaseMigrationTests(unittest.TestCase):
                 )
 
             with closing(connect_database(db_path)) as connection:
-                self.assertEqual(run_migrations(connection, migrations), 7)
+                self.assertEqual(run_migrations(connection, migrations), 15)
                 self.assertEqual(
                     tuple(migration.version for migration in applied_migrations(connection)),
-                    tuple(f"{version:04d}" for version in range(1, 16)),
+                    tuple(f"{version:04d}" for version in range(1, 24)),
                 )
                 self.assertEqual(
                     tuple(
@@ -111,6 +111,170 @@ class DatabaseMigrationTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(MigrationError, "unexpected migration 0009"):
                     run_migrations(connection, migrations[:8])
+
+    def test_migration_0023_backfills_and_seals_turn_execution_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "conversation-profile-upgrade.sqlite3"
+            migrations = load_migrations()
+            with closing(connect_database(db_path)) as connection:
+                self.assertEqual(run_migrations(connection, migrations[:22]), 22)
+                self._insert_pre_0023_conversation_turns(connection)
+
+                self.assertEqual(run_migrations(connection, migrations), 1)
+                rows = connection.execute(
+                    "SELECT turn_id, execution_profile "
+                    "FROM conversation_agent_turns ORDER BY accepted_event_sequence"
+                ).fetchall()
+                self.assertEqual(
+                    [(row["turn_id"], row["execution_profile"]) for row in rows],
+                    [
+                        (
+                            "00000000-0000-0000-0000-000000000011",
+                            "agent.run.single_move.model_only.v1",
+                        ),
+                        (
+                            "00000000-0000-0000-0000-000000000012",
+                            "agent.run.single_move.contextual.v1",
+                        ),
+                    ],
+                )
+                with self.assertRaisesRegex(
+                    sqlite3.IntegrityError,
+                    "execution profile is immutable",
+                ):
+                    connection.execute(
+                        "UPDATE conversation_agent_turns SET execution_profile = ? "
+                        "WHERE turn_id = ?",
+                        (
+                            "agent.run.single_move.conversation_history.model_only.v1",
+                            "00000000-0000-0000-0000-000000000011",
+                        ),
+                    )
+
+    @staticmethod
+    def _insert_pre_0023_conversation_turns(connection: sqlite3.Connection) -> None:
+        created_at = "2026-08-24T12:00:00.000Z"
+        conversation_ids = (
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        )
+        artifact_id = "00000000-0000-0000-0000-000000000021"
+        artifact_version_id = "00000000-0000-0000-0000-000000000022"
+        event_ids = tuple(f"00000000-0000-0000-0000-{value:012d}" for value in range(101, 104))
+        for sequence, event_id in enumerate(event_ids, start=1):
+            connection.execute(
+                "INSERT INTO events "
+                "(sequence, id, event_type, actor_id, source, payload_json, created_at) "
+                "VALUES (?, ?, 'test.fixture', NULL, 'test', '{}', ?)",
+                (sequence, event_id, created_at),
+            )
+        for brane_id, brane_type, source_event_id in (
+            (conversation_ids[0], "core.conversation", event_ids[0]),
+            (conversation_ids[1], "core.conversation", event_ids[0]),
+            (
+                "00000000-0000-0000-0000-000000000011",
+                "core.conversation.turn",
+                event_ids[1],
+            ),
+            (
+                "00000000-0000-0000-0000-000000000012",
+                "core.conversation.turn",
+                event_ids[2],
+            ),
+            (
+                "00000000-0000-0000-0000-000000000031",
+                "core.message",
+                event_ids[1],
+            ),
+            (
+                "00000000-0000-0000-0000-000000000032",
+                "core.message",
+                event_ids[2],
+            ),
+            (artifact_id, "core.artifact", event_ids[2]),
+            (artifact_version_id, "core.artifact.version", event_ids[2]),
+        ):
+            connection.execute(
+                "INSERT INTO branes (id, brane_type, source_event_id, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (brane_id, brane_type, source_event_id, created_at),
+            )
+
+        turn_insert = """
+            INSERT INTO conversation_agent_turns (
+                turn_id,
+                conversation_id,
+                submitted_message_id,
+                submitted_content_object_id,
+                preset_id,
+                preset_revision,
+                preset_display_name,
+                agent_provider_id,
+                agent_provider_plugin_id,
+                model_provider_id,
+                model_provider_plugin_id,
+                model_id,
+                state,
+                revision,
+                command_origin,
+                accepted_event_id,
+                accepted_event_sequence,
+                latest_event_id,
+                latest_event_sequence,
+                reason_code,
+                reason,
+                created_at,
+                updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 1,
+                      'local.http', ?, ?, ?, ?, 'queued', 'queued', ?, ?)
+        """
+        for position in (1, 2):
+            suffix = 10 + position
+            accepted_event_id = event_ids[position]
+            connection.execute(
+                turn_insert,
+                (
+                    f"00000000-0000-0000-0000-{suffix:012d}",
+                    conversation_ids[position - 1],
+                    f"00000000-0000-0000-0000-{30 + position:012d}",
+                    str(position) * 64,
+                    "preset_" + str(position) * 32,
+                    "rev_" + str(position) * 32,
+                    f"Profile {position}",
+                    "agent.provider",
+                    "agent.plugin",
+                    "model.provider",
+                    "model.plugin",
+                    "model-id",
+                    accepted_event_id,
+                    position + 1,
+                    accepted_event_id,
+                    position + 1,
+                    created_at,
+                    created_at,
+                ),
+            )
+
+        relation_id = "00000000-0000-0000-0000-000000000041"
+        connection.execute(
+            "INSERT INTO relations "
+            "(id, relation_type, source_event_id, created_at, weight, schema_version) "
+            "VALUES (?, 'core.conversation.turn.input_artifact_version', ?, ?, 1.0, 1)",
+            (relation_id, event_ids[2], created_at),
+        )
+        connection.execute(
+            "INSERT INTO conversation_agent_turn_attachments "
+            "(turn_id, position, relation_id, artifact_id, artifact_version_id, "
+            "content_object_id, display_name, media_type, size_bytes, egress_confirmed) "
+            "VALUES (?, 1, ?, ?, ?, ?, 'fixture.txt', 'text/plain', 1, 1)",
+            (
+                "00000000-0000-0000-0000-000000000012",
+                relation_id,
+                artifact_id,
+                artifact_version_id,
+                "a" * 64,
+            ),
+        )
 
     def test_old_pre_squash_migration_history_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

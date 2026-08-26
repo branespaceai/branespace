@@ -136,7 +136,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                     expected_python=Path("/qualified/installed-python"),
                 )
 
-    def test_all_37_direct_generic_registry_templates_render_under_owned_timeouts(self) -> None:
+    def test_all_48_registry_templates_include_39_exact_direct_gates(self) -> None:
         registry_path = Path("docs/release/0.1.0rc1-acceptance-procedures.json")
         procedures = load_acceptance_procedures(registry_path)["procedures"]
         values = {
@@ -149,17 +149,42 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             "artifact_directory": "/qualified/artifacts",
             "verified_rebuild_directory": "/qualified/rebuild",
             "evidence_directory": "/qualified/evidence",
+            "diagnostic_directory": "/qualified/diagnostics/web-shell",
             "core_runtime": "/qualified/core",
             "release_tool": "/qualified/core/tools/release.py",
+            "ollama_provider_repository": "/qualified/ollama",
+            "openai_provider_repository": "/qualified/openai",
+            "public_text_link_filter_repository": "/qualified/public-text-link-filter",
+            "spatial_local_lexical_repository": "/qualified/spatial-local-lexical",
             "agentic_engine_repository": "/qualified/agentic",
             "memory_repository": "/qualified/memory",
             "macos_computer_repository": "/qualified/computer",
+            "core_wheel": "/qualified/artifacts/branespace.whl",
+            "web_shell_archive": "/qualified/web-shell.tar.gz",
+            "web_shell_compatibility": "/qualified/web-shell-compatibility.json",
+            "expected_web_shell_compatibility_sha256": "sha256:" + ("a" * 64),
+            "node_executable": "/qualified/node",
+            "npm_cli": "/qualified/npm-cli.js",
+            "npm_cache": "/qualified/npm-cache",
+            "web_shell_integration_contract": "/qualified/integration-v2.md",
+            "accessibility_review": "/qualified/accessibility-review.json",
+            "rollback_record": "/qualified/rollback.json",
+            "web_shell_result": "/qualified/result.json",
         }
-        direct = 0
+        self.assertEqual(len(procedures), 48)
+        provider_roles = {
+            "memory_test_suite": "memory",
+            "ollama_provider_test_suite": "ollama_provider",
+            "openai_provider_test_suite": "openai_provider",
+        }
+        direct_gate_ids: set[str] = set()
         for gate_id, procedure in procedures.items():
-            if procedure["details_kind"] != "generic" or procedure["evidence_source"] != "direct":
+            if (
+                procedure["details_kind"] not in {"generic", "web_shell"}
+                or procedure["evidence_source"] != "direct"
+            ):
                 continue
-            direct += 1
+            direct_gate_ids.add(gate_id)
             python_key = procedure["command_template"].split(" ", 1)[0][1:-1]
             arguments = render_command(
                 procedure["command_template"],
@@ -169,6 +194,23 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             self.assertEqual(arguments[0], values[python_key], gate_id)
             if any(argument.endswith("tools/release.py") for argument in arguments):
                 self.assertEqual(arguments[1:4], ("-I", "-S", "-B"), gate_id)
+            elif gate_id in provider_roles:
+                self.assertEqual(
+                    arguments,
+                    (
+                        "/qualified/installed-python",
+                        "-I",
+                        "-B",
+                        "scripts/verify.py",
+                        "--installed-core",
+                    ),
+                    gate_id,
+                )
+                self.assertEqual(
+                    procedure["working_directory_role"],
+                    provider_roles[gate_id],
+                    gate_id,
+                )
             elif any(
                 argument.endswith("tools/release_zero_skip_unittest.py") for argument in arguments
             ):
@@ -177,7 +219,12 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                 self.assertEqual(arguments[1], "-B", gate_id)
             self.assertIs(type(procedure["timeout_seconds"]), int)
             self.assertGreaterEqual(procedure["timeout_seconds"], 1)
-        self.assertEqual(direct, 37)
+        self.assertEqual(len(direct_gate_ids), 39)
+        self.assertEqual(
+            procedures["web_shell_presenter_contract"]["timeout_seconds"],
+            4800,
+        )
+        self.assertIn("pre_closeout_clean_source_worktrees", direct_gate_ids)
 
 
 @dataclass(frozen=True, slots=True)

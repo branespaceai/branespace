@@ -161,9 +161,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
     def test_authority_precedes_path_body_query_and_endpoint_work(self) -> None:
         endpoint = _RecordingEndpoint()
-        denied = TestClient(
-            route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False))
-        )
+        denied = TestClient(route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False)))
         invalid_write = denied.put(
             f"{PATH}/private%24sentinel",
             headers=AUTHORIZATION,

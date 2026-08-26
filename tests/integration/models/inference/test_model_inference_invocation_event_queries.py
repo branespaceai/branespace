@@ -34,6 +34,9 @@ from branespace.kernel.domain.models.model_inference_composites import (
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_PROVIDER_ERROR_TYPE,
+    MODEL_PROVIDER_FAILED_REASON,
 )
 from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
@@ -89,6 +92,56 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
         self.assertEqual(result.sequence, completed.sequence)
         self.assertEqual(result.event_type, MODEL_INVOCATION_COMPLETED_EVENT_TYPE)
         self.assertEqual(result.terminal_state, "completed")
+        self.assertIsNone(result.provider_failure_code)
+
+    def test_failed_terminal_query_projects_current_and_legacy_provider_failure_code(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+            context = model_invocation_context_from_prepared(prepared)
+            assert context is not None
+            db_path = database_path(app_home)
+            after_sequence = read_latest_event_sequence(db_path)
+
+            current = record_model_invocation_terminal_event(
+                app_home=app_home,
+                context=context,
+                terminal_state="failed",
+                terminal_reason=MODEL_PROVIDER_FAILED_REASON,
+                provider_error_type=MODEL_PROVIDER_ERROR_TYPE,
+                provider_error_reason="timeout",
+                response_error=None,
+            )
+            current_result = read_model_invocation_terminal_event_after(
+                db_path,
+                invocation_id=context.invocation_id,
+                after_sequence=after_sequence,
+            )
+            legacy_payload = dict(current.payload)
+            legacy_payload["provider_error_reason"] = MODEL_PROVIDER_FAILED_REASON
+            with closing(connect_database(db_path)) as connection:
+                legacy = SQLiteEventStore(connection).append(
+                    event_type=MODEL_INVOCATION_FAILED_EVENT_TYPE,
+                    actor_id=context.caller_plugin_id,
+                    source=MODEL_INVOCATION_EVENT_SOURCE,
+                    payload=legacy_payload,
+                )
+            legacy_result = read_model_invocation_terminal_event_after(
+                db_path,
+                invocation_id=context.invocation_id,
+                after_sequence=current.sequence,
+            )
+
+        self.assertIsNotNone(current_result)
+        assert current_result is not None
+        self.assertEqual(current_result.provider_failure_code, "timeout")
+        self.assertIsNotNone(legacy_result)
+        assert legacy_result is not None
+        self.assertEqual(legacy_result.event_id, legacy.id)
+        self.assertEqual(legacy_result.provider_failure_code, "provider_failed")
 
     def test_after_sequence_and_different_invocation_id_return_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

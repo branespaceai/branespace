@@ -43,6 +43,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/memory/operation_invocations/profile_pair_currentness.py"),
             # Transient options are inspected from one exact mounted generation.
             Path("app") / "services" / "models" / "provider_options" / "queries.py",
+            # ADR-131 binds one secret-capable account catalog read to that host.
+            Path("app/services/models/provider_account_catalog/queries.py"),
+            # ADR-133 compares and publishes one closed onboarding generation.
+            Path("app/services/plugin_runtime/onboarding_expansion.py"),
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
             Path("app/services/memory/revectorizations/context_checkpoints.py"),
             # ADR-121 validates the exact mounted host before reacquiring a context.

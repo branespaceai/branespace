@@ -26,7 +26,11 @@ from branespace.app.services.local_access.http_capability_invocations import (
     LocalHttpCapabilityInvocationResult,
     invoke_capability_from_local_http,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.surfaces.http.features.capabilities.contracts import (
     CapabilityCatalogProjection,
@@ -102,7 +106,7 @@ class AppCapabilityInvocationPreflightReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
-        runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+        runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -123,7 +127,11 @@ class AppCapabilityInvocationPreflightReader:
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 provider_id=provider_id,
                 plugin_source_roots=self._plugin_source_roots,
-                runtime_loading_result=self._runtime_loading_result,
+                runtime_loading_result=(
+                    None
+                    if self._runtime_loading_result is None
+                    else current_runtime_loading_result(self._runtime_loading_result)
+                ),
             )
         )
 
@@ -134,7 +142,7 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
-        runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+        runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -154,7 +162,11 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
                 capability_name=capability_name,
                 provider_id=provider_id,
                 plugin_source_roots=self._plugin_source_roots,
-                runtime_loading_result=self._runtime_loading_result,
+                runtime_loading_result=(
+                    None
+                    if self._runtime_loading_result is None
+                    else current_runtime_loading_result(self._runtime_loading_result)
+                ),
             )
         )
 
@@ -305,7 +317,7 @@ class AppCapabilityInvocationCommand:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
-        runtime_loading_result: PluginRuntimeLoadingResult,
+        runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -331,7 +343,7 @@ class AppCapabilityInvocationCommand:
                 provider_id=provider_id,
                 payload=payload,
                 plugin_source_roots=self._plugin_source_roots,
-                runtime_loading_result=self._runtime_loading_result,
+                runtime_loading_result=current_runtime_loading_result(self._runtime_loading_result),
             )
         )
 

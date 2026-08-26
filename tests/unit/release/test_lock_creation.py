@@ -91,6 +91,79 @@ class _RawResponseServer:
 
 
 class CompatibilityLockCreationTests(unittest.TestCase):
+    def test_provider_snapshot_coordinates_match_both_release_catalog_plugins(self) -> None:
+        repositories = {
+            "core": lock_creation_git.ExactRepository(
+                "core",
+                "branespace",
+                Path("/core"),
+                "a" * 40,
+            ),
+            "ollama_provider": lock_creation_git.ExactRepository(
+                "ollama_provider",
+                "provider.ollama",
+                Path("/ollama"),
+                "b" * 40,
+            ),
+            "openai_provider": lock_creation_git.ExactRepository(
+                "openai_provider",
+                "provider.openai",
+                Path("/openai"),
+                "c" * 40,
+            ),
+        }
+        coordinates = {
+            "source_manifest_sha256": "sha256:" + "1" * 64,
+            "activated_manifest_digest": "sha256:" + "2" * 64,
+            "runtime_artifact_revision": "sha256:" + "3" * 64,
+        }
+        catalogs = lock_creation_git.CatalogCapture(
+            catalogs={},
+            plugins={
+                "ollama": dict(coordinates),
+                "openai": dict(coordinates),
+            },
+            sidecars={},
+        )
+        result = Mock()
+        result.public_mapping.return_value = coordinates
+
+        with patch.object(
+            lock_creation,
+            "verify_provider_snapshot_provenance",
+            return_value=result,
+        ) as verify:
+            lock_creation._verify_provider_snapshot_coordinates(
+                repositories,
+                catalogs=catalogs,
+            )
+
+        self.assertEqual(
+            [call.kwargs["snapshot"] for call in verify.call_args_list],
+            ["provider.ollama", "provider.openai"],
+        )
+        self.assertEqual(
+            [call.kwargs["provider_pin"] for call in verify.call_args_list],
+            ["b" * 40, "c" * 40],
+        )
+        self.assertTrue(
+            all(call.kwargs["runtime_pin"] == "a" * 40 for call in verify.call_args_list)
+        )
+
+        catalogs.plugins["openai"]["runtime_artifact_revision"] = "sha256:" + "4" * 64
+        with (
+            patch.object(
+                lock_creation,
+                "verify_provider_snapshot_provenance",
+                return_value=result,
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "snapshot provenance differs"),
+        ):
+            lock_creation._verify_provider_snapshot_coordinates(
+                repositories,
+                catalogs=catalogs,
+            )
+
     def test_catalog_workspaces_resolve_a_noncanonical_temporary_alias(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve(strict=True)
@@ -107,9 +180,13 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 )
                 for role, character in (
                     ("core", "a"),
+                    ("ollama_provider", "e"),
+                    ("openai_provider", "8"),
+                    ("public_text_link_filter", "f"),
                     ("agentic_engine", "b"),
                     ("memory", "c"),
                     ("macos_computer_resource", "d"),
+                    ("spatial_local_lexical", "7"),
                 )
             }
             with (
@@ -459,6 +536,18 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 "create-lock",
                 "--runtime-pin",
                 pin,
+                "--ollama-provider-repository",
+                "/external/ollama",
+                "--ollama-provider-pin",
+                "e" * 40,
+                "--openai-provider-repository",
+                "/external/openai",
+                "--openai-provider-pin",
+                "8" * 40,
+                "--public-text-link-filter-repository",
+                "/external/public-text-link-filter",
+                "--public-text-link-filter-pin",
+                "f" * 40,
                 "--agentic-engine-repository",
                 "/external/agentic",
                 "--agentic-engine-pin",
@@ -471,6 +560,10 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 "/external/computer",
                 "--macos-computer-pin",
                 "d" * 40,
+                "--spatial-local-lexical-repository",
+                "/external/spatial-local-lexical",
+                "--spatial-local-lexical-pin",
+                "7" * 40,
                 "--artifact-dir",
                 "/release/artifacts",
                 "--ollama-base-url",
@@ -496,12 +589,20 @@ class CompatibilityLockCreationTests(unittest.TestCase):
         return lock_creation.create_compatibility_lock(
             output,
             runtime_pin="a" * 40,
+            ollama_provider_repository=Path("/unused/ollama"),
+            ollama_provider_pin="e" * 40,
+            openai_provider_repository=Path("/unused/openai"),
+            openai_provider_pin="8" * 40,
+            public_text_link_filter_repository=Path("/unused/public-text-link-filter"),
+            public_text_link_filter_pin="f" * 40,
             agentic_engine_repository=Path("/unused/agentic"),
             agentic_engine_pin="b" * 40,
             memory_repository=Path("/unused/memory"),
             memory_pin="c" * 40,
             macos_computer_repository=Path("/unused/computer"),
             macos_computer_pin="d" * 40,
+            spatial_local_lexical_repository=Path("/unused/spatial-local-lexical"),
+            spatial_local_lexical_pin="7" * 40,
             artifact_directory=Path("/unused/artifacts"),
             ollama_base_url="http://127.0.0.1:11434",
             inference_model_id=INFERENCE_MODEL_ID,
@@ -513,12 +614,20 @@ class CompatibilityLockCreationTests(unittest.TestCase):
     def _capture_snapshot(root: Path) -> lock_creation.LockSnapshot:
         return lock_creation._capture_lock_snapshot(
             runtime_pin="a" * 40,
+            ollama_provider_repository=root / "ollama",
+            ollama_provider_pin="e" * 40,
+            openai_provider_repository=root / "openai",
+            openai_provider_pin="8" * 40,
+            public_text_link_filter_repository=root / "public-text-link-filter",
+            public_text_link_filter_pin="f" * 40,
             agentic_engine_repository=root / "agentic",
             agentic_engine_pin="b" * 40,
             memory_repository=root / "memory",
             memory_pin="c" * 40,
             macos_computer_repository=root / "computer",
             macos_computer_pin="d" * 40,
+            spatial_local_lexical_repository=root / "spatial-local-lexical",
+            spatial_local_lexical_pin="7" * 40,
             artifact_directory=root / "artifacts",
             ollama_base_url="http://127.0.0.1:11434",
             inference_model_id=INFERENCE_MODEL_ID,
@@ -861,12 +970,15 @@ class OllamaLockCaptureTests(unittest.TestCase):
 
 
 class LockCatalogDerivationTests(unittest.TestCase):
-    def test_public_text_link_filter_coordinate_and_sidecar_are_derived_from_core(self) -> None:
+    def test_public_text_link_filter_coordinate_and_sidecar_are_derived_from_plugin_repo(
+        self,
+    ) -> None:
         repository = Path(__file__).resolve().parents[3]
         provider_mapping = json.loads(
-            (repository / "plugins/provider.public_text_link_filter/plugin.json").read_text(
-                encoding="utf-8"
-            )
+            (
+                repository
+                / "tests/fixtures/plugin_catalog/provider.public_text_link_filter/plugin.json"
+            ).read_text(encoding="utf-8")
         )
         steward_mapping = json.loads(
             (repository / "plugins/core.agent_runtime/plugin.json").read_text(encoding="utf-8")
@@ -910,12 +1022,16 @@ class LockCatalogDerivationTests(unittest.TestCase):
                 plugins,
             )
 
-        self.assertIn(
+        self.assertNotIn(
             (
                 "provider.public_text_link_filter",
                 "ai.branespace.provider.public_text_link_filter",
             ),
             lock_creation_git.CORE_PLUGIN_LAYOUT,
+        )
+        self.assertEqual(
+            lock_creation_git.CATALOG_PATHS["public_text_link_filter"],
+            "catalogs/public_text_link_filter",
         )
         self.assertEqual(
             lock_creation_git.LOCKED_PLUGIN_IDS["public_text_link_filter"],

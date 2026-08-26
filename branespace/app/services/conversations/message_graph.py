@@ -73,7 +73,7 @@ def record_text_blocks_message_for_conversation(
     text_blocks: Sequence[str],
     actor_id: str | None,
 ) -> MessageGraphRecord:
-    stored_object = _store_text_blocks_content(app_home, text_blocks)
+    stored_object = store_text_blocks_content(app_home, text_blocks)
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -103,7 +103,7 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
     relation_type: str,
     actor_id: str | None,
 ) -> tuple[MessageGraphRecord, str]:
-    stored_object = _store_text_blocks_content(app_home, text_blocks)
+    stored_object = store_text_blocks_content(app_home, text_blocks)
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -150,7 +150,7 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
     relation_type: str,
     actor_id: str | None,
 ) -> tuple[MessageGraphRecord, str]:
-    stored_object = _store_text_blocks_content(app_home, text_blocks)
+    stored_object = store_text_blocks_content(app_home, text_blocks)
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -187,7 +187,7 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
     return record, provenance_relation.id
 
 
-def _store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> StoredObject:
+def store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> StoredObject:
     try:
         content_bytes = message_content_bytes_from_text_blocks(tuple(text_blocks))
     except MessageContentValidationError:
@@ -203,6 +203,27 @@ def _store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> St
         raise MessageGraphWriteError("message content object could not be stored.") from None
 
     return stored_object
+
+
+def record_message_graph_in_current_transaction(
+    *,
+    registry: BraneRegistryService,
+    scope: TransactionScope,
+    conversation_id: str,
+    content_object_id: str,
+    content_size_bytes: int,
+    actor_id: str | None,
+) -> MessageGraphRecord:
+    """Record one object-backed message inside the caller's exact transaction."""
+
+    return _record_message_graph_in_current_transaction(
+        registry=registry,
+        scope=scope,
+        conversation_id=conversation_id,
+        content_object_id=content_object_id,
+        content_size_bytes=content_size_bytes,
+        actor_id=actor_id,
+    )
 
 
 def _brane_registry(
@@ -339,6 +360,31 @@ def record_message_model_invocation_relations(
     except MESSAGE_GRAPH_OPERATION_ERRORS:
         raise MessageGraphWriteError("message provenance relation could not be recorded.") from None
 
+    return tuple(relation_ids)
+
+
+def record_message_model_invocation_relations_in_current_transaction(
+    *,
+    registry: BraneRegistryService,
+    scope: TransactionScope,
+    message_ids: Iterable[str],
+    terminal_event_id: str,
+    relation_type: str,
+    actor_id: str | None,
+) -> tuple[str, ...]:
+    """Record an ordered input-message provenance batch in the caller's transaction."""
+
+    relation_ids: list[str] = []
+    for message_id in message_ids:
+        relation = _record_message_model_invocation_relation_in_current_transaction(
+            registry=registry,
+            scope=scope,
+            message_id=message_id,
+            terminal_event_id=terminal_event_id,
+            relation_type=relation_type,
+            actor_id=actor_id,
+        )
+        relation_ids.append(relation.id)
     return tuple(relation_ids)
 
 

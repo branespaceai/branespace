@@ -83,6 +83,14 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--core-repo", default=str(REPOSITORY_ROOT))
     parser.add_argument(
+        "--ollama-provider-repo",
+        default=str(DEFAULT_PLUGIN_REPOSITORIES_ROOT / "provider.ollama"),
+    )
+    parser.add_argument(
+        "--public-text-link-filter-repo",
+        default=str(DEFAULT_PLUGIN_REPOSITORIES_ROOT / "provider.public_text_link_filter"),
+    )
+    parser.add_argument(
         "--agentic-engine-repo",
         default=str(DEFAULT_PLUGIN_REPOSITORIES_ROOT / "agentic_engine"),
     )
@@ -137,6 +145,22 @@ def _config_from_args(
         raise FourRoleAcceptanceError("Branespace Python is unavailable.")
     return AcceptanceConfig(
         core=RepositoryPin("Core", core_repo, lock.core_commit),
+        ollama_provider=RepositoryPin(
+            "Ollama provider",
+            canonical_directory(
+                Path(args.ollama_provider_repo),
+                label="Ollama provider repository",
+            ),
+            lock.ollama_provider_commit,
+        ),
+        public_text_link_filter=RepositoryPin(
+            "public-text link filter",
+            canonical_directory(
+                Path(args.public_text_link_filter_repo),
+                label="public-text link-filter repository",
+            ),
+            lock.public_text_link_filter_commit,
+        ),
         agentic_engine=RepositoryPin(
             "Agentic Engine",
             canonical_directory(

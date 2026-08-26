@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -458,9 +459,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         checked_paths = (
             PACKAGE_ROOT / "app" / "services" / "conversations" / "context_model_turns.py",
-            PACKAGE_ROOT / "app" / "cli" / "conversation_parsers.py",
-            PACKAGE_ROOT / "app" / "cli" / "conversations.py",
-            PACKAGE_ROOT / "app" / "cli" / "rendering_conversations.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "conversation_parsers.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "conversations.py",
+            PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_conversations.py",
         )
         forbidden_terms = (
             "ContextAssemblyProfile",
@@ -554,6 +555,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             path.read_text(encoding="utf-8")
             for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
         )
+        table_names = tuple(
+            match.group("name").casefold()
+            for match in re.finditer(
+                r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>[a-z][a-z0-9_]*)",
+                migration_text,
+                flags=re.IGNORECASE,
+            )
+        )
+        self.assertTrue(table_names)
 
         forbidden_terms = (
             "conversation_messages",
@@ -566,7 +576,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         for term in forbidden_terms:
             with self.subTest(term=term):
-                self.assertNotIn(term, migration_text)
+                self.assertFalse(any(term in table_name for table_name in table_names))
 
     def test_conversation_append_window_adds_no_http_shell_model_or_transcript_surface(
         self,

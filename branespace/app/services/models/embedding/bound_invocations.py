@@ -40,6 +40,10 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    CapabilityProviderFailureCode,
+    provider_failure_code_or_default,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -327,11 +331,17 @@ def _invoke_presealed_model_embedding(
             None,
             "outcome_unknown",
         )
+        provider_failure_code = CapabilityProviderFailureCode.PROVIDER_FAILED.value
     else:
         result_state, response, generic_trace_state = _validated_provider_response(
             result=provider_result,
             request=request,
             child=child,
+        )
+        provider_failure_code = (
+            provider_failure_code_or_default(provider_result.provider_error_reason)
+            if result_state in {"provider_failed", "provider_outcome_unknown"}
+            else None
         )
     terminal = _terminal_metadata(result_state)
     try:
@@ -345,18 +355,21 @@ def _invoke_presealed_model_embedding(
             prepared=prepared,
             state="outcome_unknown",
             trace_state=generic_trace_state,
+            provider_failure_code=provider_failure_code,
         )
     except Exception:
         return _bound_result_with_trace(
             prepared=prepared,
             state="unavailable",
             trace_state=generic_trace_state,
+            provider_failure_code=provider_failure_code,
         )
     return _bound_result_with_trace(
         prepared=prepared,
         state=result_state,
         response=response,
         trace_state=generic_trace_state,
+        provider_failure_code=provider_failure_code,
     )
 
 
@@ -762,10 +775,12 @@ def _bound_result_with_trace(
     state: str,
     response: ModelEmbeddingResponse | None = None,
     trace_state: str | None = None,
+    provider_failure_code: str | None = None,
 ) -> _BoundModelEmbeddingInvocationResult:
     _attempt_generic_trace(
         prepared=prepared,
         state=state if trace_state is None else trace_state,
+        provider_failure_code=provider_failure_code,
     )
     return _bound_result(state, response=response)
 
@@ -774,10 +789,14 @@ def _attempt_generic_trace(
     *,
     prepared: PreparedCapabilityProviderInvocation,
     state: str,
+    provider_failure_code: str | None = None,
 ) -> None:
     try:
         trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
-            _generic_trace_metadata(state)
+            _generic_trace_metadata(
+                state,
+                provider_failure_code=provider_failure_code,
+            )
         )
         preparation = prepared.preparation
         result = CapabilityProviderInvocationResult(
@@ -805,6 +824,8 @@ def _attempt_generic_trace(
 
 def _generic_trace_metadata(
     state: str,
+    *,
+    provider_failure_code: str | None,
 ) -> tuple[str, str, str | None, str | None, str | None]:
     if state == "succeeded":
         return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
@@ -817,7 +838,7 @@ def _generic_trace_metadata(
             "provider_failed",
             CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
             CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            provider_failure_code_or_default(provider_failure_code),
             None,
         )
     if state == "response_invalid":
@@ -833,7 +854,7 @@ def _generic_trace_metadata(
             "outcome_unknown",
             MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
             MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            CapabilityProviderFailureCode.PROVIDER_FAILED.value,
             None,
         )
     if state == "provider_outcome_unknown":
@@ -841,7 +862,7 @@ def _generic_trace_metadata(
             "provider_failed",
             MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
             MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            provider_failure_code_or_default(provider_failure_code),
             None,
         )
     raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)

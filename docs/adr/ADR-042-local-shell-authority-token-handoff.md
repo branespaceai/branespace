@@ -6,6 +6,11 @@ Date: 2026-06-24
 
 Accepted
 
+Amended in place on 2026-08-22 to admit one origin-scoped, generation-bound
+Shell reattachment proof. The command bearer and presenter key remain
+memory-only; only a distinct non-extractable reattachment signing key and its
+non-authorizing selector may survive a browser reload.
+
 ## Context
 
 ADR-040 requires a host-owned, process-local bearer token before a local HTTP
@@ -19,6 +24,14 @@ public token endpoint.
 The host gives one trusted shell launch a separate, high-entropy, short-lived,
 single-use handoff code. The shell redeems that code for the existing
 process-local command-authority token and retains the token only in memory.
+
+After the trusted Shell has also established its host-owned presenter session,
+it may register one separate reattachment credential for that exact Shell
+Origin, authority scope, presenter session, and host generation. Reattachment
+is proof of continuity with that trusted browser Origin only. It rotates the
+reattachment credential and returns fresh memory-only command and presenter
+material; it is never accepted by an ordinary command, permission, approval,
+or capability route.
 
 The handoff code is bootstrap authority only. It is not:
 
@@ -67,10 +80,31 @@ Trusted shell code:
 3. clears the fragment immediately with history replacement; and
 4. keeps a returned authority token only in process memory.
 
-The shell must not place the code or token in local storage, session storage,
-IndexedDB, cookies, files, SQLite, settings, plugin state, events, logs, or
-diagnostic output. Reloading the page loses authority and requires a new
-host-issued handoff. Read-only requests do not receive the bearer token unless
+The shell must not place the handoff code, command token, presenter-session
+key, reattachment key bytes, or signed reattachment proof in local storage,
+session storage, cookies, files, SQLite, settings, plugin state, events, logs,
+or diagnostic output. The only reload-surviving browser material is one
+non-extractable HMAC `CryptoKey` stored by trusted Shell code in its own
+Origin-scoped IndexedDB record together with its opaque reattachment id and
+bounded timestamps. Plugin UI cannot access that realm or record.
+
+On reload or a later reopen against the same live Core generation, the Shell
+may sign one fresh, bounded proof containing the exact reattachment id, Shell
+Origin, nonce, and canonical issue/expiry timestamps. Core verifies the proof
+under its process-local matching key, requires the configured exact Origin,
+atomically consumes the record, creates a fresh presenter session, and returns
+fresh command, presenter, and replacement reattachment material in one
+`no-store` response. Trusted Shell code imports the replacement reattachment
+key as non-extractable before replacing the old IndexedDB record and retains
+the returned command bearer and presenter key only in page memory. A failed,
+expired, replayed, malformed, wrong-Origin, or uncertain reattachment does not
+retry, search sessions, invoke work, approve an effect, or return any secret.
+Rotation retires the superseded presenter session and preserves its original
+absolute expiry; browser reload does not extend trusted-session lifetime.
+
+Server-generation loss invalidates every reattachment. Expiry, unavailable
+IndexedDB/WebCrypto custody, or Core restart therefore requires a new
+host-issued launch. Read-only requests do not receive the bearer token unless
 their own accepted contract requires authority.
 
 A packaged desktop shell may use another host-controlled bootstrap transport,
@@ -93,16 +127,26 @@ Errors are bounded and contain neither secret. Server restart invalidates the
 in-memory handoff; the command token follows ADR-040's process-local authority
 lifecycle.
 
+The reattachment id is a selector, not authority. The non-extractable key is
+distinct from both command and presenter material, is bound to the exact Shell
+Origin and generation, and is rotated after every accepted proof. Possession
+of its IndexedDB record cannot authorize a plugin, change a grant, approve a
+presenter challenge, or mutate Core without first completing the exact
+reattachment exchange. Ordinary HTTP command routes continue to accept exactly
+the ADR-040 bearer and never the reattachment id, proof, or key.
+
 ## Package Boundary
 
-The in-memory handoff service belongs in application composition. The server
-creates and wires it; the HTTP adapter performs narrow schema mapping; the
-shell performs redemption and memory-only retention. The data layer and
-plugins are not involved.
+The in-memory handoff and reattachment services belong in application
+composition. The server creates and wires them; the HTTP adapter performs
+narrow schema mapping; the shell performs redemption, proof signing, and
+credential custody. The data layer and plugins are not involved.
 
 ## Consequences
 
-The local shell can exercise authority-bearing commands without weakening
-ADR-040 or introducing accounts, durable sessions, refresh tokens, cookies,
-OAuth, a general token service, or persistent browser authority. The cost is
-intentional re-bootstrap after reload or restart.
+The local shell can exercise authority-bearing commands and recover across a
+browser reload without weakening ADR-040 or introducing accounts, bearer
+storage, cookies, OAuth, a general token service, or durable Core authority.
+The cost is a narrow Origin-scoped IndexedDB/WebCrypto dependency and a
+one-use rotation protocol. A Core restart or expired/invalid browser proof
+still requires a new trusted launch.

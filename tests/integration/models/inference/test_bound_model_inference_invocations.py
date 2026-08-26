@@ -29,6 +29,10 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+)
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
@@ -74,6 +78,19 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_fixture(Path(tmpdir))
+                runtime = bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                )
+                contextual_sidecar = replace(
+                    fixture.child.provider_contract,
+                    contract_id=MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+                    contract_digest=MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+                )
+                multi_contract_runtime = _runtime_with_model_contract_sidecars(
+                    runtime,
+                    sidecars=(fixture.child.provider_contract, contextual_sidecar),
+                )
                 checkpoints: list[tuple[tuple[str, ...], int]] = []
                 captured_payloads: list[object] = []
                 original_sink = bound_invocations._invoke_typed_model_inference_provider
@@ -89,10 +106,17 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                     captured_payloads.append(prepared.request_envelope.payload)
                     return original_sink(prepared, **kwargs)
 
-                with patch.object(
-                    bound_invocations,
-                    "_invoke_typed_model_inference_provider",
-                    side_effect=capture_sink,
+                with (
+                    patch.object(
+                        bound_invocations,
+                        "load_plugin_runtime_providers",
+                        return_value=multi_contract_runtime,
+                    ),
+                    patch.object(
+                        bound_invocations,
+                        "_invoke_typed_model_inference_provider",
+                        side_effect=capture_sink,
+                    ),
                 ):
                     result = _invoke(
                         fixture,
@@ -252,6 +276,71 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
             self.assertEqual(_model_event_types(fixture), ())
 
+            sidecar_cases = (
+                (
+                    "duplicate_exact_contract",
+                    (fixture.child.provider_contract, fixture.child.provider_contract),
+                    "unavailable",
+                ),
+                (
+                    "wrong_steward",
+                    (
+                        replace(
+                            fixture.child.provider_contract,
+                            steward_plugin_id="ai.branespace.untrusted.models",
+                        ),
+                    ),
+                    "unavailable",
+                ),
+                (
+                    "wrong_contract_id",
+                    (
+                        replace(
+                            fixture.child.provider_contract,
+                            contract_id="model.infer.unsealed.v1",
+                        ),
+                    ),
+                    "unavailable",
+                ),
+                (
+                    "wrong_contract_digest",
+                    (
+                        replace(
+                            fixture.child.provider_contract,
+                            contract_digest="sha256:" + ("8" * 64),
+                        ),
+                    ),
+                    "unavailable",
+                ),
+                (
+                    "wrong_activated_manifest",
+                    (
+                        replace(
+                            fixture.child.provider_contract,
+                            activated_manifest_digest="sha256:" + ("7" * 64),
+                        ),
+                    ),
+                    "authority_denied",
+                ),
+            )
+            for case, sidecars, expected_state in sidecar_cases:
+                with (
+                    self.subTest(case=case),
+                    patch.object(
+                        bound_invocations,
+                        "load_plugin_runtime_providers",
+                        return_value=_runtime_with_model_contract_sidecars(
+                            runtime,
+                            sidecars=sidecars,
+                        ),
+                    ),
+                ):
+                    result = _invoke(fixture)
+
+                self.assertEqual(result.invocation_state, expected_state)
+                self.assertEqual(fixture.provider_call_count, 0)
+                self.assertEqual(_model_event_types(fixture), ())
+
     def test_runtime_drift_during_outer_checkpoint_is_caught_before_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
@@ -261,7 +350,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             )
             drifted_sidecar = replace(
                 fixture.child.provider_contract,
-                contract_digest="sha256:" + ("8" * 64),
+                activated_manifest_digest="sha256:" + ("8" * 64),
             )
             drifted = replace(
                 runtime,
@@ -799,6 +888,41 @@ def _runtime_with_model_handler(runtime, handler):
         provider_handlers=tuple(
             replacement if candidate.provider_id == MODEL_INFER_PROVIDER_ID else candidate
             for candidate in runtime.provider_handlers
+        ),
+    )
+
+
+def _runtime_with_model_contract_sidecars(runtime, *, sidecars):
+    def replace_sidecars(existing):
+        return (
+            *(
+                candidate
+                for candidate in existing
+                if (
+                    candidate.provider_id,
+                    candidate.provider_plugin_id,
+                    candidate.capability_name,
+                )
+                != (
+                    MODEL_INFER_PROVIDER_ID,
+                    MODEL_PROVIDER_PLUGIN_ID,
+                    "model.infer",
+                )
+            ),
+            *sidecars,
+        )
+
+    return replace(
+        runtime,
+        provider_contract_sidecars=replace_sidecars(runtime.provider_contract_sidecars),
+        plugin_results=tuple(
+            replace(
+                result,
+                provider_contract_sidecars=replace_sidecars(result.provider_contract_sidecars),
+            )
+            if result.plugin_id == MODEL_PROVIDER_PLUGIN_ID
+            else result
+            for result in runtime.plugin_results
         ),
     )
 

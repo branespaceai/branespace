@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import (
@@ -67,6 +67,7 @@ def local_status_service(
     *,
     plugin_source_roots: Iterable[str | Path] = (),
     runtime_inspection: PluginRuntimeInspectionResult | None = None,
+    runtime_inspection_reader: Callable[[], PluginRuntimeInspectionResult] | None = None,
 ) -> StatusService:
     return StatusService(
         probes=[
@@ -74,6 +75,7 @@ def local_status_service(
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 runtime_inspection=runtime_inspection,
+                runtime_inspection_reader=runtime_inspection_reader,
             )
         ]
     )
@@ -84,11 +86,13 @@ def local_kernel_status(
     *,
     plugin_source_roots: Iterable[str | Path] = (),
     runtime_inspection: PluginRuntimeInspectionResult | None = None,
+    runtime_inspection_reader: Callable[[], PluginRuntimeInspectionResult] | None = None,
 ) -> KernelStatus:
     return local_status_service(
         app_home,
         plugin_source_roots=plugin_source_roots,
         runtime_inspection=runtime_inspection,
+        runtime_inspection_reader=runtime_inspection_reader,
     ).status()
 
 
@@ -99,12 +103,19 @@ class LocalNodeStatusProbe:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path] = (),
         runtime_inspection: PluginRuntimeInspectionResult | None = None,
+        runtime_inspection_reader: Callable[[], PluginRuntimeInspectionResult] | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_inspection = runtime_inspection
+        self._runtime_inspection_reader = runtime_inspection_reader
 
     def checks(self) -> tuple[StatusCheck, ...]:
+        runtime_inspection = (
+            self._runtime_inspection_reader()
+            if self._runtime_inspection_reader is not None
+            else self._runtime_inspection
+        )
         db_path = database_path(self._app_home)
         db = inspect_database(db_path)
         source_discovery = discover_source_plugins(self._plugin_source_roots)
@@ -181,11 +192,11 @@ class LocalNodeStatusProbe:
                 activation_statuses,
                 activation_error,
             ),
-            runtime_loaded_plugins_check(self._runtime_inspection),
+            runtime_loaded_plugins_check(runtime_inspection),
             declared_capabilities_check(capability_catalog),
             declared_plugin_contracts_check(plugin_contract_catalog),
             declared_settings_schemas_check(settings_schema_catalog),
-            active_capability_providers_check(self._runtime_inspection),
+            active_capability_providers_check(runtime_inspection),
         ]
         return tuple(checks)
 

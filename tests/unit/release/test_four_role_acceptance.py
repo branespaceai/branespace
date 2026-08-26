@@ -122,6 +122,8 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             lock = load_four_role_lock(lock_path)
             args = argparse.Namespace(
                 core_repo=str(PROJECT_ROOT),
+                ollama_provider_repo=str(PROJECT_ROOT),
+                public_text_link_filter_repo=str(PROJECT_ROOT),
                 agentic_engine_repo=str(PROJECT_ROOT),
                 memory_repo=str(PROJECT_ROOT),
                 computer_repo=str(PROJECT_ROOT),
@@ -142,6 +144,8 @@ class FourRoleAcceptanceTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("--compatibility-lock", completed.stdout)
+        self.assertIn("--ollama-provider-repo", completed.stdout)
+        self.assertIn("--public-text-link-filter-repo", completed.stdout)
         self.assertIn("--agentic-engine-repo", completed.stdout)
         self.assertIn("--dependency-wheelhouse", completed.stdout)
         self.assertEqual(completed.stderr, "")
@@ -221,6 +225,14 @@ class FourRoleAcceptanceTests(unittest.TestCase):
 
         self.assertEqual(lock.memory_scope_id, "memory.scope.default")
         self.assertEqual(lock.core_commit, value["source_pins"]["core"]["commit"])
+        self.assertEqual(
+            lock.ollama_provider_commit,
+            value["source_pins"]["ollama_provider"]["commit"],
+        )
+        self.assertEqual(
+            lock.public_text_link_filter_commit,
+            value["source_pins"]["public_text_link_filter"]["commit"],
+        )
         self.assertEqual(lock.source_embedding_model.model_id, "qwen3-embedding:4b")
         self.assertEqual(lock.source_embedding_model.dimensions, 2048)
         self.assertEqual(lock.target_embedding_model.dimensions, 1024)
@@ -279,7 +291,14 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             pins: list[RepositoryPin] = []
-            for name in ("core", "agentic", "memory", "computer"):
+            for name in (
+                "core",
+                "ollama",
+                "public-text-link-filter",
+                "agentic",
+                "memory",
+                "computer",
+            ):
                 repository, commit = _git_repository(root / name)
                 pins.append(RepositoryPin(name, repository, commit))
             fsmonitor_marker = root / "ambient-fsmonitor-ran"
@@ -290,16 +309,18 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             )
             fsmonitor.chmod(0o700)
             _git(pins[0].repository, "config", "core.fsmonitor", str(fsmonitor))
-            idea = pins[2].repository / ".idea/workspace.xml"
+            idea = pins[4].repository / ".idea/workspace.xml"
             idea.parent.mkdir()
             idea.write_text("local IDE state", encoding="utf-8")
             workspace = root / "acceptance"
             workspace.mkdir()
             config = AcceptanceConfig(
                 core=pins[0],
-                agentic_engine=pins[1],
-                memory=pins[2],
-                computer=pins[3],
+                ollama_provider=pins[1],
+                public_text_link_filter=pins[2],
+                agentic_engine=pins[3],
+                memory=pins[4],
+                computer=pins[5],
                 python=Path(sys.executable),
                 dependency_wheelhouse=root,
                 ollama_base_url="http://127.0.0.1:11434",
@@ -328,6 +349,8 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             self.assertNotEqual(qualified.memory.repository, config.memory.repository)
             for pin in (
                 qualified.core,
+                qualified.ollama_provider,
+                qualified.public_text_link_filter,
                 qualified.agentic_engine,
                 qualified.memory,
                 qualified.computer,
@@ -878,6 +901,8 @@ def _minimal_config(*, core: Path, workspace: Path) -> AcceptanceConfig:
     pin = RepositoryPin("fixture", core, "0" * 40)
     return AcceptanceConfig(
         core=pin,
+        ollama_provider=pin,
+        public_text_link_filter=pin,
         agentic_engine=pin,
         memory=pin,
         computer=pin,

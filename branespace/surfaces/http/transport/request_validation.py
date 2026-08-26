@@ -5,6 +5,10 @@ import json
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+)
+
 
 def require_unpadded_request_string(
     field_name: str,
@@ -51,6 +55,7 @@ async def parse_bounded_json_body(
     request: Request,
     *,
     maximum_bytes: int,
+    reject_duplicate_keys: bool = False,
     headers: dict[str, str] | None = None,
 ) -> object:
     if type(maximum_bytes) is not int or maximum_bytes < 1:
@@ -83,8 +88,13 @@ async def parse_bounded_json_body(
                 headers=_copy_headers(headers),
             )
         try:
-            return json.loads(bytes(body))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            return json.loads(
+                bytes(body),
+                object_pairs_hook=(
+                    json_object_without_duplicate_keys if reject_duplicate_keys else None
+                ),
+            )
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise HTTPException(
                 status_code=400,
                 detail="Malformed JSON request body.",

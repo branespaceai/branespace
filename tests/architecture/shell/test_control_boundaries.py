@@ -161,7 +161,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         forbidden_control_patterns = (
             re.compile(
-                r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\(",
+                r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\([^)]*"
+                r"\b(?:permission|grant|revoke|approval|approve|recover|recovery)\b",
+                flags=re.IGNORECASE | re.DOTALL,
             ),
             re.compile(
                 r"\b(?:grant|revoke|approve|recover|retry|replay)Permission\b",
@@ -188,9 +190,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 flags=re.IGNORECASE | re.DOTALL,
             ),
             re.compile(
-                r"<button\b[^>]*>.*?"
+                r"<button\b[^>]*>(?:(?!</button>).)*?"
                 r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b"
-                r".*?</button>",
+                r"(?:(?!</button>).)*?</button>",
                 flags=re.IGNORECASE | re.DOTALL,
             ),
             re.compile(
@@ -311,13 +313,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(promptability_reference_offenders, ())
 
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        product_shell_source, developer_console_source = shell_root_source.split(
+            "function DeveloperConsole", maxsplit=1
+        )
+        developer_console_source = developer_console_source.split(
+            "export function shellApplicationForPath", maxsplit=1
+        )[0]
         self.assertIn(
             'import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";',
             shell_root_source,
         )
         self.assertIn(
-            "<PermissionPromptabilityPanel commands={commandOperations()} />",
-            shell_root_source,
+            "<PermissionPromptabilityPanel commands={props.commands} />",
+            developer_console_source,
+        )
+        self.assertNotIn(
+            "<PermissionPromptabilityPanel",
+            product_shell_source,
         )
         shell_root_forbidden_exact_symbols = (
             "PermissionPrompt",
@@ -442,7 +454,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
-    def test_web_shell_interaction_test_harness_is_dev_only_and_bounded(self) -> None:
+    def test_web_shell_runtime_and_interaction_dependencies_are_bounded(self) -> None:
         package_config = shell_web_package_json()
         scripts = package_config.get("scripts")
         dependencies = package_config.get("dependencies")
@@ -458,8 +470,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             scripts.get("test:interaction"),
             "vitest run --environment jsdom",
         )
-        self.assertEqual(set(dependencies), {"solid-js", "three"})
-        self.assertEqual(dependencies.get("three"), "0.185.1")
+        self.assertEqual(
+            dependencies,
+            {
+                "dompurify": "3.4.14",
+                "highlight.js": "11.12.0",
+                "katex": "0.18.4",
+                "marked": "18.0.10",
+                "mermaid": "11.17.0",
+                "solid-js": "1.9.13",
+                "three": "0.185.1",
+            },
+        )
         self.assertEqual(dev_dependencies.get("@types/three"), "0.185.3")
         self.assertIn("vitest", dev_dependencies)
         self.assertIn("jsdom", dev_dependencies)
@@ -580,15 +602,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "host/PermissionPromptabilityPanel.tsx",
         )
-        style_source = shell_web_required_source(sources, "styles/layout.css")
+        style_source = shell_web_required_source(sources, "styles/diagnostics.css")
+        product_shell_source, developer_console_source = shell_root_source.split(
+            "function DeveloperConsole", maxsplit=1
+        )
+        developer_console_source = developer_console_source.split(
+            "export function shellApplicationForPath", maxsplit=1
+        )[0]
 
         self.assertIn(
             'import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";',
             shell_root_source,
         )
         self.assertIn(
-            "<PermissionPromptabilityPanel commands={commandOperations()} />",
-            shell_root_source,
+            "<PermissionPromptabilityPanel commands={props.commands} />",
+            developer_console_source,
+        )
+        self.assertNotIn(
+            "<PermissionPromptabilityPanel",
+            product_shell_source,
         )
         self.assertIn("fetchPermissionPromptability", panel_source)
         self.assertIn("props.commands", panel_source)

@@ -4,7 +4,7 @@ import asyncio
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +43,7 @@ from tests.support.plugins.lifecycle import (
 )
 
 PATH = "/api/v1/agent-runs"
+MODEL_AUTHORITY_PATH = "/api/v1/agent-runs/model-authority"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 IDEMPOTENCY = {"Idempotency-Key": "agent-http-request-1"}
 PRIVATE_GOAL = "PRIVATE_HTTP_ROUTE_AGENT_GOAL"
@@ -300,6 +301,55 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertEqual(status_code, 200)
         self.assertLess(elapsed, 1.0)
 
+    def test_http_task_cancellation_does_not_stop_or_redispatch_model_only_work(
+        self,
+    ) -> None:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        command = _BlockingAgentRunCommand()
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(status),
+                local_http_command_authority_verifier=_AllowingVerifier(),
+                agent_run_command=command,
+            )
+        )
+
+        async def exercise() -> None:
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                request = asyncio.create_task(
+                    client.post(
+                        PATH,
+                        headers={**AUTHORIZATION, **IDEMPOTENCY},
+                        json=request_body(goal="goal"),
+                    )
+                )
+                started_at = asyncio.get_running_loop().time()
+                try:
+                    while not command.started.is_set():
+                        if request.done():
+                            self.fail("model-only command ended before cancellation")
+                        if asyncio.get_running_loop().time() - started_at > 1.0:
+                            self.fail("model-only command did not start within one second")
+                        await asyncio.sleep(0.01)
+                    request.cancel()
+                    await asyncio.sleep(0)
+                    self.assertFalse(command.completed.is_set())
+                finally:
+                    command.release.set()
+
+                with suppress(asyncio.CancelledError):
+                    await request
+
+                completed = await asyncio.to_thread(command.completed.wait, 1.0)
+                self.assertTrue(completed)
+
+        asyncio.run(exercise())
+
+        self.assertEqual(command.invocation_count, 1)
+
     def test_missing_model_grant_denies_before_idempotency_or_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -327,6 +377,138 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertNotIn(PRIVATE_GOAL, response.text)
             self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
             self.assertEqual(command_idempotency_count(app_home), 0)
+
+    def test_trusted_shell_explicitly_grants_and_revokes_the_exact_model_authority(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            client = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                )
+            )
+
+            missing = client.get(
+                MODEL_AUTHORITY_PATH,
+                headers=AUTHORIZATION,
+                params=model_authority_selection(),
+            )
+            denied = client.post(
+                PATH,
+                headers={**AUTHORIZATION, "Idempotency-Key": "before-authority"},
+                json=request_body(goal=PRIVATE_GOAL),
+            )
+            granted = client.put(
+                MODEL_AUTHORITY_PATH,
+                headers=AUTHORIZATION,
+                json=model_authority_selection(),
+            )
+
+            self.assertEqual(missing.status_code, 200, missing.text)
+            self.assertEqual(missing.json()["state"], "missing")
+            self.assertEqual(denied.status_code, 200, denied.text)
+            self.assertEqual(denied.json()["result_state"], "admission_denied")
+            self.assertEqual(granted.status_code, 200, granted.text)
+            self.assertEqual(granted.json()["state"], "active")
+            self.assertEqual(granted.json()["caller_plugin_id"], AGENT_PLUGIN_ID)
+            self.assertEqual(granted.json()["model_id"], MODEL_ID)
+            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
+
+            completed = client.post(
+                PATH,
+                headers={**AUTHORIZATION, "Idempotency-Key": "after-authority"},
+                json=request_body(goal=PRIVATE_GOAL),
+            )
+            revoked = client.request(
+                "DELETE",
+                MODEL_AUTHORITY_PATH,
+                headers=AUTHORIZATION,
+                json=model_authority_selection(),
+            )
+            denied_again = client.post(
+                PATH,
+                headers={**AUTHORIZATION, "Idempotency-Key": "after-revoke"},
+                json=request_body(goal=PRIVATE_GOAL),
+            )
+
+            self.assertEqual(completed.status_code, 200, completed.text)
+            self.assertEqual(completed.json()["result_state"], "completed")
+            self.assertEqual(revoked.status_code, 200, revoked.text)
+            self.assertEqual(revoked.json()["state"], "revoked")
+            self.assertEqual(denied_again.status_code, 200, denied_again.text)
+            self.assertEqual(denied_again.json()["result_state"], "admission_denied")
+            with closing(connect_database(database_path(app_home))) as connection:
+                authority_events = [
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.event_type
+                    in {
+                        "kernel.permission.scoped_granted",
+                        "kernel.permission.scoped_revoked",
+                    }
+                ]
+
+        self.assertEqual(len(authority_events), 2)
+        self.assertEqual(
+            [event.actor_id for event in authority_events],
+            ["local.node.operator", "local.node.operator"],
+        )
+        self.assertNotIn(PRIVATE_GOAL, repr(authority_events))
+        self.assertNotIn(PRIVATE_OUTPUT, repr(authority_events))
+
+    def test_exact_model_authority_validates_trust_before_input_and_rejects_drift(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            client = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                )
+            )
+
+            untrusted_query = client.get(f"{MODEL_AUTHORITY_PATH}?unsupported=PRIVATE_QUERY_VALUE")
+            untrusted_body = client.put(
+                MODEL_AUTHORITY_PATH,
+                content="PRIVATE_MALFORMED_BODY",
+            )
+            with_idempotency = client.put(
+                MODEL_AUTHORITY_PATH,
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json=model_authority_selection(),
+            )
+            drifted = model_authority_selection()
+            drifted["expected_model_provider_plugin_id"] = "ai.example.replaced_owner"
+            rejected = client.put(
+                MODEL_AUTHORITY_PATH,
+                headers=AUTHORIZATION,
+                json=drifted,
+            )
+
+            self.assertEqual(untrusted_query.status_code, 401)
+            self.assertEqual(untrusted_body.status_code, 401)
+            self.assertNotIn("PRIVATE_QUERY_VALUE", untrusted_query.text)
+            self.assertNotIn("PRIVATE_MALFORMED_BODY", untrusted_body.text)
+            self.assertEqual(with_idempotency.status_code, 422)
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+            inspected = client.get(
+                MODEL_AUTHORITY_PATH,
+                headers=AUTHORIZATION,
+                params=model_authority_selection(),
+            )
+            self.assertEqual(inspected.status_code, 200)
+            self.assertEqual(inspected.json()["state"], "missing")
 
     def test_malformed_json_and_missing_idempotency_are_bounded(self) -> None:
         status = KernelStatus(
@@ -451,6 +633,16 @@ def request_body(*, goal: str) -> dict[str, object]:
     }
 
 
+def model_authority_selection() -> dict[str, str]:
+    return {
+        "agent_provider_id": AGENT_PROVIDER_ID,
+        "expected_agent_provider_plugin_id": AGENT_PLUGIN_ID,
+        "model_provider_id": MODEL_PROVIDER_ID,
+        "expected_model_provider_plugin_id": MODEL_PLUGIN_ID,
+        "model_id": MODEL_ID,
+    }
+
+
 def activate_direct_plugins(app_home: Path, source_root: Path) -> None:
     for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
         install_enable_activate_plugin(app_home, plugin_id, source_root)
@@ -492,10 +684,14 @@ class _BlockingAgentRunCommand:
     def __init__(self) -> None:
         self.started = threading.Event()
         self.release = threading.Event()
+        self.completed = threading.Event()
+        self.invocation_count = 0
 
     def invoke(self, **kwargs) -> AgentRunCommandProjection:
+        self.invocation_count += 1
         self.started.set()
         self.release.wait(timeout=2.0)
+        self.completed.set()
         return AgentRunCommandProjection(
             command_name="kernel.agent_runs.invoke",
             command_origin="local.http",

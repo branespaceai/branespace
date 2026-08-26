@@ -28,9 +28,9 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
-PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
+PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 LOCAL_MODEL_CALLER_PLUGIN_ID = "ai.branespace.core.local_model_caller"
 CALLER_PLUGIN_ID = "ai.example.agent_run_caller"
@@ -61,14 +61,20 @@ def install_lifecycle_record(
     source_root: str,
     manifest_path: str,
 ) -> None:
+    source_root_path = Path(source_root).resolve(strict=True)
+    manifest_path_value = Path(manifest_path).resolve(strict=True)
+    if not manifest_path_value.is_file() or not manifest_path_value.is_relative_to(
+        source_root_path
+    ):
+        raise ValueError("fixture manifest must be a file inside its source root")
     with closing(connect_database(database_path(app_home))) as connection:
         store = SQLitePluginLifecycleStore(connection)
         store.install(
             plugin_id=plugin_id,
             name=name,
             version="0.1.0",
-            source_root=source_root,
-            manifest_path=manifest_path,
+            source_root=str(source_root_path),
+            manifest_path=str(manifest_path_value),
         )
         store.update_state(plugin_id=plugin_id, state=state)
 
@@ -320,6 +326,7 @@ def write_leaf_model_provider(
         requires=[],
     )
     if mode == "success":
+        provider_failure_imports: tuple[str, ...] = ()
         response_lines = (
             "    return {",
             "        'schema_version': 1,",
@@ -328,8 +335,23 @@ def write_leaf_model_provider(
             "    }",
         )
     elif mode == "provider_failure":
+        provider_failure_imports = (
+            "from branespace.plugin_api.runtime.provider_failure_v1 import (",
+            "    CapabilityProviderFailure,",
+            "    CapabilityProviderFailureCode,",
+            ")",
+            "",
+        )
+        response_lines = (
+            "    return CapabilityProviderFailure(",
+            "        CapabilityProviderFailureCode.TIMEOUT",
+            "    )",
+        )
+    elif mode == "provider_exception":
+        provider_failure_imports = ()
         response_lines = (f"    raise RuntimeError({STRICT_PROVIDER_FAILURE_SENTINEL!r})",)
     elif mode == "response_invalid":
+        provider_failure_imports = ()
         response_lines = (
             "    return {",
             "        'schema_version': 1,",
@@ -345,6 +367,7 @@ def write_leaf_model_provider(
             (
                 "from __future__ import annotations",
                 "",
+                *provider_failure_imports,
                 f"CALL_LOG_PATH = {str(call_log_path)!r}",
                 "",
                 "",

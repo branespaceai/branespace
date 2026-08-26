@@ -367,11 +367,11 @@ class BranespaceCliTests(LocalCliTestCase):
 
             with (
                 patch(
-                    "branespace.app.cli.capabilities.json.loads",
+                    "branespace.app.cli.commands.capabilities.json.loads",
                     side_effect=AssertionError("payload JSON must not be parsed"),
                 ) as parse_payload,
                 patch(
-                    "branespace.app.cli.capabilities.plugin_source_roots_from_args",
+                    "branespace.app.cli.commands.capabilities.plugin_source_roots_from_args",
                     side_effect=AssertionError("plugin roots must not be inspected"),
                 ) as source_roots,
                 patch(
@@ -553,7 +553,7 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             with patch(
-                "branespace.app.cli.capabilities.invoke_capability_provider_with_trace",
+                "branespace.app.cli.commands.capabilities.invoke_capability_provider_with_trace",
                 return_value=traced_result,
             ):
                 code, stdout, stderr = self.run_cli(

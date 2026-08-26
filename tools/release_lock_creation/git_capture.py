@@ -22,9 +22,17 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     derive_runtime_artifact_revision,
 )
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from tools.compatibility_lock import CompatibilityLockError, catalog_tree_sha256
+from tools.compatibility_lock import (
+    EXPECTED_CATALOG_PLUGIN_DIRECTORIES,
+    CompatibilityLockError,
+    catalog_tree_sha256,
+)
 from tools.release_foundation.process import run_captured_process_bytes
-from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.repository import (
+    git_object_authority_snapshot,
+    require_git_object_authority_current,
+    verify_exact_pinned_worktree,
+)
 from tools.release_foundation.trusted_tools import (
     trusted_git_environment,
     trusted_git_executable,
@@ -39,24 +47,26 @@ CORE_PLUGIN_LAYOUT = (
     ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
     ("core.memory", "ai.branespace.core.memory"),
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
-    ("provider.ollama", "ai.branespace.provider.ollama"),
-    (
-        "provider.public_text_link_filter",
-        "ai.branespace.provider.public_text_link_filter",
-    ),
+    ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
 )
 LOCKED_PLUGIN_IDS = {
     "ollama": "ai.branespace.provider.ollama",
+    "openai": "ai.branespace.provider.openai",
     "public_text_link_filter": "ai.branespace.provider.public_text_link_filter",
     "agentic_engine": "ai.branespace.core.agentic_engine",
     "memory": "ai.branespace.memory.local_vector",
     "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
+    "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
 }
 CATALOG_PATHS = {
     "core": "catalogs/core",
+    "ollama_provider": "catalogs/ollama_provider",
+    "openai_provider": "catalogs/openai_provider",
+    "public_text_link_filter": "catalogs/public_text_link_filter",
     "agentic_engine": "catalogs/agentic_engine",
     "memory": "catalogs/memory",
     "macos_computer_resource": "catalogs/macos_computer_resource",
+    "spatial_local_lexical": "catalogs/spatial_local_lexical",
 }
 
 
@@ -157,6 +167,13 @@ SIDECAR_SPECS = {
         "ai.branespace.core.computer_resources",
         "computer.execute.trusted_host.posix_argv.v1",
     ),
+    "spatial_semantic_neighborhood_rank": _SidecarSpec(
+        "ai.branespace.spatial.local_lexical.default",
+        "spatial_local_lexical",
+        "spatial.semantic_neighborhood.rank",
+        "ai.branespace.core.spatial_semantics",
+        "spatial.semantic_neighborhood.rank.v1",
+    ),
 }
 
 
@@ -184,9 +201,13 @@ def capture_catalogs(
 
     if set(repositories) != {
         "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
         "agentic_engine",
         "memory",
         "macos_computer_resource",
+        "spatial_local_lexical",
     }:
         raise ReleaseValidationError("release source repository inventory is invalid")
     captures: dict[str, PluginCapture] = {}
@@ -205,6 +226,13 @@ def capture_catalogs(
         )
         _add_capture(captures, capture)
     external = (
+        ("ollama_provider", PurePosixPath("."), LOCKED_PLUGIN_IDS["ollama"]),
+        ("openai_provider", PurePosixPath("."), LOCKED_PLUGIN_IDS["openai"]),
+        (
+            "public_text_link_filter",
+            PurePosixPath("."),
+            LOCKED_PLUGIN_IDS["public_text_link_filter"],
+        ),
         ("agentic_engine", PurePosixPath("."), LOCKED_PLUGIN_IDS["agentic_engine"]),
         ("memory", PurePosixPath("."), LOCKED_PLUGIN_IDS["memory"]),
         (
@@ -212,20 +240,29 @@ def capture_catalogs(
             PurePosixPath("plugins/provider.computer.local_macos"),
             LOCKED_PLUGIN_IDS["macos_computer_resource"],
         ),
+        (
+            "spatial_local_lexical",
+            PurePosixPath("."),
+            LOCKED_PLUGIN_IDS["spatial_local_lexical"],
+        ),
     )
     for role, source_root, expected_id in external:
         capture = _capture_plugin(
             repositories[role],
             source_root=source_root,
-            destination=catalog_roots[role],
+            destination=(catalog_roots[role] / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role][0]),
             expected_id=expected_id,
         )
         _add_capture(captures, capture)
     if set(captures) != {
         *(plugin_id for _directory, plugin_id in CORE_PLUGIN_LAYOUT),
+        LOCKED_PLUGIN_IDS["ollama"],
+        LOCKED_PLUGIN_IDS["openai"],
+        LOCKED_PLUGIN_IDS["public_text_link_filter"],
         LOCKED_PLUGIN_IDS["agentic_engine"],
         LOCKED_PLUGIN_IDS["memory"],
         LOCKED_PLUGIN_IDS["macos_computer_resource"],
+        LOCKED_PLUGIN_IDS["spatial_local_lexical"],
     }:
         raise ReleaseValidationError("release catalog plugin inventory is invalid")
     catalogs: dict[str, object] = {"digest_protocol": "branespace.release_catalog_tree.v1"}
@@ -290,7 +327,8 @@ def git_text(repository: Path, *arguments: str) -> str:
 
 
 def git_bytes(repository: Path, *arguments: str) -> bytes:
-    return run_captured_process_bytes(
+    authority = git_object_authority_snapshot(repository)
+    contents = run_captured_process_bytes(
         (
             trusted_git_executable(),
             "-C",
@@ -304,6 +342,8 @@ def git_bytes(repository: Path, *arguments: str) -> bytes:
         label="exact release Git inspection",
         maximum_bytes=MAX_GIT_CAPTURE_BYTES,
     )
+    require_git_object_authority_current(repository, authority)
+    return contents
 
 
 def _capture_plugin(

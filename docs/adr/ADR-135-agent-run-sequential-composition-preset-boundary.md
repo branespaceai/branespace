@@ -1,0 +1,166 @@
+# ADR-135: Agent Run Sequential Composition Preset Boundary
+
+Date: 2026-08-23
+
+## Status
+
+Accepted
+
+Accepted on 2026-08-23 after the owner required durable user profiles to
+select the agent engine, inference provider and model, optional Memory
+architecture, and trusted-host computer resource.
+
+Amends: ADR-123, ADR-127
+
+Builds on ADR-006, ADR-023, ADR-040, ADR-071, ADR-074, ADR-097, ADR-116,
+ADR-121, ADR-122, ADR-123, ADR-127, and ADR-134.
+
+## Context
+
+ADR-127 admits several durable model-only Agent Run presets, but deliberately
+does not extend them by analogy to other execution profiles. ADR-123 separately
+admits the exact `agent.run.sequential.trusted_host.v1` execution profile and a
+non-authorizing projection of eligible model, Memory, and computer choices.
+
+The System Settings profile manager is now a concrete second consumer, beside
+the trusted CLI and Agentic Shell, that must let a user retain several named
+sequential compositions. Browser drafts and one engine plugin's private
+settings are insufficient: they cannot provide shared CLI/HTTP truth, survive
+another Shell projection, select among agent engines, or report exact drift.
+
+The admission gate is met. The choice changes durable configuration,
+cross-surface contracts, event identity, and persistence. Deferral, browser
+state, engine-owned settings, extending the model-only document, and persisting
+operation bindings are materially different alternatives. The governing
+execution, Memory, computer, model, command, and Shell boundaries are already
+accepted and remain authoritative.
+
+## Decision
+
+Branespace admits one additional, separately owned saved profile family:
+
+```text
+family schema      agent.run.composition_preset.sequential_trusted_host.v1
+execution profile  agent.run.sequential.trusted_host.v1
+```
+
+It is configuration for exactly ADR-123's sequential trusted-host profile. It
+does not alter ADR-127's model-only family, ADR-128's embedding-target family,
+or any operation binding.
+
+### Closed Preset State
+
+Every preset records:
+
+```text
+preset_id
+display_name
+agent_provider_id
+agent_provider_plugin_id
+model_provider_id
+model_provider_plugin_id
+model_id
+memory_mode: disabled | bound
+memory_plugin_id?
+memory_recall_provider_id?
+memory_observe_provider_id?
+memory_scope_id?
+computer_resource_reference
+revision
+status: active | deleted
+created_at
+updated_at
+deleted_at?
+```
+
+When `memory_mode=disabled`, every Memory field is null. When it is `bound`,
+all four Memory fields are present and name one exact same-plugin Recall and
+Observe pair plus one exact scope. The computer selection is the opaque host
+resource reference already used by ADR-122 and ADR-123. A preset never stores a
+mounted seal, descriptor revision, runtime generation, artifact revision,
+binding digest, grant, authority, approval, connection, secret, prompt,
+computer predicate, delegation allowance, output, or result.
+
+The exact provider/plugin pairs prevent provider identities from being
+silently reinterpreted. The computer resource and every provider are resolved
+and revalidated at operation preparation; no substitution or fallback is
+allowed.
+
+Multiple active presets may coexist. One separate global default may point to
+one active preset in this family. Its identity and precedence never overlap the
+model-only or embedding defaults. Create is idempotent only for the same id and
+document; replacement is a complete compare-and-swap; deletion tombstones the
+id and atomically clears this family's default when necessary.
+
+### Durable Truth And Projection
+
+Canonical facts append under the bounded source
+`kernel.agent_run.sequential_composition_presets` using:
+
+```text
+kernel.agent_run.sequential_composition_preset.created
+kernel.agent_run.sequential_composition_preset.replaced
+kernel.agent_run.sequential_composition_preset.deleted
+kernel.agent_run.sequential_composition_preset.default_set
+kernel.agent_run.sequential_composition_preset.default_cleared
+```
+
+Family-specific current and default tables are transactional projections of
+those events. They are rebuildable and are not a generic profile store. The
+model-only and embedding tables, event types, defaults, and documents remain
+unchanged.
+
+### Availability, Selection, And Authority
+
+Read inspection returns stored intent separately from momentary availability.
+The host compares it with ADR-123's current composition-options projection and
+the exact active provider/plugin ownership. Missing, disabled, replaced,
+unloaded, incompatible, unconfigured, unhealthy, model-missing, Memory-scope
+missing, or computer-resource-missing participants make the preset unavailable
+or indeterminate with a bounded reason. Availability is never written back.
+
+A default only preselects fields in trusted local surfaces. Selecting a preset
+expands its stored intent; an explicit per-operation selection wins for that
+operation without mutating the preset. Preparation still creates and displays
+a fresh ADR-123 exact plan, verifies command authority, issues any presenter
+challenge, resolves the resource, and obtains every required initial and
+in-Run approval. A preset id is never accepted by a provider and never grants,
+delegates, or consumes authority.
+
+### Commands And Surfaces
+
+Transport-neutral application services expose create, complete replace,
+delete, set-default, clear-default, bounded list, and get operations. Mutations
+admit only trusted `local.cli` and authority-verified `local.http`. HTTP is
+authenticated, `no-store`, bounded, and secret-free; CLI and HTTP call the same
+application commands. Browser drafts remain disposable projections.
+
+After a transport-ambiguous mutation, callers refetch this family and its
+default before another command. The command performs no provider invocation or
+external effect and does not enter the generic capability-idempotency
+namespace.
+
+## Alternatives Considered
+
+- **Add nullable fields to ADR-127's model-only document.** Rejected because it
+  would change that closed family and conflate two execution profiles.
+- **Store profiles in browser state.** Rejected because browser state is not
+  canonical and cannot serve CLI or another Shell projection.
+- **Store them in one agent engine's settings.** Rejected because a replaceable
+  engine would own cross-plugin selection and could not select among engines.
+- **Persist an ADR-123 operation binding or approval.** Rejected because every
+  Run must re-resolve current participants and receive fresh exact authority.
+- **Create a universal profile store.** Rejected because family meaning,
+  availability, precedence, and authority remain contract-specific.
+
+## Consequences
+
+Users can keep several named sequential profiles and explicitly choose their
+agent engine, inference provider/model, optional Memory plugin and scope, and
+trusted-host computer resource. The configuration is durable, inspectable, and
+shared by CLI, HTTP, and Shell while remaining non-authorizing.
+
+The cost is one additional event-first family, projection, default, and public
+command contract. Other memory-aware, multi-agent, construction, remote,
+scheduled, or isolated-computer families remain unadmitted and cannot reuse
+this persistence or precedence by analogy.

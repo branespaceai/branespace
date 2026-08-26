@@ -93,6 +93,59 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             parsed["capability_name"] = "changed"
 
+    def test_provider_failure_code_builder_is_closed_and_legacy_parser_normalizes(
+        self,
+    ) -> None:
+        builder_kwargs = {
+            "invocation_id": "invocation-1",
+            "command_name": "kernel.capability_invocations.invoke",
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+            "caller_plugin_id": CALLER_PLUGIN_ID,
+            "capability_name": CAPABILITY_NAME,
+            "requested_provider_id": None,
+            "selected_provider_id": PROVIDER_ID,
+            "selected_provider_plugin_id": PROVIDER_PLUGIN_ID,
+            "selected_capability_name": CAPABILITY_NAME,
+            "selected_risk_class": "low",
+            "invocation_state": "provider_failed",
+            "invocation_reason": "provider handler raised an exception.",
+            "provider_error_type": "ProviderError",
+            "provider_error_reason": "provider_failed",
+            "response_error": None,
+        }
+        canonical = dict(capability_invocation_trace_payload(**builder_kwargs))
+        legacy = dict(canonical)
+        legacy["provider_error_reason"] = "provider handler raised an exception."
+
+        parsed = parse_capability_invocation_trace_payload(legacy)
+
+        self.assertEqual(parsed["provider_error_reason"], "provider_failed")
+        self.assertEqual(
+            legacy["provider_error_reason"],
+            "provider handler raised an exception.",
+        )
+
+        class StringSubclass(str):
+            pass
+
+        for invalid in (
+            "provider handler raised an exception.",
+            "model_provider_failed",
+            "custom_failure",
+            StringSubclass("timeout"),
+            503,
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(CapabilityInvocationTraceValidationError),
+            ):
+                capability_invocation_trace_payload(
+                    **{
+                        **builder_kwargs,
+                        "provider_error_reason": invalid,
+                    }
+                )
+
     def test_parse_trace_payload_accepts_closed_initiator_schema_without_caller_field(
         self,
     ) -> None:

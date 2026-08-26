@@ -51,8 +51,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id="ai.branespace.fixture.provider",
                 name="Fixture Provider",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
             selected_path = plugin_database_path(
                 app_home,
@@ -126,8 +126,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id="ai.branespace.fixture.provider",
                 name="Fixture Provider",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
             first_code, _, first_stderr = self.run_cli(
                 [
@@ -203,8 +203,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id="ai.branespace.fixture.provider",
                 name="Fixture Provider",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
             first_code, _, first_stderr = self.run_cli(
                 [
@@ -332,8 +332,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id="ai.branespace.fixture.provider",
                 name="Fixture Provider",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
 
             code, stdout, stderr = self.run_cli(
@@ -386,8 +386,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id="ai.branespace.fixture.provider",
                 name="Fixture Provider",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
 
             first_code, _, first_stderr = self.run_cli(
@@ -442,8 +442,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id="ai.branespace.fixture.blocked",
                 name="Blocked Plugin",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
 
             code, stdout, stderr = self.run_cli(

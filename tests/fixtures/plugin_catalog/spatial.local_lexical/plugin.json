@@ -1,0 +1,49 @@
+{
+  "id": "ai.branespace.spatial.local_lexical",
+  "name": "Local Lexical Spatial Semantics",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {
+    "python": "local_lexical_provider:register"
+  },
+  "runtime_artifacts": [
+    "local_lexical_provider.py"
+  ],
+  "capabilities": {
+    "provides": [
+      {
+        "name": "spatial.semantic_neighborhood.rank",
+        "risk_class": "low",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.spatial_semantics",
+            "contract_id": "spatial.semantic_neighborhood.rank.v1",
+            "contract_digest": "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056"
+          }
+        ]
+      }
+    ],
+    "requires": [
+      "spatial.semantic_neighborhood.rank"
+    ],
+    "contract_requirements": [
+      {
+        "name": "spatial.semantic_neighborhood.rank",
+        "accepts": [
+          {
+            "steward_plugin_id": "ai.branespace.core.spatial_semantics",
+            "contract_id": "spatial.semantic_neighborhood.rank.v1",
+            "contract_digest": "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056"
+          }
+        ]
+      }
+    ]
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

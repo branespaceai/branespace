@@ -50,6 +50,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     _required_digest,
     _validate_common_profile_and_digest_fields,
     _validate_required_text_fields,
+    agent_run_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_REQUEST_SCHEMA_ID,
@@ -59,6 +60,11 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    ContextualModelInferenceContractValidationError,
+    ContextualModelInferenceRequest,
 )
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -77,6 +83,7 @@ def agent_run_job_metadata_payload(
     agent_provider_plugin_id: str,
     binding_digest: str,
     agent_authority_scope_digest: str,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -88,7 +95,7 @@ def agent_run_job_metadata_payload(
             "caller_plugin_id": caller_plugin_id,
             "agent_provider_id": agent_provider_id,
             "agent_provider_plugin_id": agent_provider_plugin_id,
-            "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+            "execution_profile": execution_profile,
             "binding_digest": binding_digest,
             "agent_authority_scope_schema_id": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
             "agent_authority_scope_digest": agent_authority_scope_digest,
@@ -106,6 +113,7 @@ def agent_run_job_metadata_payload_for_initiator(
     agent_provider_plugin_id: str,
     binding_digest: str,
     agent_authority_scope_digest: str,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -120,6 +128,7 @@ def agent_run_job_metadata_payload_for_initiator(
             agent_provider_plugin_id=agent_provider_plugin_id,
             binding_digest=binding_digest,
             agent_authority_scope_digest=agent_authority_scope_digest,
+            execution_profile=execution_profile,
             payload_persisted=payload_persisted,
             response_data_persisted=response_data_persisted,
         )
@@ -131,7 +140,7 @@ def agent_run_job_metadata_payload_for_initiator(
             "initiator": initiator.payload,
             "agent_provider_id": agent_provider_id,
             "agent_provider_plugin_id": agent_provider_plugin_id,
-            "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+            "execution_profile": execution_profile,
             "binding_digest": binding_digest,
             "agent_authority_scope_schema_id": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
             "agent_authority_scope_digest": agent_authority_scope_digest,
@@ -208,6 +217,7 @@ def agent_run_move_metadata_payload(
     selected_model_id: str,
     binding_digest: str,
     model_authority_scope_digest: str,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -221,7 +231,7 @@ def agent_run_move_metadata_payload(
             "model_provider_id": model_provider_id,
             "model_provider_plugin_id": model_provider_plugin_id,
             "selected_model_id": selected_model_id,
-            "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+            "execution_profile": execution_profile,
             "binding_digest": binding_digest,
             "model_authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
             "model_authority_scope_digest": model_authority_scope_digest,
@@ -283,6 +293,8 @@ def agent_run_model_inference_intent_payload(
     binding_digest: str,
     agent_authority_scope_digest: str,
     model_authority_scope_digest: str,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    request_schema_id: str = MODEL_INFER_REQUEST_SCHEMA_ID,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -301,13 +313,13 @@ def agent_run_model_inference_intent_payload(
             "model_provider_id": model_provider_id,
             "model_provider_plugin_id": model_provider_plugin_id,
             "selected_model_id": selected_model_id,
-            "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+            "execution_profile": execution_profile,
             "binding_digest": binding_digest,
             "agent_authority_scope_schema_id": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
             "agent_authority_scope_digest": agent_authority_scope_digest,
             "model_authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
             "model_authority_scope_digest": model_authority_scope_digest,
-            "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+            "request_schema_id": request_schema_id,
             "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
             "payload_persisted": payload_persisted,
             "response_data_persisted": response_data_persisted,
@@ -331,6 +343,8 @@ def agent_run_model_inference_intent_payload_for_initiator(
     binding_digest: str,
     agent_authority_scope_digest: str,
     model_authority_scope_digest: str,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    request_schema_id: str = MODEL_INFER_REQUEST_SCHEMA_ID,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -347,13 +361,13 @@ def agent_run_model_inference_intent_payload_for_initiator(
         "model_provider_id": model_provider_id,
         "model_provider_plugin_id": model_provider_plugin_id,
         "selected_model_id": selected_model_id,
-        "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+        "execution_profile": execution_profile,
         "binding_digest": binding_digest,
         "agent_authority_scope_schema_id": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
         "agent_authority_scope_digest": agent_authority_scope_digest,
         "model_authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
         "model_authority_scope_digest": model_authority_scope_digest,
-        "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+        "request_schema_id": request_schema_id,
         "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
         "payload_persisted": payload_persisted,
         "response_data_persisted": response_data_persisted,
@@ -369,6 +383,8 @@ def agent_run_model_inference_intent_payload_for_initiator(
         }
         return agent_run_model_inference_intent_payload(
             caller_plugin_id=initiator.caller_plugin_id,
+            execution_profile=execution_profile,
+            request_schema_id=request_schema_id,
             **{key: value for key, value in common.items() if key not in host_owned_fields},
         )
     return parse_agent_run_model_inference_intent_payload(
@@ -441,10 +457,15 @@ def parse_agent_run_model_inference_intent_payload(payload: Any) -> Mapping[str,
         "model_authority_scope_digest",
         contract_payload["model_authority_scope_digest"],
     )
+    expected_request_schema_id = (
+        MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
+        if agent_run_execution_profile_is_contextual(contract_payload["execution_profile"])
+        else MODEL_INFER_REQUEST_SCHEMA_ID
+    )
     _require_fixed_text(
         "request_schema_id",
         contract_payload["request_schema_id"],
-        MODEL_INFER_REQUEST_SCHEMA_ID,
+        expected_request_schema_id,
     )
     _require_fixed_text(
         "response_schema_id",
@@ -477,6 +498,7 @@ def agent_run_failure_closure_payload(
     model_intent_recorded: bool,
     model_relation_recorded: bool,
     outer_trace_recorded: bool,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -494,7 +516,7 @@ def agent_run_failure_closure_payload(
             "model_provider_id": model_provider_id,
             "model_provider_plugin_id": model_provider_plugin_id,
             "selected_model_id": selected_model_id,
-            "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+            "execution_profile": execution_profile,
             "binding_digest": binding_digest,
             "agent_authority_scope_digest": agent_authority_scope_digest,
             "model_authority_scope_digest": model_authority_scope_digest,
@@ -527,6 +549,7 @@ def agent_run_failure_closure_payload_for_initiator(
     model_intent_recorded: bool,
     model_relation_recorded: bool,
     outer_trace_recorded: bool,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     payload_persisted: bool = False,
     response_data_persisted: bool = False,
 ) -> Mapping[str, Any]:
@@ -542,7 +565,7 @@ def agent_run_failure_closure_payload_for_initiator(
         "model_provider_id": model_provider_id,
         "model_provider_plugin_id": model_provider_plugin_id,
         "selected_model_id": selected_model_id,
-        "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+        "execution_profile": execution_profile,
         "binding_digest": binding_digest,
         "agent_authority_scope_digest": agent_authority_scope_digest,
         "model_authority_scope_digest": model_authority_scope_digest,
@@ -557,6 +580,7 @@ def agent_run_failure_closure_payload_for_initiator(
         assert initiator.caller_plugin_id is not None
         return agent_run_failure_closure_payload(
             caller_plugin_id=initiator.caller_plugin_id,
+            execution_profile=execution_profile,
             **{key: value for key, value in common.items() if key != "execution_profile"},
         )
     return parse_agent_run_failure_closure_payload(
@@ -669,6 +693,23 @@ def build_agent_run_bound_model_inference_request(
         return ModelInferenceRequest.from_payload(compatible_payload)
     except ModelInferenceContractValidationError as exc:
         raise AgentRunContractValidationError("bound model request is invalid.") from exc
+
+
+def build_agent_run_bound_contextual_model_inference_request(
+    payload: Any,
+    *,
+    selected_model_id: str,
+) -> ContextualModelInferenceRequest:
+    compatible_payload = to_json_compatible(payload)
+    if not isinstance(compatible_payload, dict):
+        raise AgentRunContractValidationError(
+            "agent run contextual model request must be a JSON object."
+        )
+    compatible_payload["model"] = {"requested_model_id": selected_model_id}
+    try:
+        return ContextualModelInferenceRequest.from_payload(compatible_payload)
+    except ContextualModelInferenceContractValidationError as exc:
+        raise AgentRunContractValidationError("bound contextual model request is invalid.") from exc
 
 
 def agent_run_model_inference_relation_participants(

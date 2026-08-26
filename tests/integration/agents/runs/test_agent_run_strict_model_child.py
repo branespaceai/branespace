@@ -258,6 +258,15 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 "provider_failed",
                 MODEL_INVOCATION_FAILED_EVENT_TYPE,
                 "failed",
+                "timeout",
+            ),
+            (
+                "provider_exception",
+                "failed",
+                "provider_failed",
+                MODEL_INVOCATION_FAILED_EVENT_TYPE,
+                "failed",
+                "provider_failed",
             ),
             (
                 "response_invalid",
@@ -265,9 +274,17 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 "response_invalid",
                 MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
                 "response_invalid",
+                None,
             ),
         )
-        for mode, attempt_state, invocation_state, terminal_type, terminal_state in cases:
+        for (
+            mode,
+            attempt_state,
+            invocation_state,
+            terminal_type,
+            terminal_state,
+            provider_failure_code,
+        ) in cases:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = strict_leaf_fixture(Path(tmpdir), mode=mode)
                 prepared = prepare_child(fixture)
@@ -300,10 +317,22 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 )
                 self.assertEqual(events[2].payload["terminal_state"], terminal_state)
                 self.assertEqual(events[3].payload["invocation_state"], invocation_state)
+                self.assertEqual(
+                    events[2].payload["provider_error_reason"],
+                    provider_failure_code,
+                )
+                self.assertEqual(
+                    events[3].payload["provider_error_reason"],
+                    provider_failure_code,
+                )
                 self.assertEqual(attempt.provider_result.trace_event_id, events[3].id)
                 self.assert_provider_surface_is_sanitized(attempt)
                 self.assert_content_free(events)
-                self.assert_exact_strict_diagnostics(attempt, state=invocation_state)
+                self.assert_exact_strict_diagnostics(
+                    attempt,
+                    state=invocation_state,
+                    provider_failure_code=provider_failure_code,
+                )
 
     def test_model_contract_exception_text_never_crosses_strict_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -463,6 +492,70 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertIsNone(attempt.terminal_event)
             self.assertIsNone(attempt.trace_event)
             self.assert_content_free(events)
+
+    def test_model_child_forwards_only_real_output_delta_activity_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = strict_leaf_fixture(Path(tmpdir))
+            prepared = prepare_child(fixture)
+            emitted: list[tuple[str, dict[str, str]]] = []
+
+            def emit_delta_then_report_missing(
+                prepared_invocation: Any,
+                **kwargs: Any,
+            ) -> Any:
+                kwargs["activity_sink"](
+                    "output_text_delta",
+                    {"text": "real upstream fragment"},
+                )
+                return handler_missing_result(
+                    preparation=prepared_invocation.preparation,
+                )
+
+            with patch.object(
+                model_child,
+                "_invoke_untyped_prepared_capability_provider",
+                side_effect=emit_delta_then_report_missing,
+            ):
+                execute_strict_model_child(
+                    prepared=prepared,
+                    intent_actor_id=AGENT_PROVIDER_PLUGIN_ID,
+                    intent_payload_factory=intent_payload,
+                    activity_sink=lambda kind, payload: emitted.append((kind, dict(payload))),
+                )
+
+        self.assertEqual(
+            emitted,
+            [("output_text_delta", {"text": "real upstream fragment"})],
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = strict_leaf_fixture(Path(tmpdir))
+            prepared = prepare_child(fixture)
+
+            def spoof_agent_summary(_prepared: Any, **kwargs: Any) -> Any:
+                kwargs["activity_sink"](
+                    "reasoning_summary",
+                    {"summary": "model provider tried to spoof the agent"},
+                )
+                raise AssertionError("the model activity membrane should reject first")
+
+            with patch.object(
+                model_child,
+                "_invoke_untyped_prepared_capability_provider",
+                side_effect=spoof_agent_summary,
+            ):
+                attempt = execute_strict_model_child(
+                    prepared=prepared,
+                    intent_actor_id=AGENT_PROVIDER_PLUGIN_ID,
+                    intent_payload_factory=intent_payload,
+                    activity_sink=lambda kind, payload: emitted.append((kind, dict(payload))),
+                )
+
+        self.assertEqual(attempt.attempt_state, "unavailable")
+        self.assertEqual(
+            emitted,
+            [("output_text_delta", {"text": "real upstream fragment"})],
+        )
 
     def test_returned_outcome_unknown_keeps_only_the_pre_effect_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -690,7 +783,13 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
         for sentinel in (PROVIDER_FAILURE_SENTINEL, INVALID_RESPONSE_SENTINEL):
             self.assertNotIn(sentinel, repr(provider_result))
 
-    def assert_exact_strict_diagnostics(self, attempt: Any, *, state: str) -> None:
+    def assert_exact_strict_diagnostics(
+        self,
+        attempt: Any,
+        *,
+        state: str,
+        provider_failure_code: str | None = None,
+    ) -> None:
         expected = {
             "succeeded": (
                 CAPABILITY_INVOCATION_SUCCEEDED_REASON,
@@ -701,7 +800,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             "provider_failed": (
                 CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
                 CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-                CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+                provider_failure_code or "provider_failed",
                 None,
             ),
             "response_invalid": (

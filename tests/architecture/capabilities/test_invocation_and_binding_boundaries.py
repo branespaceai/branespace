@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 from tests.support.architecture.boundary_references import (
-    ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
     trace_storage_and_mutation_import_offenders,
 )
 from tests.support.architecture.http_routes import (
@@ -65,7 +64,7 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
             ("provider_id", "provider_plugin_id", "capability_name", "risk_class"),
         )
 
-    def test_adr_079_does_not_add_mutating_http_scoped_model_authority_routes(
+    def test_adr_079_admits_only_the_exact_direct_agent_model_authority_routes(
         self,
     ) -> None:
         route_path_terms = (
@@ -76,44 +75,28 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
         )
         route_paths = http_route_source_paths()
         server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
-        offenders = []
+        observed = set()
 
         for path in (*route_paths, *server_paths):
             for route_path, method in sorted(registered_http_mutating_route_path_methods(path)):
                 if any(route_path_term in route_path for route_path_term in route_path_terms):
-                    offenders.append(
-                        f"{display_path(path)} registers {method.upper()} {route_path}"
-                    )
+                    observed.add((display_path(path), route_path, method))
 
-        self.assertEqual(offenders, [])
-
-    def test_adr_079_first_party_provider_plugin_source_does_not_import_provider_sdks(
-        self,
-    ) -> None:
-        provider_plugin_roots = (
-            PROJECT_ROOT / "plugins" / "provider.openai",
-            PROJECT_ROOT / "plugins" / "provider.anthropic",
-            PROJECT_ROOT / "plugins" / "provider.gemini",
-            PROJECT_ROOT / "plugins" / "provider.ollama",
+        self.assertEqual(
+            observed,
+            {
+                (
+                    "surfaces/http/features/agent_runs/model_only_routes.py",
+                    "/api/v1/agent-runs/model-authority",
+                    "delete",
+                ),
+                (
+                    "surfaces/http/features/agent_runs/model_only_routes.py",
+                    "/api/v1/agent-runs/model-authority",
+                    "put",
+                ),
+            },
         )
-        offenders = []
-
-        for plugin_root in provider_plugin_roots:
-            if not plugin_root.is_dir():
-                offenders.append(f"{plugin_root.relative_to(PROJECT_ROOT)} is missing")
-                continue
-            for path in sorted(plugin_root.rglob("*.py")):
-                for reference in import_references(path):
-                    if imports_forbidden_prefix(
-                        reference.module_name,
-                        ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
-                    ):
-                        offenders.append(
-                            f"{path.relative_to(PROJECT_ROOT)} imports "
-                            f"{reference.module_name} on line {reference.lineno}"
-                        )
-
-        self.assertEqual(offenders, [])
 
     def test_adr_079_untyped_capability_invocation_helpers_are_confined(self) -> None:
         helper_names = (
@@ -609,8 +592,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         public_output_paths = (
             PACKAGE_ROOT / "app/services/capabilities/invocations/dtos.py",
             PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
-            PACKAGE_ROOT / "app" / "cli" / "capabilities.py",
-            PACKAGE_ROOT / "app" / "cli" / "rendering_invocations.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py",
+            PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_invocations.py",
         )
         trace_public_output_paths = (
             PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
@@ -647,7 +630,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             offenders.extend(exact_symbol_references(path, forbidden_public_output_exact_tokens))
         offenders.extend(
             function_text_symbol_references(
-                PACKAGE_ROOT / "app" / "cli" / "rendering_invocations.py",
+                PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_invocations.py",
                 function_name="print_capability_invocation_trace_list_result",
                 forbidden_symbols=forbidden_public_output_substring_tokens
                 | forbidden_public_output_exact_tokens,

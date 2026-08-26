@@ -70,6 +70,12 @@ EXPECTED_PACKAGE_IDENTITIES = {
         "model.embed.request.v1",
         "model.embed.response.v1",
     ),
+    (CORE_MODELS_PLUGIN_ID, "model.infer.contextual.v1"): (
+        "model.infer",
+        "model.infer.semantics.contextual.v1",
+        "model.infer.request.contextual.v1",
+        "model.infer.response.v1",
+    ),
     (CORE_MODELS_PLUGIN_ID, "model.infer.v1"): (
         "model.infer",
         "model.infer.semantics.v1",
@@ -347,7 +353,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         core_models = self.records_by_id[CORE_MODELS_PLUGIN_ID].manifest
 
         self.assertEqual(core_memory.version, "0.1.0")
-        self.assertEqual(core_models.version, "0.1.2")
+        self.assertEqual(core_models.version, "0.1.3")
         self.assertEqual(
             tuple(package.contract_id for package in core_memory.capabilities.contracts),
             (
@@ -358,7 +364,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(package.contract_id for package in core_models.capabilities.contracts),
-            ("model.infer.v1", "model.embed.v1"),
+            ("model.infer.v1", "model.infer.contextual.v1", "model.embed.v1"),
         )
 
     def test_packages_use_exact_public_component_identities_and_schema_language(

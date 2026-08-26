@@ -135,6 +135,7 @@ class RuntimeConnection:
 
 class ProviderInvocationContext:
     __slots__ = (
+        "_activity_emitter",
         "_bound_model_inference_invoker",
         "_operation_binding_context",
         "_require_default_connection_by_type",
@@ -152,6 +153,7 @@ class ProviderInvocationContext:
         bound_model_inference_invoker: Callable[[Any], Any] | None = None,
         enforce_bound_connection_type: bool = False,
         bound_connection_type_id: str | None = None,
+        activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -187,10 +189,24 @@ class ProviderInvocationContext:
                 unavailable_message="bound model inference unavailable",
             )
         )
+        self._activity_emitter = (
+            None
+            if activity_sink is None
+            else operation_scope.register(
+                lambda value: activity_sink(value[0], value[1]),
+                unavailable_message="provider activity unavailable",
+            )
+        )
 
     @property
     def operation_binding_context(self) -> Any | None:
         return self._operation_binding_context
+
+    @property
+    def activity_available(self) -> bool:
+        """Report whether this operation has a live Core-owned activity sink."""
+
+        return self._activity_emitter is not None
 
     def require_default_connection(self, connection_type_id: str) -> RuntimeConnection:
         return self._require_default_connection_by_type(connection_type_id)
@@ -201,9 +217,18 @@ class ProviderInvocationContext:
             raise RuntimeConnectionResolutionError("bound model inference unavailable") from None
         return invoker(payload)
 
+    def emit_activity(self, kind: str, payload: Mapping[str, Any]) -> None:
+        emitter = self._activity_emitter
+        if emitter is None:
+            raise RuntimeConnectionResolutionError("provider activity unavailable") from None
+        if type(kind) is not str or not isinstance(payload, Mapping):
+            raise RuntimeConnectionResolutionError("provider activity is invalid") from None
+        emitter((kind, payload))
+
     def _invalidate_operation_scope(self) -> None:
         self._require_default_connection_by_type.invalidate()
         self._bound_model_inference_invoker = None
+        self._activity_emitter = None
 
     def _invalidate_bound_invoker(self) -> None:
         """Compatibility alias for invocation hosts predating shared scope revocation."""
@@ -290,6 +315,60 @@ class ModelProviderOptionsContext:
 
     def _invalidate_operation_scope(self) -> None:
         self._require_bound_connection_settings_callback.invalidate()
+
+
+class ProviderAccountCatalogContext:
+    """Secret-capable connection access for one exact provider catalog operation."""
+
+    __slots__ = ("_bound_connection", "_require_bound_connection_callback")
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+        selected_provider_id: str,
+        selected_provider_plugin_id: str,
+        bound_connection_type_id: str | None,
+        vault: SecretVault,
+        secret_value_recorder: Callable[[str], None] | None = None,
+    ) -> None:
+        if type(selected_provider_id) is not str or not selected_provider_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        if type(selected_provider_plugin_id) is not str or not selected_provider_plugin_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        if type(bound_connection_type_id) is not str or not bound_connection_type_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+
+        resolved_app_home = app_home
+        resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        operation_scope = _OperationScope()
+
+        def require_bound_connection(_payload: Any) -> RuntimeConnection:
+            return _resolve_default_connection(
+                app_home=resolved_app_home,
+                plugin_source_roots=resolved_source_roots,
+                selected_provider_plugin_id=selected_provider_plugin_id,
+                vault=vault,
+                connection_type_id=bound_connection_type_id,
+                secret_value_recorder=secret_value_recorder,
+                operation_scope=operation_scope,
+            )
+
+        self._require_bound_connection_callback = operation_scope.register(
+            require_bound_connection,
+            unavailable_message="connection unavailable",
+        )
+        self._bound_connection: RuntimeConnection | None = None
+
+    def require_bound_connection(self) -> RuntimeConnection:
+        if self._bound_connection is None:
+            self._bound_connection = self._require_bound_connection_callback(None)
+        return self._bound_connection
+
+    def _invalidate_operation_scope(self) -> None:
+        self._require_bound_connection_callback.invalidate()
+        self._bound_connection = None
 
 
 def require_immutable_operation_binding_context(value: Any | None) -> Any | None:

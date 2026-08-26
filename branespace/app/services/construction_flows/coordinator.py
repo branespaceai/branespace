@@ -66,6 +66,7 @@ from .coordination_support import (
     _SubjectCustody,
     _validated_snapshot,
 )
+from .json_custody import _ConstructionCustodyUnavailable
 from .operator_bindings import (
     _BoundConstructionOperator,
     _revalidate_construction_operator_binding,
@@ -254,6 +255,8 @@ class _PreparedConstructionFlow:
                 subject_contract=action.subject_contract,
                 subject_commitment=custody.commitment,
             )
+        except MemoryError, _ConstructionCustodyUnavailable:
+            validation_failure = ConstructionSourceFailure.UNCERTAIN
         except Exception:
             validation_failure = ConstructionSourceFailure.INVALID
         except BaseException:
@@ -358,25 +361,29 @@ class _PreparedConstructionFlow:
         ):
             state = ConstructionStageResultState.UNCERTAIN
         else:
-            snapshot = _validated_snapshot(custody, self._codec)
-            if snapshot is None:
-                state = ConstructionStageResultState.INVALID
-            else:
-                result = _invoke_bound_construction_operator(
-                    binding=binding,
-                    snapshot=snapshot,
-                    expected_subject_commitment=action.input_generation.subject_commitment,
-                    runtime_scope=runtime_scope,
-                )
-                state = result.state
-                if state is ConstructionStageResultState.SUCCEEDED:
-                    replacement_custody = _custody_from_snapshot(
-                        snapshot=result.replacement,
-                        codec=self._codec,
-                        plan=self._plan,
+            try:
+                snapshot = _validated_snapshot(custody, self._codec)
+                if snapshot is None:
+                    state = ConstructionStageResultState.INVALID
+                else:
+                    result = _invoke_bound_construction_operator(
+                        binding=binding,
+                        snapshot=snapshot,
+                        expected_subject_commitment=action.input_generation.subject_commitment,
+                        runtime_scope=runtime_scope,
                     )
-                    if replacement_custody is None:
-                        state = ConstructionStageResultState.INVALID
+                    state = result.state
+                    if state is ConstructionStageResultState.SUCCEEDED:
+                        replacement_custody = _custody_from_snapshot(
+                            snapshot=result.replacement,
+                            codec=self._codec,
+                            plan=self._plan,
+                        )
+                        if replacement_custody is None:
+                            state = ConstructionStageResultState.INVALID
+            except MemoryError, _ConstructionCustodyUnavailable:
+                state = ConstructionStageResultState.UNCERTAIN
+                replacement_custody = None
         record = ConstructionStageRecord(
             execution_id=action.execution_id,
             plan_commitment=action.plan_commitment,
@@ -456,6 +463,8 @@ class _PreparedConstructionFlow:
                             if type(candidate) is ConstructionGateVerdict:
                                 verdict = candidate
                                 state = ConstructionGateResultState.SUCCEEDED
+                        except MemoryError, _ConstructionCustodyUnavailable:
+                            state = ConstructionGateResultState.UNCERTAIN
                         except Exception:
                             state = ConstructionGateResultState.FAILED
                         except BaseException:
@@ -574,7 +583,16 @@ class _PreparedConstructionFlow:
                 stage_outcomes=stage_outcomes,
             )
         )
-        validated = _validated_snapshot(custody, self._codec)
+        try:
+            validated = _validated_snapshot(custody, self._codec)
+        except MemoryError, _ConstructionCustodyUnavailable:
+            return _record_sink_after_dispatch(
+                evaluator=evaluator,
+                action=action,
+                record=unavailable_withheld_record,
+                unknown_record=unknown_record,
+                fallback=fallback,
+            )
         if not _custody_matches(custody, action.generation) or validated is None:
             return _record_sink_after_dispatch(
                 evaluator=evaluator,

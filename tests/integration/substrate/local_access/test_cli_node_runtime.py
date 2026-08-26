@@ -1,20 +1,28 @@
 from __future__ import annotations
 
+import shlex
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.agent_sessions import AgentSessionService
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DEFAULT_DB_FILENAME,
     MIGRATION_TABLE,
+    applied_migrations,
+    connect_database,
     database_path,
+    load_migrations,
+    run_migrations,
 )
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     expected_migration_status_line,
+    lifecycle_records_and_event_types,
     write_manifest,
 )
 
@@ -211,6 +219,169 @@ class BranespaceCliTests(LocalCliTestCase):
                 shell_launch_url=None,
             )
 
+    def test_serve_refuses_stale_schema_and_exact_init_recovers_sessions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            migrations = load_migrations()
+            self.assertEqual(migrations[-1].version, "0023")
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(run_migrations(connection, migrations[:-1]), 22)
+
+            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn(
+                "Branespace database readiness check failed; server was not started: "
+                "missing migration 0023",
+                stderr,
+            )
+            self.assertIn(
+                shlex.join(("branespace", "init", "--home", str(app_home.resolve()))),
+                stderr,
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(
+                    tuple(migration.version for migration in applied_migrations(connection)),
+                    tuple(migration.version for migration in migrations[:-1]),
+                )
+            run_server.assert_not_called()
+
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0)
+            self.assertEqual(init_stderr, "")
+            self.assertIn("Applied migrations: 1", init_stdout)
+            self.assertEqual(
+                AgentSessionService(
+                    app_home=app_home,
+                    plugin_source_roots=(),
+                ).list_sessions(),
+                (),
+            )
+
+    def test_serve_refuses_changed_migration_history_before_server_composition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, _, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0)
+            self.assertEqual(init_stderr, "")
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    f"UPDATE {MIGRATION_TABLE} SET checksum = ? WHERE version = '0023'",
+                    ("0" * 64,),
+                )
+
+            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn(
+                "Branespace database readiness check failed; server was not started: "
+                "Migration 0023 checksum mismatch.",
+                stderr,
+            )
+            self.assertNotIn("branespace init", stderr)
+            self.assertIn("restore a separately verified pre-failure snapshot", stderr)
+            run_server.assert_not_called()
+
+    def test_serve_does_not_offer_init_for_an_unexpected_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, _, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0)
+            self.assertEqual(init_stderr, "")
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    f"""
+                    INSERT INTO {MIGRATION_TABLE} (version, name, checksum)
+                    VALUES ('9999', 'unknown_future', ?)
+                    """,
+                    ("f" * 64,),
+                )
+
+            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("unexpected migration 9999", stderr)
+            self.assertNotIn("branespace init", stderr)
+            self.assertIn("Do not run migrations against this home", stderr)
+            run_server.assert_not_called()
+
+    def test_serve_does_not_offer_init_for_an_interior_migration_hole(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, _, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0)
+            self.assertEqual(init_stderr, "")
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(f"DELETE FROM {MIGRATION_TABLE} WHERE version = '0022'")
+
+            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("missing migration 0022", stderr)
+            self.assertNotIn("branespace init", stderr)
+            self.assertIn("diagnose the migration ledger", stderr)
+            run_server.assert_not_called()
+
+    def test_serve_does_not_initialize_an_unrecognized_database_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            db_path = database_path(app_home)
+            with closing(connect_database(db_path)) as connection:
+                connection.execute("CREATE TABLE unrelated_fixture (value TEXT NOT NULL)")
+                connection.execute("INSERT INTO unrelated_fixture (value) VALUES ('preserve-me')")
+
+            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn(
+                "Existing database has no Branespace migration ledger",
+                stderr,
+            )
+            with closing(connect_database(db_path)) as connection:
+                self.assertEqual(
+                    connection.execute("SELECT value FROM unrelated_fixture").fetchone()["value"],
+                    "preserve-me",
+                )
+                self.assertNotIn(
+                    MIGRATION_TABLE,
+                    {
+                        row["name"]
+                        for row in connection.execute(
+                            "SELECT name FROM sqlite_master WHERE type = 'table'"
+                        )
+                    },
+                )
+            run_server.assert_not_called()
+
+    def test_serve_does_not_initialize_an_empty_database_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            db_path = database_path(app_home)
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            db_path.touch()
+
+            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn(
+                "Existing database has no Branespace migration ledger",
+                stderr,
+            )
+            self.assertEqual(db_path.stat().st_size, 0)
+            run_server.assert_not_called()
+
     def test_serve_command_passes_explicit_plugin_source_roots(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -238,6 +409,200 @@ class BranespaceCliTests(LocalCliTestCase):
                 port=8765,
                 plugin_source_roots=(plugin_source_root,),
                 shell_launch_url=None,
+            )
+
+    def test_serve_warns_without_replacing_a_changed_plugin_source_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            first_plugin_source_root = root / "first plugin sources"
+            second_plugin_source_root = root / "second plugin sources"
+            first_plugin_source_root.mkdir(parents=True)
+            plugin_id = "ai.branespace.fixture.provider"
+            manifest_path = second_plugin_source_root / "fixture.provider" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                version="0.1.9",
+                entrypoints={"python": "fixture_provider:register"},
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            install_code, _, install_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    plugin_id,
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(first_plugin_source_root),
+                    "--plugin-source-root",
+                    str(second_plugin_source_root),
+                ]
+            )
+            self.assertEqual(install_code, 0)
+            self.assertEqual(install_stderr, "")
+            enable_code, _, enable_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "enable",
+                    plugin_id,
+                    "--home",
+                    str(app_home),
+                ]
+            )
+            self.assertEqual(enable_code, 0)
+            self.assertEqual(enable_stderr, "")
+            activate_code, activate_stdout, activate_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "activate",
+                    plugin_id,
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(first_plugin_source_root),
+                    "--plugin-source-root",
+                    str(second_plugin_source_root),
+                ]
+            )
+            self.assertEqual(activate_code, 0, activate_stdout + activate_stderr)
+            self.assertEqual(activate_stderr, "")
+            before_records_and_events = lifecycle_records_and_event_types(app_home)
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                version="0.1.11",
+                entrypoints={"python": "fixture_provider:register"},
+            )
+
+            with patch("branespace.app.cli.main.run_server") as run_server:
+                run_server.return_value = 0
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "serve",
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(first_plugin_source_root),
+                        "--plugin-source-root",
+                        str(second_plugin_source_root),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertIn("Starting Branespace HTTP server", stdout)
+            self.assertIn(
+                f"{plugin_id}: installed 0.1.9, source 0.1.11",
+                stderr,
+            )
+            self.assertIn(
+                "Restarting Branespace does not replace or reactivate plugin releases",
+                stderr,
+            )
+            source_root_args = (
+                "--plugin-source-root",
+                str(first_plugin_source_root),
+                "--plugin-source-root",
+                str(second_plugin_source_root),
+            )
+            self.assertIn(
+                shlex.join(
+                    (
+                        "branespace",
+                        "plugins",
+                        "install",
+                        plugin_id,
+                        "--home",
+                        str(resolve_home(app_home)),
+                        *source_root_args,
+                    )
+                ),
+                stderr,
+            )
+            self.assertIn(
+                shlex.join(
+                    (
+                        "branespace",
+                        "plugins",
+                        "enable",
+                        plugin_id,
+                        "--home",
+                        str(resolve_home(app_home)),
+                    )
+                ),
+                stderr,
+            )
+            self.assertIn(
+                shlex.join(
+                    (
+                        "branespace",
+                        "plugins",
+                        "activate",
+                        plugin_id,
+                        "--home",
+                        str(resolve_home(app_home)),
+                        *source_root_args,
+                    )
+                ),
+                stderr,
+            )
+            self.assertEqual(
+                lifecycle_records_and_event_types(app_home),
+                before_records_and_events,
+            )
+            run_server.assert_called_once_with(
+                app_home=resolve_home(app_home),
+                host="127.0.0.1",
+                port=8765,
+                plugin_source_roots=(first_plugin_source_root, second_plugin_source_root),
+                shell_launch_url=None,
+            )
+
+    def test_serve_stale_installed_release_guidance_does_not_enable_or_activate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.disabled_provider"
+            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
+            write_manifest(manifest_path, plugin_id=plugin_id, version="0.1.9")
+            self.run_cli(["init", "--home", str(app_home)])
+            install_code, _, install_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    plugin_id,
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+            self.assertEqual(install_code, 0)
+            self.assertEqual(install_stderr, "")
+            before_records_and_events = lifecycle_records_and_event_types(app_home)
+            write_manifest(manifest_path, plugin_id=plugin_id, version="0.1.11")
+
+            with patch("branespace.app.cli.main.run_server", return_value=0):
+                code, _, stderr = self.run_cli(
+                    [
+                        "serve",
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(plugin_source_root),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertIn(f"{plugin_id}: installed 0.1.9, source 0.1.11", stderr)
+            self.assertIn(f"plugins install {plugin_id}", stderr)
+            self.assertNotIn(f"plugins enable {plugin_id}", stderr)
+            self.assertNotIn(f"plugins activate {plugin_id}", stderr)
+            self.assertEqual(
+                lifecycle_records_and_event_types(app_home),
+                before_records_and_events,
             )
 
     def test_serve_command_forwards_shell_url(self) -> None:

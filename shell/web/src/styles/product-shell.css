@@ -1,0 +1,362 @@
+/* Product application shell -------------------------------------------------
+ * The developer console deliberately keeps the restrained light diagnostic
+ * treatment above. The product is a full-viewport workspace with its own
+ * inherited palette, so plugin surfaces remain presentation-only while still
+ * reading all lifecycle and authority state from Core.
+ */
+
+.shell-root--product {
+  height: 100dvh;
+  min-height: 560px;
+  overflow: hidden;
+  background: #050c13;
+}
+
+.shell-root--product .shell-main {
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.product-shell {
+  --shell-bg: #050c13;
+  --shell-panel: #0a151e;
+  --shell-panel-subtle: #10202a;
+  --shell-text: #edf7ff;
+  --shell-muted: #8ca5b4;
+  --shell-border: rgba(133, 190, 209, 0.19);
+  --shell-accent: #74dce5;
+  --shell-on-accent: #031012;
+  --shell-control-bg: rgba(18, 37, 48, 0.9);
+  --shell-control-hover: #142a36;
+  --shell-input-bg: #07121a;
+  --shell-disabled-bg: #15242d;
+  --shell-disabled-text: #8ca0aa;
+  --shell-disabled-border: #2a3c47;
+  --shell-link: #8bc8ff;
+  --shell-pass: #70d7aa;
+  --shell-pass-bg: rgba(75, 197, 145, 0.12);
+  --shell-warn: #f0bd6c;
+  --shell-warn-bg: rgba(240, 189, 108, 0.12);
+  --shell-fail: #ff9b92;
+  --shell-fail-bg: rgba(255, 127, 115, 0.12);
+  --shell-focus: #87c2ff;
+  --product-cyan: #74dce5;
+  --product-blue: #8cbdf5;
+  --product-brand-mark-filter: none;
+  color-scheme: dark;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  grid-template-rows: 54px minmax(0, 1fr);
+  overflow: hidden;
+  color: var(--shell-text);
+  background: var(--shell-bg);
+}
+
+.product-toolbar {
+  position: relative;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(126, 184, 205, 0.18);
+  background: rgba(5, 12, 19, 0.9);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(22px) saturate(125%);
+}
+
+.product-brand {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.product-brand__mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(106, 218, 229, 0.34);
+  border-radius: 10px;
+  object-fit: cover;
+  filter: var(--product-brand-mark-filter);
+  box-shadow:
+    0 0 22px rgba(58, 182, 201, 0.1),
+    inset 0 0 22px rgba(58, 182, 201, 0.08);
+}
+
+.product-brand__copy {
+  display: grid;
+  min-width: 0;
+  line-height: 1.05;
+}
+
+.product-brand__copy strong {
+  overflow: hidden;
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+}
+
+.product-brand__copy small {
+  margin-top: 2px;
+  overflow: hidden;
+  color: #738d9d;
+  font-size: 0.55rem;
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.product-toolbar-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  align-self: stretch;
+  align-items: center;
+  overflow: visible;
+  transition: opacity 160ms ease;
+}
+
+.product-toolbar-tabs--muted {
+  opacity: 0.58;
+}
+
+.product-toolbar__actions {
+  display: flex;
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.system-menu {
+  position: relative;
+}
+
+.system-menu__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 92px;
+  justify-content: center;
+  list-style: none;
+}
+
+.system-menu__summary::-webkit-details-marker,
+.system-menu__submenu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.system-menu__chevron {
+  color: var(--shell-muted);
+  font-size: 0.82rem;
+  transition: transform 150ms ease;
+}
+
+.system-menu[open] .system-menu__chevron {
+  transform: rotate(180deg);
+}
+
+.system-menu__popover {
+  position: absolute;
+  z-index: 220;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  width: min(286px, calc(100vw - 20px));
+  padding: 8px;
+  border: 1px solid rgba(129, 190, 210, 0.22);
+  border-radius: 14px;
+  color: var(--shell-text);
+  background:
+    radial-gradient(circle at 100% 0, rgba(77, 124, 190, 0.13), transparent 44%),
+    rgba(7, 18, 27, 0.97);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(24px) saturate(125%);
+}
+
+.system-menu__label {
+  margin: 3px 9px 5px;
+  color: var(--shell-muted);
+  font-size: 0.61rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.system-menu__popover > button,
+.system-menu__link,
+.system-menu__submenu > summary,
+.system-menu__theme-options button {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 650;
+  text-decoration: none;
+  text-align: left;
+}
+
+.system-menu__popover > button:hover:not(:disabled),
+.system-menu__link:hover,
+.system-menu__submenu > summary:hover,
+.system-menu__theme-options button:hover {
+  background: rgba(116, 220, 229, 0.08);
+}
+
+.system-menu__popover > button:focus-visible,
+.system-menu__link:focus-visible,
+.system-menu__submenu > summary:focus-visible,
+.system-menu__theme-options button:focus-visible {
+  outline: 2px solid var(--product-blue);
+  outline-offset: 1px;
+}
+
+.system-menu__popover > button:disabled {
+  color: var(--shell-disabled-text);
+  background: var(--shell-disabled-bg);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.system-menu__link {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.system-menu__divider {
+  height: 1px;
+  margin: 6px 5px;
+  background: rgba(129, 190, 210, 0.16);
+}
+
+.system-menu__submenu {
+  position: relative;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(129, 190, 210, 0.16);
+}
+
+.system-menu__submenu > summary,
+.system-menu__theme-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  list-style: none;
+}
+
+.system-menu__current-theme {
+  overflow: hidden;
+  color: var(--shell-muted);
+  font-size: 0.67rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-menu__theme-options {
+  margin: 2px 0 0 8px;
+  padding: 4px 0 2px 7px;
+  border-left: 1px solid rgba(116, 220, 229, 0.18);
+}
+
+.system-menu__submenu:not([open]) > .system-menu__theme-options {
+  display: none;
+}
+
+.system-menu__submenu[open] > .system-menu__theme-options {
+  display: grid;
+}
+
+.product-toolbar__action {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(129, 180, 199, 0.19);
+  border-radius: 10px;
+  color: #d7e6ee;
+  background: rgba(13, 25, 34, 0.68);
+  cursor: pointer;
+  font-weight: 720;
+}
+
+.product-toolbar__action--active {
+  color: #eff8ff;
+  border-color: var(--product-blue);
+  box-shadow: inset 0 0 0 1px rgba(140, 189, 245, 0.7);
+}
+
+.product-toolbar__action:hover {
+  border-color: rgba(116, 220, 229, 0.48);
+  background-color: rgba(19, 39, 51, 0.9);
+}
+
+.product-toolbar__action:focus-visible {
+  outline: 2px solid var(--product-blue);
+  outline-offset: 3px;
+}
+
+.product-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 2%, rgba(40, 132, 154, 0.1), transparent 33%),
+    radial-gradient(circle at 86% 82%, rgba(64, 96, 169, 0.07), transparent 28%),
+    linear-gradient(180deg, #06111a 0%, #040a10 100%);
+}
+
+.product-stage::before,
+.product-stage::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  content: "";
+}
+
+.product-stage::before {
+  opacity: 0.5;
+  background-image:
+    linear-gradient(rgba(105, 176, 196, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(105, 176, 196, 0.025) 1px, transparent 1px);
+  background-position: 0 0, 0 0;
+  background-size: 44px 44px, 44px 44px;
+  mask-image: radial-gradient(ellipse at center, black 0%, rgba(0, 0, 0, 0.66) 56%, transparent 100%);
+}
+
+.product-stage::after {
+  opacity: 0.32;
+  background:
+    linear-gradient(31deg, transparent 0 28%, rgba(95, 174, 194, 0.12) 28.05%, transparent 28.2%),
+    linear-gradient(151deg, transparent 0 71%, rgba(83, 154, 186, 0.1) 71.05%, transparent 71.2%);
+}
+
+.product-view {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.product-view[hidden] {
+  display: none;
+}

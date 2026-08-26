@@ -79,6 +79,7 @@ function routeClient(post: TrustedRouteClient["post"]): TrustedRouteClient {
   return {
     get: vi.fn(),
     post,
+    postBinary: vi.fn(),
     put: vi.fn(),
     delete: vi.fn(),
     postWithoutBody: vi.fn(),

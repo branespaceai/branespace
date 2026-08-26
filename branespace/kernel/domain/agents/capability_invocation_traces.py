@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from branespace.kernel.domain.capabilities.provider_failures import (
+    normalize_legacy_capability_provider_failure_code,
+    provider_failure_code_or_none,
+)
 from branespace.kernel.domain.substrate.events import (
     EventValidationError,
     require_non_empty,
@@ -113,7 +117,7 @@ def capability_invocation_trace_payload(
         "invocation_state": validated_state,
         "invocation_reason": _required_text("invocation_reason", invocation_reason),
         "provider_error_type": _optional_text("provider_error_type", provider_error_type),
-        "provider_error_reason": _optional_text(
+        "provider_error_reason": _optional_provider_failure_code(
             "provider_error_reason",
             provider_error_reason,
         ),
@@ -228,7 +232,7 @@ def capability_invocation_trace_payload_with_agent_run_initiator(
         "invocation_state": validated_state,
         "invocation_reason": _required_text("invocation_reason", invocation_reason),
         "provider_error_type": _optional_text("provider_error_type", provider_error_type),
-        "provider_error_reason": _optional_text(
+        "provider_error_reason": _optional_provider_failure_code(
             "provider_error_reason",
             provider_error_reason,
         ),
@@ -273,7 +277,7 @@ def parse_capability_invocation_trace_payload_union(
             invocation_state=payload["invocation_state"],
             invocation_reason=payload["invocation_reason"],
             provider_error_type=payload["provider_error_type"],
-            provider_error_reason=payload["provider_error_reason"],
+            provider_error_reason=_parsed_provider_failure_code(payload["provider_error_reason"]),
             response_error=payload["response_error"],
             payload_persisted=payload["payload_persisted"],
             response_data_persisted=payload["response_data_persisted"],
@@ -306,7 +310,7 @@ def parse_capability_invocation_trace_payload(payload: Mapping[str, Any]) -> Map
         invocation_state=payload["invocation_state"],
         invocation_reason=payload["invocation_reason"],
         provider_error_type=payload["provider_error_type"],
-        provider_error_reason=payload["provider_error_reason"],
+        provider_error_reason=_parsed_provider_failure_code(payload["provider_error_reason"]),
         response_error=payload["response_error"],
         payload_persisted=payload["payload_persisted"],
         response_data_persisted=payload["response_data_persisted"],
@@ -326,6 +330,26 @@ def _optional_text(field_name: str, value: Any) -> str | None:
     if not isinstance(value, str):
         raise CapabilityInvocationTraceValidationError(f"{field_name} must be a string or None.")
     return _required_text(field_name, value)
+
+
+def _optional_provider_failure_code(field_name: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    code = provider_failure_code_or_none(value)
+    if code is None:
+        raise CapabilityInvocationTraceValidationError(
+            f"{field_name} must be a capability.provider_failure.v1 code or None."
+        )
+    return code
+
+
+def _parsed_provider_failure_code(value: Any) -> str | None:
+    normalized = normalize_legacy_capability_provider_failure_code(value)
+    if value is not None and normalized is None:
+        raise CapabilityInvocationTraceValidationError(
+            "provider_error_reason is not a recognized provider-failure code."
+        )
+    return normalized
 
 
 def _required_boolean(field_name: str, value: Any) -> bool:

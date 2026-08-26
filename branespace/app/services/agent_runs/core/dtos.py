@@ -25,6 +25,8 @@ class AgentRunInvocationResult:
     run_id: str | None = None
     move_id: str | None = None
     child_model_invocation_id: str | None = None
+    model_invocation_terminal_event_id: str | None = None
+    model_input_message_ids: tuple[str, ...] = ()
     response_envelope: Any | None = None
     trace_event_id: str | None = None
     trace_event_sequence: int | None = None
@@ -84,6 +86,45 @@ class AgentRunAuthorityCommandResult:
     model_authority_scope_schema_id: str
     model_authority_scope_digest: str
     status: str
+    already_granted: bool = False
+    reactivated: bool = False
+    grant_found: bool = False
+    already_revoked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunModelAuthorityGrantResult:
+    """Content-free state for one exact grant required by an Agent Run profile."""
+
+    kind: str
+    state: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunModelAuthorityResult:
+    """Content-free state for the exact model authority used by a direct Agent Run."""
+
+    app_home: Path
+    operation: str
+    state: str
+    reason: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    execution_profile: str
+    binding_digest: str
+    required_grants: tuple[AgentRunModelAuthorityGrantResult, ...]
+    conjunction_active: bool
     already_granted: bool = False
     reactivated: bool = False
     grant_found: bool = False

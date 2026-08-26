@@ -1,0 +1,21 @@
+{
+  "id": "com.example.frontend_only",
+  "name": "Frontend-Only Example App",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {
+    "web": "frontend_only.app:mount"
+  },
+  "capabilities": {
+    "contracts": [],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

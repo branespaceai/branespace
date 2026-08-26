@@ -52,6 +52,41 @@ Amended in place on 2026-08-20 to admit the four existing plugin lifecycle
 commands through authority-verified `local.http` without adding runtime reload,
 remote package acquisition, or a generic plugin command dispatcher.
 
+Amended by ADR-129 on 2026-08-20 to admit dedicated durable plugin-registry
+source management and explicit bounded metadata egress through
+authority-verified `local.http`, without admitting remote package acquisition
+or arbitrary URL fetching.
+
+Amended in place on 2026-08-21 to admit exact inspect, grant, and revoke
+operations for the leaf-model authority of one prepared direct-Agent-Run
+profile, without admitting generic HTTP permission mutation or model
+invocation.
+
+Amended by ADR-138 on 2026-08-24 to make that dedicated authority projection
+profile-aware for exactly two conversation-history profiles. Their unchanged
+leaf-model grant and distinct history-egress grant remain separately
+inspectable and conjunctive; no generic HTTP permission surface is admitted.
+
+Amended by ADR-132 on 2026-08-21 to admit one bounded idempotent local artifact
+import command after authority verification, without admitting Agent Run
+attachments, computer-resource materialization, or model content egress.
+
+Amended by ADR-133 on 2026-08-21 to let the existing authority-verified
+onboarding prepare and apply commands request one closed, host-owned,
+process-local runtime expansion. No generic runtime route, plugin-selected
+load, replacement, unload, or restart command is admitted.
+
+Amended by ADR-134 on 2026-08-22 to admit one authority-verified, idempotent
+durable conversation-turn submission command and bounded private session
+inspection. The browser remains a disposable projection and the bearer remains
+origin authority, not Agent Run or model authority.
+
+Amended by ADR-141 on 2026-08-25 only to reject the construction-only
+`construction.transform` capability from generic HTTP invocation before
+routing, provider work, or trace construction. No generic construction HTTP
+command, source adapter, sink, or bearer-derived construction authority is
+admitted.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -232,6 +267,65 @@ This endpoint is not an arbitrary plugin endpoint dispatcher. Future shell
 ergonomics may expose one client facade or a host-owned catalog of typed
 surface operations, but the backend must retain contract-specific admission
 and may not accept a bare plugin id plus opaque payload as authority.
+
+### Exact Direct-Agent Model Authority
+
+The trusted Shell may inspect, grant, or revoke the exact authority set of a
+prepared direct-Agent-Run profile through `GET`, `PUT`, or
+`DELETE /api/v1/agent-runs/model-authority`. The original request shape still
+derives only the one `model.infer.authority_scope.v1` grant of the legacy
+model-only profile. An explicit ADR-138 history profile additionally derives
+`agent.run.conversation_history_egress_authority_scope.v1`; every other
+profile is rejected. This remains a dedicated application operation for the
+ADR-116 direct-operator path, not a generic HTTP grant surface.
+
+The request identifies the exact agent provider, its expected owning plugin,
+the exact leaf model provider, its expected owning plugin, and the model. Core
+prepares the same sealed-runtime binding used by Agent Run admission, rejects
+ownership drift, and derives the caller, capability, risk, provider class,
+egress class, connection type, authority scope, digest, command origin, and
+event actor. The client cannot author or lower any of those facts. Bearer
+verification precedes query or body parsing and all runtime or grant reads.
+
+Inspection reports the leaf and history records separately and their
+conjunction. Grant and revoke require an explicit user action. A history grant
+atomically activates both required records, treating an active leaf as an
+idempotent no-op; a history revoke changes only the history record, while the
+existing leaf revoke remains separate. Neither onboarding, preset selection,
+page load, inspection, nor Run submission grants authority. No grant submits
+or replays a Run. Core derives the exact profile, binding, disclosure class,
+selection-contract digest, and both grant keys; the client supplies no scope,
+risk, classification, or digest. Mutations delegate to the ordinary durable
+scoped-permission lifecycle and return `no-store` projections without
+secrets, goals, history, or model content.
+
+These convergent exact mutations accept no idempotency key and create no HTTP
+command-idempotency record. If delivery or commit outcome is uncertain, the
+Shell performs one read-only inspection to reconcile current state; it does
+not repeat the mutation or submit a Run. Generic permission grant and revoke
+remain trusted CLI-only operations, and generic HTTP `model.infer` remains
+prohibited.
+
+### Dedicated Plugin Registry Source Commands And Egress Reads
+
+ADR-129 admits one separate application-service family for durable local
+plugin-registry source authority. Authenticated local HTTP may create, fully
+replace the mutable document of, delete, list, and inspect an exact source. It
+may also explicitly probe or browse one exact enabled source through the
+host-owned bounded registry protocol agent.
+
+Bearer verification occurs before body parsing, source-state access, durable
+mutation, or network contact. Network-causing reads require the same authority
+even though they do not mutate local state. Requests name an exact current
+source identity; they cannot supply a fetch URL, redirect, proxy, credential,
+transport downgrade, remote bearer, plugin lifecycle identity, or fallback
+source. Responses are typed, bounded, and `no-store`.
+
+This is not a generic HTTP client, plugin command dispatcher, or marketplace
+installer. The browser receives neither Core's bearer nor an arbitrary fetch
+primitive, and registry metadata never enters the plugin lifecycle commands
+below. ADR-129 governs source identity, explicit egress, offline behavior, and
+the remote-acquisition gate.
 
 ### Dedicated Plugin Lifecycle Commands
 

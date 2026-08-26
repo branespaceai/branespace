@@ -22,6 +22,13 @@ _MAX_CONSTRUCTION_JSON_ARRAY_ITEMS = 4_096
 _MAX_CONSTRUCTION_JSON_INTEGER_BITS = 4_096
 
 
+class _ConstructionCustodyUnavailable(RuntimeError):
+    """Content-free signal for an unexpected host custody failure."""
+
+    def __init__(self) -> None:
+        super().__init__("construction custody is unavailable.")
+
+
 def _freeze_bounded_json_object(
     value: object,
     *,
@@ -41,8 +48,14 @@ def _freeze_bounded_json_object(
             depth=1,
             active_ids=set(),
         )
-    except BaseException:
+    except _ConstructionCustodyUnavailable:
+        raise
+    except MemoryError:
+        raise _ConstructionCustodyUnavailable from None
+    except Exception:
         failed = True
+    except BaseException:
+        raise _ConstructionCustodyUnavailable from None
     if failed:
         raise ConstructionFlowValidationError(
             "construction payload could not be bounded and frozen."

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -41,181 +41,347 @@ class ReleaseInterpreterAuthorityTests(unittest.TestCase):
 
 
 class QualifiedReleaseCommandTests(unittest.TestCase):
-    def test_external_exact_runner_rejects_expected_failures(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            repository = Path(temporary).resolve()
-            tests = repository / "tests"
-            tests.mkdir()
-            (tests / "test_expected.py").write_text(
-                "import unittest\n"
-                "class ExactTests(unittest.TestCase):\n"
-                "    @unittest.expectedFailure\n"
-                "    def test_expected(self):\n"
-                "        self.fail('must remain a failure')\n",
-                encoding="utf-8",
-            )
-            completed = subprocess.run(
-                (
-                    sys.executable,
-                    "-B",
-                    "-c",
-                    external_tests._zero_skip_runner(1),
-                    "test_expected.ExactTests.test_expected",
-                ),
-                cwd=repository,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-
-        self.assertEqual(completed.returncode, 1, completed.stderr)
-        self.assertIn("expected failures=1", completed.stderr)
-
-    def test_external_suites_run_full_and_zero_skip_core_tests_in_installed_r(self) -> None:
+    def test_repository_owned_external_verifier_commands_and_environments(self) -> None:
         runtime_pin = "a" * 40
-        cases = (
-            (
-                external_tests.run_agentic_engine_test_suite,
-                external_tests._AGENTIC_ENGINE_CORE_INTEGRATION_TESTS,
-                "Agentic Engine",
+        repository = Path("/private/tmp/external-repository")
+        openai_repository = Path("/private/tmp/openai-provider")
+        ollama_repository = Path("/private/tmp/ollama-provider")
+        qualified = Mock(
+            python=Path("/qualified/python"),
+            environment={
+                "HOME": "/private/tmp/private-home",
+                "PATH": "/usr/bin:/bin",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "BRANESPACE_CORE_COMMIT": "ambient",
+                "BRANESPACE_CORE_ROOT": "/ambient/core",
+                "BRANESPACE_REPO": "/ambient/repository",
+                "BRANESPACE_OPENAI_PROVIDER_REPOSITORY": "/ambient/openai",
+                "BRANESPACE_OLLAMA_PROVIDER_REPOSITORY": "/ambient/ollama",
+                "BRANESPACE_CORE_CATALOG_ROOT": "/ambient/catalog",
+                "PYTHONHOME": "/ambient/python-home",
+                "PYTHONPATH": "/ambient/python-path",
+                "HTTPS_PROXY": "https://secret-proxy.invalid",
+                "OPENAI_API_KEY": "secret",
+                "GIT_SSH_COMMAND": "unsafe",
+            },
+        )
+        installed = Mock(python=Path("/installed/python"))
+        catalog = Mock(root=Path("/private/tmp/exact-core-contract-catalog"))
+
+        def canonical(path: Path, *, label: str) -> Path:
+            if label == "Agentic Engine":
+                return repository
+            return Path(path)
+
+        with (
+            patch.dict(
+                os.environ,
+                {external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV: "5"},
+                clear=True,
             ),
+            patch.object(external_tests, "validate_release_inputs") as validate,
+            patch.object(
+                external_tests,
+                "_canonical_external_repository",
+                side_effect=canonical,
+            ),
+            patch.object(external_tests, "_require_repository_verifier"),
+            patch.object(
+                external_tests,
+                "qualified_dev_environment",
+                return_value=nullcontext(qualified),
+            ),
+            patch.object(
+                external_tests,
+                "qualified_artifact_dev_environment",
+                return_value=nullcontext(installed),
+            ),
+            patch.object(
+                external_tests,
+                "_materialize_core_contract_catalog",
+                return_value=catalog,
+            ) as materialize,
+            patch.object(external_tests, "run_command") as run,
+            redirect_stderr(io.StringIO()) as progress,
+        ):
+            external_tests.run_agentic_engine_test_suite(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                artifact_directory=Path("/private/tmp/artifacts"),
+                openai_provider_repository=openai_repository,
+                ollama_provider_repository=ollama_repository,
+            )
+
+        self.assertEqual(
+            validate.call_args_list,
+            [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+        )
+        materialize.assert_called_once()
+        self.assertEqual(
+            materialize.call_args.kwargs["specifications"],
+            external_tests._AGENTIC_CORE_CONTRACTS,
+        )
+        commands = [item.args[0] for item in run.call_args_list]
+        self.assertEqual(
+            commands,
+            [
+                (
+                    "/qualified/python",
+                    "-I",
+                    "-B",
+                    "scripts/verify.py",
+                    "--openai-provider-repository",
+                    str(openai_repository),
+                    "--ollama-provider-repository",
+                    str(ollama_repository),
+                ),
+                (
+                    "/installed/python",
+                    "-I",
+                    "-B",
+                    "scripts/verify.py",
+                    "--installed-core",
+                    "--core-contract-catalog",
+                    str(catalog.root),
+                    "--openai-provider-repository",
+                    str(openai_repository),
+                    "--ollama-provider-repository",
+                    str(ollama_repository),
+                ),
+            ],
+        )
+        self.assertEqual(
+            [item.kwargs["timeout_seconds"] for item in run.call_args_list],
+            [3_300, 3_300],
+        )
+        self.assertEqual(
+            sum(item.kwargs["timeout_seconds"] for item in run.call_args_list)
+            + external_tests._REPOSITORY_VERIFIER_ENVELOPE_SECONDS,
+            external_tests._REPOSITORY_VERIFIER_GATE_TIMEOUT_SECONDS,
+        )
+        for call_item in run.call_args_list:
+            self.assertEqual(call_item.kwargs["cwd"], repository)
+            self.assertEqual(call_item.kwargs["child_umask"], 0o077)
+            self.assertTrue(call_item.kwargs["stream_output"])
+            child = call_item.kwargs["environment"]
+            self.assertEqual(child["PATH"], "/usr/bin:/bin")
+            self.assertEqual(
+                child[external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV],
+                "5",
+            )
+            for forbidden in (
+                "BRANESPACE_CORE_COMMIT",
+                "BRANESPACE_CORE_ROOT",
+                "BRANESPACE_OPENAI_PROVIDER_REPOSITORY",
+                "BRANESPACE_OLLAMA_PROVIDER_REPOSITORY",
+                "BRANESPACE_CORE_CATALOG_ROOT",
+                "PYTHONHOME",
+                "PYTHONPATH",
+                "HTTPS_PROXY",
+                "OPENAI_API_KEY",
+                "GIT_SSH_COMMAND",
+            ):
+                self.assertNotIn(forbidden, child)
+        self.assertEqual(
+            run.call_args_list[0].kwargs["environment"]["BRANESPACE_REPO"],
+            str(REPOSITORY_ROOT.resolve(strict=True)),
+        )
+        self.assertNotIn(
+            "BRANESPACE_REPO",
+            run.call_args_list[1].kwargs["environment"],
+        )
+        self.assertEqual(
+            progress.getvalue().splitlines(),
+            [
+                "branespace-release-external-phase-v1 phase=source_verifier state=start",
+                "branespace-release-external-phase-v1 phase=source_verifier state=passed",
+                "branespace-release-external-phase-v1 phase=installed_verifier state=start",
+                "branespace-release-external-phase-v1 phase=installed_verifier state=passed",
+            ],
+        )
+        self.assertGreaterEqual(qualified.require_current.call_count, 5)
+        self.assertEqual(installed.require_current.call_count, 4)
+        self.assertEqual(catalog.require_current.call_count, 4)
+
+    def test_macos_verifier_uses_only_installed_core_and_exact_catalog_env(self) -> None:
+        runtime_pin = "a" * 40
+        repository = Path("/private/tmp/macos-computer")
+        qualified = Mock(
+            python=Path("/qualified/python"),
+            environment={
+                "HOME": "/private/tmp/private-home",
+                "PATH": "/usr/bin:/bin",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "BRANESPACE_REPO": "/ambient/core",
+                "PYTHONPATH": "/ambient/source",
+                "HTTP_PROXY": "http://secret-proxy.invalid",
+            },
+        )
+        installed = Mock(python=Path("/installed/python"))
+        catalog = Mock(root=Path("/private/tmp/computer-contract-catalog"))
+        with (
+            patch.object(external_tests, "validate_release_inputs"),
+            patch.object(
+                external_tests,
+                "_canonical_external_repository",
+                return_value=repository,
+            ),
+            patch.object(external_tests, "_require_repository_verifier"),
+            patch.object(
+                external_tests,
+                "qualified_dev_environment",
+                return_value=nullcontext(qualified),
+            ),
+            patch.object(
+                external_tests,
+                "qualified_artifact_dev_environment",
+                return_value=nullcontext(installed),
+            ),
+            patch.object(
+                external_tests,
+                "_materialize_core_contract_catalog",
+                return_value=catalog,
+            ) as materialize,
+            patch.object(external_tests, "run_command") as run,
+        ):
+            external_tests.run_macos_computer_test_suite(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                artifact_directory=Path("/private/tmp/artifacts"),
+            )
+
+        materialize.assert_called_once()
+        self.assertEqual(
+            materialize.call_args.kwargs["specifications"],
+            external_tests._MACOS_CORE_CONTRACTS,
+        )
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["timeout_seconds"], 6_600)
+        self.assertEqual(
+            run.call_args.kwargs["timeout_seconds"]
+            + external_tests._REPOSITORY_VERIFIER_ENVELOPE_SECONDS,
+            external_tests._REPOSITORY_VERIFIER_GATE_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            run.call_args.args[0],
             (
-                external_tests.run_macos_computer_test_suite,
-                external_tests._MACOS_CORE_INTEGRATION_TESTS,
-                "macOS computer",
+                "/installed/python",
+                "-I",
+                "-B",
+                "scripts/verify.py",
+                "--installed-core",
             ),
         )
-        for function, exact_tests, label in cases:
-            with self.subTest(label=label):
-                repository = Path("/private/tmp/external-repository")
-                qualified = Mock(environment={"PATH": "/usr/bin:/bin"})
-                events: list[str] = []
-                installed_environments: list[Mock] = []
-                qualified.require_current.side_effect = lambda event_log=events: event_log.append(
-                    "qualified"
-                )
+        child = run.call_args.kwargs["environment"]
+        self.assertEqual(
+            child[external_tests.MACOS_CORE_CATALOG_ROOT_ENV],
+            str(catalog.root),
+        )
+        self.assertNotIn("BRANESPACE_REPO", child)
+        self.assertNotIn("PYTHONPATH", child)
+        self.assertNotIn("HTTP_PROXY", child)
 
-                def installed_environment(
-                    event_log: list[str] = events,
-                    environments: list[Mock] = installed_environments,
-                ) -> Mock:
-                    installed = Mock(python=install.call_args.kwargs["python"])
-                    installed.require_current.side_effect = lambda log=event_log: log.append(
-                        "installed"
-                    )
-                    environments.append(installed)
-                    return installed
+    def test_contract_catalog_is_exact_private_and_rejects_physical_drift(self) -> None:
+        specifications = external_tests._AGENTIC_CORE_CONTRACTS
+        source_by_path = {
+            specification.source: (REPOSITORY_ROOT / specification.source).read_bytes()
+            for specification in specifications
+        }
 
-                timeout_environment = (
-                    {external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV: "5"}
-                    if label == "Agentic Engine"
-                    else {}
-                )
-                with (
-                    patch.dict(os.environ, timeout_environment, clear=True),
-                    patch.object(external_tests, "validate_release_inputs") as validate,
-                    patch.object(
-                        external_tests,
-                        "_canonical_external_repository",
-                        return_value=repository,
-                    ),
-                    patch.object(
-                        external_tests,
-                        "qualified_dev_environment",
-                    ) as release_environment,
-                    patch.object(external_tests, "_create_without_pip_environment"),
-                    patch.object(
-                        external_tests,
-                        "qualified_external_test_environment",
-                    ) as install,
-                    patch.object(external_tests, "run_command") as run,
-                ):
-                    release_environment.return_value.__enter__.return_value = qualified
-                    install.return_value.__enter__.side_effect = installed_environment
-                    run.side_effect = lambda *_args, event_log=events, **_kwargs: event_log.append(
-                        "run"
-                    )
-                    with redirect_stderr(io.StringIO()) as progress:
-                        function(
-                            runtime_pin=runtime_pin,
-                            dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
-                            artifact_directory=Path("/private/tmp/artifacts"),
-                        )
+        def pinned(_repository: object, relative: object) -> Mock:
+            return Mock(contents=source_by_path[relative], executable=False)
 
-                self.assertEqual(
-                    validate.call_args_list,
-                    [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            self.assertRaisesRegex(ReleaseValidationError, "specification is invalid"),
+        ):
+            external_tests._materialize_core_contract_catalog(
+                Path(temporary).resolve() / "catalog",
+                runtime_pin="a" * 40,
+                specifications=tuple(reversed(specifications)),
+            )
+
+        macos_specifications = external_tests._MACOS_CORE_CONTRACTS
+        macos_source = {
+            specification.source: (REPOSITORY_ROOT / specification.source).read_bytes()
+            for specification in macos_specifications
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve() / "catalog"
+            with patch.object(
+                external_tests,
+                "read_pinned_file",
+                side_effect=lambda _repository, relative: Mock(
+                    contents=macos_source[relative],
+                    executable=False,
+                ),
+            ):
+                macos_catalog = external_tests._materialize_core_contract_catalog(
+                    root,
+                    runtime_pin="a" * 40,
+                    specifications=macos_specifications,
                 )
-                self.assertEqual(qualified.require_current.call_count, 7)
-                self.assertEqual(len(installed_environments), 1)
-                installed = installed_environments[0]
-                self.assertEqual(installed.require_current.call_count, 4)
-                self.assertEqual(
-                    events,
-                    [
-                        "qualified",
-                        "qualified",
-                        "qualified",
-                        "installed",
-                        "run",
-                        "installed",
-                        "qualified",
-                        "qualified",
-                        "installed",
-                        "run",
-                        "installed",
-                        "qualified",
-                        "qualified",
-                    ],
+            self.assertEqual(
+                {path.relative_to(root).as_posix() for path in root.rglob("*")},
+                {
+                    "core.computer_resources",
+                    "core.computer_resources/plugin.json",
+                },
+            )
+            macos_catalog.require_current()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve() / "catalog"
+            with patch.object(external_tests, "read_pinned_file", side_effect=pinned):
+                catalog = external_tests._materialize_core_contract_catalog(
+                    root,
+                    runtime_pin="a" * 40,
+                    specifications=specifications,
                 )
-                installed_python = install.call_args.kwargs["python"]
-                commands = [item.args[0] for item in run.call_args_list]
-                self.assertEqual(
-                    commands[0],
-                    (
-                        str(installed_python),
-                        "-B",
-                        "-m",
-                        "unittest",
-                        "discover",
-                        "-s",
-                        "tests",
-                        "-v",
-                    ),
-                )
-                self.assertEqual(commands[1][:3], (str(installed_python), "-B", "-c"))
-                self.assertEqual(commands[1][4:], exact_tests)
-                self.assertEqual(run.call_args_list[0].kwargs["cwd"], repository)
-                self.assertEqual(run.call_args_list[1].kwargs["cwd"], repository)
-                self.assertEqual(
-                    [item.kwargs["stream_output"] for item in run.call_args_list],
-                    [True, True],
-                )
-                self.assertEqual(
-                    progress.getvalue().splitlines(),
-                    [
-                        "branespace-release-external-phase-v1 phase=repository state=start",
-                        "branespace-release-external-phase-v1 phase=repository state=passed",
-                        "branespace-release-external-phase-v1 phase=core_integration state=start",
-                        "branespace-release-external-phase-v1 phase=core_integration state=passed",
-                    ],
-                )
-                child_environment = run.call_args_list[0].kwargs["environment"]
-                exact_core = str(REPOSITORY_ROOT.resolve(strict=True))
-                self.assertEqual(child_environment["BRANESPACE_CORE_ROOT"], exact_core)
-                self.assertEqual(child_environment["BRANESPACE_REPO"], exact_core)
-                if timeout_environment:
-                    self.assertEqual(
-                        child_environment[
-                            external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV
-                        ],
-                        "5",
+            self.assertEqual(
+                {path.relative_to(root).as_posix() for path in root.rglob("*")},
+                {
+                    "core.models",
+                    "core.models/plugin.json",
+                    "core.agent_runtime",
+                    "core.agent_runtime/plugin.json",
+                },
+            )
+            self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+            for specification in specifications:
+                directory = root / specification.directory
+                manifest = directory / "plugin.json"
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(manifest.read_bytes(), source_by_path[specification.source])
+            catalog.require_current()
+            (root / "extra.json").write_bytes(b"{}\n")
+            with self.assertRaisesRegex(ReleaseValidationError, "inventory changed"):
+                catalog.require_current()
+
+        tamper_cases = ("bytes", "mode", "missing", "symlink")
+        for tamper in tamper_cases:
+            with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve() / "catalog"
+                with patch.object(external_tests, "read_pinned_file", side_effect=pinned):
+                    catalog = external_tests._materialize_core_contract_catalog(
+                        root,
+                        runtime_pin="a" * 40,
+                        specifications=specifications,
                     )
+                target = root / "core.models" / "plugin.json"
+                if tamper == "bytes":
+                    target.write_bytes(b"{}\n")
+                    target.chmod(0o600)
+                elif tamper == "mode":
+                    target.chmod(0o644)
                 else:
-                    self.assertNotIn(
-                        external_tests.AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER_ENV,
-                        child_environment,
-                    )
+                    target.unlink()
+                    if tamper == "symlink":
+                        target.symlink_to(root / "core.agent_runtime" / "plugin.json")
+                with self.assertRaisesRegex(ReleaseValidationError, "catalog .* changed"):
+                    catalog.require_current()
+
         with (
             patch.dict(
                 os.environ,
@@ -224,11 +390,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ReleaseValidationError, "multiplier is invalid"),
         ):
-            external_tests.run_agentic_engine_test_suite(
-                runtime_pin=runtime_pin,
-                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
-                artifact_directory=Path("/private/tmp/artifacts"),
-            )
+            external_tests._agentic_engine_timeout_multiplier()
 
     def test_dev_environment_reuses_one_wheelhouse_snapshot(self) -> None:
         wheelhouse = Mock()

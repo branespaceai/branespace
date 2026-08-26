@@ -123,6 +123,7 @@ def _failure_closure_payload_for_terminalization_profile(
         model_intent_recorded=model_intent_recorded,
         model_relation_recorded=model_relation_recorded,
         outer_trace_recorded=outer_trace_recorded,
+        execution_profile=profile.execution_profile,
     )
 
 

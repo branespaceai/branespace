@@ -80,7 +80,7 @@ from tests.support.agents.sequential_runtime import (
     sequential_runtime_fixture,
 )
 from tests.support.http.fakes import StaticStatusService
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _AUTHORIZATION = "Bearer local-secret"
 _ORIGIN = "http://127.0.0.1:8766"

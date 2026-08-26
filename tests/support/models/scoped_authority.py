@@ -30,6 +30,7 @@ def scoped_fixture(
     invalid_response: bool = False,
     provider_raises: bool = False,
     generic_invalid_response: bool = False,
+    provider_failure_code: str | None = None,
 ) -> tuple[Path, Path, Path]:
     app_home = initialized_home(root)
     plugin_source_root = root / "plugins"
@@ -40,6 +41,7 @@ def scoped_fixture(
         invalid_response=invalid_response,
         provider_raises=provider_raises,
         generic_invalid_response=generic_invalid_response,
+        provider_failure_code=provider_failure_code,
     )
     write_scoped_model_caller_fixture(plugin_source_root)
     install_enable_activate_plugin(app_home, SCOPED_MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
@@ -79,6 +81,7 @@ def write_scoped_model_provider_fixture(
     invalid_response: bool = False,
     provider_raises: bool = False,
     generic_invalid_response: bool = False,
+    provider_failure_code: str | None = None,
 ) -> Path:
     plugin_dir = source_root / "scoped_model_provider"
     module_name = "scoped_model_provider"
@@ -110,11 +113,26 @@ def write_scoped_model_provider_fixture(
         response_lines = ("    raise RuntimeError('deterministic provider failure')",)
     if generic_invalid_response:
         response_lines = ("    return ['not', 'a', 'json-object']",)
+    provider_failure_imports: tuple[str, ...] = ()
+    if provider_failure_code is not None:
+        provider_failure_imports = (
+            "from branespace.plugin_api.runtime.provider_failure_v1 import (",
+            "    CapabilityProviderFailure,",
+            "    CapabilityProviderFailureCode,",
+            ")",
+        )
+        response_lines = (
+            "    return CapabilityProviderFailure(",
+            f"        CapabilityProviderFailureCode({provider_failure_code!r})",
+            "    )",
+        )
 
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
                 "from __future__ import annotations",
+                "",
+                *provider_failure_imports,
                 "",
                 f"CALL_LOG_PATH = {str(call_log_path)!r}",
                 "",

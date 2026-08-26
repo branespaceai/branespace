@@ -1,0 +1,944 @@
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  onMount,
+} from "solid-js";
+
+import type {
+  PluginLifecycleOperation,
+} from "../contracts/pluginLifecycle";
+import type {
+  PluginInventory,
+  PluginLifecycleProjection,
+} from "../contracts/pluginSystem";
+import type {
+  PluginRegistryCatalogItem,
+  PluginRegistryOperations,
+  PluginRegistrySource,
+} from "../contracts/pluginRegistry";
+import { UiAlert, UiPopoverMenu, UiTooltip } from "./UiPrimitives";
+
+const PLUGIN_PAGE_SIZE = 48;
+type PluginCatalogView = "all" | "installed" | "available";
+
+interface SystemPluginsPanelProps {
+  authorityAvailable: boolean;
+  inventory: PluginInventory | undefined;
+  error: string | undefined;
+  loading: boolean;
+  busyPluginId: string | undefined;
+  lifecycleError: string | undefined;
+  lifecycleStatus: string | undefined;
+  activationConfirmation: string | undefined;
+  registryOperations?: PluginRegistryOperations;
+  onAction(
+    plugin: PluginLifecycleProjection,
+    operation: PluginLifecycleOperation,
+  ): void;
+}
+
+interface PluginCatalogDetail {
+  readonly item: PluginRegistryCatalogItem;
+  readonly source: PluginRegistrySource;
+}
+
+export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
+  const [query, setQuery] = createSignal("");
+  const [selectedView, setSelectedView] =
+    createSignal<PluginCatalogView>();
+  const [visibleLimit, setVisibleLimit] = createSignal(PLUGIN_PAGE_SIZE);
+  const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
+  const [catalogDetail, setCatalogDetail] =
+    createSignal<PluginCatalogDetail>();
+  const [catalogDetailLoading, setCatalogDetailLoading] = createSignal(false);
+  const [catalogDetailError, setCatalogDetailError] = createSignal<string>();
+  const entries = createMemo(() => props.inventory?.entries ?? []);
+  const selectedPlugin = createMemo(() =>
+    entries().find((plugin) => plugin.pluginId === selectedPluginId()),
+  );
+  const installedCount = createMemo(
+    () => entries().filter((plugin) => plugin.installed === true).length,
+  );
+  const availableCount = createMemo(
+    () =>
+      entries().filter(
+        (plugin) =>
+          plugin.sourceDiscovered && plugin.installed === false,
+      ).length,
+  );
+  const activeView = createMemo<PluginCatalogView>(
+    () =>
+      selectedView() ??
+      (installedCount() > 0
+        ? "installed"
+        : availableCount() > 0
+          ? "available"
+          : "all"),
+  );
+  const viewPlugins = createMemo(() => {
+    if (activeView() === "all") return entries();
+    return entries().filter((plugin) =>
+      activeView() === "installed"
+        ? plugin.installed === true
+        : plugin.sourceDiscovered && plugin.installed === false,
+    );
+  });
+  const filteredPlugins = createMemo(() => {
+    const normalized = query().trim().toLocaleLowerCase();
+    if (normalized.length === 0) return viewPlugins();
+    return viewPlugins().filter((plugin) =>
+      [
+        plugin.name,
+        plugin.pluginId,
+        plugin.version,
+        plugin.lifecycleState,
+        plugin.preflightState,
+        plugin.runtimeState,
+        pluginSummary(plugin),
+      ]
+        .filter((value): value is string => typeof value === "string")
+        .some((value) => value.toLocaleLowerCase().includes(normalized)),
+    );
+  });
+  const visiblePlugins = createMemo(() =>
+    filteredPlugins().slice(0, visibleLimit()),
+  );
+  let detailController: AbortController | undefined;
+  let detailSequence = 0;
+  let detailFocusOrigin: HTMLElement | undefined;
+
+  onCleanup(() => detailController?.abort());
+
+  createEffect(() => {
+    if (
+      selectedPluginId() !== undefined &&
+      selectedPlugin() === undefined
+    ) {
+      closePluginDetails();
+    }
+  });
+
+  function selectView(view: PluginCatalogView): void {
+    setSelectedView(view);
+    setVisibleLimit(PLUGIN_PAGE_SIZE);
+  }
+
+  function openPluginDetails(
+    plugin: PluginLifecycleProjection,
+    focusOrigin: HTMLElement,
+  ): void {
+    detailFocusOrigin = focusOrigin;
+    setSelectedPluginId(plugin.pluginId);
+    void loadCatalogDetail(plugin.pluginId);
+  }
+
+  function closePluginDetails(): void {
+    detailController?.abort();
+    detailController = undefined;
+    detailSequence += 1;
+    setSelectedPluginId(undefined);
+    setCatalogDetail(undefined);
+    setCatalogDetailLoading(false);
+    setCatalogDetailError(undefined);
+    const focusOrigin = detailFocusOrigin;
+    detailFocusOrigin = undefined;
+    queueMicrotask(() => {
+      if (focusOrigin?.isConnected) focusOrigin.focus();
+    });
+  }
+
+  async function loadCatalogDetail(pluginId: string): Promise<void> {
+    detailController?.abort();
+    detailController = undefined;
+    const sequence = ++detailSequence;
+    setCatalogDetail(undefined);
+    setCatalogDetailError(undefined);
+    const operations = props.registryOperations;
+    if (operations === undefined) {
+      setCatalogDetailLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    detailController = controller;
+    setCatalogDetailLoading(true);
+    let sourceFailed = false;
+    try {
+      const listing = await operations.listPluginRegistries({
+        signal: controller.signal,
+      });
+      const sources = [...listing.sources]
+        .filter(
+          (source) => source.status === "active" && source.enabled === true,
+        )
+        .sort(
+          (left, right) =>
+            left.priority - right.priority ||
+            left.sourceId.localeCompare(right.sourceId),
+        );
+      for (const source of sources) {
+        try {
+          const catalog = await operations.listPluginRegistryCatalog({
+            sourceId: source.sourceId,
+            page: 1,
+            pageSize: 50,
+            query: pluginId,
+            signal: controller.signal,
+          });
+          const item = catalog.items.find(
+            (candidate) => candidate.pluginId === pluginId,
+          );
+          if (item !== undefined) {
+            if (sequence === detailSequence && !controller.signal.aborted) {
+              setCatalogDetail({ item, source });
+            }
+            return;
+          }
+        } catch {
+          if (controller.signal.aborted) return;
+          sourceFailed = true;
+        }
+      }
+      if (sourceFailed && sequence === detailSequence) {
+        setCatalogDetailError(
+          "Extended catalog information is temporarily unavailable. Core lifecycle information remains current.",
+        );
+      }
+    } catch {
+      if (!controller.signal.aborted && sequence === detailSequence) {
+        setCatalogDetailError(
+          "Extended catalog information is temporarily unavailable. Core lifecycle information remains current.",
+        );
+      }
+    } finally {
+      if (sequence === detailSequence) {
+        setCatalogDetailLoading(false);
+        if (detailController === controller) detailController = undefined;
+      }
+    }
+  }
+
+  return (
+    <>
+      <Show when={!props.authorityAvailable}>
+        <SystemError message="Command authority is unavailable. Plugin lifecycle controls remain disabled until the Shell is launched from Core." />
+      </Show>
+      <Show when={props.lifecycleError}>
+        {(message) => <SystemError message={message()} />}
+      </Show>
+      <Show when={props.lifecycleStatus}>
+        {(message) => (
+          <UiAlert severity="success" role="status">
+            {message()}
+          </UiAlert>
+        )}
+      </Show>
+      <Show when={props.error}>
+        {(message) => <SystemError message={message()} />}
+      </Show>
+      <Show when={props.inventory?.lifecycleError}>
+        {(message) => (
+          <SystemError message={`Lifecycle projection: ${message()}`} />
+        )}
+      </Show>
+      <Show when={props.inventory?.activationError}>
+        {(message) => (
+          <SystemError message={`Activation projection: ${message()}`} />
+        )}
+      </Show>
+      <Show
+        when={
+          props.inventory !== undefined &&
+          (props.inventory.sourceErrorCount > 0 ||
+            props.inventory.sourceConflictCount > 0)
+        }
+      >
+        <UiAlert severity="warning">
+          Core reports {props.inventory?.sourceErrorCount ?? 0} source errors
+          and {props.inventory?.sourceConflictCount ?? 0} source conflicts.
+          Paths remain in Core diagnostics and are not copied into this view.
+        </UiAlert>
+      </Show>
+      <Show when={props.inventory?.runtimeStarted === false}>
+        <UiAlert severity="warning">
+          The process-local plugin runtime has not started.
+        </UiAlert>
+      </Show>
+      <Show when={props.loading && props.inventory === undefined}>
+        <p class="system-empty">Reading Core plugin projections…</p>
+      </Show>
+      <Show
+        when={(props.inventory?.entries.length ?? 0) > 0}
+        fallback={
+          <Show when={!props.loading && props.error === undefined}>
+            <p class="system-empty">No plugin projections are available.</p>
+          </Show>
+        }
+      >
+        <div class="plugin-agenda-toolbar">
+          <div
+            class="plugin-filter-group"
+            role="tablist"
+            aria-label="Plugin catalog"
+          >
+            <button
+              class="plugin-filter"
+              type="button"
+              role="tab"
+              aria-selected={activeView() === "all"}
+              aria-controls="plugin-catalog-results"
+              onClick={() => selectView("all")}
+            >
+              All <span>{entries().length}</span>
+            </button>
+            <button
+              class="plugin-filter"
+              type="button"
+              role="tab"
+              aria-selected={activeView() === "installed"}
+              aria-controls="plugin-catalog-results"
+              onClick={() => selectView("installed")}
+            >
+              Installed <span>{installedCount()}</span>
+            </button>
+            <button
+              class="plugin-filter"
+              type="button"
+              role="tab"
+              aria-selected={activeView() === "available"}
+              aria-controls="plugin-catalog-results"
+              onClick={() => selectView("available")}
+            >
+              Available <span>{availableCount()}</span>
+            </button>
+          </div>
+          <div class="system-search plugin-search" role="search">
+            <label class="system-search__field">
+              <span class="sr-only">
+                Search {activeView()} plugins
+              </span>
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="8.5" cy="8.5" r="5.5" />
+                <path d="m12.7 12.7 4 4" />
+              </svg>
+              <input
+                type="search"
+                placeholder={`Search ${activeView()} plugins`}
+                value={query()}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setVisibleLimit(PLUGIN_PAGE_SIZE);
+                }}
+              />
+            </label>
+            <span class="system-search__count" aria-live="polite">
+              {filteredPlugins().length === viewPlugins().length
+                ? `${filteredPlugins().length} plugins`
+                : `${filteredPlugins().length} of ${viewPlugins().length}`}
+            </span>
+          </div>
+          <UiTooltip label="Installed shows plugins with a Core lifecycle record. Available shows plugins not currently installed from Core's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Restart Core after a changed enable, disable, or activation command to reconcile runtime state.">
+            {(descriptionId) => (
+              <button
+                class="system-icon-action plugin-help"
+                type="button"
+                aria-label="About plugin lifecycle"
+                aria-describedby={descriptionId}
+              >
+                <InfoIcon />
+              </button>
+            )}
+          </UiTooltip>
+        </div>
+        <Show
+          when={filteredPlugins().length > 0}
+          fallback={
+            <p class="system-empty">
+              {query().trim().length > 0
+                ? `No ${activeView()} plugins match “${query().trim()}”.`
+                : `No ${activeView()} plugins are available.`}
+            </p>
+          }
+        >
+          <div
+            id="plugin-catalog-results"
+            class="plugin-grid"
+            role="tabpanel"
+            aria-label={`${activeView()} plugins`}
+          >
+            <For each={visiblePlugins()}>
+              {(plugin) => {
+                const summaryId = `plugin-summary-${domId(plugin.pluginId)}`;
+                let detailsButton: HTMLButtonElement | undefined;
+                return (
+                <article class="plugin-card">
+                  <header class="plugin-card__header">
+                    <div class="plugin-card__identity">
+                      <PluginIcon pluginId={plugin.pluginId} />
+                      <div>
+                        <h4>
+                          <button
+                            class="plugin-card__open"
+                            type="button"
+                            aria-label={`Open details for ${plugin.name}`}
+                            aria-haspopup="dialog"
+                            aria-describedby={summaryId}
+                            ref={(element) => {
+                              detailsButton = element;
+                            }}
+                            onClick={(event) =>
+                              openPluginDetails(plugin, event.currentTarget)
+                            }
+                          >
+                            {plugin.name}
+                          </button>
+                        </h4>
+                        <code>{plugin.pluginId}</code>
+                      </div>
+                    </div>
+                    <div class="plugin-card__tools">
+                      <span class="plugin-version">v{plugin.version}</span>
+                      <UiPopoverMenu
+                        class="plugin-card-menu"
+                        panelClass="plugin-card-menu__panel"
+                        label={`Actions and details for ${plugin.name}`}
+                        tooltip="Plugin actions and details"
+                      >
+                        {(dismiss) => (
+                          <>
+                            <button
+                              role="menuitem"
+                              type="button"
+                              onClick={(event) => {
+                                dismiss();
+                                openPluginDetails(
+                                  plugin,
+                                  detailsButton ?? event.currentTarget,
+                                );
+                              }}
+                            >
+                              Open details
+                            </button>
+                            <Show
+                              when={pluginLifecycleActions(plugin).length > 0}
+                            >
+                              <div class="entity-card-menu__divider" />
+                              <p class="entity-card-menu__heading">
+                                Lifecycle Actions
+                              </p>
+                              <For each={pluginLifecycleActions(plugin)}>
+                                {(operation) => (
+                                  <button
+                                    role="menuitem"
+                                    type="button"
+                                    disabled={
+                                      !props.authorityAvailable ||
+                                      props.loading ||
+                                      props.busyPluginId !== undefined ||
+                                      !pluginLifecycleOperationAvailable(
+                                        plugin,
+                                        operation,
+                                      )
+                                    }
+                                    onClick={() => {
+                                      dismiss();
+                                      props.onAction(plugin, operation);
+                                    }}
+                                  >
+                                    {props.busyPluginId === plugin.pluginId
+                                      ? "Working…"
+                                      : operation === "activate" &&
+                                          props.activationConfirmation ===
+                                            plugin.pluginId
+                                        ? "Confirm activation"
+                                        : lifecycleOperationLabel(
+                                            operation,
+                                            plugin,
+                                          )}
+                                  </button>
+                                )}
+                              </For>
+                              <Show
+                                when={
+                                  plugin.preflightState !== "eligible" &&
+                                  pluginLifecycleActions(plugin).includes(
+                                    "activate",
+                                  )
+                                }
+                              >
+                                <p class="plugin-menu-note">
+                                  Resolve Core preflight blockers before
+                                  activation.
+                                </p>
+                              </Show>
+                            </Show>
+                          </>
+                        )}
+                      </UiPopoverMenu>
+                    </div>
+                  </header>
+                  <div class="plugin-card__summary-tooltip">
+                    <p id={summaryId} class="plugin-card__summary">
+                      {pluginSummary(plugin)}
+                    </p>
+                  </div>
+                  <Show
+                    when={props.activationConfirmation === plugin.pluginId}
+                  >
+                    <UiAlert severity="warning" role="status">
+                      Activation may stage artifacts and run plugin migrations.
+                      Open the plugin menu and select Confirm activation to
+                      proceed; disconnecting is not rollback.
+                    </UiAlert>
+                  </Show>
+                </article>
+                );
+              }}
+            </For>
+          </div>
+          <Show when={visiblePlugins().length < filteredPlugins().length}>
+            <div class="plugin-load-more">
+              <button
+                class="system-action system-action--quiet"
+                type="button"
+                onClick={() =>
+                  setVisibleLimit((current) => current + PLUGIN_PAGE_SIZE)
+                }
+              >
+                Show{" "}
+                {Math.min(
+                  PLUGIN_PAGE_SIZE,
+                  filteredPlugins().length - visiblePlugins().length,
+                )}{" "}
+                more
+              </button>
+            </div>
+          </Show>
+        </Show>
+      </Show>
+      <Show when={selectedPlugin()}>
+        {(plugin) => (
+          <PluginDetailsDialog
+            plugin={plugin()}
+            catalogDetail={catalogDetail()}
+            catalogLoading={catalogDetailLoading()}
+            catalogError={catalogDetailError()}
+            authorityAvailable={props.authorityAvailable}
+            loading={props.loading}
+            busyPluginId={props.busyPluginId}
+            activationConfirmation={props.activationConfirmation}
+            onAction={props.onAction}
+            onClose={closePluginDetails}
+          />
+        )}
+      </Show>
+    </>
+  );
+}
+
+export function PluginIcon(props: { pluginId: string }) {
+  const kind = () => {
+    if (props.pluginId.includes(".provider.")) return "provider";
+    if (props.pluginId.includes(".core.")) return "core";
+    if (props.pluginId.includes(".system.")) return "system";
+    return "plugin";
+  };
+  return (
+    <span class="plugin-icon" data-kind={kind()} aria-hidden="true">
+      <svg viewBox="0 0 24 24">
+        <Show
+          when={kind() === "provider"}
+          fallback={
+            <Show
+              when={kind() === "core"}
+              fallback={
+                <Show
+                  when={kind() === "system"}
+                  fallback={
+                    <path d="M8 8.5V6a2 2 0 0 1 4 0v2.5h2.5a2 2 0 1 1 0 4H12V15a2 2 0 1 1-4 0v-2.5H5.5a2 2 0 1 1 0-4H8Z" />
+                  }
+                >
+                  <>
+                    <circle cx="12" cy="12" r="3.2" />
+                    <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18" />
+                  </>
+                </Show>
+              }
+            >
+              <>
+                <path d="m12 3 7 4v8l-7 4-7-4V7l7-4Z" />
+                <path d="m5 7 7 4 7-4M12 11v8" />
+              </>
+            </Show>
+          }
+        >
+          <>
+            <path d="M7.2 17.5h9.6a3.7 3.7 0 0 0 .5-7.4A5.5 5.5 0 0 0 6.8 8.7a4.5 4.5 0 0 0 .4 8.8Z" />
+            <path d="M9 14h6" />
+          </>
+        </Show>
+      </svg>
+    </span>
+  );
+}
+
+interface PluginDetailsDialogProps {
+  readonly plugin: PluginLifecycleProjection;
+  readonly catalogDetail?: PluginCatalogDetail;
+  readonly catalogLoading: boolean;
+  readonly catalogError?: string;
+  readonly authorityAvailable: boolean;
+  readonly loading: boolean;
+  readonly busyPluginId?: string;
+  readonly activationConfirmation?: string;
+  readonly onAction: (
+    plugin: PluginLifecycleProjection,
+    operation: PluginLifecycleOperation,
+  ) => void;
+  readonly onClose: () => void;
+}
+
+function PluginDetailsDialog(props: PluginDetailsDialogProps) {
+  const titleId = `plugin-detail-title-${createUniqueId()}`;
+  const descriptionId = `plugin-detail-description-${createUniqueId()}`;
+  const actions = () => pluginLifecycleActions(props.plugin);
+  let dialog: HTMLDialogElement | undefined;
+  let closeButton: HTMLButtonElement | undefined;
+
+  const requestClose = () => {
+    if (dialog?.open && typeof dialog.close === "function") {
+      dialog.close();
+      return;
+    }
+    props.onClose();
+  };
+
+  onMount(() => {
+    if (dialog !== undefined && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    queueMicrotask(() => closeButton?.focus());
+  });
+
+  return (
+    <dialog
+      class="plugin-detail-dialog"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      ref={(element) => {
+        dialog = element;
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        requestClose();
+      }}
+      onClose={() => props.onClose()}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestClose();
+      }}
+      on:keydown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        requestClose();
+      }}
+    >
+      <div class="plugin-detail-dialog__shell">
+        <header class="plugin-detail-dialog__header">
+          <PluginIcon pluginId={props.plugin.pluginId} />
+          <div class="plugin-detail-dialog__identity">
+            <div class="plugin-detail-dialog__title-row">
+              <h3 id={titleId}>{props.plugin.name}</h3>
+              <span class="plugin-detail-dialog__version">
+                v{props.plugin.version}
+              </span>
+            </div>
+            <code>{props.plugin.pluginId}</code>
+          </div>
+          <button
+            class="system-icon-action plugin-detail-dialog__close"
+            type="button"
+            aria-label="Close plugin details"
+            ref={(element) => {
+              closeButton = element;
+            }}
+            onClick={requestClose}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="m5 5 10 10M15 5 5 15" />
+            </svg>
+          </button>
+        </header>
+
+        <div class="plugin-detail-dialog__body">
+          <div class="plugin-detail-dialog__content">
+            <section aria-labelledby={`${titleId}-about`}>
+              <h4 id={`${titleId}-about`}>About</h4>
+              <p id={descriptionId} class="plugin-detail-dialog__description">
+                {props.catalogDetail?.item.summary ?? pluginSummary(props.plugin)}
+              </p>
+              <Show when={props.catalogLoading}>
+                <p class="plugin-detail-dialog__loading" role="status">
+                  Loading publisher information from Core…
+                </p>
+              </Show>
+              <Show when={props.catalogError}>
+                {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
+              </Show>
+              <Show
+                when={
+                  !props.catalogLoading &&
+                  props.catalogError === undefined &&
+                  props.catalogDetail === undefined
+                }
+              >
+                <p class="plugin-detail-dialog__empty">
+                  No extended publisher content is available for this release.
+                </p>
+              </Show>
+            </section>
+
+            <Show when={props.catalogDetail} keyed>
+              {(detail) => (
+                <section
+                  class="plugin-detail-dialog__registry"
+                  aria-labelledby={`${titleId}-registry`}
+                >
+                  <div class="plugin-detail-dialog__section-heading">
+                    <h4 id={`${titleId}-registry`}>Registry metadata</h4>
+                    <span>Publisher supplied</span>
+                  </div>
+                  <dl class="plugin-detail-dialog__facts">
+                    <div>
+                      <dt>Publisher</dt>
+                      <dd>{detail.item.publisherName}</dd>
+                    </div>
+                    <div><dt>Publisher claim</dt><dd>{detail.item.publisherVerification}</dd></div>
+                    <div><dt>Registry</dt><dd>{detail.source.displayName}</dd></div>
+                    <div>
+                      <dt>Release</dt>
+                      <dd>{detail.item.currentVersion} · {detail.item.releaseChannel}</dd>
+                    </div>
+                    <div><dt>Trust claim</dt><dd>{detail.item.trustMode}</dd></div>
+                    <div><dt>Verification claim</dt><dd>{detail.item.verification}</dd></div>
+                  </dl>
+                  <Show when={detail.item.categories.length > 0}>
+                    <ul class="plugin-detail-dialog__chips" aria-label="Categories">
+                      <For each={detail.item.categories}>
+                        {(category) => <li>{category}</li>}
+                      </For>
+                    </ul>
+                  </Show>
+                </section>
+              )}
+            </Show>
+
+            <section
+              class="plugin-detail-dialog__rich-content"
+              aria-labelledby={`${titleId}-publisher-content`}
+            >
+              <div class="plugin-detail-dialog__section-heading">
+                <h4 id={`${titleId}-publisher-content`}>Publisher content</h4>
+                <UiTooltip label="Long descriptions, media galleries, links, dependencies, and version history must arrive through a validated Core projection. The Shell never injects registry HTML into its trusted document.">
+                  {(tooltipId) => (
+                    <button
+                      class="system-icon-action plugin-detail-dialog__help"
+                      type="button"
+                      aria-label="About rich plugin content"
+                      aria-describedby={tooltipId}
+                    >
+                      <InfoIcon />
+                    </button>
+                  )}
+                </UiTooltip>
+              </div>
+              <p>
+                Rich publisher media and links are not available from this Core
+                projection yet. Lifecycle information remains authoritative.
+              </p>
+            </section>
+          </div>
+
+          <aside class="plugin-detail-dialog__sidebar" aria-label="Core plugin status">
+            <section>
+              <h4>Core lifecycle</h4>
+              <dl class="plugin-detail-dialog__facts">
+                <div><dt>Source</dt><dd>{booleanLabel(props.plugin.sourceDiscovered)}</dd></div>
+                <div><dt>Installed</dt><dd>{booleanLabel(props.plugin.installed)}</dd></div>
+                <div><dt>Enabled</dt><dd>{booleanLabel(props.plugin.enabled)}</dd></div>
+                <div><dt>Activated</dt><dd>{booleanLabel(props.plugin.activated)}</dd></div>
+                <div><dt>Runtime</dt><dd>{props.plugin.runtimeLoaded ? "Loaded" : "Not loaded"}</dd></div>
+                <div><dt>Preflight</dt><dd>{props.plugin.preflightState ?? "not applicable"}</dd></div>
+              </dl>
+            </section>
+
+            <Show when={props.plugin.preflightBlockers.length > 0}>
+              <section>
+                <h4>Preflight blockers</h4>
+                <ul class="plugin-blockers">
+                  <For each={props.plugin.preflightBlockers}>
+                    {(blocker) => (
+                      <li>
+                        <strong>{blocker.code}</strong>
+                        <span>{blocker.detail}</span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </section>
+            </Show>
+
+            <details class="plugin-detail-dialog__technical">
+              <summary>Technical details</summary>
+              <dl class="plugin-detail-dialog__facts">
+                <div><dt>Source release</dt><dd>{props.plugin.sourceVersion ?? "Unavailable"}</dd></div>
+                <div><dt>Installed release</dt><dd>{props.plugin.lifecycleVersion ?? "Not installed"}</dd></div>
+                <div><dt>Lifecycle state</dt><dd>{props.plugin.lifecycleState ?? "None"}</dd></div>
+                <div><dt>Runtime result</dt><dd>{props.plugin.runtimeState ?? "Not loaded"}</dd></div>
+              </dl>
+              <Show when={props.plugin.runtimeDetail}>
+                {(detail) => <p>{detail()}</p>}
+              </Show>
+              <Show when={props.plugin.sourceManifestDigest}>
+                {(digest) => <code>{digest()}</code>}
+              </Show>
+            </details>
+          </aside>
+        </div>
+
+        <footer class="plugin-detail-dialog__footer">
+          <span>Lifecycle actions are validated and applied by Core.</span>
+          <div>
+            <For each={actions()}>
+              {(operation) => (
+                <button
+                  class={`system-action${operation === "disable" ? " system-action--quiet" : ""}`}
+                  type="button"
+                  disabled={
+                    !props.authorityAvailable ||
+                    props.loading ||
+                    props.busyPluginId !== undefined ||
+                    !pluginLifecycleOperationAvailable(props.plugin, operation)
+                  }
+                  onClick={() => props.onAction(props.plugin, operation)}
+                >
+                  {props.busyPluginId === props.plugin.pluginId
+                    ? "Working…"
+                    : operation === "activate" &&
+                        props.activationConfirmation === props.plugin.pluginId
+                      ? "Confirm activation"
+                      : lifecycleOperationLabel(operation, props.plugin)}
+                </button>
+              )}
+            </For>
+            <button
+              class="system-action system-action--quiet"
+              type="button"
+              onClick={requestClose}
+            >
+              Close
+            </button>
+          </div>
+        </footer>
+      </div>
+    </dialog>
+  );
+}
+
+function domId(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, "-");
+}
+
+function pluginSummary(plugin: PluginLifecycleProjection): string {
+  if (!plugin.sourceDiscovered && plugin.installed === true) {
+    return "Installed release present; its configured source is unavailable.";
+  }
+  if (plugin.runtimeLoaded) {
+    return "Installed, activated, and loaded in this Core process.";
+  }
+  if (plugin.activated) {
+    return "Activated; restart Core to reconcile the process-local runtime.";
+  }
+  if (plugin.enabled === true) {
+    return plugin.preflightState === "eligible"
+      ? "Installed and enabled; eligible for activation."
+      : "Installed and enabled; activation is blocked by Core preflight.";
+  }
+  if (plugin.installed === true) {
+    return "Installed but disabled.";
+  }
+  if (plugin.sourceDiscovered) {
+    return "Available from a configured plugin source; not installed.";
+  }
+  return "Not installed; no configured source is currently available.";
+}
+
+function booleanLabel(value: boolean | null): string {
+  if (value === null) return "Unknown";
+  return value ? "Yes" : "No";
+}
+
+function pluginLifecycleActions(
+  plugin: PluginLifecycleProjection,
+): readonly PluginLifecycleOperation[] {
+  if (plugin.sourceDiscovered && plugin.installed === false) return ["install"];
+  if (plugin.installed !== true) return [];
+  if (
+    plugin.sourceDiscovered &&
+    plugin.sourceVersion !== null &&
+    plugin.lifecycleVersion !== null &&
+    plugin.sourceVersion !== plugin.lifecycleVersion
+  ) {
+    return ["install"];
+  }
+  if (plugin.enabled === false) return ["enable"];
+  if (plugin.enabled === true) {
+    return plugin.activated ? ["disable"] : ["activate", "disable"];
+  }
+  return [];
+}
+
+function pluginLifecycleOperationAvailable(
+  plugin: PluginLifecycleProjection,
+  operation: PluginLifecycleOperation,
+): boolean {
+  return operation !== "activate" || plugin.preflightState === "eligible";
+}
+
+export function lifecycleOperationLabel(
+  operation: PluginLifecycleOperation,
+  plugin: PluginLifecycleProjection,
+): string {
+  if (
+    operation === "install" &&
+    plugin.installed === true &&
+    plugin.sourceVersion !== plugin.lifecycleVersion
+  ) {
+    return "Update";
+  }
+  return operation[0]?.toUpperCase() + operation.slice(1);
+}
+
+function SystemError(props: { message: string }) {
+  return (
+    <UiAlert severity="error" role="alert">
+      {props.message}
+    </UiAlert>
+  );
+}
+
+function InfoIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="7" />
+      <path d="M10 9v4M10 6.5h.01" />
+    </svg>
+  );
+}

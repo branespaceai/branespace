@@ -10,6 +10,19 @@ Amended by ADR-121 on 2026-07-17 to admit separate OpenAI and Ollama
 `model.embed` providers and bounded `model.provider_options.v1` contributions
 while preserving both accepted inference providers.
 
+Amended by ADR-131 on 2026-08-21 to admit an optional, separate
+provider-account model catalog facet and OpenAI account model enumeration,
+without treating provider listing as endpoint compatibility or changing model
+invocation admission.
+
+Amended by ADR-136 on 2026-08-23 to permit official providers to claim and
+encode the separate contextual inference contract only for explicitly
+supported media/model combinations; silent attachment omission is forbidden.
+
+Amended by ADR-139 on 2026-08-24 to admit the single closed
+provider-independent `CapabilityProviderFailure` alternate outcome while
+keeping all provider-protocol classification and raw diagnostics plugin-local.
+
 ## Context
 
 The public `model.infer` contract, connection/vault boundary, exact model
@@ -142,8 +155,16 @@ response-contract failure become coarse sanitized outcomes.
 
 Errors must not contain prompts, model output, raw request or response bodies,
 headers, API keys, refs, connection values, file paths, backend stderr, or raw
-provider diagnostics. Retryability, rate-limit policy, cancellation, recovery,
-and provider-specific error taxonomies require separate contracts.
+provider diagnostics. ADR-139's `capability.provider_failure.v1` is the sole
+shared failure taxonomy: an adapter may translate private protocol state into
+one closed code and return the exact immutable `CapabilityProviderFailure`
+value. It may not pass through an HTTP status, provider code, message, body,
+header, SDK object, retry delay, or free-form detail.
+
+Provider-specific error taxonomies remain plugin-private. Arbitrary exceptions
+still collapse under ADR-118. Retryability, rate-limit policy, cancellation,
+recovery, automatic retry, provider fallback, and health semantics require
+separate contracts.
 
 ### 8. Durable Facts Stay Metadata-Only
 
@@ -239,12 +260,33 @@ The existing OpenAI `ai.branespace.provider.openai.default` and Ollama
 The amendment is required to provide real cloud/local embeddings and honest
 configuration choices without creating a kernel model router or catalog.
 
+## ADR-131 Provider-Account Catalog Amendment
+
+The old rule deferred model catalogs and limited OpenAI discovery to a bounded
+plugin-maintained list. ADR-131 admits a different optional runtime facet for
+one exact active provider. The OpenAI plugin may use its configured account
+connection and declared `api_key` requirement to call its provider-native
+model-list operation through a dedicated operation-scoped catalog context.
+
+OpenAI protocol translation, authentication, response limits, and sanitization
+remain plugin-local. The host receives only the closed provider-independent
+catalog result. An id returned by the provider is classified as
+`account_available`; it is not automatically declared compatible with
+`model.infer.v1`. The plugin-maintained `model.provider_options.v1` list remains
+the compatibility and exact target-resolution facet used by binding.
+
+The catalog request is content-free, transient, command-admitted, non-mutating,
+non-retried, and cannot invoke a model or upload user data. Ollama and other
+providers need not register the facet; their existing static or local options
+behavior is unchanged.
+
 ## Consequences
 
 Cloud and local model execution use one kernel contract without making either
 provider protocol kernel policy. Adding providers means adding independent
 plugins with exact identity, authority, connection, and translation behavior.
-Streaming, tools, multimodal blocks, model catalogs, provider defaults,
+Streaming, tools, multimodal blocks, provider defaults,
 automatic retries, normalized usage/cost, and remote-runtime classifications
 remain separate decisions; ADR-121's bounded provider-options facet is not a
-persistent/global catalog.
+persistent/global catalog. ADR-131's account catalog is likewise transient and
+does not assert compatibility from provider availability alone.

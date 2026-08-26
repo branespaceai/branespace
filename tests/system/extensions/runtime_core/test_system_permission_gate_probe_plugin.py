@@ -21,9 +21,9 @@ from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
-PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
+PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 PERMISSION_GATE_PROVIDER_PLUGIN_DIR = PLUGIN_SOURCE_ROOT / "system.permission_gate_probe"
 PERMISSION_GATE_PROVIDER_MANIFEST_PATH = PERMISSION_GATE_PROVIDER_PLUGIN_DIR / "plugin.json"

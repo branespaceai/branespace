@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +34,8 @@ class AgentRunCommandProjection:
     response_payload: Mapping[str, Any] | None
     trace_event_id: str | None
     trace_event_sequence: int | None
+    model_invocation_terminal_event_id: str | None = None
+    model_input_message_ids: tuple[str, ...] = ()
 
 
 class AgentRunCommand(Protocol):
@@ -44,8 +48,96 @@ class AgentRunCommand(Protocol):
         model_provider_id: str,
         model_id: str,
         request_payload: Mapping[str, Any],
+        activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_history_source: Callable[[Callable[[Any], None]], Any] | None = None,
     ) -> AgentRunCommandProjection:
         raise NotImplementedError
+
+
+class AgentRunModelAuthorityEndpointError(RuntimeError):
+    pass
+
+
+class AgentRunModelAuthorityEndpointRejected(AgentRunModelAuthorityEndpointError):
+    pass
+
+
+class AgentRunModelAuthorityEndpointUnavailable(AgentRunModelAuthorityEndpointError):
+    pass
+
+
+class AgentRunModelAuthorityEndpointOutcomeUnknown(AgentRunModelAuthorityEndpointUnavailable):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunModelAuthorityGrantProjection:
+    kind: str
+    state: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunModelAuthorityProjection:
+    operation: str
+    state: str
+    reason: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    execution_profile: str
+    binding_digest: str
+    required_grants: tuple[AgentRunModelAuthorityGrantProjection, ...]
+    conjunction_active: bool
+    already_granted: bool
+    reactivated: bool
+    grant_found: bool
+    already_revoked: bool
+
+
+class AgentRunModelAuthorityEndpoint(Protocol):
+    def inspect(
+        self,
+        *,
+        agent_provider_id: str,
+        expected_agent_provider_plugin_id: str,
+        model_provider_id: str,
+        expected_model_provider_plugin_id: str,
+        model_id: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    ) -> AgentRunModelAuthorityProjection: ...
+
+    def grant(
+        self,
+        *,
+        agent_provider_id: str,
+        expected_agent_provider_plugin_id: str,
+        model_provider_id: str,
+        expected_model_provider_plugin_id: str,
+        model_id: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    ) -> AgentRunModelAuthorityProjection: ...
+
+    def revoke(
+        self,
+        *,
+        agent_provider_id: str,
+        expected_agent_provider_plugin_id: str,
+        model_provider_id: str,
+        expected_model_provider_plugin_id: str,
+        model_id: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    ) -> AgentRunModelAuthorityProjection: ...
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable
+from pathlib import Path
+
+from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.services.plugin_management.lifecycle.queries import (
+    lifecycle_records_for_home,
+)
+from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
+from branespace.bootstrap.home.paths import resolve_home
+
+from .dtos import SpatialSemanticNeighborhoodQuery, SpatialSemanticNeighborhoodResult
+from .queries import SpatialSemanticNeighborhoodService
+
+
+def query_spatial_semantic_neighborhood_from_local_operator(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    query: SpatialSemanticNeighborhoodQuery,
+) -> SpatialSemanticNeighborhoodResult:
+    """Run one local query against a started, lifecycle-admitted runtime generation."""
+
+    app_home = resolve_home(home)
+    source_roots = _lifecycle_aligned_source_roots(
+        app_home=app_home,
+        source_roots=_snapshot_source_roots(plugin_source_roots),
+    )
+    mounted_runtime = load_and_mount_plugin_runtime(
+        home=app_home,
+        plugin_source_roots=source_roots,
+    )
+    try:
+        asyncio.run(mounted_runtime.start())
+        return SpatialSemanticNeighborhoodService(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime.loading_result,
+        ).query(query)
+    finally:
+        asyncio.run(mounted_runtime.stop())
+
+
+def _snapshot_source_roots(source_roots: Iterable[Path]) -> tuple[Path, ...]:
+    if isinstance(source_roots, str | bytes | Path):
+        raise ValueError("Plugin source roots are unavailable.")
+    try:
+        return tuple(Path(root).expanduser() for root in source_roots)
+    except Exception:
+        raise ValueError("Plugin source roots are unavailable.") from None
+
+
+def _lifecycle_aligned_source_roots(
+    *,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+) -> tuple[Path, ...]:
+    """Use the equivalent explicit root spelling that matches durable lifecycle identity."""
+
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+    if lifecycle_error is not None or not lifecycle_records:
+        return source_roots
+    lifecycle_manifest_paths = frozenset(record.manifest_path for record in lifecycle_records)
+    aligned_roots: list[Path] = []
+    for root in source_roots:
+        try:
+            resolved_root = root.resolve()
+        except OSError:
+            aligned_roots.append(root)
+            continue
+        if resolved_root == root:
+            aligned_roots.append(root)
+            continue
+
+        raw_matches = _lifecycle_manifest_match_count(
+            source_root=root,
+            lifecycle_manifest_paths=lifecycle_manifest_paths,
+        )
+        resolved_matches = _lifecycle_manifest_match_count(
+            source_root=resolved_root,
+            lifecycle_manifest_paths=lifecycle_manifest_paths,
+        )
+        aligned_roots.append(resolved_root if resolved_matches > raw_matches else root)
+    return tuple(aligned_roots)
+
+
+def _lifecycle_manifest_match_count(
+    *,
+    source_root: Path,
+    lifecycle_manifest_paths: frozenset[str],
+) -> int:
+    discovery = discover_source_plugins((source_root,))
+    return sum(record.manifest_path in lifecycle_manifest_paths for record in discovery.records)
+
+
+__all__ = ("query_spatial_semantic_neighborhood_from_local_operator",)

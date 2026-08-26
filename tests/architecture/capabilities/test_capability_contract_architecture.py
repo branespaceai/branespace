@@ -218,6 +218,42 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                 ),
             ),
             (
+                "branespace.plugin_api.contracts.models.infer_contextual_v1",
+                (
+                    "MODEL_INFER_CAPABILITY_NAME",
+                    "MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID",
+                    "MODEL_INFER_CONTEXTUAL_CONTRACT_ID",
+                    "MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST",
+                    "MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID",
+                    "MODEL_INFER_RESPONSE_SCHEMA_ID",
+                    "ContextualModelInferenceContractValidationError",
+                    "ContextualModelInferenceRequest",
+                    "ModelInferenceResponse",
+                    "MAX_CONTEXTUAL_ARTIFACTS",
+                    "MAX_CONTEXTUAL_ARTIFACT_BYTES",
+                    "MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES",
+                ),
+                (
+                    (
+                        "branespace.kernel.domain.models.model_inference_contextual",
+                        (
+                            "MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES",
+                            "MAX_CONTEXTUAL_ARTIFACT_BYTES",
+                            "MAX_CONTEXTUAL_ARTIFACTS",
+                            "MODEL_INFER_CAPABILITY_NAME",
+                            "MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST",
+                            "MODEL_INFER_CONTEXTUAL_CONTRACT_ID",
+                            "MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID",
+                            "MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID",
+                            "MODEL_INFER_RESPONSE_SCHEMA_ID",
+                            "ContextualModelInferenceContractValidationError",
+                            "ContextualModelInferenceRequest",
+                            "ModelInferenceResponse",
+                        ),
+                    ),
+                ),
+            ),
+            (
                 "branespace.plugin_api.contracts.models.embed_v1",
                 (
                     "MODEL_EMBED_CAPABILITY_NAME",
@@ -312,6 +348,22 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                     ),
                 ),
             ),
+            (
+                "branespace.plugin_api.runtime.provider_failure_v1",
+                (
+                    "CapabilityProviderFailure",
+                    "CapabilityProviderFailureCode",
+                ),
+                (
+                    (
+                        "branespace.kernel.domain.capabilities.provider_failures",
+                        (
+                            "CapabilityProviderFailure",
+                            "CapabilityProviderFailureCode",
+                        ),
+                    ),
+                ),
+            ),
         )
         identity_count = 0
         for leaf_name, expected_exports, expected_owner_imports in leaf_specs:
@@ -319,7 +371,11 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                 leaf_module = importlib.import_module(leaf_name)
                 self.assertEqual(leaf_module.__all__, expected_exports)
 
-                leaf_path = PROJECT_ROOT.joinpath(*leaf_name.split(".")).with_suffix(".py")
+                leaf_path = PROJECT_ROOT.joinpath(*leaf_name.split("."))
+                if leaf_path.is_dir():
+                    leaf_path /= "__init__.py"
+                else:
+                    leaf_path = leaf_path.with_suffix(".py")
                 tree = ast.parse(leaf_path.read_text(encoding="utf-8"))
                 owner_imports = []
                 aliases = []
@@ -360,7 +416,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                         )
                         identity_count += 1
 
-        self.assertEqual(identity_count, 35)
+        self.assertEqual(identity_count, 49)
 
         intermediate_packages = (
             "branespace.plugin_api",

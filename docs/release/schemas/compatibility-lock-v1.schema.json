@@ -36,9 +36,13 @@
       "additionalProperties": false,
       "required": [
         "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
         "agentic_engine",
         "memory",
-        "macos_computer_resource"
+        "macos_computer_resource",
+        "spatial_local_lexical"
       ],
       "properties": {
         "core": {
@@ -51,6 +55,51 @@
               "properties": {
                 "repository_id": {
                   "const": "branespace"
+                }
+              }
+            }
+          ]
+        },
+        "ollama_provider": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/source_pin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repository_id": {
+                  "const": "provider.ollama"
+                }
+              }
+            }
+          ]
+        },
+        "openai_provider": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/source_pin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repository_id": {
+                  "const": "provider.openai"
+                }
+              }
+            }
+          ]
+        },
+        "public_text_link_filter": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/source_pin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repository_id": {
+                  "const": "provider.public_text_link_filter"
                 }
               }
             }
@@ -100,6 +149,21 @@
               }
             }
           ]
+        },
+        "spatial_local_lexical": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/source_pin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repository_id": {
+                  "const": "spatial.local_lexical"
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -109,15 +173,28 @@
       "required": [
         "digest_protocol",
         "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
         "agentic_engine",
         "memory",
-        "macos_computer_resource"
+        "macos_computer_resource",
+        "spatial_local_lexical"
       ],
       "properties": {
         "digest_protocol": {
           "const": "branespace.release_catalog_tree.v1"
         },
         "core": {
+          "$ref": "#/$defs/catalog"
+        },
+        "ollama_provider": {
+          "$ref": "#/$defs/catalog"
+        },
+        "openai_provider": {
+          "$ref": "#/$defs/catalog"
+        },
+        "public_text_link_filter": {
           "$ref": "#/$defs/catalog"
         },
         "agentic_engine": {
@@ -128,6 +205,9 @@
         },
         "macos_computer_resource": {
           "$ref": "#/$defs/catalog"
+        },
+        "spatial_local_lexical": {
+          "$ref": "#/$defs/catalog"
         }
       }
     },
@@ -136,10 +216,12 @@
       "additionalProperties": false,
       "required": [
         "ollama",
+        "openai",
         "public_text_link_filter",
         "agentic_engine",
         "memory",
-        "macos_computer_resource"
+        "macos_computer_resource",
+        "spatial_local_lexical"
       ],
       "properties": {
         "ollama": {
@@ -152,6 +234,21 @@
               "properties": {
                 "plugin_id": {
                   "const": "ai.branespace.provider.ollama"
+                }
+              }
+            }
+          ]
+        },
+        "openai": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.provider.openai"
                 }
               }
             }
@@ -216,6 +313,21 @@
               }
             }
           ]
+        },
+        "spatial_local_lexical": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.spatial.local_lexical"
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -230,7 +342,8 @@
         "memory_recall",
         "memory_observe",
         "memory_revectorize",
-        "computer_execute"
+        "computer_execute",
+        "spatial_semantic_neighborhood_rank"
       ],
       "properties": {
         "agent_run": {
@@ -310,6 +423,16 @@
             },
             {
               "$ref": "#/$defs/computer_execute_sidecar_role"
+            }
+          ]
+        },
+        "spatial_semantic_neighborhood_rank": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/spatial_semantic_neighborhood_rank_sidecar_role"
             }
           ]
         }
@@ -749,6 +872,29 @@
         },
         "capability_name": {
           "const": "computer.execute"
+        }
+      }
+    },
+    "spatial_semantic_neighborhood_rank_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.spatial.local_lexical.default"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.spatial.local_lexical"
+        },
+        "capability_name": {
+          "const": "spatial.semantic_neighborhood.rank"
+        },
+        "steward_plugin_id": {
+          "const": "ai.branespace.core.spatial_semantics"
+        },
+        "contract_id": {
+          "const": "spatial.semantic_neighborhood.rank.v1"
+        },
+        "contract_digest": {
+          "const": "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056"
         }
       }
     },

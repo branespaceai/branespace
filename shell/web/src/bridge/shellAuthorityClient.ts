@@ -1,5 +1,8 @@
 import { isCanonicalBase64Url32 } from "../bootstrap/launchFragment";
 import type {
+  ShellSessionReattachmentMaterialResponse,
+  ShellSessionReattachmentProof,
+  ShellSessionReattachmentResultResponse,
   ShellAuthorityHandoffResponse,
   WebShellPresenterSessionResponse,
 } from "../contracts/shellAuthority";
@@ -51,6 +54,44 @@ export async function redeemWebShellPresenterHandoff(
     },
   );
   return parseWebShellPresenterSession(payload, shellOrigin);
+}
+
+export async function registerShellSessionReattachment(
+  presenterSessionId: string,
+  authorityToken: string,
+  shellOrigin: string,
+  options: RedemptionOptions = {},
+): Promise<ShellSessionReattachmentMaterialResponse> {
+  const { payload } = await postBootstrapJson(
+    "/api/v1/shell/session-reattachments",
+    {
+      schema_id: "shell.session_reattachment_registration.v1",
+      schema_version: 1,
+      presenter_session_id: requireCanonicalUuid(presenterSessionId),
+    },
+    201,
+    {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${requireOpaqueHeaderToken(authorityToken)}`,
+      },
+    },
+  );
+  return parseShellSessionReattachmentMaterial(payload, shellOrigin);
+}
+
+export async function redeemShellSessionReattachment(
+  proof: ShellSessionReattachmentProof,
+  shellOrigin: string,
+  options: RedemptionOptions = {},
+): Promise<ShellSessionReattachmentResultResponse> {
+  const { payload } = await postBootstrapJson(
+    "/api/v1/shell/session-reattachments/proofs",
+    proof,
+    200,
+    options,
+  );
+  return parseShellSessionReattachmentResult(payload, shellOrigin);
 }
 
 interface BootstrapRequestOptions extends RedemptionOptions {
@@ -162,6 +203,94 @@ function parseWebShellPresenterSession(
   };
 }
 
+function parseShellSessionReattachmentMaterial(
+  payload: unknown,
+  expectedOrigin: string,
+): ShellSessionReattachmentMaterialResponse {
+  const fields = [
+    "schema_id",
+    "schema_version",
+    "reattachment_id",
+    "reattachment_key",
+    "shell_origin",
+    "issued_at",
+    "expires_at",
+  ] as const;
+  if (!isExactRecord(payload, fields)) {
+    throw new Error("Shell reattachment material is invalid.");
+  }
+  if (
+    payload.schema_id !== "shell.session_reattachment.v1" ||
+    payload.schema_version !== 1 ||
+    typeof payload.reattachment_id !== "string" ||
+    !CANONICAL_UUID.test(payload.reattachment_id) ||
+    typeof payload.reattachment_key !== "string" ||
+    !isCanonicalBase64Url32(payload.reattachment_key) ||
+    payload.shell_origin !== expectedOrigin ||
+    typeof payload.issued_at !== "string" ||
+    typeof payload.expires_at !== "string" ||
+    !isCanonicalUtcSeconds(payload.issued_at) ||
+    !isCanonicalUtcSeconds(payload.expires_at) ||
+    Date.parse(payload.expires_at) <= Date.parse(payload.issued_at)
+  ) {
+    throw new Error("Shell reattachment material is invalid.");
+  }
+  return {
+    schemaId: "shell.session_reattachment.v1",
+    schemaVersion: 1,
+    reattachmentId: payload.reattachment_id,
+    reattachmentKey: payload.reattachment_key,
+    shellOrigin: expectedOrigin,
+    issuedAt: payload.issued_at,
+    expiresAt: payload.expires_at,
+  };
+}
+
+function parseShellSessionReattachmentResult(
+  payload: unknown,
+  expectedOrigin: string,
+): ShellSessionReattachmentResultResponse {
+  const fields = [
+    "schema_id",
+    "schema_version",
+    "authorization_scheme",
+    "authority_token",
+    "presenter_session",
+    "reattachment",
+  ] as const;
+  if (
+    !isExactRecord(payload, fields) ||
+    payload.schema_id !== "shell.session_reattachment_result.v1" ||
+    payload.schema_version !== 1 ||
+    payload.authorization_scheme !== "Bearer"
+  ) {
+    throw new Error("Shell reattachment result is invalid.");
+  }
+  const authorityToken = requireOpaqueHeaderToken(payload.authority_token);
+  const presenterSession = parseWebShellPresenterSession(
+    payload.presenter_session,
+    expectedOrigin,
+  );
+  const reattachment = parseShellSessionReattachmentMaterial(
+    payload.reattachment,
+    expectedOrigin,
+  );
+  if (
+    presenterSession.issuedAt !== reattachment.issuedAt ||
+    presenterSession.expiresAt !== reattachment.expiresAt
+  ) {
+    throw new Error("Shell reattachment result is invalid.");
+  }
+  return {
+    schemaId: "shell.session_reattachment_result.v1",
+    schemaVersion: 1,
+    authorizationScheme: "Bearer",
+    authorityToken,
+    presenterSession,
+    reattachment,
+  };
+}
+
 function isCanonicalUtcSeconds(value: string): boolean {
   if (!CANONICAL_TIMESTAMP.test(value)) {
     return false;
@@ -188,6 +317,13 @@ function requireOpaqueHeaderToken(value: unknown): string {
     /\s/.test(value)
   ) {
     throw new Error("Trusted Web Shell authority token is invalid.");
+  }
+  return value;
+}
+
+function requireCanonicalUuid(value: unknown): string {
+  if (typeof value !== "string" || !CANONICAL_UUID.test(value)) {
+    throw new Error("Trusted Web Shell session id is invalid.");
   }
   return value;
 }

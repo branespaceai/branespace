@@ -16,18 +16,24 @@ const VIEW_CREATE_DEADLINE_MS = 5_000;
 const VIEW_MOUNT_DEADLINE_MS = 5_000;
 const VIEW_DISPOSAL_DEADLINE_MS = 2_000;
 
-interface ViewRecord {
-  readonly instance: FrontendViewInstance;
-  readonly descriptor: ResolvedFrontendViewDescriptor;
+interface ViewAttachment {
   readonly abortController: AbortController;
   readonly lifecycle: AsyncDisposalStack;
-  state: FrontendViewSnapshot["state"];
-  active: boolean;
+  readonly container: HTMLElement;
   disposed: boolean;
-  container?: HTMLElement;
   controller?: FrontendViewController;
   mounted?: MountedViewHost;
   load?: Promise<void>;
+}
+
+interface ViewRecord {
+  readonly instance: FrontendViewInstance;
+  readonly descriptor: ResolvedFrontendViewDescriptor;
+  release: Promise<void>;
+  state: FrontendViewSnapshot["state"];
+  active: boolean;
+  disposed: boolean;
+  attachment?: ViewAttachment;
   error?: string;
 }
 
@@ -61,6 +67,21 @@ export class FrontendViewManager {
     return this.#activeViewId;
   }
 
+  setViewTitle(viewId: string, title: string): void {
+    const record = this.#views.get(viewId);
+    const exactTitle = title.trim();
+    if (
+      record === undefined ||
+      record.disposed ||
+      record.state === "closing" ||
+      exactTitle.length === 0
+    ) {
+      return;
+    }
+    record.instance.title = exactTitle;
+    this.emit();
+  }
+
   createView(
     moduleId: string,
     contributionId: string,
@@ -88,8 +109,7 @@ export class FrontendViewManager {
     this.#views.set(id, {
       instance,
       descriptor,
-      abortController: new AbortController(),
-      lifecycle: new AsyncDisposalStack(),
+      release: Promise.resolve(),
       state: "created",
       active: false,
       disposed: false,
@@ -104,17 +124,52 @@ export class FrontendViewManager {
     if (record === undefined || record.disposed) {
       return;
     }
-    if (record.container !== undefined) {
-      if (record.container !== container) {
+    if (record.attachment !== undefined) {
+      if (record.attachment.container !== container) {
         throw new Error(`Frontend view ${viewId} is already attached.`);
       }
       return;
     }
-    record.container = container;
+    const attachment: ViewAttachment = {
+      abortController: new AbortController(),
+      lifecycle: new AsyncDisposalStack(),
+      container,
+      disposed: false,
+    };
+    record.attachment = attachment;
     record.state = "loading";
+    record.error = undefined;
     this.emit();
-    record.load = this.loadView(record);
-    void record.load;
+    attachment.load = this.loadView(record, attachment, record.release);
+    void attachment.load;
+  }
+
+  async detachView(viewId: string, container: HTMLElement): Promise<void> {
+    const record = this.#views.get(viewId);
+    const attachment = record?.attachment;
+    if (
+      record === undefined ||
+      record.disposed ||
+      attachment === undefined ||
+      attachment.container !== container
+    ) {
+      return;
+    }
+    record.attachment = undefined;
+    attachment.disposed = true;
+    attachment.abortController.abort();
+    record.state = "created";
+    record.error = undefined;
+    this.emit();
+    record.release = appendDisposal(
+      record.release,
+      () =>
+        disposeAttachment(
+          attachment,
+          `Frontend view ${viewId} detached attachment`,
+        ),
+    );
+    await record.release;
   }
 
   activateView(viewId: string): void {
@@ -131,11 +186,15 @@ export class FrontendViewManager {
     }
     if (previous !== undefined) {
       previous.active = false;
-      void Promise.resolve(previous.mounted?.deactivate()).catch(() => undefined);
+      void Promise.resolve(previous.attachment?.mounted?.deactivate()).catch(
+        () => undefined,
+      );
     }
     next.active = true;
     this.#activeViewId = viewId;
-    void Promise.resolve(next.mounted?.activate()).catch(() => undefined);
+    void Promise.resolve(next.attachment?.mounted?.activate()).catch(
+      () => undefined,
+    );
     this.emit();
   }
 
@@ -146,44 +205,14 @@ export class FrontendViewManager {
     }
     record.disposed = true;
     record.state = "closing";
-    record.abortController.abort();
-    this.emit();
-
+    const attachment = record.attachment;
+    record.attachment = undefined;
+    if (attachment !== undefined) {
+      attachment.disposed = true;
+      attachment.abortController.abort();
+    }
     const wasActive = this.#activeViewId === viewId;
-    const errors: unknown[] = [];
-    if (record.mounted !== undefined) {
-      try {
-        await disposeWithinDeadline(
-          record.mounted,
-          `Frontend view ${viewId} host disposal`,
-        );
-      } catch (error) {
-        errors.push(error);
-      }
-      record.mounted = undefined;
-      record.controller = undefined;
-    } else if (record.controller !== undefined) {
-      try {
-        await disposeWithinDeadline(
-          record.controller,
-          `Frontend view ${viewId} controller disposal`,
-        );
-      } catch (error) {
-        errors.push(error);
-      }
-      record.controller = undefined;
-    }
-    try {
-      await withDeadline(
-        record.lifecycle.dispose(),
-        VIEW_DISPOSAL_DEADLINE_MS,
-        `Frontend view ${viewId} registration disposal`,
-      );
-    } catch (error) {
-      errors.push(error);
-    }
     this.#views.delete(viewId);
-
     if (wasActive) {
       this.#activeViewId = undefined;
       const next = [...this.#views.values()].at(-1);
@@ -191,7 +220,33 @@ export class FrontendViewManager {
         this.activateView(next.instance.id);
       }
     }
+    // The browser view is a disposable projection. Remove it from the visible
+    // workspace immediately, then finish bounded module cleanup without making
+    // the user wait for an aborted stream or late mount to settle.
     this.emit();
+
+    const errors: unknown[] = [];
+    if (attachment !== undefined) {
+      record.release = appendDisposal(
+        record.release,
+        () =>
+          disposeAttachment(
+            attachment,
+            `Frontend view ${viewId} attachment disposal`,
+          ),
+      );
+      try {
+        await record.release;
+      } catch (error) {
+        errors.push(error);
+      }
+    } else {
+      try {
+        await record.release;
+      } catch (error) {
+        errors.push(error);
+      }
+    }
     if (errors.length === 1) {
       throw errors[0];
     }
@@ -214,20 +269,27 @@ export class FrontendViewManager {
     }
   }
 
-  private async loadView(record: ViewRecord): Promise<void> {
+  private async loadView(
+    record: ViewRecord,
+    attachment: ViewAttachment,
+    priorRelease: Promise<void>,
+  ): Promise<void> {
     const context: FrontendViewContext = {
       view: record.instance,
-      abortSignal: record.abortController.signal,
+      abortSignal: attachment.abortController.signal,
       extensions: {
         createOutlet: (descriptor) =>
-          record.lifecycle.use(
+          attachment.lifecycle.use(
             this.extensions
               .outletApi(record.instance.id)
               .createOutlet(descriptor),
           ),
       },
       setTitle: (title) => {
-        if (record.disposed || title.trim().length === 0) {
+        if (
+          !isCurrentAttachment(record, attachment) ||
+          title.trim().length === 0
+        ) {
           return;
         }
         record.instance.title = title;
@@ -238,6 +300,10 @@ export class FrontendViewManager {
     let controllerPromise: Promise<FrontendViewController> | undefined;
     let mountPromise: Promise<MountedViewHost> | undefined;
     try {
+      await priorRelease;
+      if (!isCurrentAttachment(record, attachment)) {
+        return;
+      }
       controllerPromise = this.modules.createView(
         record.instance.moduleId,
         record.instance.contributionId,
@@ -248,38 +314,38 @@ export class FrontendViewManager {
         VIEW_CREATE_DEADLINE_MS,
         `Frontend view ${record.instance.id} creation`,
       );
-      if (record.disposed) {
+      if (!isCurrentAttachment(record, attachment)) {
         await disposeWithinDeadline(
           controller,
           `Frontend view ${record.instance.id} late-controller disposal`,
         );
         return;
       }
-      record.controller = controller;
+      attachment.controller = controller;
       const host = this.hosts.resolve(record.instance.hostId);
       if (host === undefined) {
         throw new Error("Required frontend presentation host is unavailable.");
       }
-      const container = record.container;
-      if (container === undefined) {
-        throw new Error("Frontend view mount target is unavailable.");
-      }
-      record.controller = undefined;
-      mountPromise = host.mount({ container, controller, context });
+      attachment.controller = undefined;
+      mountPromise = host.mount({
+        container: attachment.container,
+        controller,
+        context,
+      });
       const mounted = await withDeadline(
         mountPromise,
         VIEW_MOUNT_DEADLINE_MS,
         `Frontend view ${record.instance.id} mount`,
       );
       mountPromise = undefined;
-      if (record.disposed) {
+      if (!isCurrentAttachment(record, attachment)) {
         await disposeWithinDeadline(
           mounted,
           `Frontend view ${record.instance.id} late-mount disposal`,
         );
         return;
       }
-      record.mounted = mounted;
+      attachment.mounted = mounted;
       record.state = "mounted";
       if (record.active) {
         await mounted.activate();
@@ -298,7 +364,7 @@ export class FrontendViewManager {
           )
           .catch(() => undefined);
       } else if (
-        record.controller === undefined &&
+        attachment.controller === undefined &&
         controllerPromise !== undefined
       ) {
         void controllerPromise
@@ -310,25 +376,93 @@ export class FrontendViewManager {
           )
           .catch(() => undefined);
       }
-      if (record.controller !== undefined) {
+      if (attachment.controller !== undefined) {
         await disposeWithinDeadline(
-          record.controller,
+          attachment.controller,
           `Frontend view ${record.instance.id} failed-controller disposal`,
         ).catch(() => undefined);
-        record.controller = undefined;
+        attachment.controller = undefined;
       }
-      if (record.disposed) {
+      if (!isCurrentAttachment(record, attachment)) {
         return;
       }
       record.state = "failed";
       record.error = "Frontend view unavailable.";
-      await record.lifecycle.dispose().catch(() => undefined);
+      await attachment.lifecycle.dispose().catch(() => undefined);
       this.emit();
     }
   }
 
   private emit(): void {
     this.#changed.emit(this.snapshot());
+  }
+}
+
+function isCurrentAttachment(
+  record: ViewRecord,
+  attachment: ViewAttachment,
+): boolean {
+  return (
+    !record.disposed &&
+    !attachment.disposed &&
+    record.attachment === attachment
+  );
+}
+
+function appendDisposal(
+  previous: Promise<void>,
+  dispose: () => Promise<void>,
+): Promise<void> {
+  return previous.then(dispose, async (previousError) => {
+    try {
+      await dispose();
+    } catch (disposalError) {
+      throw new AggregateError(
+        [previousError, disposalError],
+        "Frontend view attachment disposal failed.",
+      );
+    }
+    throw previousError;
+  });
+}
+
+async function disposeAttachment(
+  attachment: ViewAttachment,
+  label: string,
+): Promise<void> {
+  const errors: unknown[] = [];
+  if (attachment.mounted !== undefined) {
+    const mounted = attachment.mounted;
+    attachment.mounted = undefined;
+    attachment.controller = undefined;
+    try {
+      await disposeWithinDeadline(mounted, `${label} host`);
+    } catch (error) {
+      errors.push(error);
+    }
+  } else if (attachment.controller !== undefined) {
+    const controller = attachment.controller;
+    attachment.controller = undefined;
+    try {
+      await disposeWithinDeadline(controller, `${label} controller`);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  try {
+    await withDeadline(
+      attachment.lifecycle.dispose(),
+      VIEW_DISPOSAL_DEADLINE_MS,
+      `${label} registration`,
+    );
+  } catch (error) {
+    errors.push(error);
+  }
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `${label} failed.`);
   }
 }
 

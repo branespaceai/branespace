@@ -30,13 +30,13 @@ philosophy](VISION.md) for the fuller reasoning behind that direction.
 
 The first production-engineering milestone is complete, covering a deliberately
 narrow end-to-end local stack: durable state, plugin contracts, permissions,
-model and Memory bindings, synchronous sequential agent runs, trusted-host
-computer use, restart inspection, and stopped-node recovery.
+model and Memory bindings, synchronous sequential agent runs, Core-owned
+durable Agentic sessions, trusted-host computer use, restart inspection, and
+stopped-node recovery.
 
 This repository is still an **early source preview**, not a generally supported
 public release:
 
-- public distribution is not authorized until licensing terms are selected;
 - the verified pretag envelope is macOS 26.5.2 build 25F84, arm64, with
   CPython 3.14.5 and exact pinned Core and plugin revisions;
 - supported HTTP access is loopback-only;
@@ -60,22 +60,30 @@ can:
 - persist events, branes, typed relations, objects, settings, Jobs, Runs, and
   Moves in the local substrate;
 - discover plugin source manifests and manage durable plugin lifecycle state;
+- explicitly probe, trust, enable, and browse official or custom plugin-registry
+  sources without granting them package-install authority;
 - inspect capabilities, bindings, permissions, connections, and runtime state;
 - create and inspect local conversation graphs and bounded context windows;
+- submit, reopen, rename, archive, cancel, and inspect durable Agentic sessions
+  from the CLI or the disposable Web Shell projection;
 - run model, Memory, computer, and sequential-agent paths when their exact
   providers and authorities are configured;
+- save inference and embedding targets independently, including cloud
+  inference with local, self-hosted, or organization-plugin embeddings;
 - operate the authenticated local HTTP surface and its Web Shell integration
   contract; and
 - create, independently verify, and restore stopped-node snapshots.
 
-The source tree also includes declarations for future and test-only providers.
-A manifest in `plugins/` is not proof that a provider is installed, activated,
-trusted, configured, or production-qualified.
+The top-level `plugins/` catalog contains only inert Core contract stewards.
+Concrete first-party providers live in independently versioned repositories;
+conformance-only providers live under `tests/fixtures/plugin_catalog`. A
+manifest in any source catalog is not proof that a provider is installed,
+activated, trusted, configured, or production-qualified.
 
 ## Quick start
 
-Core requires Python 3.14; this repository pins Python 3.14.5. Until a licensed
-public package exists, start from a source checkout:
+Core requires Python 3.14; this repository pins Python 3.14.5. Until a public
+package is published, start from a source checkout:
 
 ```sh
 python3.14 -m venv .venv
@@ -103,6 +111,111 @@ branespace plugins list \
 
 This combines inert source discovery with durable lifecycle inspection. It
 does not import plugin runtime modules or activate anything.
+
+### Configure a plugin registry source
+
+Registry recommendations are local metadata: listing them does not contact the
+official service or create durable state. Probe a source explicitly, inspect
+the presented identity digest and key fingerprints, then add it with those
+exact confirmed values:
+
+```sh
+branespace plugin-registries list --home "$BRANESPACE_DEMO_HOME"
+branespace plugin-registries probe \
+  --base-url https://registry.branespace.ai
+```
+
+Run `branespace plugin-registries add --help` for the confirmation fields, and
+`plugin-registries catalog` to browse an enabled source. This R&D slice does
+not acquire or install registry packages; plugin lifecycle commands continue
+to operate only on compatible material already present in an explicit local
+source catalog.
+
+### Plan or apply first-run onboarding from the CLI
+
+CLI and Web onboarding are consumers of the same transport-neutral application
+service. Compile a plan without changing local state:
+
+```sh
+branespace onboarding plan \
+  --inference-provider ollama \
+  --inference-model qwen3:8b \
+  --embedding-provider ollama \
+  --embedding-model pplx-embed-context-v1-4B
+```
+
+Apply it only after the required plugin repositories are present in the exact
+source roots supplied to the command:
+
+```sh
+branespace onboarding apply \
+  --home "$BRANESPACE_DEMO_HOME" \
+  --plugin-source-root plugins \
+  --plugin-source-root /absolute/path/to/branespace_plugins \
+  --inference-provider ollama \
+  --inference-model qwen3:8b \
+  --embedding-provider ollama \
+  --embedding-model pplx-embed-context-v1-4B
+```
+
+Cloud-provider secret values are accepted only through the bounded
+`--secrets-json-stdin` input, never as command arguments. The apply command
+reports completed steps, stops on an uncertain outcome, and must not be blindly
+replayed; inspect `branespace onboarding status` first.
+
+### Use a local development registry
+
+The public Web repository's Registry app runs its Cloudflare Worker bindings
+against Wrangler's persistent local D1/R2-compatible state. Start that app at
+`http://127.0.0.1:5179`, then opt one Branespace process into the loopback
+recommendation:
+
+```sh
+export BRANESPACE_DEVELOPMENT_MODE=1
+export BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179
+
+branespace plugin-registries list --home "$BRANESPACE_DEMO_HOME"
+branespace plugin-registries probe \
+  --base-url http://127.0.0.1:5179 \
+  --allow-insecure-http
+```
+
+The environment changes only the uncontacted recommendation; it does not trust,
+persist, or contact the source. The developer must still confirm the presented
+identity and add it explicitly. Core does not scan sibling repositories, so
+local lifecycle and onboarding commands still need explicit source roots.
+Production keeps the official HTTPS recommendation in source; CI does not
+rewrite it.
+
+Port `5179` is only the Registry website and metadata service. For the browser
+UI, also run Core on `8774` and the separately pinned Web Shell on `5173`, then
+open the one-time trusted launch URL printed by Core. The exact three-process
+commands and the optional local docs process are documented in
+[Plugin workspace and local Registry development](docs/development/plugin-workspace-and-local-registry.md).
+The Registry uses a strict port: if a second launch reports that `5179` is
+already in use, verify and reuse the expected healthy Registry instead of
+moving it to an arbitrary port.
+The root Shell path is the product and includes user-facing System management
+for registries, plugins, settings, and profiles. The separate `/developer/`
+application path is reserved for Core diagnostics and does not duplicate the
+product's System manager.
+
+### Import a local artifact
+
+Import one exact regular file into the local content-addressed object store and
+canonical artifact graph without sending it to a model provider:
+
+```sh
+branespace artifacts import /absolute/path/to/document.pdf \
+  --home "$BRANESPACE_DEMO_HOME" \
+  --plugin-source-root plugins
+```
+
+The product Shell exposes the same bounded local operation for browser-selected
+files and images. The initially shipped model-only Agent profile remains
+text-only and cannot consume these artifacts; the Shell blocks that
+composition instead of inlining bytes, leaking a host path, or implying model
+egress that has not been authorized.
 
 ### Create a durable conversation object
 
@@ -227,8 +340,13 @@ Local-first is the default, not an absolute security claim.
   references; supported vault backends hold the values.
 - The supported server binds to loopback. Core does not provide TLS termination
   or a supported remote-network boundary in this release.
-- Model selection is an egress decision. Cloud providers receive the request
-  data sent to them; locally hosted providers can keep that path local.
+- Inference and embedding selection are independent egress decisions. Cloud
+  providers receive the request data sent to them; locally hosted providers
+  can keep either path local.
+- Registry discovery and catalog browsing are explicit network-egress
+  decisions. Core validates and proxies the selected endpoint; the browser
+  does not contact registry origins directly, and registry credentials are not
+  accepted by this anonymous-browsing milestone.
 - Trusted-host computer execution can act with the current user's authority.
   Approval and capability mediation are not an operating-system sandbox.
 - Do not install unreviewed or hostile plugins. Use a dedicated OS account or
@@ -248,17 +366,41 @@ Memory content, raw computer output, or live handoff tokens in reports.
   Codex and other coding agents.
 - [Security policy](.github/SECURITY.md) — trust model, reporting, and security
   non-claims.
+- [Plugin-authored construction operators](docs/development/plugin-construction-operators.md)
+  — the SDK and trusted local CLI for construction history / Linear Operators
+  Stack participation.
 - [Release operations](docs/release/README.md) — installation, verification,
   recovery, and versioned operator contracts.
 - [Web Shell development](shell/web/README.md) — the separate local frontend
   development loop.
 
+## License
+
+Unless otherwise noted, this repository is licensed under the **GNU Affero
+General Public License, version 3 only** (`AGPL-3.0-only`). See
+[`LICENSE`](LICENSE) and [`LICENSING.md`](LICENSING.md).
+
+The AGPL keeps the main Branespace system open, including covered modified
+versions offered to users over a network. The project may publish genuinely
+standalone SDK, protocol, schema, and client packages under the Apache License
+2.0 when those package boundaries are declared explicitly.
+
+No blanket proprietary-plugin exception is currently granted. Official
+first-party in-process plugins use `AGPL-3.0-only`; the licensing of independent
+third-party plugins depends on their own license and technical integration
+boundary.
+
+Separate commercial licenses may be available from the copyright holder for
+organizations that need proprietary distribution or embedding terms. Contact
+`licensing@branespace.ai`.
+
+The Branespace name and logos are not licensed for misleading or unofficial
+branding. A separate trademark policy will govern use of the project marks.
+
 ## Contributing
 
-There is not yet a public contribution or licensing policy. Public visibility
-does not by itself grant permission to copy, modify, or redistribute the code.
-Internal contributors should follow the development workflow above, preserve
-the plugin and kernel boundaries, and keep each change narrowly scoped.
-
-When public licensing and contribution terms are selected, this section should
-link to the resulting `CONTRIBUTING.md` and code of conduct.
+Public contributions are welcome after the project publishes its contributor
+agreement and contribution policy. Until then, please open issues and design
+discussions rather than submitting non-trivial code intended for merge. This
+preserves clear copyright provenance and the project's ability to maintain both
+the public AGPL release and separate commercial licensing.

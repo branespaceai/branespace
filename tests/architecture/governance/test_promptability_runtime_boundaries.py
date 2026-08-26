@@ -289,7 +289,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(
             ast.unparse(promptability_call.keywords[2].value),
-            "self._runtime_loading_result",
+            "None if self._runtime_loading_result is None else "
+            "current_runtime_loading_result(self._runtime_loading_result)",
         )
         self.assertEqual(
             tuple(
@@ -349,22 +350,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
             PACKAGE_ROOT / "app/server/application/main.py",
             PACKAGE_ROOT / "app/server/features/permissions/composition.py",
-            PACKAGE_ROOT / "app" / "cli" / "capabilities.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py",
             HTTP_FEATURES_ROOT / "permissions/contracts.py",
             HTTP_APPLICATION_ROOT / "services.py",
             HTTP_FEATURES_ROOT / "permissions/schemas.py",
-        } | {PACKAGE_ROOT / "app/cli/rendering_permissions.py"}
+        } | {PACKAGE_ROOT / "app/cli/presenters/rendering_permissions.py"}
         allowed_recovery_paths = {
             PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
             PACKAGE_ROOT / "app/server/application/main.py",
             PACKAGE_ROOT / "app/server/features/permissions/composition.py",
-            PACKAGE_ROOT / "app" / "cli" / "capabilities.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py",
             HTTP_FEATURES_ROOT / "permissions/contracts.py",
             HTTP_APPLICATION_ROOT / "services.py",
             HTTP_FEATURES_ROOT / "permissions/schemas.py",
-        } | {PACKAGE_ROOT / "app/cli/rendering_permissions.py"}
+        } | {PACKAGE_ROOT / "app/cli/presenters/rendering_permissions.py"}
         forbidden_everywhere_symbols = (
             "permission_prompt",
             "permission_prompts",

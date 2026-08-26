@@ -22,7 +22,11 @@ from branespace.app.services.agent_run_composition_presets import (
     replace_agent_run_composition_preset,
     set_default_agent_run_composition_preset,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.agent_run_composition_presets.contracts import (
     AgentRunCompositionPresetDefaultMutationProjection,
@@ -46,7 +50,7 @@ class AppAgentRunCompositionPresetEndpoint:
         *,
         app_home: Path | None,
         plugin_source_roots: Iterable[str | Path],
-        runtime_snapshot: PluginRuntimeLoadingResult,
+        runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -253,7 +257,7 @@ class AppAgentRunCompositionPresetEndpoint:
             result,
             home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
-            runtime_snapshot=self._runtime_snapshot,
+            runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),
         )
         return _preset_projection(result, availability)
 

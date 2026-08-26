@@ -30,6 +30,9 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    provider_failure_code_or_default,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     ModelInferenceContractValidationError,
@@ -201,7 +204,7 @@ def finalize_composite_model_delegation(
             invocation_reason=BOUND_MODEL_INFERENCE_FAILED_REASON,
             response_envelope=None,
             provider_error_type=PROVIDER_FAILED_ERROR_TYPE,
-            provider_error_reason=BOUND_MODEL_INFERENCE_FAILED_REASON,
+            provider_error_reason=provider_failure_code_or_default(None),
             response_error=None,
         )
 
@@ -290,7 +293,7 @@ def fail_composite_model_delegation(
         invocation_reason=PROVIDER_FAILED_REASON,
         response_envelope=None,
         provider_error_type=PROVIDER_FAILED_ERROR_TYPE,
-        provider_error_reason=PROVIDER_FAILED_REASON,
+        provider_error_reason=provider_failure_code_or_default(result.provider_error_reason),
         response_error=None,
     )
     record_terminal_event_best_effort(

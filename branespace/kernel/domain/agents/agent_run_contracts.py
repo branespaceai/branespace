@@ -21,6 +21,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_BINDING_SCHEMA_ID,
     AGENT_RUN_BINDING_SCHEMA_VERSION,
     AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_CONTEXTUAL_REQUEST_FIELDS,
     AGENT_RUN_DIRECT_COMMAND_AUTHORITY_MODE,
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_INITIATOR_FIELDS,
@@ -51,6 +52,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     _require_fixed_text,
     _require_required_fields,
     _require_schema_version,
+    _require_supported_single_move_execution_profile,
     _required_digest,
     _required_text,
     _validate_agent_provider_binding,
@@ -63,6 +65,10 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_COMPOSITE_MODEL,
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    ContextualModelInferenceContractValidationError,
+    ContextualModelInferenceRequest,
 )
 from branespace.kernel.domain.substrate.events import (
     EventValidationError,
@@ -140,6 +146,26 @@ class AgentRunRequest:
 
     @classmethod
     def from_payload(cls, payload: Any) -> AgentRunRequest:
+        return cls(payload)
+
+    @property
+    def text_goals(self) -> tuple[str, ...]:
+        return tuple(block["text"] for block in self.payload["goal"])
+
+
+@dataclass(frozen=True)
+class AgentRunContextualRequest:
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "payload",
+            validate_agent_run_contextual_request_payload(self.payload),
+        )
+
+    @classmethod
+    def from_payload(cls, payload: Any) -> AgentRunContextualRequest:
         return cls(payload)
 
     @property
@@ -287,12 +313,13 @@ class AgentRunBinding:
         selected_model_id: str,
         model_authority_scope_digest: str,
         runtime_requirement_digest: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     ) -> AgentRunBinding:
         return cls(
             {
                 "schema_id": AGENT_RUN_BINDING_SCHEMA_ID,
                 "schema_version": AGENT_RUN_BINDING_SCHEMA_VERSION,
-                "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+                "execution_profile": execution_profile,
                 "agent_provider": {
                     "role": AGENT_RUN_AGENT_PROVIDER_ROLE,
                     "provider_id": agent_provider_id,
@@ -346,6 +373,7 @@ class AgentRunAuthorityScope:
         agent_provider_plugin_id: str,
         model_authority_scope: ModelInferenceAuthorityScope,
         binding: AgentRunBinding,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     ) -> AgentRunAuthorityScope:
         if not isinstance(model_authority_scope, ModelInferenceAuthorityScope):
             raise AgentRunContractValidationError(
@@ -359,6 +387,10 @@ class AgentRunAuthorityScope:
             model_authority_scope=model_authority_scope,
             binding=binding,
         )
+        if execution_profile != binding.payload["execution_profile"]:
+            raise AgentRunContractValidationError(
+                "agent authority execution profile does not match binding."
+            )
         return cls(
             {
                 "schema_version": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_VERSION,
@@ -368,7 +400,7 @@ class AgentRunAuthorityScope:
                     "provider_class": AGENT_RUN_AGENT_PROVIDER_CLASS,
                     "direct_egress_class": AGENT_RUN_AGENT_DIRECT_EGRESS_CLASS,
                 },
-                "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+                "execution_profile": execution_profile,
                 "model_authority_scope": model_authority_scope.payload,
                 "binding_digest": binding.digest,
             }
@@ -453,6 +485,38 @@ def validate_agent_run_request_payload(payload: Any) -> Mapping[str, Any]:
     return freeze_json_like(contract_payload)
 
 
+def validate_agent_run_contextual_request_payload(payload: Any) -> Mapping[str, Any]:
+    contract_payload = _json_object(payload, "contextual agent run request")
+    _require_exact_fields(
+        contract_payload,
+        AGENT_RUN_CONTEXTUAL_REQUEST_FIELDS,
+        "contextual agent run request",
+    )
+    _require_schema_version(
+        contract_payload["schema_version"],
+        AGENT_RUN_REQUEST_SCHEMA_VERSION,
+        "contextual agent run request",
+    )
+    _validate_text_blocks(contract_payload["goal"], "contextual agent run goal")
+    try:
+        contextual = ContextualModelInferenceRequest.from_payload(
+            {
+                "schema_version": 1,
+                "input": list(contract_payload["goal"]) + list(contract_payload["attachments"]),
+                "generation": {},
+                "metadata": {},
+            }
+        )
+    except ContextualModelInferenceContractValidationError as exc:
+        raise AgentRunContractValidationError(
+            "contextual agent run attachments are invalid."
+        ) from exc
+    if len(contextual.artifact_inputs) != len(contract_payload["attachments"]):
+        raise AgentRunContractValidationError("contextual agent run attachments are invalid.")
+    _require_empty_object(contract_payload["metadata"], "contextual agent run metadata")
+    return freeze_json_like(contract_payload)
+
+
 def validate_agent_run_provider_result_payload(payload: Any) -> Mapping[str, Any]:
     contract_payload = _json_object(payload, "agent run provider result")
     _require_exact_fields(
@@ -502,11 +566,7 @@ def validate_agent_run_runtime_requirement_payload(payload: Any) -> Mapping[str,
     )
     _required_text("provider_id", contract_payload["provider_id"])
     _required_text("provider_plugin_id", contract_payload["provider_plugin_id"])
-    _require_fixed_text(
-        "execution_profile",
-        contract_payload["execution_profile"],
-        AGENT_RUN_EXECUTION_PROFILE,
-    )
+    _require_supported_single_move_execution_profile(contract_payload["execution_profile"])
     _require_fixed_text(
         "required_model_role",
         contract_payload["required_model_role"],
@@ -548,11 +608,7 @@ def validate_agent_run_binding_payload(payload: Any) -> Mapping[str, Any]:
         AGENT_RUN_BINDING_SCHEMA_VERSION,
         "agent run binding",
     )
-    _require_fixed_text(
-        "execution_profile",
-        contract_payload["execution_profile"],
-        AGENT_RUN_EXECUTION_PROFILE,
-    )
+    _require_supported_single_move_execution_profile(contract_payload["execution_profile"])
     agent_provider = _validate_agent_provider_binding(contract_payload["agent_provider"])
     model_provider = _validate_model_provider_binding(contract_payload["model_provider"])
     selected_model_id = _required_text(
@@ -636,11 +692,7 @@ def validate_agent_run_authority_scope_payload(payload: Any) -> Mapping[str, Any
         agent_provider["direct_egress_class"],
         AGENT_RUN_AGENT_DIRECT_EGRESS_CLASS,
     )
-    _require_fixed_text(
-        "execution_profile",
-        contract_payload["execution_profile"],
-        AGENT_RUN_EXECUTION_PROFILE,
-    )
+    _require_supported_single_move_execution_profile(contract_payload["execution_profile"])
     try:
         ModelInferenceAuthorityScope.from_payload(contract_payload["model_authority_scope"])
     except ModelInferenceAuthorityValidationError as exc:

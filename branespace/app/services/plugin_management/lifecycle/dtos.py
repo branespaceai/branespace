@@ -30,6 +30,7 @@ class PluginListEntry:
     lifecycle_state: str | None
     enabled: bool | None
     activated: bool = False
+    activation_failure_code: str | None = None
     runtime_loaded: bool = False
 
 

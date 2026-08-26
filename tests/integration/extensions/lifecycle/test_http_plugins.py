@@ -126,7 +126,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "name": "Enabled Plugin",
                             "version": "0.1.0",
                             "source_discovered": True,
-                            "manifest_path": str(enabled_manifest),
+                            "manifest_path": str(enabled_manifest.resolve()),
                             "source_version": "0.1.0",
                             "source_manifest_digest": source_manifest_digest(
                                 plugin_source_root, enabled_plugin_id
@@ -143,7 +143,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "name": "Source Only Plugin",
                             "version": "0.1.0",
                             "source_discovered": True,
-                            "manifest_path": str(source_only_manifest),
+                            "manifest_path": str(source_only_manifest.resolve()),
                             "source_version": "0.1.0",
                             "source_manifest_digest": source_manifest_digest(
                                 plugin_source_root, source_only_plugin_id
@@ -232,7 +232,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "name": "Loaded Plugin",
                         "version": "0.1.0",
                         "source_discovered": True,
-                        "manifest_path": str(manifest_path),
+                        "manifest_path": str(manifest_path.resolve()),
                         "source_version": "0.1.0",
                         "source_manifest_digest": source_manifest_digest(
                             plugin_source_root, plugin_id
@@ -936,7 +936,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "lifecycle_version": "0.1.0",
                             "preflight_state": "eligible",
                             "manifest_version": "0.1.0",
-                            "manifest_path": str(manifest_path),
+                            "manifest_path": str(manifest_path.resolve()),
                             "blockers": [],
                         }
                     ],

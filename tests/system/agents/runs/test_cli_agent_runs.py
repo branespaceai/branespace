@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.cli.main import main, parse_args
-from branespace.app.cli.sequential_agent_runs import (
+from branespace.app.cli.sequential.sequential_agent_runs import (
     sequential_agent_run_prepare_request_from_args,
 )
 from branespace.app.services.agent_runs.core import (
@@ -353,7 +353,7 @@ class AgentRunCliTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.cli.agents.invoke_agent_run",
+            "branespace.app.cli.commands.agents.invoke_agent_run",
             return_value=result,
         ) as invoke:
             code, stdout, stderr = self.run_cli(
@@ -412,7 +412,7 @@ class AgentRunCliTests(unittest.TestCase):
                     ),
                 )
                 with patch(
-                    "branespace.app.cli.agents.invoke_agent_run",
+                    "branespace.app.cli.commands.agents.invoke_agent_run",
                     return_value=result,
                 ):
                     code, stdout, stderr = self.run_cli(
@@ -477,22 +477,22 @@ class AgentRunCliTests(unittest.TestCase):
         source_root = Path("/tmp/agent-run-cli-plugins")
         cases = (
             (
-                "branespace.app.cli.agents.invoke_agent_run",
+                "branespace.app.cli.commands.agents.invoke_agent_run",
                 self.invoke_args(app_home, source_root),
                 "Agent run invocation failed.\n",
             ),
             (
-                "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile",
+                "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile",
                 ["agent-runs", "inspect", "job-1", "--home", str(app_home)],
                 "Agent run inspection failed.\n",
             ),
             (
-                "branespace.app.cli.agents.grant_agent_run_authority",
+                "branespace.app.cli.commands.agents.grant_agent_run_authority",
                 self.agent_authority_args("grant", app_home, source_root),
                 "Agent run authority grant failed.\n",
             ),
             (
-                "branespace.app.cli.agents.revoke_agent_run_authority",
+                "branespace.app.cli.commands.agents.revoke_agent_run_authority",
                 self.agent_authority_args("revoke", app_home, source_root),
                 "Agent run authority revoke failed.\n",
             ),
@@ -684,7 +684,7 @@ class AgentRunCliTests(unittest.TestCase):
             reason_code=None,
         )
         with patch(
-            "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile",
+            "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile",
             return_value=dispatched,
         ) as inspect:
             code, stdout, stderr = self.run_cli(
@@ -735,7 +735,7 @@ class AgentRunCliTests(unittest.TestCase):
                     page_limit=page_limit,
                 ),
                 patch(
-                    "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile"
+                    "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile"
                 ) as inspect,
             ):
                 code, stdout, stderr = self.run_cli(
@@ -786,7 +786,7 @@ class AgentRunCliTests(unittest.TestCase):
             reason_code=None,
         )
         with patch(
-            "branespace.app.cli.sequential_agent_runs.inspect_agent_run_by_profile",
+            "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile",
             return_value=dispatched,
         ):
             code, stdout, stderr = self.run_cli(

@@ -267,9 +267,7 @@ def identity_body(entry: dict[str, Any] | None = None, *, source: bool = True) -
     if entry is None:
         return {
             "expected_source_version": "0.1.0" if source else None,
-            "expected_source_manifest_digest": (
-                "sha256:" + "a" * 64 if source else None
-            ),
+            "expected_source_manifest_digest": ("sha256:" + "a" * 64 if source else None),
             "expected_lifecycle_version": None,
             "expected_lifecycle_state": None,
         }

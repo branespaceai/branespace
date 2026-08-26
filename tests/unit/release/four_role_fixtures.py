@@ -38,10 +38,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 def lock_fixture() -> dict[str, object]:
     plugin_ids = {
         "ollama": "ai.branespace.provider.ollama",
+        "openai": "ai.branespace.provider.openai",
         "public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         "agentic_engine": "ai.branespace.core.agentic_engine",
         "memory": "ai.branespace.memory.local_vector",
         "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
+        "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
     }
     plugins = {
         role: {
@@ -82,6 +84,11 @@ def lock_fixture() -> dict[str, object]:
             "computer.execute",
             COMPUTER_PROVIDER_ID,
         ),
+        "spatial_semantic_neighborhood_rank": (
+            "spatial_local_lexical",
+            "spatial.semantic_neighborhood.rank",
+            "ai.branespace.spatial.local_lexical.default",
+        ),
     }
     sidecars: dict[str, object] = {}
     for role, (plugin_role, capability, provider_id) in sidecar_specs.items():
@@ -111,6 +118,18 @@ def lock_fixture() -> dict[str, object]:
         },
         "source_pins": {
             "core": {"repository_id": "branespace", "commit": commit("core")},
+            "ollama_provider": {
+                "repository_id": "provider.ollama",
+                "commit": commit("ollama-provider"),
+            },
+            "openai_provider": {
+                "repository_id": "provider.openai",
+                "commit": commit("openai-provider"),
+            },
+            "public_text_link_filter": {
+                "repository_id": "provider.public_text_link_filter",
+                "commit": commit("public-text-link-filter"),
+            },
             "agentic_engine": {
                 "repository_id": "agentic_engine",
                 "commit": commit("agentic-engine"),
@@ -120,10 +139,26 @@ def lock_fixture() -> dict[str, object]:
                 "repository_id": "agentic_computer_resource_local",
                 "commit": commit("computer"),
             },
+            "spatial_local_lexical": {
+                "repository_id": "spatial.local_lexical",
+                "commit": commit("spatial-local-lexical"),
+            },
         },
         "catalogs": {
             "digest_protocol": "branespace.release_catalog_tree.v1",
             "core": {"bundle_path": "catalogs/core", "tree_sha256": digest(b"core")},
+            "ollama_provider": {
+                "bundle_path": "catalogs/ollama-provider",
+                "tree_sha256": digest(b"ollama-provider"),
+            },
+            "openai_provider": {
+                "bundle_path": "catalogs/openai-provider",
+                "tree_sha256": digest(b"openai-provider"),
+            },
+            "public_text_link_filter": {
+                "bundle_path": "catalogs/public-text-link-filter",
+                "tree_sha256": digest(b"public-text-link-filter"),
+            },
             "agentic_engine": {
                 "bundle_path": "catalogs/agentic-engine",
                 "tree_sha256": digest(b"agentic-engine"),
@@ -132,6 +167,10 @@ def lock_fixture() -> dict[str, object]:
             "macos_computer_resource": {
                 "bundle_path": "catalogs/macos-computer",
                 "tree_sha256": digest(b"computer"),
+            },
+            "spatial_local_lexical": {
+                "bundle_path": "catalogs/spatial-local-lexical",
+                "tree_sha256": digest(b"spatial-local-lexical"),
             },
         },
         "plugins": plugins,

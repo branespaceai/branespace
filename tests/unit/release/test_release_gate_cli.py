@@ -6,9 +6,109 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import release
+from tools.release_gate_runner.coordinates import RolePaths
+from tools.web_shell_acceptance import WebShellAcceptanceSpec
 
 
 class ReleaseGateCliTests(unittest.TestCase):
+    def test_web_shell_acceptance_cli_is_fixed_and_has_no_caller_runner(self) -> None:
+        argv = (
+            "web-shell-acceptance",
+            "--runtime-pin",
+            "a" * 40,
+            "--compatibility-lock",
+            "/private/tmp/lock.json",
+            "--core-wheel",
+            "/private/tmp/core.whl",
+            "--core-artifact-directory",
+            "/private/tmp/artifacts",
+            "--dependency-wheelhouse",
+            "/private/tmp/wheelhouse",
+            "--shell-archive",
+            "/private/tmp/shell.tar.gz",
+            "--shell-compatibility",
+            "/private/tmp/shell-compatibility.json",
+            "--expected-shell-compatibility-sha256",
+            "sha256:" + ("b" * 64),
+            "--node-executable",
+            "/private/tmp/node",
+            "--npm-cli",
+            "/private/tmp/npm-cli.js",
+            "--npm-cache",
+            "/private/tmp/npm-cache",
+            "--integration-contract",
+            "/private/tmp/integration-v2.md",
+            "--accessibility-review",
+            "/private/tmp/accessibility.json",
+            "--accessibility-review-signature",
+            "/private/tmp/accessibility.sig",
+            "--rollback-record",
+            "/private/tmp/rollback.json",
+            "--diagnostic-dir",
+            "/private/tmp/diagnostics/cases",
+            "--ollama-provider-repository",
+            "/private/tmp/ollama",
+            "--openai-provider-repository",
+            "/private/tmp/openai",
+            "--public-text-link-filter-repository",
+            "/private/tmp/public-text",
+            "--spatial-local-lexical-repository",
+            "/private/tmp/spatial",
+            "--agentic-engine-repository",
+            "/private/tmp/agentic",
+            "--memory-repository",
+            "/private/tmp/memory",
+            "--macos-computer-repository",
+            "/private/tmp/computer",
+            "--result",
+            "/private/tmp/result.json",
+        )
+        with patch.object(
+            release,
+            "run_web_shell_acceptance",
+            return_value=Path("/private/tmp/result.json"),
+        ) as run:
+            self.assertEqual(release.main(argv), 0)
+
+        run.assert_called_once_with(
+            WebShellAcceptanceSpec(
+                runtime_pin="a" * 40,
+                compatibility_lock=Path("/private/tmp/lock.json"),
+                core_wheel=Path("/private/tmp/core.whl"),
+                core_artifact_directory=Path("/private/tmp/artifacts"),
+                dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
+                shell_archive=Path("/private/tmp/shell.tar.gz"),
+                shell_compatibility=Path("/private/tmp/shell-compatibility.json"),
+                expected_shell_compatibility_sha256="sha256:" + ("b" * 64),
+                node_executable=Path("/private/tmp/node"),
+                npm_cli=Path("/private/tmp/npm-cli.js"),
+                npm_cache=Path("/private/tmp/npm-cache"),
+                integration_contract=Path("/private/tmp/integration-v2.md"),
+                accessibility_review=Path("/private/tmp/accessibility.json"),
+                accessibility_review_signature=Path("/private/tmp/accessibility.sig"),
+                rollback_record=Path("/private/tmp/rollback.json"),
+                diagnostic_directory=Path("/private/tmp/diagnostics/cases"),
+                repositories={
+                    "ollama_provider": Path("/private/tmp/ollama"),
+                    "openai_provider": Path("/private/tmp/openai"),
+                    "public_text_link_filter": Path("/private/tmp/public-text"),
+                    "spatial_local_lexical": Path("/private/tmp/spatial"),
+                    "agentic_engine": Path("/private/tmp/agentic"),
+                    "memory": Path("/private/tmp/memory"),
+                    "macos_computer": Path("/private/tmp/computer"),
+                },
+                result=Path("/private/tmp/result.json"),
+            )
+        )
+        with (
+            patch("sys.stderr", new_callable=io.StringIO),
+            self.assertRaises(SystemExit) as failure,
+        ):
+            release._build_parser().parse_args(
+                (*argv, "--browser-matrix-runner", "/private/tmp/runner")
+            )
+        self.assertEqual(failure.exception.code, 2)
+
     def test_main_delegates_the_installed_agentic_engine_suite(self) -> None:
         runtime_pin = "a" * 40
         argv = (
@@ -17,6 +117,10 @@ class ReleaseGateCliTests(unittest.TestCase):
             runtime_pin,
             "--dependency-wheelhouse",
             "/private/tmp/wheelhouse",
+            "--openai-provider-repository",
+            "/private/tmp/openai",
+            "--ollama-provider-repository",
+            "/private/tmp/ollama",
             "--artifact-dir",
             "/private/tmp/artifacts",
         )
@@ -28,6 +132,25 @@ class ReleaseGateCliTests(unittest.TestCase):
             runtime_pin=runtime_pin,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=Path("/private/tmp/artifacts"),
+            openai_provider_repository=Path("/private/tmp/openai"),
+            ollama_provider_repository=Path("/private/tmp/ollama"),
+        )
+        roles = RolePaths(*(Path(f"/private/tmp/role-{index}") for index in range(8)))
+        self.assertEqual(
+            roles.pinned_roles(
+                gate_id="agentic_engine_test_suite",
+                working_role="agentic_engine",
+                final_gate=False,
+            ),
+            ("core_runtime", "agentic_engine", "openai_provider", "ollama_provider"),
+        )
+        self.assertEqual(
+            roles.pinned_roles(
+                gate_id="macos_computer_test_suite",
+                working_role="macos_computer",
+                final_gate=False,
+            ),
+            ("core_runtime", "macos_computer"),
         )
 
     def test_main_delegates_the_installed_macos_computer_suite(self) -> None:
@@ -49,6 +172,27 @@ class ReleaseGateCliTests(unittest.TestCase):
             runtime_pin=runtime_pin,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=Path("/private/tmp/artifacts"),
+        )
+
+    def test_main_delegates_the_composite_plugin_boundary_suite(self) -> None:
+        runtime_pin = "a" * 40
+        argv = (
+            "plugin-boundary-tests",
+            "--runtime-pin",
+            runtime_pin,
+            "--public-text-link-filter-repository",
+            "/private/tmp/public-text-link-filter",
+            "--spatial-local-lexical-repository",
+            "/private/tmp/spatial-local-lexical",
+        )
+
+        with patch.object(release, "run_plugin_boundary_tests") as run:
+            self.assertEqual(release.main(argv), 0)
+
+        run.assert_called_once_with(
+            runtime_pin=runtime_pin,
+            public_text_link_filter_repository=Path("/private/tmp/public-text-link-filter"),
+            spatial_local_lexical_repository=Path("/private/tmp/spatial-local-lexical"),
         )
 
     def test_parser_exposes_the_closed_offline_install_surfaces(self) -> None:
@@ -168,6 +312,14 @@ class ReleaseGateCliTests(unittest.TestCase):
             "/private/tmp/runtime/bin/python",
             "--external-python",
             "/private/tmp/runtime/bin/python",
+            "--ollama-provider-repository",
+            "/private/tmp/ollama",
+            "--openai-provider-repository",
+            "/private/tmp/openai",
+            "--public-text-link-filter-repository",
+            "/private/tmp/public-text-link-filter",
+            "--spatial-local-lexical-repository",
+            "/private/tmp/spatial-local-lexical",
             "--agentic-engine-repository",
             "/private/tmp/engine",
             "--memory-repository",
@@ -219,6 +371,14 @@ class ReleaseGateCliTests(unittest.TestCase):
             "/private/tmp/python",
             "--external-python",
             "/private/tmp/python",
+            "--ollama-provider-repository",
+            "/private/tmp/ollama",
+            "--openai-provider-repository",
+            "/private/tmp/openai",
+            "--public-text-link-filter-repository",
+            "/private/tmp/public-text-link-filter",
+            "--spatial-local-lexical-repository",
+            "/private/tmp/spatial-local-lexical",
             "--agentic-engine-repository",
             "/private/tmp/engine",
             "--memory-repository",
@@ -239,11 +399,25 @@ class ReleaseGateCliTests(unittest.TestCase):
             runtime_pin="a" * 40,
             runtime_python=Path("/private/tmp/python"),
             external_python=Path("/private/tmp/python"),
+            ollama_provider_repository=Path("/private/tmp/ollama"),
+            openai_provider_repository=Path("/private/tmp/openai"),
+            public_text_link_filter_repository=Path("/private/tmp/public-text-link-filter"),
+            spatial_local_lexical_repository=Path("/private/tmp/spatial-local-lexical"),
             agentic_engine_repository=Path("/private/tmp/engine"),
             memory_repository=Path("/private/tmp/memory"),
             macos_computer_repository=Path("/private/tmp/computer"),
             artifact_directory=None,
             verified_rebuild_directory=None,
+            web_shell_archive=None,
+            web_shell_compatibility=None,
+            expected_web_shell_compatibility_sha256=None,
+            node_executable=None,
+            npm_cli=None,
+            npm_cache=None,
+            web_shell_integration_contract=None,
+            accessibility_review=None,
+            accessibility_review_signature=None,
+            rollback_record=None,
         )
 
 

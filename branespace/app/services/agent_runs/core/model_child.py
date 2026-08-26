@@ -44,8 +44,10 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    provider_failure_code_or_default,
+)
 from branespace.kernel.domain.models.model_inference import (
-    MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
     ModelInferenceContractValidationError,
     ModelInferenceResponse,
@@ -76,6 +78,7 @@ def execute_strict_model_child(
     intent_actor_id: str,
     intent_payload_factory: Callable[[str], Mapping[str, Any]],
     pre_provider_revalidation: Callable[[], str | None] | None = None,
+    activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
 ) -> AgentRunBoundModelAttemptResult:
     request = prepared.request_envelope
     child_invocation_id = getattr(request, "invocation_id", None)
@@ -128,11 +131,22 @@ def execute_strict_model_child(
             intent_event=intent,
         )
 
+    model_activity_sink = None
+    if activity_sink is not None:
+
+        def emit_model_activity(kind: str, payload: Mapping[str, Any]) -> None:
+            if kind != "output_text_delta":
+                raise ValueError("model provider activity is unsupported.")
+            activity_sink(kind, payload)
+
+        model_activity_sink = emit_model_activity
+
     try:
         result = _invoke_untyped_prepared_capability_provider(
             prepared,
             revalidate=False,
             pre_handler_check=pre_provider_revalidation,
+            activity_sink=model_activity_sink,
         )
     except Exception:
         return incomplete_attempt(
@@ -316,7 +330,7 @@ def append_model_started_event(
             selected_provider_id=context.selected_provider_id,
             selected_provider_plugin_id=context.selected_provider_plugin_id,
             selected_model_id=context.selected_model_id,
-            request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+            request_schema_id=context.request_schema_id,
             response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
             provider_class=context.provider_class,
             data_egress_class=context.data_egress_class,
@@ -360,7 +374,7 @@ def append_model_terminal_event(
                     selected_provider_id=context.selected_provider_id,
                     selected_provider_plugin_id=context.selected_provider_plugin_id,
                     selected_model_id=context.selected_model_id,
-                    request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+                    request_schema_id=context.request_schema_id,
                     response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
                     provider_class=context.provider_class,
                     data_egress_class=context.data_egress_class,
@@ -426,7 +440,7 @@ def validate_model_result(
             invocation_reason=CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
             response_envelope=None,
             provider_error_type=CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-            provider_error_reason=CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            provider_error_reason=provider_failure_code_or_default(result.provider_error_reason),
             response_error=None,
         )
     elif result.invocation_state == "response_invalid":

@@ -105,8 +105,9 @@ from tests.support.memory.operation_plan_dependencies import (
 )
 from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.support.models.inference_provider import grant_scoped_model_infer
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 if TYPE_CHECKING:
     from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
@@ -690,9 +691,8 @@ def _copy_contract_stewards(source_root: Path) -> None:
 
 
 def _copy_response_construction_provider(source_root: Path) -> None:
-    repository = Path(__file__).resolve().parents[3]
     shutil.copytree(
-        repository / "plugins" / "provider.public_text_link_filter",
+        conformance_plugin_directory("provider.public_text_link_filter"),
         source_root / "provider_public_text_link_filter",
     )
 

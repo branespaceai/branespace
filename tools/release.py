@@ -18,6 +18,16 @@ if str(_REPOSITORY_ROOT) not in sys.path:
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
+from tools.release_legal import (  # noqa: E402 - direct-script path bootstrap above
+    ComplianceIdentity,
+    ComplianceSpec,
+    ReleaseLegalError,
+    generate_compliance,
+    verify_compliance,
+)
+from tools.release_legal.render import (  # noqa: E402 - direct-script path bootstrap above
+    canonical_json_bytes,
+)
 from tools.release_support import (  # noqa: E402 - direct-script path bootstrap above
     CORE_VERSION,
     DEV_REQUIREMENTS,
@@ -35,6 +45,7 @@ from tools.release_support import (  # noqa: E402 - direct-script path bootstrap
     run_direct_acceptance_gate,
     run_macos_computer_test_suite,
     run_non_live_release_tests,
+    run_plugin_boundary_tests,
     run_regression_artifact_smoke,
     smoke_fresh_install,
     validate_release_compatibility_lock,
@@ -44,8 +55,25 @@ from tools.release_support import (  # noqa: E402 - direct-script path bootstrap
     verify_release_bundle,
     verify_tag_receipt,
 )
+from tools.release_support.identity import (  # noqa: E402 - direct-script path bootstrap above
+    DEV_LOCK,
+    SERVER_LOCK,
+    SOURCE_DATE_EPOCH,
+)
 from tools.release_support.smoke import (  # noqa: E402 - direct-script path bootstrap above
     artifacts_from_directory,
+)
+from tools.web_shell_acceptance import (  # noqa: E402 - direct-script path bootstrap above
+    WebShellAcceptanceSpec,
+    run_web_shell_acceptance,
+)
+from tools.web_shell_accessibility_preparation import (  # noqa: E402 - direct-script bootstrap
+    AccessibilityReviewPreparationSpec,
+    prepare_accessibility_review,
+)
+from tools.web_shell_candidate_preparation import (  # noqa: E402 - direct-script bootstrap
+    WebShellCandidatePreparationSpec,
+    prepare_web_shell_candidate,
 )
 
 __all__ = (
@@ -75,9 +103,60 @@ def _closeout_repository(args: argparse.Namespace) -> BundleRepository:
 
 
 def _add_external_repository_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--ollama-provider-repository", required=True, type=Path)
+    parser.add_argument("--openai-provider-repository", required=True, type=Path)
+    parser.add_argument("--public-text-link-filter-repository", required=True, type=Path)
     parser.add_argument("--agentic-engine-repository", required=True, type=Path)
     parser.add_argument("--memory-repository", required=True, type=Path)
     parser.add_argument("--macos-computer-repository", required=True, type=Path)
+    parser.add_argument("--spatial-local-lexical-repository", required=True, type=Path)
+
+
+def _add_core_legal_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--compatibility-lock", required=True, type=Path)
+    parser.add_argument("--artifact-dir", required=True, type=Path)
+    parser.add_argument("--dependency-wheelhouse", required=True, type=Path)
+    parser.add_argument(
+        "--document-namespace",
+        required=True,
+        help="exact public HTTPS namespace for the SPDX 2.3 document",
+    )
+
+
+def _core_legal_spec(args: argparse.Namespace, *, output: Path) -> ComplianceSpec:
+    artifacts = artifacts_from_directory(args.artifact_dir)
+    return ComplianceSpec(
+        output=output,
+        core_wheel=artifacts.wheel,
+        core_sdist=artifacts.sdist,
+        compatibility_lock=args.compatibility_lock,
+        server_lock=SERVER_LOCK,
+        dev_lock=DEV_LOCK,
+        wheelhouse=args.dependency_wheelhouse,
+        source_date_epoch=SOURCE_DATE_EPOCH,
+        document_namespace=args.document_namespace,
+        strict_public=True,
+        redistribute_wheelhouse=False,
+        core_source_license=_REPOSITORY_ROOT / "LICENSE",
+        core_source_notice=_REPOSITORY_ROOT / "NOTICE",
+        core_source_copyright=_REPOSITORY_ROOT / "COPYRIGHT",
+        core_source_licensing=_REPOSITORY_ROOT / "LICENSING.md",
+    )
+
+
+def _print_core_legal_identity(identity: ComplianceIdentity) -> None:
+    print(
+        canonical_json_bytes(
+            {
+                "legal_tree_sha256": identity.legal_tree_sha256,
+                "manifest_sha256": identity.manifest_sha256,
+                "notices_sha256": identity.notices_sha256,
+                "output": str(identity.output),
+                "spdx_sha256": identity.spdx_sha256,
+            }
+        ).decode("utf-8"),
+        end="",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -128,6 +207,16 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         type=Path,
     )
+    agentic_engine_tests.add_argument(
+        "--openai-provider-repository",
+        required=True,
+        type=Path,
+    )
+    agentic_engine_tests.add_argument(
+        "--ollama-provider-repository",
+        required=True,
+        type=Path,
+    )
     agentic_engine_tests.add_argument("--artifact-dir", required=True, type=Path)
     macos_computer_tests = subparsers.add_parser(
         "macos-computer-tests",
@@ -140,6 +229,21 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
     )
     macos_computer_tests.add_argument("--artifact-dir", required=True, type=Path)
+    plugin_boundary_tests = subparsers.add_parser(
+        "plugin-boundary-tests",
+        help="run Core and external plugin-boundary verifiers against installed Core",
+    )
+    _add_runtime_pin_argument(plugin_boundary_tests)
+    plugin_boundary_tests.add_argument(
+        "--public-text-link-filter-repository",
+        required=True,
+        type=Path,
+    )
+    plugin_boundary_tests.add_argument(
+        "--spatial-local-lexical-repository",
+        required=True,
+        type=Path,
+    )
     verify_rebuild = subparsers.add_parser(
         "verify-rebuild",
         help="rebuild exact R and compare both archives to the final lock",
@@ -148,6 +252,18 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_rebuild.add_argument("--compatibility-lock", required=True, type=Path)
     verify_rebuild.add_argument("--dependency-wheelhouse", required=True, type=Path)
     verify_rebuild.add_argument("--output-dir", required=True, type=Path)
+    create_core_legal = subparsers.add_parser(
+        "create-core-legal",
+        help="generate strict public Core SPDX and third-party-notice evidence",
+    )
+    _add_core_legal_arguments(create_core_legal)
+    create_core_legal.add_argument("--output-dir", required=True, type=Path)
+    verify_core_legal = subparsers.add_parser(
+        "verify-core-legal",
+        help="independently verify strict public Core legal evidence",
+    )
+    _add_core_legal_arguments(verify_core_legal)
+    verify_core_legal.add_argument("legal_dir", type=Path)
     install_dev = subparsers.add_parser(
         "install-dependencies",
         help="install the exact offline dev-lock closure into a fresh environment",
@@ -169,12 +285,28 @@ def _build_parser() -> argparse.ArgumentParser:
         help="derive and atomically publish the canonical compatibility lock",
     )
     _add_runtime_pin_argument(create_lock)
+    create_lock.add_argument("--ollama-provider-repository", required=True, type=Path)
+    create_lock.add_argument("--ollama-provider-pin", required=True)
+    create_lock.add_argument("--openai-provider-repository", required=True, type=Path)
+    create_lock.add_argument("--openai-provider-pin", required=True)
+    create_lock.add_argument(
+        "--public-text-link-filter-repository",
+        required=True,
+        type=Path,
+    )
+    create_lock.add_argument("--public-text-link-filter-pin", required=True)
     create_lock.add_argument("--agentic-engine-repository", required=True, type=Path)
     create_lock.add_argument("--agentic-engine-pin", required=True)
     create_lock.add_argument("--memory-repository", required=True, type=Path)
     create_lock.add_argument("--memory-pin", required=True)
     create_lock.add_argument("--macos-computer-repository", required=True, type=Path)
     create_lock.add_argument("--macos-computer-pin", required=True)
+    create_lock.add_argument(
+        "--spatial-local-lexical-repository",
+        required=True,
+        type=Path,
+    )
+    create_lock.add_argument("--spatial-local-lexical-pin", required=True)
     create_lock.add_argument("--artifact-dir", required=True, type=Path)
     create_lock.add_argument("--ollama-base-url", required=True)
     create_lock.add_argument("--inference-model", required=True)
@@ -196,6 +328,65 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_external_repository_arguments(run_gate)
     run_gate.add_argument("--artifact-dir", type=Path)
     run_gate.add_argument("--verified-rebuild-dir", type=Path)
+    run_gate.add_argument("--web-shell-archive", type=Path)
+    run_gate.add_argument("--web-shell-compatibility", type=Path)
+    run_gate.add_argument("--expected-web-shell-compatibility-sha256")
+    run_gate.add_argument("--node-executable", type=Path)
+    run_gate.add_argument("--npm-cli", type=Path)
+    run_gate.add_argument("--npm-cache", type=Path)
+    run_gate.add_argument("--web-shell-integration-contract", type=Path)
+    run_gate.add_argument("--accessibility-review", type=Path)
+    run_gate.add_argument("--accessibility-review-signature", type=Path)
+    run_gate.add_argument("--rollback-record", type=Path)
+    web_shell_candidate = subparsers.add_parser(
+        "web-shell-prepare-candidate",
+        help="derive and atomically publish the initial strict Web Shell receipt/archive pair",
+    )
+    _add_runtime_pin_argument(web_shell_candidate)
+    web_shell_candidate.add_argument("--node-executable", required=True, type=Path)
+    web_shell_candidate.add_argument("--npm-cli", required=True, type=Path)
+    web_shell_candidate.add_argument("--npm-cache", required=True, type=Path)
+    web_shell_candidate.add_argument("--output-directory", required=True, type=Path)
+    accessibility_review = subparsers.add_parser(
+        "web-shell-prepare-accessibility-review",
+        help="qualify and deliver two secret-safe installed-product accessibility probes",
+    )
+    _add_runtime_pin_argument(accessibility_review)
+    accessibility_review.add_argument("--compatibility-lock", required=True, type=Path)
+    accessibility_review.add_argument("--core-wheel", required=True, type=Path)
+    accessibility_review.add_argument("--core-artifact-directory", required=True, type=Path)
+    accessibility_review.add_argument("--dependency-wheelhouse", required=True, type=Path)
+    accessibility_review.add_argument("--shell-archive", required=True, type=Path)
+    accessibility_review.add_argument("--shell-compatibility", required=True, type=Path)
+    accessibility_review.add_argument("--expected-shell-compatibility-sha256", required=True)
+    accessibility_review.add_argument("--node-executable", required=True, type=Path)
+    accessibility_review.add_argument("--npm-cli", required=True, type=Path)
+    accessibility_review.add_argument("--npm-cache", required=True, type=Path)
+    accessibility_review.add_argument("--integration-contract", required=True, type=Path)
+    accessibility_review.add_argument("--review-directory", required=True, type=Path)
+    _add_external_repository_arguments(accessibility_review)
+    web_shell_acceptance = subparsers.add_parser(
+        "web-shell-acceptance",
+        help="run the fixed Web Shell production-acceptance procedure",
+    )
+    _add_runtime_pin_argument(web_shell_acceptance)
+    web_shell_acceptance.add_argument("--compatibility-lock", required=True, type=Path)
+    web_shell_acceptance.add_argument("--core-wheel", required=True, type=Path)
+    web_shell_acceptance.add_argument("--core-artifact-directory", required=True, type=Path)
+    web_shell_acceptance.add_argument("--dependency-wheelhouse", required=True, type=Path)
+    web_shell_acceptance.add_argument("--shell-archive", required=True, type=Path)
+    web_shell_acceptance.add_argument("--shell-compatibility", required=True, type=Path)
+    web_shell_acceptance.add_argument("--expected-shell-compatibility-sha256", required=True)
+    web_shell_acceptance.add_argument("--node-executable", required=True, type=Path)
+    web_shell_acceptance.add_argument("--npm-cli", required=True, type=Path)
+    web_shell_acceptance.add_argument("--npm-cache", required=True, type=Path)
+    web_shell_acceptance.add_argument("--integration-contract", required=True, type=Path)
+    web_shell_acceptance.add_argument("--accessibility-review", required=True, type=Path)
+    web_shell_acceptance.add_argument("--accessibility-review-signature", required=True, type=Path)
+    web_shell_acceptance.add_argument("--rollback-record", required=True, type=Path)
+    web_shell_acceptance.add_argument("--diagnostic-dir", required=True, type=Path)
+    _add_external_repository_arguments(web_shell_acceptance)
+    web_shell_acceptance.add_argument("--result", required=True, type=Path)
     create_audit = subparsers.add_parser(
         "create-audit",
         help="construct the canonical acceptance audit from exact evidence",
@@ -207,7 +398,7 @@ def _build_parser() -> argparse.ArgumentParser:
     create_audit.add_argument("--output", required=True, type=Path)
     verify_clean = subparsers.add_parser(
         "verify-clean-pins",
-        help="verify exact R/E/M/C pins with no tracked, untracked, or ignored bytes",
+        help="verify exact Core and plugin pins with no undeclared worktree bytes",
     )
     _add_runtime_pin_argument(verify_clean)
     verify_clean.add_argument("--compatibility-lock", required=True, type=Path)
@@ -255,12 +446,28 @@ def _build_parser() -> argparse.ArgumentParser:
     bundle.add_argument("--compatibility-lock", required=True, type=Path)
     bundle.add_argument("--artifact-dir", required=True, type=Path)
     bundle.add_argument("--evidence-dir", required=True, type=Path)
+    bundle.add_argument("--ollama-provider-repository", required=True, type=Path)
+    bundle.add_argument("--ollama-provider-pin", required=True)
+    bundle.add_argument("--openai-provider-repository", required=True, type=Path)
+    bundle.add_argument("--openai-provider-pin", required=True)
+    bundle.add_argument(
+        "--public-text-link-filter-repository",
+        required=True,
+        type=Path,
+    )
+    bundle.add_argument("--public-text-link-filter-pin", required=True)
     bundle.add_argument("--agentic-engine-repository", required=True, type=Path)
     bundle.add_argument("--agentic-engine-pin", required=True)
     bundle.add_argument("--memory-repository", required=True, type=Path)
     bundle.add_argument("--memory-pin", required=True)
     bundle.add_argument("--macos-computer-repository", required=True, type=Path)
     bundle.add_argument("--macos-computer-pin", required=True)
+    bundle.add_argument(
+        "--spatial-local-lexical-repository",
+        required=True,
+        type=Path,
+    )
+    bundle.add_argument("--spatial-local-lexical-pin", required=True)
     bundle.add_argument("--output-dir", required=True, type=Path)
     return parser
 
@@ -294,6 +501,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runtime_pin=args.runtime_pin,
                 dependency_wheelhouse=args.dependency_wheelhouse,
                 artifact_directory=args.artifact_dir,
+                openai_provider_repository=args.openai_provider_repository,
+                ollama_provider_repository=args.ollama_provider_repository,
             )
             print("Exact Agentic Engine test suite passed.")
             return 0
@@ -305,6 +514,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print("Exact macOS computer-resource test suite passed.")
             return 0
+        if args.command == "plugin-boundary-tests":
+            run_plugin_boundary_tests(
+                runtime_pin=args.runtime_pin,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+            )
+            print("Exact Core and external plugin-boundary suites passed.")
+            return 0
         if args.command == "verify-rebuild":
             artifacts = verify_rebuild_artifacts(
                 args.output_dir,
@@ -313,6 +530,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dependency_wheelhouse=args.dependency_wheelhouse,
             )
             print(f"Exact lock-matching rebuild written to {artifacts.directory}.")
+            return 0
+        if args.command == "create-core-legal":
+            identity = generate_compliance(_core_legal_spec(args, output=args.output_dir))
+            _print_core_legal_identity(identity)
+            return 0
+        if args.command == "verify-core-legal":
+            identity = verify_compliance(_core_legal_spec(args, output=args.legal_dir))
+            _print_core_legal_identity(identity)
             return 0
         if args.command == "install-dependencies":
             python = install_dependencies(
@@ -336,12 +561,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = create_compatibility_lock(
                 args.output,
                 runtime_pin=args.runtime_pin,
+                ollama_provider_repository=args.ollama_provider_repository,
+                ollama_provider_pin=args.ollama_provider_pin,
+                openai_provider_repository=args.openai_provider_repository,
+                openai_provider_pin=args.openai_provider_pin,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
+                public_text_link_filter_pin=args.public_text_link_filter_pin,
                 agentic_engine_repository=args.agentic_engine_repository,
                 agentic_engine_pin=args.agentic_engine_pin,
                 memory_repository=args.memory_repository,
                 memory_pin=args.memory_pin,
                 macos_computer_repository=args.macos_computer_repository,
                 macos_computer_pin=args.macos_computer_pin,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                spatial_local_lexical_pin=args.spatial_local_lexical_pin,
                 artifact_directory=args.artifact_dir,
                 ollama_base_url=args.ollama_base_url,
                 inference_model_id=args.inference_model,
@@ -360,13 +593,112 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runtime_pin=args.runtime_pin,
                 runtime_python=args.runtime_python,
                 external_python=args.external_python,
+                ollama_provider_repository=args.ollama_provider_repository,
+                openai_provider_repository=args.openai_provider_repository,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
                 agentic_engine_repository=args.agentic_engine_repository,
                 memory_repository=args.memory_repository,
                 macos_computer_repository=args.macos_computer_repository,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
                 artifact_directory=args.artifact_dir,
                 verified_rebuild_directory=args.verified_rebuild_dir,
+                web_shell_archive=args.web_shell_archive,
+                web_shell_compatibility=args.web_shell_compatibility,
+                expected_web_shell_compatibility_sha256=(
+                    args.expected_web_shell_compatibility_sha256
+                ),
+                node_executable=args.node_executable,
+                npm_cli=args.npm_cli,
+                npm_cache=args.npm_cache,
+                web_shell_integration_contract=args.web_shell_integration_contract,
+                accessibility_review=args.accessibility_review,
+                accessibility_review_signature=args.accessibility_review_signature,
+                rollback_record=args.rollback_record,
             )
             print(f"Canonical direct-gate evidence written to {output}.")
+            return 0
+        if args.command == "web-shell-prepare-candidate":
+            identity = prepare_web_shell_candidate(
+                WebShellCandidatePreparationSpec(
+                    runtime_pin=args.runtime_pin,
+                    node_executable=args.node_executable,
+                    npm_cli=args.npm_cli,
+                    npm_cache=args.npm_cache,
+                    output_directory=args.output_directory,
+                )
+            )
+            print(
+                "Initial strict Web Shell candidate prepared at "
+                f"{identity.output_directory}; archive={identity.archive_sha256}; "
+                f"receipt={identity.qualified_build_receipt_sha256}."
+            )
+            return 0
+        if args.command == "web-shell-prepare-accessibility-review":
+            identity = prepare_accessibility_review(
+                AccessibilityReviewPreparationSpec(
+                    runtime_pin=args.runtime_pin,
+                    compatibility_lock=args.compatibility_lock,
+                    core_wheel=args.core_wheel,
+                    core_artifact_directory=args.core_artifact_directory,
+                    dependency_wheelhouse=args.dependency_wheelhouse,
+                    shell_archive=args.shell_archive,
+                    shell_compatibility=args.shell_compatibility,
+                    expected_shell_compatibility_sha256=(args.expected_shell_compatibility_sha256),
+                    node_executable=args.node_executable,
+                    npm_cli=args.npm_cli,
+                    npm_cache=args.npm_cache,
+                    integration_contract=args.integration_contract,
+                    review_directory=args.review_directory,
+                    repositories={
+                        "ollama_provider": args.ollama_provider_repository,
+                        "openai_provider": args.openai_provider_repository,
+                        "public_text_link_filter": args.public_text_link_filter_repository,
+                        "spatial_local_lexical": args.spatial_local_lexical_repository,
+                        "agentic_engine": args.agentic_engine_repository,
+                        "memory": args.memory_repository,
+                        "macos_computer": args.macos_computer_repository,
+                    },
+                )
+            )
+            print(
+                "Accessibility review inputs prepared; "
+                f"coordinates={identity.coordinates_sha256}; "
+                f"ordinary={identity.ordinary_probe_evidence_sha256}; "
+                f"reduced={identity.reduced_probe_evidence_sha256}."
+            )
+            return 0
+        if args.command == "web-shell-acceptance":
+            output = run_web_shell_acceptance(
+                WebShellAcceptanceSpec(
+                    runtime_pin=args.runtime_pin,
+                    compatibility_lock=args.compatibility_lock,
+                    core_wheel=args.core_wheel,
+                    core_artifact_directory=args.core_artifact_directory,
+                    dependency_wheelhouse=args.dependency_wheelhouse,
+                    shell_archive=args.shell_archive,
+                    shell_compatibility=args.shell_compatibility,
+                    expected_shell_compatibility_sha256=(args.expected_shell_compatibility_sha256),
+                    node_executable=args.node_executable,
+                    npm_cli=args.npm_cli,
+                    npm_cache=args.npm_cache,
+                    integration_contract=args.integration_contract,
+                    accessibility_review=args.accessibility_review,
+                    accessibility_review_signature=args.accessibility_review_signature,
+                    rollback_record=args.rollback_record,
+                    diagnostic_directory=args.diagnostic_dir,
+                    repositories={
+                        "ollama_provider": args.ollama_provider_repository,
+                        "openai_provider": args.openai_provider_repository,
+                        "public_text_link_filter": (args.public_text_link_filter_repository),
+                        "spatial_local_lexical": args.spatial_local_lexical_repository,
+                        "agentic_engine": args.agentic_engine_repository,
+                        "memory": args.memory_repository,
+                        "macos_computer": args.macos_computer_repository,
+                    },
+                    result=args.result,
+                )
+            )
+            print(f"Canonical Web Shell acceptance result written to {output}.")
             return 0
         if args.command == "create-audit":
             output = create_acceptance_audit(
@@ -374,9 +706,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 compatibility_lock=args.compatibility_lock,
                 evidence_directory=args.evidence_dir,
                 runtime_pin=args.runtime_pin,
+                ollama_provider_repository=args.ollama_provider_repository,
+                openai_provider_repository=args.openai_provider_repository,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
                 agentic_engine_repository=args.agentic_engine_repository,
                 memory_repository=args.memory_repository,
                 macos_computer_repository=args.macos_computer_repository,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
             )
             print(f"Canonical acceptance audit written to {output}.")
             return 0
@@ -384,11 +720,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             verify_clean_source_pins(
                 runtime_pin=args.runtime_pin,
                 compatibility_lock=args.compatibility_lock,
+                ollama_provider_repository=args.ollama_provider_repository,
+                openai_provider_repository=args.openai_provider_repository,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
                 agentic_engine_repository=args.agentic_engine_repository,
                 memory_repository=args.memory_repository,
                 macos_computer_repository=args.macos_computer_repository,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
             )
-            print("Exact R/E/M/C source pins are clean, including ignored material.")
+            print("Exact Core and plugin source pins are clean, including ignored material.")
             return 0
         if args.command == "create-tag-receipt":
             output = create_tag_receipt(
@@ -396,9 +736,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 bundle_root=args.bundle_root,
                 runtime_pin=args.runtime_pin,
                 closeout=_closeout_repository(args),
+                ollama_provider_repository=args.ollama_provider_repository,
+                openai_provider_repository=args.openai_provider_repository,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
                 agentic_engine_repository=args.agentic_engine_repository,
                 memory_repository=args.memory_repository,
                 macos_computer_repository=args.macos_computer_repository,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
                 tag_name=args.tag,
             )
             print(f"Canonical tag receipt written to {output}; no tag was created.")
@@ -408,9 +752,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.bundle_root,
                 runtime_pin=args.runtime_pin,
                 closeout=_closeout_repository(args),
+                ollama_provider_repository=args.ollama_provider_repository,
+                openai_provider_repository=args.openai_provider_repository,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
                 agentic_engine_repository=args.agentic_engine_repository,
                 memory_repository=args.memory_repository,
                 macos_computer_repository=args.macos_computer_repository,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
                 tag_name=args.tag,
             )
             print(f"Annotated tag {args.tag} and its release bundle are valid.")
@@ -428,9 +776,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.bundle_root,
                 runtime_pin=args.runtime_pin,
                 closeout=_closeout_repository(args),
+                ollama_provider_repository=args.ollama_provider_repository,
+                openai_provider_repository=args.openai_provider_repository,
+                public_text_link_filter_repository=(args.public_text_link_filter_repository),
                 agentic_engine_repository=args.agentic_engine_repository,
                 memory_repository=args.memory_repository,
                 macos_computer_repository=args.macos_computer_repository,
+                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
             )
             print(f"Release bundle is valid for Core {args.runtime_pin}.")
             return 0
@@ -442,6 +794,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 artifact_directory=args.artifact_dir,
                 evidence_directory=args.evidence_dir,
                 closeout=_closeout_repository(args),
+                ollama_provider=BundleRepository(
+                    "ollama_provider",
+                    args.ollama_provider_repository,
+                    args.ollama_provider_pin,
+                ),
+                openai_provider=BundleRepository(
+                    "openai_provider",
+                    args.openai_provider_repository,
+                    args.openai_provider_pin,
+                ),
+                public_text_link_filter=BundleRepository(
+                    "public_text_link_filter",
+                    args.public_text_link_filter_repository,
+                    args.public_text_link_filter_pin,
+                ),
                 agentic_engine=BundleRepository(
                     "agentic_engine",
                     args.agentic_engine_repository,
@@ -456,6 +823,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "macos_computer_resource",
                     args.macos_computer_repository,
                     args.macos_computer_pin,
+                ),
+                spatial_local_lexical=BundleRepository(
+                    "spatial_local_lexical",
+                    args.spatial_local_lexical_repository,
+                    args.spatial_local_lexical_pin,
                 ),
             )
             print(f"Closed release bundle written to {output}.")
@@ -481,7 +853,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(f"Fresh non-editable install smoke passed for {CORE_VERSION}.")
         return 0
-    except ReleaseValidationError as exc:
+    except (ReleaseValidationError, ReleaseLegalError) as exc:
         print(f"release error: {exc}", file=sys.stderr)
         return 2
 

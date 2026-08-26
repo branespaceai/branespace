@@ -11,6 +11,15 @@ the first saved profile family.
 
 Builds on ADR-006, ADR-023, ADR-040, ADR-071, ADR-074, ADR-097, and ADR-116.
 
+Amended by ADR-128 to admit a separately owned
+`model.embedding_target_preset.v1` family without changing this model-only
+family's document, commands, tables, default, or Run semantics.
+
+Amended by ADR-135 to admit a separately owned
+`agent.run.composition_preset.sequential_trusted_host.v1` family without
+changing this model-only family's document, commands, tables, default, or Run
+semantics.
+
 ## Context
 
 Users configuring an initial Branespace node may enable several agent and model
@@ -178,7 +187,9 @@ model. Event-first persistence and exact drift reporting add a dedicated
 projection and command family, but keep provider/model selection legible and
 reversible.
 
-Memory-aware, sequential trusted-host, multi-agent, conversation, construction,
-computer-resource, and other profile families remain unadmitted. They may not
-reuse this table or precedence by analogy; each requires its own concrete
-contract and authority analysis.
+ADR-128 admits one separately owned embedding-target preset family. ADR-135
+admits one separately owned sequential trusted-host preset family with optional
+Memory and one computer-resource selection. Other Memory-aware, multi-agent,
+conversation, construction, computer-resource, and profile families remain
+unadmitted. No family may reuse this table or precedence by analogy; each
+requires its own concrete contract and authority analysis.

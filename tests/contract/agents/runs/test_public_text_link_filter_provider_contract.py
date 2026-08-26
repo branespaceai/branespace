@@ -17,9 +17,12 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import (
+    CONFORMANCE_PLUGIN_SOURCE_ROOT,
+    PLUGIN_SOURCE_ROOTS,
+)
 
-PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
+PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_DIRECTORY = PLUGIN_ROOT / "provider.public_text_link_filter"
 RUNTIME_PATH = PLUGIN_DIRECTORY / "public_text_link_filter_provider.py"
 PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
@@ -28,7 +31,7 @@ PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
 class PublicTextLinkFilterProviderContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.discovery = discover_source_plugins((PLUGIN_ROOT,))
+        cls.discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         cls.record = next(
             record for record in cls.discovery.records if record.manifest.id == PLUGIN_ID
         )

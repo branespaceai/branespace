@@ -1,13 +1,51 @@
+from .commands import (
+    APPLY_ONBOARDING_COMMAND,
+    PREPARE_ONBOARDING_PROVIDER_COMMAND,
+    OnboardingCommandError,
+    OnboardingCommandOutcomeUnknown,
+    apply_onboarding,
+    compile_onboarding_plan,
+    prepare_onboarding_provider,
+)
+from .dtos import (
+    OnboardingApplyResult,
+    OnboardingConnectionPlanResult,
+    OnboardingDefaultSelectionResult,
+    OnboardingEmbeddingPresetPlanResult,
+    OnboardingInferencePresetPlanResult,
+    OnboardingPlanResult,
+    OnboardingPluginResult,
+    OnboardingProviderPreparationResult,
+    OnboardingProviderResult,
+    OnboardingReadinessBlockerResult,
+    OnboardingResult,
+)
 from .queries import (
     ONBOARDING_CONTRIBUTION_ID,
     OnboardingQueryError,
-    OnboardingResult,
     inspect_onboarding,
 )
 
 __all__ = [
+    "APPLY_ONBOARDING_COMMAND",
+    "PREPARE_ONBOARDING_PROVIDER_COMMAND",
+    "OnboardingApplyResult",
+    "OnboardingCommandError",
+    "OnboardingCommandOutcomeUnknown",
+    "OnboardingDefaultSelectionResult",
+    "OnboardingConnectionPlanResult",
+    "OnboardingEmbeddingPresetPlanResult",
+    "OnboardingInferencePresetPlanResult",
+    "OnboardingPlanResult",
     "ONBOARDING_CONTRIBUTION_ID",
+    "OnboardingPluginResult",
+    "OnboardingProviderPreparationResult",
+    "OnboardingProviderResult",
+    "OnboardingReadinessBlockerResult",
     "OnboardingQueryError",
     "OnboardingResult",
+    "apply_onboarding",
+    "compile_onboarding_plan",
     "inspect_onboarding",
+    "prepare_onboarding_provider",
 ]

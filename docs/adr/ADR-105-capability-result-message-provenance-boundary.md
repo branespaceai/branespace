@@ -6,6 +6,10 @@ Date: 2026-07-07
 
 Accepted
 
+Amended by ADR-134 on 2026-08-22 to admit exact Agent Run Job/Run/Move output
+provenance for one generated conversation message without mislabeling the
+message as direct model output or semantic assistant authorship.
+
 ## Context
 
 ADR-079 keeps model invocation events metadata-only. ADR-034 does the same for

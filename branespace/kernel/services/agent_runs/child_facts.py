@@ -15,6 +15,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_RISK_CLASS,
     AgentRunContractValidationError,
+    agent_run_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
@@ -33,6 +34,9 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AgentRunMemoryAwareContractValidationError,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    provider_failure_code_or_none,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
@@ -42,6 +46,9 @@ from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_GENERIC_RESPONSE_INVALID_REASON,
@@ -241,6 +248,11 @@ def _read_child_facts(
         }[terminal_payload["terminal_state"]]
         if trace_payload["invocation_state"] != expected_trace_state:
             errors.append("child trace state does not match model terminal state.")
+        if (
+            terminal_payload["terminal_state"] == "failed"
+            and terminal_payload["provider_error_reason"] != trace_payload["provider_error_reason"]
+        ):
+            errors.append("child trace provider-failure code does not match model terminal code.")
 
     ordered = tuple(
         event
@@ -376,6 +388,8 @@ def _intent_errors(
             binding_digest=parent.job_metadata["binding_digest"],
             agent_authority_scope_digest=parent.job_metadata["agent_authority_scope_digest"],
             model_authority_scope_digest=parent.move_metadata["model_authority_scope_digest"],
+            execution_profile=parent.execution_profile,
+            request_schema_id=_request_schema_id_for_execution_profile(parent.execution_profile),
         )
         if payload != expected:
             errors.append("model intent identities do not match the parent lifecycle.")
@@ -415,7 +429,7 @@ def _single_started_event(
         "selected_provider_id": parent.move_metadata["model_provider_id"],
         "selected_provider_plugin_id": parent.move_metadata["model_provider_plugin_id"],
         "selected_model_id": parent.move_metadata["selected_model_id"],
-        "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+        "request_schema_id": _request_schema_id_for_execution_profile(parent.execution_profile),
         "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
         "authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
         "authority_scope_digest": parent.move_metadata["model_authority_scope_digest"],
@@ -480,7 +494,7 @@ def _single_terminal_event(
         "selected_provider_id": parent.move_metadata["model_provider_id"],
         "selected_provider_plugin_id": parent.move_metadata["model_provider_plugin_id"],
         "selected_model_id": parent.move_metadata["selected_model_id"],
-        "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+        "request_schema_id": _request_schema_id_for_execution_profile(parent.execution_profile),
         "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
         "authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
         "authority_scope_digest": parent.move_metadata["model_authority_scope_digest"],
@@ -506,6 +520,12 @@ def _single_terminal_event(
         errors.append("model terminal actor is invalid.")
         return None, None
     return event, payload
+
+
+def _request_schema_id_for_execution_profile(execution_profile: str) -> str:
+    if agent_run_execution_profile_is_contextual(execution_profile):
+        return MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
+    return MODEL_INFER_REQUEST_SCHEMA_ID
 
 
 def _single_child_trace_event(
@@ -576,7 +596,7 @@ def _terminal_result_semantic_errors(payload: Mapping[str, Any]) -> tuple[str, .
         valid = (
             reason == MODEL_PROVIDER_FAILED_REASON
             and provider_error_type == MODEL_PROVIDER_ERROR_TYPE
-            and provider_error_reason == MODEL_PROVIDER_FAILED_REASON
+            and provider_failure_code_or_none(provider_error_reason) is not None
             and response_error is None
         )
     else:
@@ -612,7 +632,7 @@ def strict_child_trace_result_semantic_errors(
         valid = (
             reason == CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON
             and provider_error_type == CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE
-            and provider_error_reason == CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON
+            and provider_failure_code_or_none(provider_error_reason) is not None
             and response_error is None
         )
     elif state == "response_invalid":

@@ -174,6 +174,14 @@ EXPECTED_MIGRATIONS: Final = tuple(
         (13, "agent_run_delegated_computer_execution"),
         (14, "agent_run_sequential_initial_challenges"),
         (15, "agent_run_sequential_response_construction_challenges"),
+        (16, "agent_run_model_only_composition_presets"),
+        (17, "model_embedding_target_presets"),
+        (18, "plugin_registry_sources"),
+        (19, "conversation_agent_turns"),
+        (20, "durable_agent_session_workspace"),
+        (21, "agent_run_sequential_composition_presets"),
+        (22, "conversation_turn_contextual_attachments"),
+        (23, "conversation_turn_execution_profile"),
     )
 )
 EXPECTED_BLANK_STATUS_CHECKS: Final = {

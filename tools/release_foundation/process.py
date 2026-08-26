@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import os
 import selectors
-import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -15,11 +13,20 @@ from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tools.release_foundation import _process_custody as _custody
 from tools.release_foundation.errors import ReleaseValidationError
 
 DEFAULT_MAX_CAPTURE_BYTES = 1024 * 1024
-PROCESS_REAP_SECONDS = 10.0
 MAX_INPUT_BYTES = 1024 * 1024
+
+_RetainedLeader = _custody.RetainedLeader
+_DescendantProcess = _custody.DescendantProcess
+_abort_retained_process = _custody.abort_process
+_complete_retained_process = _custody.complete_process
+_freeze_and_require_only_leader = _custody.freeze_and_require_only_leader
+_observe_retained_leader = _custody.observe_leader
+_require_retained_process_support = _custody.require_support
+_wait_for_retained_leader = _custody.wait_for_leader
 
 
 @dataclass(slots=True)
@@ -102,10 +109,10 @@ def run_captured_process_result(
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
     if process.stdout is None or process.stderr is None:
-        _terminate_process_group(process, leader_reaped=False, label=label)
+        _abort_retained_process(process, label=label)
         raise ReleaseValidationError(f"{label} output custody failed")
     try:
-        return_code, stdout, stderr = _bounded_streams(
+        leader, stdout, stderr = _bounded_streams(
             process,
             deadline=deadline,
             maximum_stdout_bytes=maximum_stdout_bytes,
@@ -113,17 +120,17 @@ def run_captured_process_result(
             label=label,
             forward_output=forward_output,
         )
+    except _DescendantProcess:
+        _abort_retained_process(process, label=label)
+        raise ReleaseValidationError(f"{label} left a descendant process") from None
     except BaseException:
-        if process.poll() is None:
-            _terminate_process_group(process, leader_reaped=False, label=label)
-        elif _process_group_exists(process.pid, label=label):
-            _terminate_process_group(process, leader_reaped=True, label=label)
+        _abort_retained_process(process, label=label)
         raise
     finally:
         process.stdout.close()
         process.stderr.close()
-    if _process_group_exists(process.pid, label=label):
-        _terminate_process_group(process, leader_reaped=True, label=label)
+    return_code, descendant = _complete_retained_process(process, leader=leader, label=label)
+    if descendant:
         raise ReleaseValidationError(f"{label} left a descendant process")
     return CapturedProcessResult(return_code, stdout, stderr)
 
@@ -178,29 +185,28 @@ def run_captured_process_bytes(
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
     if process.stdout is None:
-        _terminate_process_group(process, leader_reaped=False, label=label)
+        _abort_retained_process(process, label=label)
         raise ReleaseValidationError(f"{label} output custody failed")
     try:
-        return_code, captured = _bounded_stdout(
+        leader, captured = _bounded_stdout(
             process,
             deadline=deadline,
             maximum_bytes=maximum_bytes,
             label=label,
         )
+    except _DescendantProcess as exc:
+        _abort_retained_process(process, label=label)
+        message = "failed" if exc.leader.returncode != 0 else "left a descendant process"
+        raise ReleaseValidationError(f"{label} {message}") from None
     except BaseException:
-        if process.poll() is None:
-            _terminate_process_group(process, leader_reaped=False, label=label)
-        elif _process_group_exists(process.pid, label=label):
-            _terminate_process_group(process, leader_reaped=True, label=label)
+        _abort_retained_process(process, label=label)
         raise
     finally:
         process.stdout.close()
+    return_code, descendant = _complete_retained_process(process, leader=leader, label=label)
     if return_code != 0:
-        if _process_group_exists(process.pid, label=label):
-            _terminate_process_group(process, leader_reaped=True, label=label)
         raise ReleaseValidationError(f"{label} failed")
-    if _process_group_exists(process.pid, label=label):
-        _terminate_process_group(process, leader_reaped=True, label=label)
+    if descendant:
         raise ReleaseValidationError(f"{label} left a descendant process")
     return captured
 
@@ -262,19 +268,14 @@ def run_process_no_output(
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
     try:
-        return_code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired as exc:
-        _terminate_process_group(process, leader_reaped=False, label=label)
-        raise ReleaseValidationError(f"{label} timed out") from exc
+        leader = _wait_for_retained_leader(process, deadline=deadline, label=label)
     except BaseException:
-        _terminate_process_group(process, leader_reaped=False, label=label)
+        _abort_retained_process(process, label=label)
         raise
+    return_code, descendant = _complete_retained_process(process, leader=leader, label=label)
     if return_code != 0:
-        if _process_group_exists(process.pid, label=label):
-            _terminate_process_group(process, leader_reaped=True, label=label)
         raise ReleaseValidationError(f"{label} failed")
-    if _process_group_exists(process.pid, label=label):
-        _terminate_process_group(process, leader_reaped=True, label=label)
+    if descendant:
         raise ReleaseValidationError(f"{label} left a descendant process")
 
 
@@ -321,10 +322,10 @@ def run_process_with_logged_output(
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
     if process.stdout is None or process.stderr is None:
-        _terminate_process_group(process, leader_reaped=False, label=label)
+        _abort_retained_process(process, label=label)
         raise ReleaseValidationError(f"{label} output custody failed")
     try:
-        return_code, stdout_bytes, stderr_bytes = _bounded_streams_to_log(
+        leader, stdout_bytes, stderr_bytes = _bounded_streams_to_log(
             process,
             deadline=deadline,
             started=started,
@@ -335,17 +336,17 @@ def run_process_with_logged_output(
             heartbeat=heartbeat,
             label=label,
         )
+    except _DescendantProcess:
+        _abort_retained_process(process, label=label)
+        raise ReleaseValidationError(f"{label} left a descendant process") from None
     except BaseException:
-        if process.poll() is None:
-            _terminate_process_group(process, leader_reaped=False, label=label)
-        elif _process_group_exists(process.pid, label=label):
-            _terminate_process_group(process, leader_reaped=True, label=label)
+        _abort_retained_process(process, label=label)
         raise
     finally:
         process.stdout.close()
         process.stderr.close()
-    if _process_group_exists(process.pid, label=label):
-        _terminate_process_group(process, leader_reaped=True, label=label)
+    return_code, descendant = _complete_retained_process(process, leader=leader, label=label)
+    if descendant:
         raise ReleaseValidationError(f"{label} left a descendant process")
     return LoggedProcessResult(return_code, stdout_bytes, stderr_bytes)
 
@@ -356,7 +357,7 @@ def _bounded_stdout(
     deadline: float,
     maximum_bytes: int,
     label: str,
-) -> tuple[int, bytes]:
+) -> tuple[_RetainedLeader, bytes]:
     stream = process.stdout
     if stream is None:
         raise ReleaseValidationError(f"{label} output custody failed")
@@ -366,16 +367,11 @@ def _bounded_stdout(
     selector.register(descriptor, selectors.EVENT_READ)
     captured = bytearray()
     eof = False
-    return_code: int | None = None
+    leader: _RetainedLeader | None = None
     try:
-        while not eof or return_code is None:
+        while not eof or leader is None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                _terminate_process_group(
-                    process,
-                    leader_reaped=return_code is not None,
-                    label=label,
-                )
                 raise ReleaseValidationError(f"{label} timed out")
             for _key, _events in selector.select(timeout=min(remaining, 0.05)):
                 while True:
@@ -389,24 +385,18 @@ def _bounded_stdout(
                         break
                     captured.extend(chunk)
                     if len(captured) > maximum_bytes:
-                        _terminate_process_group(
-                            process,
-                            leader_reaped=return_code is not None,
-                            label=label,
-                        )
                         raise ReleaseValidationError(f"{label} output exceeded its bound")
-            if return_code is None:
-                return_code = process.poll()
-            if (
-                return_code is not None
-                and not eof
-                and _process_group_exists(process.pid, label=label)
-            ):
-                _terminate_process_group(process, leader_reaped=True, label=label)
-                raise ReleaseValidationError(f"{label} left a descendant process")
+            if leader is None:
+                leader = _observe_retained_leader(process, label=label)
+            if leader is not None and not eof and not leader.group_only_leader:
+                if not _freeze_and_require_only_leader(process, leader=leader, label=label):
+                    raise _DescendantProcess(leader)
+                leader = _RetainedLeader(leader.returncode, group_only_leader=True)
     finally:
         selector.close()
-    return return_code, bytes(captured)
+    if leader is None:  # pragma: no cover - loop invariant
+        raise ReleaseValidationError(f"{label} process leader custody was lost")
+    return leader, bytes(captured)
 
 
 def _bounded_streams(
@@ -417,7 +407,7 @@ def _bounded_streams(
     maximum_stderr_bytes: int,
     label: str,
     forward_output: bool = False,
-) -> tuple[int, bytes, bytes]:
+) -> tuple[_RetainedLeader, bytes, bytes]:
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     if any(stream is None for stream in streams.values()):
         raise ReleaseValidationError(f"{label} output custody failed")
@@ -435,16 +425,11 @@ def _bounded_streams(
         os.set_blocking(descriptor, False)
         selector.register(descriptor, selectors.EVENT_READ, name)
         open_streams.add(name)
-    return_code: int | None = None
+    leader: _RetainedLeader | None = None
     try:
-        while open_streams or return_code is None:
+        while open_streams or leader is None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                _terminate_process_group(
-                    process,
-                    leader_reaped=return_code is not None,
-                    label=label,
-                )
                 raise ReleaseValidationError(f"{label} timed out")
             for key, _events in selector.select(timeout=min(remaining, 0.05)):
                 name = key.data
@@ -463,34 +448,23 @@ def _bounded_streams(
                             forwarded = chunk[:allowed]
                             _write_all(1 if name == "stdout" else 2, forwarded, label=label)
                             captures[name].extend(forwarded)
-                        _terminate_process_group(
-                            process,
-                            leader_reaped=return_code is not None,
-                            label=label,
-                        )
                         raise ReleaseValidationError(f"{label} {name} exceeded its bound")
                     captures[name].extend(chunk)
                     if len(captures[name]) > bounds[name]:
-                        _terminate_process_group(
-                            process,
-                            leader_reaped=return_code is not None,
-                            label=label,
-                        )
                         raise ReleaseValidationError(f"{label} {name} exceeded its bound")
                     if forward_output:
                         _write_all(1 if name == "stdout" else 2, chunk, label=label)
-            if return_code is None:
-                return_code = process.poll()
-            if (
-                return_code is not None
-                and open_streams
-                and _process_group_exists(process.pid, label=label)
-            ):
-                _terminate_process_group(process, leader_reaped=True, label=label)
-                raise ReleaseValidationError(f"{label} left a descendant process")
+            if leader is None:
+                leader = _observe_retained_leader(process, label=label)
+            if leader is not None and open_streams and not leader.group_only_leader:
+                if not _freeze_and_require_only_leader(process, leader=leader, label=label):
+                    raise _DescendantProcess(leader)
+                leader = _RetainedLeader(leader.returncode, group_only_leader=True)
     finally:
         selector.close()
-    return return_code, bytes(captures["stdout"]), bytes(captures["stderr"])
+    if leader is None:  # pragma: no cover - loop invariant
+        raise ReleaseValidationError(f"{label} process leader custody was lost")
+    return leader, bytes(captures["stdout"]), bytes(captures["stderr"])
 
 
 def _bounded_streams_to_log(
@@ -504,7 +478,7 @@ def _bounded_streams_to_log(
     heartbeat_seconds: float,
     heartbeat: Callable[[float, int, int, float], None],
     label: str,
-) -> tuple[int, int, int]:
+) -> tuple[_RetainedLeader, int, int]:
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     if any(stream is None for stream in streams.values()):
         raise ReleaseValidationError(f"{label} output custody failed")
@@ -522,19 +496,14 @@ def _bounded_streams_to_log(
         os.set_blocking(descriptor, False)
         selector.register(descriptor, selectors.EVENT_READ, name)
         open_streams.add(name)
-    return_code: int | None = None
+    leader: _RetainedLeader | None = None
     last_output_at = started
     next_heartbeat = started + heartbeat_seconds
     try:
-        while open_streams or return_code is None:
+        while open_streams or leader is None:
             now = time.monotonic()
             remaining = deadline - now
             if remaining <= 0:
-                _terminate_process_group(
-                    process,
-                    leader_reaped=return_code is not None,
-                    label=label,
-                )
                 raise ReleaseValidationError(f"{label} timed out")
             wait = min(remaining, max(0.0, next_heartbeat - now), 0.05)
             for key, _events in selector.select(timeout=wait):
@@ -553,11 +522,6 @@ def _bounded_streams_to_log(
                         if allowed:
                             _write_all(log_descriptor, chunk[:allowed], label=label)
                             counts[name] += allowed
-                        _terminate_process_group(
-                            process,
-                            leader_reaped=return_code is not None,
-                            label=label,
-                        )
                         raise ReleaseValidationError(f"{label} {name} exceeded its bound")
                     _write_all(log_descriptor, chunk, label=label)
                     counts[name] += len(chunk)
@@ -571,18 +535,17 @@ def _bounded_streams_to_log(
                     max(0.0, now - last_output_at),
                 )
                 next_heartbeat = now + heartbeat_seconds
-            if return_code is None:
-                return_code = process.poll()
-            if (
-                return_code is not None
-                and open_streams
-                and _process_group_exists(process.pid, label=label)
-            ):
-                _terminate_process_group(process, leader_reaped=True, label=label)
-                raise ReleaseValidationError(f"{label} left a descendant process")
+            if leader is None:
+                leader = _observe_retained_leader(process, label=label)
+            if leader is not None and open_streams and not leader.group_only_leader:
+                if not _freeze_and_require_only_leader(process, leader=leader, label=label):
+                    raise _DescendantProcess(leader)
+                leader = _RetainedLeader(leader.returncode, group_only_leader=True)
     finally:
         selector.close()
-    return return_code, counts["stdout"], counts["stderr"]
+    if leader is None:  # pragma: no cover - loop invariant
+        raise ReleaseValidationError(f"{label} process leader custody was lost")
+    return leader, counts["stdout"], counts["stderr"]
 
 
 def _write_all(descriptor: int, contents: bytes, *, label: str) -> None:
@@ -610,9 +573,18 @@ def _acquire_process(
     label: str,
     child_umask: int | None = None,
 ) -> subprocess.Popen[bytes]:
-    _validate_process_request(arguments, cwd=cwd, label=label)
-    if child_umask is not None and (type(child_umask) is not int or not 0 <= child_umask <= 0o777):
-        raise ReleaseValidationError(f"{label} child umask is invalid")
+    try:
+        _validate_process_request(arguments, cwd=cwd, label=label)
+        _require_retained_process_support(label=label)
+        if child_umask is not None and (
+            type(child_umask) is not int or not 0 <= child_umask <= 0o777
+        ):
+            raise ReleaseValidationError(f"{label} child umask is invalid")
+    except BaseException:
+        if owned_stdin is not None:
+            with suppress(OSError):
+                os.close(owned_stdin)
+        raise
     state = _AcquisitionState()
 
     def acquire() -> None:
@@ -643,7 +615,7 @@ def _acquire_process(
         state.ready.set()
         if late and process is not None:
             with suppress(BaseException):
-                _terminate_process_group(process, leader_reaped=False, label=label)
+                _abort_retained_process(process, label=label)
 
     thread = threading.Thread(
         target=acquire,
@@ -662,10 +634,11 @@ def _acquire_process(
     except BaseException:
         process = _cancel_acquisition(state)
         if process is not None:
-            _terminate_process_group(process, leader_reaped=False, label=label)
+            _abort_retained_process(process, label=label)
         raise
     expired_process: subprocess.Popen[bytes] | None = None
     with state.lock:
+        acquisition_pending = not state.ready.is_set()
         expired = time.monotonic() >= deadline
         if state.process is not None and not expired:
             return state.process
@@ -680,8 +653,10 @@ def _acquire_process(
             state.cancelled = True
             error = None
     if expired_process is not None:
-        _terminate_process_group(expired_process, leader_reaped=False, label=label)
+        _abort_retained_process(expired_process, label=label)
     if error is None:
+        if acquisition_pending:
+            raise ReleaseValidationError(f"{label} process acquisition outcome is unknown")
         raise TimeoutError("process acquisition exceeded its deadline")
     if isinstance(error, OSError):
         raise ReleaseValidationError(f"{label} process could not start") from error
@@ -708,67 +683,6 @@ def _validate_process_request(
         or not cwd.is_absolute()
     ):
         raise ReleaseValidationError(f"{label} process arguments are invalid")
-
-
-def _terminate_process_group(
-    process: subprocess.Popen[bytes],
-    *,
-    leader_reaped: bool,
-    label: str,
-) -> None:
-    signalled = False
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except PermissionError as exc:
-        raise ReleaseValidationError(f"{label} process group custody was lost") from exc
-    else:
-        signalled = True
-    if not leader_reaped:
-        try:
-            process.wait(timeout=PROCESS_REAP_SECONDS)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ReleaseValidationError(f"{label} process leader could not be reaped") from exc
-    if not signalled:
-        return
-    deadline = time.monotonic() + PROCESS_REAP_SECONDS
-    while _signalled_process_group_may_remain(process.pid, label=label):
-        if time.monotonic() >= deadline:
-            raise ReleaseValidationError(f"{label} descendant process group did not drain")
-        time.sleep(0.01)
-
-
-def _signalled_process_group_may_remain(
-    process_group_id: int,
-    *,
-    label: str,
-) -> bool:
-    """Poll a numeric group coordinate after its SIGKILL call succeeded."""
-
-    try:
-        os.killpg(process_group_id, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError as exc:
-        if sys.platform != "darwin":
-            raise ReleaseValidationError(f"{label} process group custody was lost") from exc
-        # Darwin rejects the preceding group SIGKILL if any then-current member
-        # is foreign.  Its success committed every original member to termination;
-        # EPERM at this later coordinate is not evidence of an unsignalled original
-        # descendant and may be immediate numeric-PGID reuse.
-        return False
-    return True
-
-
-def _process_group_exists(process_group_id: int, *, label: str) -> bool:
-    try:
-        os.killpg(process_group_id, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError as exc:
-        raise ReleaseValidationError(f"{label} process group custody was lost") from exc
-    return True
 
 
 __all__ = (

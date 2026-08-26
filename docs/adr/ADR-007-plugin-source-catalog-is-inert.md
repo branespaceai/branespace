@@ -6,6 +6,11 @@ Date: 2026-06-12
 
 Accepted
 
+Amended by ADR-130 on 2026-08-21: the Core repository's top-level
+`plugins/` catalog contains only Core contract-steward manifests; concrete
+first-party implementations use independent repositories, and conformance-only
+plugins use an explicitly supplied test-fixture catalog.
+
 ## Context
 
 A filesystem may contain plugin source without the local node trusting,
@@ -17,6 +22,11 @@ be mistaken for operational state.
 Top-level `plugins/` is a repo-local source catalog, not a Python package. It
 must not contain `plugins/__init__.py`, and branespace source must not import
 `plugins` or `plugins.*`.
+
+ADR-130 governs repository membership. The Core catalog contains only inert
+Core contract stewards. Concrete providers and integrations are independently
+versioned sources, while test probes are fixtures outside the product catalog.
+This custody rule does not make any discovered manifest trusted or active.
 
 Discovery reads `root/*/plugin.json` strictly as data from explicitly supplied
 roots. Roots and records are ordered deterministically; invalid manifests are

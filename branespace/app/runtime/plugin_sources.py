@@ -22,20 +22,39 @@ def discover_source_plugins(source_roots: Iterable[str | Path]) -> SourcePluginD
     records: list[SourcePluginRecord] = []
     errors: list[SourceManifestError] = []
 
-    roots = tuple(sorted((Path(root) for root in source_roots), key=lambda path: str(path)))
-    for root in roots:
-        if not root.is_dir():
+    roots: set[Path] = set()
+    configured_roots = tuple(
+        sorted((Path(root).expanduser() for root in source_roots), key=lambda path: str(path))
+    )
+    for configured_root in configured_roots:
+        try:
+            root = configured_root.resolve(strict=True)
+        except OSError:
             errors.append(
                 SourceManifestError(
-                    source_root=str(root),
-                    manifest_path=str(root),
+                    source_root=str(configured_root),
+                    manifest_path=str(configured_root),
                     message="source root is not a directory",
                 )
             )
             continue
+        if not root.is_dir():
+            errors.append(
+                SourceManifestError(
+                    source_root=str(configured_root),
+                    manifest_path=str(configured_root),
+                    message="source root is not a directory",
+                )
+            )
+            continue
+        roots.add(root)
 
+    for root in sorted(roots, key=lambda path: str(path)):
         for manifest_path in source_manifest_paths(root):
             try:
+                manifest_path = manifest_path.resolve(strict=True)
+                if not manifest_path.is_file() or not manifest_path.is_relative_to(root):
+                    raise OSError("source manifest resolves outside source root")
                 manifest = load_plugin_manifest(
                     manifest_path,
                     phase=ManifestValidationPhase.SOURCE,

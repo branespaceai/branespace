@@ -29,6 +29,34 @@ termination; Core retains authority, lifecycle, provenance, and no
 Move/token/cost/time strategy. The existing single-Move profiles remain
 unchanged.
 
+Amended in place on 2026-08-21 to admit explicit trusted-Shell management of
+the exact leaf-model grant for one prepared direct model-only profile, while
+preserving independent grant enforcement and prohibiting silent authorization
+or Run submission.
+
+Amended by ADR-134 on 2026-08-22 to let a separate Core-owned conversation-turn
+service asynchronously invoke the unchanged model-only profile and retain its
+validated public request/result as object-backed messages. The profile's
+binding, authority, one-Move execution, and terminal semantics remain
+unchanged.
+
+Amended by ADR-136 on 2026-08-23 to admit the separate
+`agent.run.single_move.contextual.v1` profile. It preserves the one-Move proof
+shape while selecting exact artifact versions and the distinct contextual
+model-inference contract; the model-only v1 profile remains unchanged.
+
+Amended by ADR-137 on 2026-08-23 to admit a bounded, transient, Core-owned live
+activity sink for actual provider deltas and sanitized engine/tool progress.
+Activity is not lifecycle truth or raw chain-of-thought.
+
+Amended by ADR-138 on 2026-08-24 to admit the distinct
+`agent.run.single_move.conversation_history.model_only.v1` and
+`agent.run.single_move.conversation_history.contextual.v1` profiles. The exact
+bound agent provider owns context composition through a restricted,
+operation-scoped host source and needs a separate exact history-egress grant
+in addition to leaf-model authority; the existing model-only and contextual
+profiles remain unchanged.
+
 ADR-117 governs source capability-contract packages. ADR-118 governs
 activated runtime artifact identity and provider contract sidecars; it does
 not change `agent.run.binding.v1`.
@@ -221,17 +249,36 @@ delegation. The exact binding and authority-scope digest are still host-derived
 and recorded, and the selected agent provider's independent exact
 `model.infer` grant remains mandatory at every existing revalidation point.
 
+Either ADR-138 history profile additionally requires the exact bound agent
+provider plugin to hold
+`agent.run.conversation_history_egress_authority_scope.v1` under
+`model.infer`. The scope seals the history execution profile, complete leaf
+model scope, binding digest, disclosure class, and closed selection-contract
+digest. This applies to plugin-delegated and direct invocation. Core requires
+the unchanged leaf-model grant and the history grant from one current
+permission snapshot before any history materialization or handle issuance and
+again immediately before the bound model callback. Neither substitutes for
+the other or for plugin-delegated outer `agent.run` authority. Legacy profiles
+remain leaf-only and gain no history meaning.
+
 `local.node.operator` is bounded provenance for the local surface principal,
 not proof of a particular human identity. Plugin UI code cannot claim it or
 receive the HTTP bearer. Trusted shell code may submit a typed operation after
 human interaction; providers receive only the restricted operation context.
 
+Before submission, trusted Shell code may explicitly ask Core to inspect,
+grant, or revoke only the selected prepared profile's required leaf-model
+authority under ADR-040 and ADR-079. Presets and onboarding remain composition
+intent, never grants. Loading or selecting a profile cannot authorize it; the
+grant action cannot submit a Run; and an uncertain grant result cannot trigger
+an automatic mutation retry or Run. Core re-derives the exact binding and
+provider ownership for every authority operation and every Run admission.
+
 Generic unscoped grants do not substitute for either exact grant. Core derives
 grant scopes from active runtime descriptors and explicit host selection;
 callers cannot author opaque authority payloads. Activity, route, requirement,
-and both grants are checked before lifecycle creation, after initialization,
-and immediately before the model attempt. Read failure, revocation, or runtime
-drift fails closed.
+and every profile-required grant are checked at their accepted custody
+boundaries. Read failure, revocation, or runtime drift fails closed.
 
 ## Restricted Provider Context
 
@@ -252,6 +299,22 @@ calls, another call, invalid input, override attempts, reentrancy, cross-thread
 use, ignored child failure, or retained post-return use fails the operation.
 Handler return or raise atomically freezes and revokes the thread-affine
 operation scope. Neither provider is reinvoked during failure handling.
+
+ADR-138's two conversation-history profiles receive a separate,
+profile-specific invocation context; they do not widen the model-only context
+above. The exact bound agent provider receives one restricted history source
+and one bound model callback. It may call
+`read_bounded_conversation_history()` exactly once to receive Core's already
+hard-bounded, materialized immutable snapshot, then make at most one model
+callback with the full ordered handle tuple issued by that snapshot. Core
+requires exact tuple equality; no subset, substitution, duplicate, or reorder
+is admitted. There is no provider candidate-selection or second
+materialization callback. Core exposes neither source material nor accepted
+handles until both exact model grants pass the first ADR-138 revalidation, and
+the callback performs the second. The history text profile calls the existing bound
+`model.infer` contract, while the history contextual profile calls ADR-136's bound
+`model.infer.contextual.v1` contract with only current-turn attachments. Both
+preserve one Job, one Run, one Move, and at most one leaf-model attempt.
 
 ## Durable Lifecycle And Provenance
 

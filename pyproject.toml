@@ -7,6 +7,8 @@ name = "branespace"
 dynamic = ["version"]
 description = "Local-first plugin-oriented semantic AI operating substrate."
 readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "COPYRIGHT", "LICENSING.md", "NOTICE"]
 requires-python = ">=3.14,<3.15"
 dependencies = []
 
@@ -51,6 +53,9 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 ignore = ["E111", "E114", "E117"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/fixtures/plugin_catalog/provider.openai/openai_provider.py" = ["I001"]
 
 [tool.ruff.lint.pycodestyle]
 max-line-length = 120

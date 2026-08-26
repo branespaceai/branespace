@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -9,10 +9,19 @@ from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_runs.contracts import AgentRunCommandProjection
+from branespace.surfaces.http.features.agent_runs.contracts import (
+    AgentRunCommandProjection,
+    AgentRunModelAuthorityEndpoint,
+    AgentRunModelAuthorityEndpointOutcomeUnknown,
+    AgentRunModelAuthorityEndpointRejected,
+    AgentRunModelAuthorityEndpointUnavailable,
+    AgentRunModelAuthorityProjection,
+)
 from branespace.surfaces.http.features.agent_runs.schemas import (
     AgentRunCommandRequest,
     AgentRunCommandResponse,
+    AgentRunModelAuthorityRequest,
+    AgentRunModelAuthorityResponse,
 )
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
 from branespace.surfaces.http.transport.request_validation import (
@@ -24,6 +33,82 @@ from branespace.surfaces.http.transport.request_validation import (
 router = APIRouter(prefix="/api/v1", tags=["agent-runs"])
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_AGENT_RUN_REQUEST_BYTES = 65_536
+MAX_AGENT_RUN_AUTHORITY_REQUEST_BYTES = 8_192
+
+
+@router.get(
+    "/agent-runs/model-authority",
+    response_model=AgentRunModelAuthorityResponse,
+)
+async def get_agent_run_model_authority(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_local_http_authority(services, authorization)
+    selection = require_agent_run_model_authority_query(request)
+    endpoint = require_model_authority_endpoint(services)
+    try:
+        projection = await run_in_threadpool(endpoint.inspect, **selection.model_dump())
+    except AgentRunModelAuthorityEndpointRejected:
+        raise_http_error(422, "Exact model authorization selection was rejected.")
+    except AgentRunModelAuthorityEndpointUnavailable:
+        raise_http_error(503, "Exact model authorization service is temporarily unavailable.")
+    return model_authority_response(projection)
+
+
+@router.put(
+    "/agent-runs/model-authority",
+    response_model=AgentRunModelAuthorityResponse,
+)
+async def put_agent_run_model_authority(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_local_http_authority(services, authorization)
+    require_no_idempotency_key(request)
+    selection = await parse_agent_run_model_authority_request(request)
+    endpoint = require_model_authority_endpoint(services)
+    try:
+        projection = await run_in_threadpool(endpoint.grant, **selection.model_dump())
+    except AgentRunModelAuthorityEndpointRejected:
+        raise_http_error(422, "Exact model authorization selection was rejected.")
+    except AgentRunModelAuthorityEndpointOutcomeUnknown:
+        raise_http_error(
+            503,
+            "Exact model authorization outcome is unknown; inspect before another command.",
+        )
+    except AgentRunModelAuthorityEndpointUnavailable:
+        raise_http_error(503, "Exact model authorization service is temporarily unavailable.")
+    return model_authority_response(projection)
+
+
+@router.delete(
+    "/agent-runs/model-authority",
+    response_model=AgentRunModelAuthorityResponse,
+)
+async def delete_agent_run_model_authority(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_local_http_authority(services, authorization)
+    require_no_idempotency_key(request)
+    selection = await parse_agent_run_model_authority_request(request)
+    endpoint = require_model_authority_endpoint(services)
+    try:
+        projection = await run_in_threadpool(endpoint.revoke, **selection.model_dump())
+    except AgentRunModelAuthorityEndpointRejected:
+        raise_http_error(422, "Exact model authorization selection was rejected.")
+    except AgentRunModelAuthorityEndpointOutcomeUnknown:
+        raise_http_error(
+            503,
+            "Exact model authorization revoke outcome is unknown; inspect before another command.",
+        )
+    except AgentRunModelAuthorityEndpointUnavailable:
+        raise_http_error(503, "Exact model authorization service is temporarily unavailable.")
+    return model_authority_response(projection)
 
 
 @router.post("/agent-runs", response_model=AgentRunCommandResponse)
@@ -157,6 +242,127 @@ def validate_agent_run_request(body: object) -> AgentRunCommandRequest:
             detail=sanitized_validation_errors(exc),
             headers=NO_STORE_HEADERS,
         ) from exc
+
+
+async def parse_agent_run_model_authority_request(
+    request: Request,
+) -> AgentRunModelAuthorityRequest:
+    body = await parse_bounded_json_body(
+        request,
+        maximum_bytes=MAX_AGENT_RUN_AUTHORITY_REQUEST_BYTES,
+        headers=NO_STORE_HEADERS,
+    )
+    try:
+        selection = AgentRunModelAuthorityRequest.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=NO_STORE_HEADERS,
+        ) from None
+    return normalize_agent_run_model_authority_selection(selection)
+
+
+def require_agent_run_model_authority_query(
+    request: Request,
+) -> AgentRunModelAuthorityRequest:
+    required_fields = (
+        "agent_provider_id",
+        "expected_agent_provider_plugin_id",
+        "model_provider_id",
+        "expected_model_provider_plugin_id",
+        "model_id",
+    )
+    fields = (*required_fields, "execution_profile")
+    if any(key not in fields for key in request.query_params):
+        raise_http_error(422, "Unsupported exact model authorization query parameter.")
+    values: dict[str, str] = {}
+    for field in required_fields:
+        candidates = request.query_params.getlist(field)
+        if len(candidates) != 1:
+            raise_http_error(422, f"{field} must be supplied exactly once.")
+        values[field] = candidates[0]
+    execution_profiles = request.query_params.getlist("execution_profile")
+    if len(execution_profiles) > 1:
+        raise_http_error(422, "execution_profile may be supplied at most once.")
+    if execution_profiles:
+        values["execution_profile"] = execution_profiles[0]
+    try:
+        selection = AgentRunModelAuthorityRequest.model_validate(values)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=NO_STORE_HEADERS,
+        ) from None
+    return normalize_agent_run_model_authority_selection(selection)
+
+
+def normalize_agent_run_model_authority_selection(
+    selection: AgentRunModelAuthorityRequest,
+) -> AgentRunModelAuthorityRequest:
+    values = {
+        name: require_unpadded_request_string(
+            name,
+            value,
+            headers=NO_STORE_HEADERS,
+        )
+        for name, value in selection.model_dump().items()
+    }
+    return AgentRunModelAuthorityRequest.model_validate(values)
+
+
+def require_local_http_authority(
+    services: HttpServices,
+    authorization: list[str] | None,
+) -> str:
+    verifier = services.local_http_command_authority_verifier
+    if verifier is None:
+        raise_http_error(503, "Local HTTP command authority verifier was not configured.")
+    if type(authorization) is not list or len(authorization) != 1:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    authorization_header = authorization[0]
+    if type(authorization_header) is not str:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    try:
+        authority = verifier.verify(authorization_header=authorization_header)
+    except Exception:
+        raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
+    if not authority.allowed:
+        raise_http_error(401, authority.reason)
+    if authority.authority_scope is None:
+        raise_http_error(503, "Local HTTP command authority scope was not configured.")
+    return authority.authority_scope
+
+
+def require_model_authority_endpoint(
+    services: HttpServices,
+) -> AgentRunModelAuthorityEndpoint:
+    endpoint = services.agent_run_model_authority_endpoint
+    if endpoint is None:
+        raise_http_error(503, "Exact model authorization service was not configured.")
+    return endpoint
+
+
+def require_no_idempotency_key(request: Request) -> None:
+    if request.headers.getlist("idempotency-key"):
+        raise_http_error(422, "Idempotency-Key is not accepted for exact model authorization.")
+
+
+def model_authority_response(projection: AgentRunModelAuthorityProjection) -> JSONResponse:
+    response = AgentRunModelAuthorityResponse.from_projection(projection)
+    return JSONResponse(
+        content=response.model_dump(mode="json"),
+        headers=NO_STORE_HEADERS,
+    )
+
+
+def raise_http_error(status_code: int, detail: str) -> NoReturn:
+    raise HTTPException(
+        status_code=status_code,
+        detail=detail,
+        headers=NO_STORE_HEADERS,
+    )
 
 
 def status_code_for_projection(projection: AgentRunCommandProjection) -> int:

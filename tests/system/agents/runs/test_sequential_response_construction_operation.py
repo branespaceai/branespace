@@ -11,10 +11,10 @@ from pathlib import Path
 from threading import RLock, get_ident
 from unittest.mock import patch
 
-from branespace.app.cli.sequential_response_construction_output import (
+from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
 )
-from branespace.app.cli.sequential_response_construction_sink import (
+from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletionState,
     _execute_local_cli_sequential_response_construction,
 )
@@ -119,6 +119,7 @@ from tests.integration.agents.runs.test_sequential_agent_session_initialization 
     _binding as _disabled_binding,
 )
 from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_plans import (
     _TOKEN,
     _plan_payload,
@@ -127,7 +128,6 @@ from tests.unit.kernel.domain.agents.test_sequential_response_construction_chall
 from tests.unit.kernel.domain.agents.test_sequential_run_challenges import (
     _plan_payload as _v1_plan_payload,
 )
-from tools.repository_paths import REPOSITORY_ROOT
 
 CHALLENGE_ID = "00000000-0000-4000-8000-000000000001"
 INVOCATION_ID = "00000000-0000-4000-8000-000000000002"
@@ -140,7 +140,6 @@ SOURCE_VECTOR = "sha256:a45fae2418d4e28bdaee9bf543f6b02cad5c4dcbc7c26958521746eb
 PRIVATE_CANARY = "response-construction-private-canary-must-not-escape"
 REQUEST_CANARY = "response-construction-request-canary-must-not-escape"
 _DIGEST = "sha256:" + ("8" * 64)
-PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
 PROVIDER_ID = "ai.branespace.provider.public_text_link_filter.default"
 
@@ -600,7 +599,7 @@ class _PreflightRuntimeFixture:
     def __init__(self, *, with_provider: bool) -> None:
         self._temporary = tempfile.TemporaryDirectory()
         self.app_home = ensure_home(Path(self._temporary.name) / ".branespace")
-        self.source_roots = (PLUGIN_ROOT,)
+        self.source_roots = PLUGIN_SOURCE_ROOTS
         if with_provider:
             initialize_database(self.app_home)
             install_plugin(

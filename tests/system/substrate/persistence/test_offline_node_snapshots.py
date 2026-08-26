@@ -87,6 +87,10 @@ def minimal_compatibility_lock_bytes() -> bytes:
         "core": "branespace",
         "macos_computer_resource": "agentic_computer_resource_local",
         "memory": "memory",
+        "ollama_provider": "provider.ollama",
+        "openai_provider": "provider.openai",
+        "public_text_link_filter": "provider.public_text_link_filter",
+        "spatial_local_lexical": "spatial.local_lexical",
     }
     value = {
         "artifacts": {},
@@ -145,7 +149,7 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                 inspected.compatibility_lock_sha256,
                 hashlib.sha256(compatibility_lock.read_bytes()).hexdigest(),
             )
-            self.assertEqual(len(inspected.databases[0].migration_ledger), 15)
+            self.assertEqual(len(inspected.databases[0].migration_ledger), 23)
             self.assertEqual((restored / "config" / "node.json").read_text(), "durable config\n")
             self.assertEqual(
                 (restored / "runtime_artifacts" / "fixture" / "runtime.py").read_text(), "x = 1\n"
@@ -342,6 +346,41 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                             node_is_stopped=True,
                             compatibility_lock_path=compatibility_lock,
                         )
+
+    def test_compatibility_lock_requires_the_current_exact_source_pin_inventory(self) -> None:
+        current = json.loads(minimal_compatibility_lock_bytes())
+        snapshot_commands._validate_release_compatibility_lock_bytes(canonical_json_bytes(current))
+
+        stale_four_role = json.loads(minimal_compatibility_lock_bytes())
+        stale_four_role["source_pins"] = {
+            role: stale_four_role["source_pins"][role]
+            for role in (
+                "agentic_engine",
+                "core",
+                "macos_computer_resource",
+                "memory",
+            )
+        }
+        missing_role = json.loads(minimal_compatibility_lock_bytes())
+        del missing_role["source_pins"]["openai_provider"]
+        extra_role = json.loads(minimal_compatibility_lock_bytes())
+        extra_role["source_pins"]["future_provider"] = {
+            "commit": "f" * 40,
+            "repository_id": "provider.future",
+        }
+
+        for label, value in {
+            "stale-four-role": stale_four_role,
+            "missing-role": missing_role,
+            "extra-role": extra_role,
+        }.items():
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(NodeSnapshotError, "source-pin set"),
+            ):
+                snapshot_commands._validate_release_compatibility_lock_bytes(
+                    canonical_json_bytes(value)
+                )
 
     def test_create_refuses_a_non_private_home_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

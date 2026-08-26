@@ -13,7 +13,7 @@ class BackupStorageBoundaryTests(unittest.TestCase):
     def test_backup_application_and_cli_modules_contain_no_sqlite_adapter_logic(self) -> None:
         application_paths = (
             *(PACKAGE_ROOT / "app" / "services" / "backups").glob("*.py"),
-            PACKAGE_ROOT / "app" / "cli" / "main.py",
+            PACKAGE_ROOT / "app" / "cli" / "main" / "__init__.py",
         )
         forbidden_sql = ("PRAGMA ", "SELECT ", "BEGIN ", "ROLLBACK", "sqlite3.connect")
         offenders = []

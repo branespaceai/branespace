@@ -16,7 +16,7 @@ CHALLENGE_ID = "00000000-0000-4000-8000-000000000701"
 PRIVATE_PACKET = "PRIVATE_CHALLENGE_PACKET_AND_TOKEN"
 PRIVATE_ERROR = "PRIVATE_APPROVAL_EXCEPTION_DETAIL"
 _APPROVE_SERVICE = (
-    "branespace.app.cli.sequential_agent_runs."
+    "branespace.app.cli.sequential.sequential_agent_runs."
     "approve_sequential_run_challenge_from_local_controlling_terminal"
 )
 

@@ -155,7 +155,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         missing_modules = []
         unexpected_modules = []
-        allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py", "results.py"}
+        allowed_modules = {
+            "__init__.py",
+            "commands.py",
+            "dtos.py",
+            "queries.py",
+            "results.py",
+        }
         specialized_private_modules_by_package = {
             Path("app/services/construction_flows"): {
                 "__init__.py",
@@ -163,6 +169,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "contracts.py",
                 "coordination_support.py",
                 "coordinator.py",
+                "exact_subject_codec.py",
+                "exact_subject_evidence.py",
+                "exact_subject_operation.py",
+                "exact_subjects.py",
                 "json_custody.py",
                 "operator_bindings.py",
                 "operator_evidence.py",
@@ -170,7 +180,40 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "runtime_fence.py",
             },
         }
+        specialized_public_modules_by_package = {
+            Path("app/services/plugin_registry"): {
+                "__init__.py",
+                "client.py",
+                "contracts.py",
+                "parsing.py",
+                "urls.py",
+            },
+        }
         allowed_modules_by_package = {
+            Path("app/services/agent_sessions"): {
+                "activity.py",
+                "corpus_revision.py",
+                "provider_failures.py",
+            },
+            Path("app/services/artifacts"): {
+                "http_commands.py",
+                "local_files.py",
+            },
+            Path("app/services/agent_run_composition_presets"): {
+                "availability.py",
+            },
+            Path("app/services/sequential_agent_run_composition_presets"): {
+                "availability.py",
+            },
+            Path("app/services/model_embedding_target_presets"): {
+                "availability.py",
+            },
+            Path("app/services/onboarding"): {
+                "provider_catalog.py",
+            },
+            Path("app/services/plugin_registry_sources"): {
+                "recommendations.py",
+            },
             Path("app/services/computer_executions"): {
                 "challenge_access.py",
                 *("challenge_packets.py", "execution_lifecycle.py"),
@@ -220,6 +263,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/models/provider_options"): {
                 "foreground.py",
             },
+            Path("app/services/spatial_semantic_neighborhoods"): {
+                "foreground.py",
+            },
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
@@ -233,7 +279,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 *("contribution_materialization.py", "contribution_publication.py"),
                 *("facet_normalization.py", "health.py"),
                 *("lifecycle.py", "mount.py"),
+                "onboarding_expansion.py",
                 *("registration.py", "requirement_normalization.py"),
+                "provider_registration_views.py",
                 *("runtime_loading.py", "scopes.py"),
             },
         }
@@ -259,6 +307,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "__all__: tuple[str, ...] = ()",
                     (service_package / "__init__.py").read_text(encoding="utf-8"),
                 )
+                continue
+            specialized_public_modules = specialized_public_modules_by_package.get(relative_package)
+            if specialized_public_modules is not None:
+                for module_name in sorted(specialized_public_modules - module_names):
+                    missing_modules.append(f"{relative_package}/{module_name}")
+                for module_name in sorted(module_names - specialized_public_modules):
+                    unexpected_modules.append(f"{relative_package}/{module_name}")
                 continue
             extras = allowed_modules_by_package.get(relative_package, set())
             required_modules = {"__init__.py"} if is_hub else {"__init__.py", "dtos.py"}

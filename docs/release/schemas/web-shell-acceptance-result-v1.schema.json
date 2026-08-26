@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/web-shell-acceptance-result-v1.schema.json",
+  "title": "Branespace Web Shell Acceptance Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "status",
+    "inputs",
+    "builds",
+    "source_pins",
+    "host",
+    "rows",
+    "diagnostic_tree_sha256",
+    "privacy_scan_sha256",
+    "lifecycle",
+    "publication"
+  ],
+  "properties": {
+    "schema_id": {"const": "branespace.web_shell_acceptance_result.v1"},
+    "schema_version": {"const": 1},
+    "status": {"const": "passed"},
+    "inputs": {"$ref": "#/$defs/input_digests"},
+    "builds": {"$ref": "#/$defs/builds"},
+    "source_pins": {"$ref": "#/$defs/source_pins"},
+    "host": {"$ref": "#/$defs/host"},
+    "rows": {"$ref": "#/$defs/rows"},
+    "diagnostic_tree_sha256": {"$ref": "#/$defs/sha256"},
+    "privacy_scan_sha256": {"$ref": "#/$defs/sha256"},
+    "lifecycle": {"$ref": "#/$defs/lifecycle"},
+    "publication": {"$ref": "#/$defs/publication"}
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "git_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "safe_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[^\\r\\n\\u0000]+$"
+    },
+    "input_digests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "compatibility_record_sha256",
+        "shell_archive_sha256",
+        "artifact_manifest_sha256",
+        "qualified_build_receipt_sha256",
+        "core_compatibility_lock_sha256",
+        "core_wheel_sha256",
+        "integration_contract_sha256",
+        "accessibility_owner_review_sha256",
+        "accessibility_owner_review_signature_sha256",
+        "accessibility_probe_source_sha256",
+        "rollback_record_sha256"
+      ],
+      "properties": {
+        "compatibility_record_sha256": {"$ref": "#/$defs/sha256"},
+        "shell_archive_sha256": {"$ref": "#/$defs/sha256"},
+        "artifact_manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "qualified_build_receipt_sha256": {"$ref": "#/$defs/sha256"},
+        "core_compatibility_lock_sha256": {"$ref": "#/$defs/sha256"},
+        "core_wheel_sha256": {"$ref": "#/$defs/sha256"},
+        "integration_contract_sha256": {"$ref": "#/$defs/sha256"},
+        "accessibility_owner_review_sha256": {"$ref": "#/$defs/sha256"},
+        "accessibility_owner_review_signature_sha256": {"$ref": "#/$defs/sha256"},
+        "accessibility_probe_source_sha256": {"$ref": "#/$defs/sha256"},
+        "rollback_record_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "build_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_commit",
+        "package_json_sha256",
+        "package_lock_sha256",
+        "authenticated_cache_inventory_sha256",
+        "installed_lock_closure_tree_sha256",
+        "dist_tree_sha256",
+        "legal_bundle_manifest_sha256",
+        "qualified_build_receipt_sha256",
+        "archive_sha256",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "source_commit": {"$ref": "#/$defs/git_commit"},
+        "package_json_sha256": {"$ref": "#/$defs/sha256"},
+        "package_lock_sha256": {"$ref": "#/$defs/sha256"},
+        "authenticated_cache_inventory_sha256": {"$ref": "#/$defs/sha256"},
+        "installed_lock_closure_tree_sha256": {"$ref": "#/$defs/sha256"},
+        "dist_tree_sha256": {"$ref": "#/$defs/sha256"},
+        "legal_bundle_manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "qualified_build_receipt_sha256": {"$ref": "#/$defs/sha256"},
+        "archive_sha256": {"$ref": "#/$defs/sha256"},
+        "manifest_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "build_equality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "package_json",
+        "lock",
+        "authenticated_inventory",
+        "installed_closure",
+        "dist",
+        "legal_bundle",
+        "build_receipt",
+        "archive",
+        "manifest",
+        "all_equal"
+      ],
+      "properties": {
+        "source": {"const": true},
+        "package_json": {"const": true},
+        "lock": {"const": true},
+        "authenticated_inventory": {"const": true},
+        "installed_closure": {"const": true},
+        "dist": {"const": true},
+        "legal_bundle": {"const": true},
+        "build_receipt": {"const": true},
+        "archive": {"const": true},
+        "manifest": {"const": true},
+        "all_equal": {"const": true}
+      }
+    },
+    "builds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["a", "b", "equality"],
+      "properties": {
+        "a": {"$ref": "#/$defs/build_record"},
+        "b": {"$ref": "#/$defs/build_record"},
+        "equality": {"$ref": "#/$defs/build_equality"}
+      }
+    },
+    "source_pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository_id", "commit"],
+      "properties": {
+        "repository_id": {"$ref": "#/$defs/safe_text"},
+        "commit": {"$ref": "#/$defs/git_commit"}
+      }
+    },
+    "source_pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
+        "spatial_local_lexical",
+        "agentic_engine",
+        "memory",
+        "macos_computer_resource"
+      ],
+      "properties": {
+        "core": {"$ref": "#/$defs/source_pin"},
+        "ollama_provider": {"$ref": "#/$defs/source_pin"},
+        "openai_provider": {"$ref": "#/$defs/source_pin"},
+        "public_text_link_filter": {"$ref": "#/$defs/source_pin"},
+        "spatial_local_lexical": {"$ref": "#/$defs/source_pin"},
+        "agentic_engine": {"$ref": "#/$defs/source_pin"},
+        "memory": {"$ref": "#/$defs/source_pin"},
+        "macos_computer_resource": {"$ref": "#/$defs/source_pin"}
+      }
+    },
+    "safari": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "channel",
+        "version",
+        "build",
+        "bundle_identifier",
+        "safari_executable_sha256",
+        "safaridriver_version",
+        "safaridriver_binary_sha256",
+        "safaridriver_version_output_sha256",
+        "safari_info_plist_sha256",
+        "profile",
+        "webdriver_session_set_sha256",
+        "session_count",
+        "all_sessions_fresh",
+        "all_origin_storage_preflight_empty",
+        "all_origin_cache_storage_preflight_empty",
+        "all_origin_storage_postcondition_empty",
+        "all_origin_cache_storage_postcondition_empty",
+        "reduced_motion_session_count",
+        "ordinary_motion_session_count"
+      ],
+      "properties": {
+        "product": {"const": "Safari"},
+        "channel": {"const": "stable"},
+        "version": {"const": "26.5.2"},
+        "build": {"const": "21624.2.5.11.8"},
+        "bundle_identifier": {"const": "com.apple.Safari"},
+        "safari_executable_sha256": {"$ref": "#/$defs/sha256"},
+        "safaridriver_version": {"$ref": "#/$defs/safe_text"},
+        "safaridriver_binary_sha256": {"$ref": "#/$defs/sha256"},
+        "safaridriver_version_output_sha256": {"$ref": "#/$defs/sha256"},
+        "safari_info_plist_sha256": {"$ref": "#/$defs/sha256"},
+        "profile": {"const": "isolated_webdriver_automation"},
+        "webdriver_session_set_sha256": {"$ref": "#/$defs/sha256"},
+        "session_count": {"type": "integer", "minimum": 2},
+        "all_sessions_fresh": {"const": true},
+        "all_origin_storage_preflight_empty": {"const": true},
+        "all_origin_cache_storage_preflight_empty": {"const": true},
+        "all_origin_storage_postcondition_empty": {"const": true},
+        "all_origin_cache_storage_postcondition_empty": {"const": true},
+        "reduced_motion_session_count": {"type": "integer", "minimum": 1},
+        "ordinary_motion_session_count": {"type": "integer", "minimum": 1}
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operating_system",
+        "operating_system_version",
+        "operating_system_build",
+        "architecture",
+        "safari"
+      ],
+      "properties": {
+        "operating_system": {"const": "macos"},
+        "operating_system_version": {"const": "26.5.2"},
+        "operating_system_build": {"const": "25F84"},
+        "architecture": {"const": "arm64"},
+        "safari": {"$ref": "#/$defs/safari"}
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "evidence_sha256", "skipped"],
+      "properties": {
+        "status": {"const": "passed"},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"},
+        "skipped": {"const": 0}
+      }
+    },
+    "rows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_custody",
+        "static_server_and_proxy",
+        "initial_authority",
+        "reattachment",
+        "onboarding",
+        "system",
+        "durable_sessions",
+        "history_and_attachments",
+        "live_activity",
+        "spatial_semantics",
+        "accessibility",
+        "privacy_and_recovery",
+        "compatibility_closeout"
+      ],
+      "properties": {
+        "artifact_custody": {"$ref": "#/$defs/row"},
+        "static_server_and_proxy": {"$ref": "#/$defs/row"},
+        "initial_authority": {"$ref": "#/$defs/row"},
+        "reattachment": {"$ref": "#/$defs/row"},
+        "onboarding": {"$ref": "#/$defs/row"},
+        "system": {"$ref": "#/$defs/row"},
+        "durable_sessions": {"$ref": "#/$defs/row"},
+        "history_and_attachments": {"$ref": "#/$defs/row"},
+        "live_activity": {"$ref": "#/$defs/row"},
+        "spatial_semantics": {"$ref": "#/$defs/row"},
+        "accessibility": {"$ref": "#/$defs/row"},
+        "privacy_and_recovery": {"$ref": "#/$defs/row"},
+        "compatibility_closeout": {"$ref": "#/$defs/row"}
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "orphan_child_count", "orphan_listener_count", "evidence_sha256"],
+      "properties": {
+        "outcome": {"const": "clean"},
+        "orphan_child_count": {"const": 0},
+        "orphan_listener_count": {"const": 0},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile_id", "target_preexisting"],
+      "properties": {
+        "profile_id": {"const": "branespace.atomic_no_replace.v1"},
+        "target_preexisting": {"const": false}
+      }
+    }
+  }
+}

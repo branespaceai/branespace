@@ -33,21 +33,42 @@ import type {
   PluginLifecycleOperations,
 } from "../contracts/pluginLifecycle";
 import type {
-  CompositionPresetList,
   OnboardingOperations,
 } from "../contracts/onboarding";
+import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
+import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
+import { RegistryManager } from "./RegistryManager";
+import { SystemOverviewPanel } from "./SystemOverviewPanel";
+import { SystemPluginSettingsPanel } from "./SystemPluginSettingsPanel";
+import {
+  SystemPluginsPanel,
+  lifecycleOperationLabel,
+} from "./SystemPluginsPanel";
+import { SystemProfilesPanel } from "./SystemProfilesPanel";
+import { UiTooltip } from "./UiPrimitives";
 
-type SystemSection = "overview" | "plugins" | "settings" | "profiles";
+export type SystemSection =
+  | "overview"
+  | "registries"
+  | "plugins"
+  | "settings"
+  | "profiles";
+
+export interface SystemSectionRequest {
+  readonly id: number;
+  readonly section: SystemSection;
+}
 
 const SYSTEM_SECTIONS: readonly {
   id: SystemSection;
   label: string;
 }[] = [
   { id: "overview", label: "Overview" },
+  { id: "registries", label: "Registries" },
   { id: "plugins", label: "Plugins" },
-  { id: "settings", label: "Settings" },
   { id: "profiles", label: "Profiles" },
+  { id: "settings", label: "Settings" },
 ];
 const QUERY_DEADLINE_MS = 8_000;
 const MAX_DRAFT_BYTES = 65_536;
@@ -56,6 +77,11 @@ interface SystemSurfaceProps {
   pluginLifecycle: PluginLifecycleOperations | undefined;
   pluginSettings: PluginSettingsOperations | undefined;
   compositionPresets?: OnboardingOperations;
+  agenticHost?: AgenticHostOperations;
+  pluginRegistries?: PluginRegistryOperations;
+  sectionRequest?: SystemSectionRequest;
+  coreConfigurationRevision?: number;
+  onClose?: () => void;
 }
 
 export function SystemSurface(props: SystemSurfaceProps) {
@@ -67,11 +93,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [settingsCatalogError, setSettingsCatalogError] = createSignal<string>();
   const [profiles, setProfiles] = createSignal<ContractProfileCatalog>();
   const [profilesError, setProfilesError] = createSignal<string>();
-  const [compositionPresets, setCompositionPresets] =
-    createSignal<CompositionPresetList>();
-  const [compositionPresetError, setCompositionPresetError] = createSignal<string>();
-  const [compositionPresetBusy, setCompositionPresetBusy] = createSignal<string>();
-  const [presetDeleteConfirmation, setPresetDeleteConfirmation] = createSignal<string>();
   const [systemLoading, setSystemLoading] = createSignal(false);
   const [settingsList, setSettingsList] = createSignal<PluginSettingsList>();
   const [settingsError, setSettingsError] = createSignal<string>();
@@ -93,6 +114,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let saveController: AbortController | undefined;
   let lifecycleController: AbortController | undefined;
   let lifecycleSequence = 0;
+  let previousSectionRequest = props.sectionRequest?.id ?? 0;
+  let previousCoreConfigurationRevision =
+    props.coreConfigurationRevision ?? 0;
 
   const settingsSnapshots = createMemo(
     () =>
@@ -127,58 +151,23 @@ export function SystemSurface(props: SystemSurfaceProps) {
   });
 
   createEffect(() => {
-    const operations = props.compositionPresets;
-    if (operations === undefined) {
-      setCompositionPresets(undefined);
-      return;
+    const request = props.sectionRequest;
+    if (request !== undefined && request.id !== previousSectionRequest) {
+      previousSectionRequest = request.id;
+      setSection(request.section);
     }
-    void refreshCompositionPresets(operations);
   });
 
-  async function refreshCompositionPresets(operations = props.compositionPresets) {
-    if (operations === undefined) return;
-    setCompositionPresetError(undefined);
-    try {
-      setCompositionPresets(await operations.listCompositionPresets());
-    } catch (caught) {
-      setCompositionPresetError(systemErrorMessage(caught));
+  createEffect(() => {
+    const revision = props.coreConfigurationRevision ?? 0;
+    if (revision === previousCoreConfigurationRevision) return;
+    previousCoreConfigurationRevision = revision;
+    void refreshSystem();
+    const operations = props.pluginSettings;
+    if (operations !== undefined) {
+      void refreshSettings(operations, false);
     }
-  }
-
-  async function setDefaultPreset(presetId: string, revision: string) {
-    const operations = props.compositionPresets;
-    if (operations === undefined || compositionPresetBusy() !== undefined) return;
-    setCompositionPresetBusy(presetId);
-    setCompositionPresetError(undefined);
-    try {
-      await operations.setDefaultCompositionPreset({ presetId, expectedRevision: revision });
-      await refreshCompositionPresets(operations);
-    } catch (caught) {
-      setCompositionPresetError(systemErrorMessage(caught));
-    } finally {
-      setCompositionPresetBusy(undefined);
-    }
-  }
-
-  async function deletePreset(presetId: string, revision: string) {
-    const operations = props.compositionPresets;
-    if (operations === undefined || compositionPresetBusy() !== undefined) return;
-    if (presetDeleteConfirmation() !== presetId) {
-      setPresetDeleteConfirmation(presetId);
-      return;
-    }
-    setPresetDeleteConfirmation(undefined);
-    setCompositionPresetBusy(presetId);
-    setCompositionPresetError(undefined);
-    try {
-      await operations.deleteCompositionPreset({ presetId, expectedRevision: revision });
-      await refreshCompositionPresets(operations);
-    } catch (caught) {
-      setCompositionPresetError(systemErrorMessage(caught));
-    } finally {
-      setCompositionPresetBusy(undefined);
-    }
-  }
+  });
 
   createEffect(() => {
     if (props.pluginLifecycle === undefined) {
@@ -459,7 +448,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           ? " Restart Core to reconcile the process-local runtime."
           : "";
         setLifecycleStatus(
-          `${lifecycleOperationLabel(operation)} completed for ${plugin.pluginId}.${restart}`,
+          `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.${restart}`,
         );
       }
     } catch (error) {
@@ -489,21 +478,39 @@ export function SystemSurface(props: SystemSurfaceProps) {
     <section class="system-surface" aria-labelledby="system-surface-title">
       <header class="system-surface__hero">
         <div>
-          <p class="system-surface__eyebrow">Trusted shell · always available</p>
-          <h2 id="system-surface-title">System</h2>
-          <p>
-            Core remains the source of truth for plugin lifecycle, contracts,
-            settings revisions, and execution profiles.
-          </p>
+          <h2 id="system-surface-title">Branespace Settings</h2>
         </div>
-        <button
-          class="system-action"
-          type="button"
-          disabled={systemLoading()}
-          onClick={() => void refreshSystem()}
-        >
-          {systemLoading() ? "Refreshing…" : "Refresh Core"}
-        </button>
+        <div class="system-surface__hero-actions">
+          <UiTooltip label="Refresh Core state">
+            {(descriptionId) => (
+              <button
+                class="system-icon-action"
+                type="button"
+                aria-label="Refresh system settings"
+                aria-describedby={descriptionId}
+                disabled={systemLoading()}
+                onClick={() => void refreshSystem()}
+              >
+                <RefreshIcon />
+              </button>
+            )}
+          </UiTooltip>
+          <Show when={props.onClose !== undefined}>
+            <UiTooltip label="Close settings">
+              {(descriptionId) => (
+                <button
+                  class="system-icon-action"
+                  type="button"
+                  aria-label="Close system settings"
+                  aria-describedby={descriptionId}
+                  onClick={() => props.onClose?.()}
+                >
+                  <CloseIcon />
+                </button>
+              )}
+            </UiTooltip>
+          </Show>
+        </div>
       </header>
 
       <div class="system-tabs" role="tablist" aria-label="System sections">
@@ -527,7 +534,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </div>
 
       <SystemPanel id="overview" active={section() === "overview"}>
-        <OverviewPanel
+        <SystemOverviewPanel
           inventory={inventory()}
           inventoryError={inventoryError()}
           settingsCatalog={settingsCatalog()}
@@ -536,8 +543,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="plugins" active={section() === "plugins"}>
-        <PluginsPanel
+        <SystemPluginsPanel
           authorityAvailable={props.pluginLifecycle !== undefined}
+          registryOperations={props.pluginRegistries}
           inventory={inventory()}
           error={inventoryError()}
           loading={systemLoading()}
@@ -551,8 +559,12 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
 
+      <SystemPanel id="registries" active={section() === "registries"}>
+        <RegistryManager operations={props.pluginRegistries} context="system" />
+      </SystemPanel>
+
       <SystemPanel id="settings" active={section() === "settings"}>
-        <SettingsPanel
+        <SystemPluginSettingsPanel
           authorityAvailable={props.pluginSettings !== undefined}
           catalog={settingsCatalog()}
           catalogError={settingsCatalogError()}
@@ -581,20 +593,31 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="profiles" active={section() === "profiles"}>
-        <ProfilesPanel
+        <SystemProfilesPanel
           profiles={profiles()}
           error={profilesError()}
-          presets={compositionPresets()}
-          presetError={compositionPresetError()}
-          authorityAvailable={props.compositionPresets !== undefined}
-          busyPresetId={compositionPresetBusy()}
-          deleteConfirmation={presetDeleteConfirmation()}
-          onRefresh={() => void refreshCompositionPresets()}
-          onSetDefault={(presetId, revision) => void setDefaultPreset(presetId, revision)}
-          onDelete={(presetId, revision) => void deletePreset(presetId, revision)}
+          operations={props.compositionPresets}
+          agenticHost={props.agenticHost}
         />
       </SystemPanel>
     </section>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M15.4 6.1A6.2 6.2 0 1 0 16 12" />
+      <path d="M15.4 2.8v3.8h-3.8" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="m5 5 10 10M15 5 5 15" />
+    </svg>
   );
 }
 
@@ -613,545 +636,6 @@ function SystemPanel(props: {
     >
       {props.children}
     </div>
-  );
-}
-
-function OverviewPanel(props: {
-  inventory: PluginInventory | undefined;
-  inventoryError: string | undefined;
-  settingsCatalog: ActivatedSettingsCatalog | undefined;
-  profiles: ContractProfileCatalog | undefined;
-}) {
-  return (
-    <>
-      <div class="system-metrics">
-        <Metric
-          label="Discovered"
-          value={props.inventory?.sourceDiscoveredCount ?? "—"}
-        />
-        <Metric
-          label="Installed"
-          value={
-            props.inventory?.entries.filter((entry) => entry.installed).length ??
-            "—"
-          }
-        />
-        <Metric
-          label="Activated"
-          value={
-            props.inventory?.entries.filter((entry) => entry.activated).length ??
-            "—"
-          }
-        />
-        <Metric
-          label="Runtime loaded"
-          value={
-            props.inventory?.entries.filter((entry) => entry.runtimeLoaded)
-              .length ?? "—"
-          }
-        />
-        <Metric
-          label="Settings schemas"
-          value={props.settingsCatalog?.settingsSchemaCount ?? "—"}
-        />
-        <Metric
-          label="Contract profiles"
-          value={props.profiles?.profiles.length ?? "—"}
-        />
-      </div>
-      <Show when={props.inventoryError}>
-        {(message) => <SystemError message={message()} />}
-      </Show>
-      <Show when={props.inventory?.lifecycleError}>
-        {(message) => (
-          <SystemError message={`Lifecycle projection: ${message()}`} />
-        )}
-      </Show>
-      <Show when={props.inventory?.activationError}>
-        {(message) => (
-          <SystemError message={`Activation projection: ${message()}`} />
-        )}
-      </Show>
-      <div class="system-note">
-        Browser state is a disposable projection. Refreshing this page reads
-        lifecycle and settings state back from Core.
-      </div>
-    </>
-  );
-}
-
-function PluginsPanel(props: {
-  authorityAvailable: boolean;
-  inventory: PluginInventory | undefined;
-  error: string | undefined;
-  loading: boolean;
-  busyPluginId: string | undefined;
-  lifecycleError: string | undefined;
-  lifecycleStatus: string | undefined;
-  activationConfirmation: string | undefined;
-  onAction(
-    plugin: PluginLifecycleProjection,
-    operation: PluginLifecycleOperation,
-  ): void;
-}) {
-  return (
-    <>
-      <div class="system-section-heading">
-        <div>
-          <h3>Backend plugin lifecycle</h3>
-          <p>
-            Every lifecycle phase is shown separately. Source presence is not
-            installation, activation, or runtime load.
-          </p>
-        </div>
-      </div>
-      <div class="system-note system-note--attention">
-        Activation stages the exact discovered release but cannot load it into
-        this already-running Core process. Restart Core after a changed enable,
-        disable, or activation command to reconcile runtime state.
-      </div>
-      <Show when={!props.authorityAvailable}>
-        <SystemError message="Command authority is unavailable. Plugin lifecycle controls remain disabled until the Shell is launched from Core." />
-      </Show>
-      <Show when={props.lifecycleError}>
-        {(message) => <SystemError message={message()} />}
-      </Show>
-      <Show when={props.lifecycleStatus}>
-        {(message) => (
-          <p class="system-success" role="status">
-            {message()}
-          </p>
-        )}
-      </Show>
-      <Show when={props.error}>
-        {(message) => <SystemError message={message()} />}
-      </Show>
-      <Show when={props.inventory?.lifecycleError}>
-        {(message) => (
-          <SystemError message={`Lifecycle projection: ${message()}`} />
-        )}
-      </Show>
-      <Show when={props.inventory?.activationError}>
-        {(message) => (
-          <SystemError message={`Activation projection: ${message()}`} />
-        )}
-      </Show>
-      <Show
-        when={
-          props.inventory !== undefined &&
-          (props.inventory.sourceErrorCount > 0 ||
-            props.inventory.sourceConflictCount > 0)
-        }
-      >
-        <div class="system-note system-note--attention">
-          Core reports {props.inventory?.sourceErrorCount ?? 0} source errors
-          and {props.inventory?.sourceConflictCount ?? 0} source conflicts.
-          Paths remain in Core diagnostics and are not copied into this view.
-        </div>
-      </Show>
-      <Show when={props.inventory?.runtimeStarted === false}>
-        <div class="system-note system-note--attention">
-          The process-local plugin runtime has not started.
-        </div>
-      </Show>
-      <Show when={props.loading && props.inventory === undefined}>
-        <p class="system-empty">Reading Core plugin projections…</p>
-      </Show>
-      <Show
-        when={(props.inventory?.entries.length ?? 0) > 0}
-        fallback={
-          <Show when={!props.loading && props.error === undefined}>
-            <p class="system-empty">No plugin projections are available.</p>
-          </Show>
-        }
-      >
-        <div class="plugin-grid">
-          <For each={props.inventory?.entries ?? []}>
-            {(plugin) => (
-              <article class="plugin-card">
-                <header>
-                  <div>
-                    <h4>{plugin.name}</h4>
-                    <code>{plugin.pluginId}</code>
-                  </div>
-                  <span class="plugin-version">v{plugin.version}</span>
-                </header>
-                <div class="plugin-phases" aria-label="Lifecycle phases">
-                  <Phase label="Source" value={plugin.sourceDiscovered} />
-                  <Phase label="Installed" value={plugin.installed} />
-                  <Phase label="Enabled" value={plugin.enabled} />
-                  <Phase label="Activated" value={plugin.activated} />
-                  <Phase label="Runtime" value={plugin.runtimeLoaded} />
-                </div>
-                <dl class="plugin-details">
-                  <div>
-                    <dt>Lifecycle</dt>
-                    <dd>{plugin.lifecycleState ?? "not recorded"}</dd>
-                  </div>
-                  <div>
-                    <dt>Preflight</dt>
-                    <dd>{plugin.preflightState ?? "not applicable"}</dd>
-                  </div>
-                  <div>
-                    <dt>Runtime result</dt>
-                    <dd>
-                      {plugin.runtimeState ?? "not loaded"}
-                      {plugin.runtimeDetail === null
-                        ? ""
-                        : ` · ${plugin.runtimeDetail}`}
-                    </dd>
-                  </div>
-                </dl>
-                <Show when={plugin.preflightBlockers.length > 0}>
-                  <ul class="plugin-blockers">
-                    <For each={plugin.preflightBlockers}>
-                      {(blocker) => (
-                        <li>
-                          <strong>{blocker.code}</strong>
-                          <span>{blocker.detail}</span>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </Show>
-                <Show when={pluginLifecycleActions(plugin).length > 0}>
-                  <div class="plugin-actions">
-                    <For each={pluginLifecycleActions(plugin)}>
-                      {(operation) => (
-                        <button
-                          class="system-action system-action--quiet"
-                          type="button"
-                          disabled={
-                            !props.authorityAvailable ||
-                            props.loading ||
-                            props.busyPluginId !== undefined ||
-                            !pluginLifecycleOperationAvailable(plugin, operation)
-                          }
-                          title={
-                            operation === "activate" &&
-                            plugin.preflightState !== "eligible"
-                              ? "Resolve Core preflight blockers before activation."
-                              : undefined
-                          }
-                          onClick={() => props.onAction(plugin, operation)}
-                        >
-                          {props.busyPluginId === plugin.pluginId
-                            ? "Working…"
-                            : operation === "activate" &&
-                                props.activationConfirmation === plugin.pluginId
-                              ? "Confirm activation"
-                              : lifecycleOperationLabel(operation)}
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                  <Show
-                    when={props.activationConfirmation === plugin.pluginId}
-                  >
-                    <p class="plugin-confirmation" role="status">
-                      Activation may stage artifacts and run plugin migrations.
-                      Select Confirm activation to proceed; disconnecting is not
-                      rollback.
-                    </p>
-                  </Show>
-                </Show>
-              </article>
-            )}
-          </For>
-        </div>
-      </Show>
-    </>
-  );
-}
-
-function pluginLifecycleActions(
-  plugin: PluginLifecycleProjection,
-): readonly PluginLifecycleOperation[] {
-  if (plugin.sourceDiscovered && plugin.installed === false) {
-    return ["install"];
-  }
-  if (plugin.installed !== true) {
-    return [];
-  }
-  if (plugin.enabled === false) {
-    return ["enable"];
-  }
-  if (plugin.enabled === true) {
-    return plugin.activated ? ["disable"] : ["activate", "disable"];
-  }
-  return [];
-}
-
-function pluginLifecycleOperationAvailable(
-  plugin: PluginLifecycleProjection,
-  operation: PluginLifecycleOperation,
-): boolean {
-  if (operation === "activate") {
-    return plugin.preflightState === "eligible";
-  }
-  return true;
-}
-
-function lifecycleOperationLabel(operation: PluginLifecycleOperation): string {
-  return operation[0]?.toUpperCase() + operation.slice(1);
-}
-
-interface SettingsPanelProps {
-  authorityAvailable: boolean;
-  catalog: ActivatedSettingsCatalog | undefined;
-  catalogError: string | undefined;
-  loading: boolean;
-  saving: boolean;
-  error: string | undefined;
-  status: string | undefined;
-  selectedPluginId: string | undefined;
-  selectedDraft: string;
-  selectedSnapshot: PluginSettingsSnapshot | undefined;
-  onSelect(pluginId: string): void;
-  onDraft(value: string): void;
-  onRefresh(): void;
-  onSave(): void;
-}
-
-function SettingsPanel(props: SettingsPanelProps) {
-  return (
-    <>
-      <div class="system-section-heading">
-        <div>
-          <h3>Plugin settings</h3>
-          <p>
-            Edit the complete JSON document against its current Core revision.
-            A conflict refreshes Core state but never retries your write.
-          </p>
-        </div>
-        <button
-          class="system-action system-action--quiet"
-          type="button"
-          disabled={!props.authorityAvailable || props.loading || props.saving}
-          onClick={props.onRefresh}
-        >
-          Refresh settings
-        </button>
-      </div>
-      <div class="system-note">
-        Secrets are references, not settings values. Raw credentials do not
-        belong in this editor.
-      </div>
-      <Show when={props.catalogError}>
-        {(message) => <SystemError message={message()} />}
-      </Show>
-      <Show when={props.catalog?.lifecycleError}>
-        {(message) => (
-          <SystemError message={`Lifecycle projection: ${message()}`} />
-        )}
-      </Show>
-      <Show when={props.catalog?.activationError}>
-        {(message) => (
-          <SystemError message={`Activation projection: ${message()}`} />
-        )}
-      </Show>
-      <Show when={!props.authorityAvailable}>
-        <SystemError message="Command authority is unavailable. Settings remain read-only until the Shell is launched from Core." />
-      </Show>
-      <Show
-        when={(props.catalog?.schemas.length ?? 0) > 0}
-        fallback={
-          <p class="system-empty">
-            No activated plugin currently declares a settings schema.
-          </p>
-        }
-      >
-        <div class="settings-editor">
-          <label>
-            <span>Activated plugin</span>
-            <select
-              value={props.selectedPluginId}
-              disabled={props.saving}
-              onInput={(event) => props.onSelect(event.currentTarget.value)}
-            >
-              <For each={props.catalog?.schemas ?? []}>
-                {(schema) => (
-                  <option value={schema.pluginId}>{schema.pluginId}</option>
-                )}
-              </For>
-            </select>
-          </label>
-          <div class="settings-revision">
-            <span>Current revision</span>
-            <code>{props.selectedSnapshot?.revision ?? "new document"}</code>
-          </div>
-          <label>
-            <span>Complete settings document</span>
-            <textarea
-              rows={14}
-              spellcheck={false}
-              value={props.selectedDraft}
-              disabled={!props.authorityAvailable || props.saving}
-              onInput={(event) => props.onDraft(event.currentTarget.value)}
-            />
-          </label>
-          <div class="settings-schema-summary">
-            <strong>Activated schema</strong>
-            <code>{schemaSummary(props.catalog, props.selectedPluginId)}</code>
-          </div>
-          <Show when={props.error}>
-            {(message) => <SystemError message={message()} />}
-          </Show>
-          <Show when={props.status}>
-            {(message) => (
-              <p class="system-success" role="status">
-                {message()}
-              </p>
-            )}
-          </Show>
-          <div class="settings-actions">
-            <button
-              class="system-action"
-              type="button"
-              disabled={
-                !props.authorityAvailable ||
-                props.loading ||
-                props.saving ||
-                props.selectedPluginId === undefined
-              }
-              onClick={props.onSave}
-            >
-              {props.saving ? "Saving…" : "Save current revision"}
-            </button>
-          </div>
-        </div>
-      </Show>
-    </>
-  );
-}
-
-function ProfilesPanel(props: {
-  profiles: ContractProfileCatalog | undefined;
-  error: string | undefined;
-  presets: CompositionPresetList | undefined;
-  presetError: string | undefined;
-  authorityAvailable: boolean;
-  busyPresetId: string | undefined;
-  deleteConfirmation: string | undefined;
-  onRefresh(): void;
-  onSetDefault(presetId: string, revision: string): void;
-  onDelete(presetId: string, revision: string): void;
-}) {
-  return (
-    <>
-      <div class="system-section-heading">
-        <div>
-          <h3>Agentic composition presets</h3>
-          <p>
-            Durable model-only provider and model bindings. Onboarding creates
-            the initial preset; Core owns revisions and the explicit default.
-          </p>
-        </div>
-      </div>
-      <Show when={!props.authorityAvailable}><SystemError message="Trusted command authority is required to manage composition presets." /></Show>
-      <Show when={props.presetError}>{(message) => <SystemError message={message()} />}</Show>
-      <div class="settings-actions"><button class="system-action system-action--quiet" type="button" onClick={props.onRefresh}>Refresh presets</button></div>
-      <Show when={(props.presets?.presets.length ?? 0) > 0} fallback={<p class="system-empty">No Agentic composition presets. Use First-run setup to create one.</p>}>
-        <div class="profile-list">
-          <For each={props.presets?.presets ?? []}>{(preset) => (
-            <article class="profile-card">
-              <header><h4>{preset.displayName}</h4><span>{props.presets?.defaultPresetId === preset.presetId ? "Default" : preset.availability}</span></header>
-              <dl>
-                <div><dt>Agent provider</dt><dd>{preset.agentProviderId}</dd></div>
-                <div><dt>Model provider</dt><dd>{preset.modelProviderId}</dd></div>
-                <div><dt>Model</dt><dd>{preset.modelId}</dd></div>
-                <div><dt>Revision</dt><dd>{preset.revision}</dd></div>
-              </dl>
-              <Show when={preset.availabilityReason}><p class="system-note system-note--attention">{preset.availabilityReason}</p></Show>
-              <div class="plugin-actions">
-                <button class="system-action system-action--quiet" type="button" disabled={!props.authorityAvailable || props.busyPresetId !== undefined || props.presets?.defaultPresetId === preset.presetId} onClick={() => props.onSetDefault(preset.presetId, preset.revision)}>Set default</button>
-                <button class="system-action system-action--quiet" type="button" disabled={!props.authorityAvailable || props.busyPresetId !== undefined} onClick={() => props.onDelete(preset.presetId, preset.revision)}>{props.deleteConfirmation === preset.presetId ? "Confirm delete" : "Delete"}</button>
-              </div>
-            </article>
-          )}</For>
-        </div>
-      </Show>
-      <div class="system-section-heading"><div><h3>Capability contract profiles</h3><p>Read-only semantic identities declared by capability contracts.</p></div></div>
-      <Show when={props.error}>
-        {(message) => <SystemError message={message()} />}
-      </Show>
-      <Show when={props.profiles?.structurallyValid === false}>
-        <SystemError message="Core reports that the capability-contract catalog is structurally invalid." />
-      </Show>
-      <Show when={props.profiles?.allReferencesResolved === false}>
-        <SystemError message="Core reports unresolved capability-contract references." />
-      </Show>
-      <Show
-        when={(props.profiles?.profiles.length ?? 0) > 0}
-        fallback={
-          <Show when={props.error === undefined}>
-            <p class="system-empty">No capability contract profiles found.</p>
-          </Show>
-        }
-      >
-        <div class="profile-list">
-          <For each={props.profiles?.profiles ?? []}>
-            {(profile) => (
-              <article class="profile-card">
-                <header>
-                  <h4>{profile.profileId}</h4>
-                  <span>{profile.mediaType}</span>
-                </header>
-                <dl>
-                  <div>
-                    <dt>Capability</dt>
-                    <dd>{profile.capabilityName}</dd>
-                  </div>
-                  <div>
-                    <dt>Contract</dt>
-                    <dd>{profile.contractId}</dd>
-                  </div>
-                  <div>
-                    <dt>Steward</dt>
-                    <dd>{profile.stewardPluginId}</dd>
-                  </div>
-                  <div>
-                    <dt>Request / response</dt>
-                    <dd>
-                      {profile.requestSchemaId} → {profile.responseSchemaId}
-                    </dd>
-                  </div>
-                </dl>
-              </article>
-            )}
-          </For>
-        </div>
-      </Show>
-    </>
-  );
-}
-
-function Metric(props: { label: string; value: number | string }) {
-  return (
-    <div class="system-metric">
-      <strong>{props.value}</strong>
-      <span>{props.label}</span>
-    </div>
-  );
-}
-
-function Phase(props: { label: string; value: boolean | null }) {
-  const state = () =>
-    props.value === null ? "unknown" : props.value ? "yes" : "no";
-  return (
-    <div class={`plugin-phase plugin-phase--${state()}`}>
-      <span class="plugin-phase__dot" aria-hidden="true" />
-      <span>{props.label}</span>
-      <strong>{state()}</strong>
-    </div>
-  );
-}
-
-function SystemError(props: { message: string }) {
-  return (
-    <p class="system-error" role="alert">
-      {props.message}
-    </p>
   );
 }
 
@@ -1175,26 +659,6 @@ function parseSettingsDraft(
 
 function formatSettings(settings: Readonly<Record<string, JsonValue>>): string {
   return JSON.stringify(settings, null, 2);
-}
-
-function schemaSummary(
-  catalog: ActivatedSettingsCatalog | undefined,
-  pluginId: string | undefined,
-): string {
-  const schema = catalog?.schemas.find((item) => item.pluginId === pluginId)?.schema;
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
-    return "closed activated schema";
-  }
-  const properties = (schema as Readonly<Record<string, JsonValue>>).properties;
-  if (
-    typeof properties !== "object" ||
-    properties === null ||
-    Array.isArray(properties)
-  ) {
-    return "JSON object";
-  }
-  const keys = Object.keys(properties);
-  return keys.length === 0 ? "JSON object · no declared keys" : keys.join(", ");
 }
 
 function systemErrorMessage(error: unknown): string {

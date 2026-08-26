@@ -23,6 +23,7 @@ describe("plugin settings HTTP adapter", () => {
       get,
       put,
       post: vi.fn(),
+      postBinary: vi.fn(),
       postWithoutBody: vi.fn(),
       delete: vi.fn(),
     });

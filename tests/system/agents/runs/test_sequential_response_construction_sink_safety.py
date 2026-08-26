@@ -6,11 +6,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli import sequential_response_construction_sink as sink_module
-from branespace.app.cli.sequential_response_construction_output import (
+from branespace.app.cli.sequential import sequential_response_construction_sink as sink_module
+from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
 )
-from branespace.app.cli.sequential_response_construction_sink import (
+from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletionState,
     SequentialResponseConstructionCliSinkUnavailable,
     _execute_local_cli_sequential_response_construction,

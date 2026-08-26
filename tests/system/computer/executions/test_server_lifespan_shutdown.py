@@ -63,8 +63,6 @@ from tests.integration.agents.runs.test_sequential_http_challenge_custody import
 )
 from tests.support.computer.resource_descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
-from tests.support.models.ollama_inference_runtime import load_ollama_provider_module
-from tests.support.models.openai_runtime import load_openai_provider_module
 
 _SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS + 0.75
 
@@ -304,45 +302,35 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SequentialHttpShutdownBudgetTests(unittest.TestCase):
-    def test_release_shutdown_budget_outlives_pinned_provider_timeout_and_cleanup(
+    def test_release_shutdown_budget_has_closed_internal_arithmetic_and_cleanup(
         self,
     ) -> None:
-        ollama = load_ollama_provider_module()
-        openai = load_openai_provider_module()
-        ollama_inference_handler_ceiling = (
-            3 * ollama.OLLAMA_METADATA_TIMEOUT_SECONDS + ollama.OLLAMA_GENERATE_TIMEOUT_SECONDS
-        )
-        ollama_embedding_handler_ceiling = (
-            4 * ollama.OLLAMA_METADATA_TIMEOUT_SECONDS
-            + ollama.OLLAMA_EMBED_COLD_START_TIMEOUT_SECONDS
-        )
-
-        self.assertEqual(
-            max(ollama_inference_handler_ceiling, openai.OPENAI_TIMEOUT_SECONDS),
-            SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS,
-        )
         self.assertEqual(
             SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS,
-            ollama_inference_handler_ceiling,
+            210.0,
         )
         self.assertEqual(
             SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS,
-            ollama_embedding_handler_ceiling,
+            160.0,
         )
+        self.assertEqual(SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS, 210.0)
         self.assertEqual(
             SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS,
-            ollama_inference_handler_ceiling + ollama_embedding_handler_ceiling,
+            SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS
+            + SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS,
         )
-        self.assertGreater(SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS, 0.0)
+        self.assertEqual(SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS, 370.0)
+        self.assertEqual(SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS, 30.0)
         self.assertEqual(
             SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
             SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS
             + SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_TIMEOUT_CEILING_SECONDS
             + SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS,
         )
+        self.assertEqual(SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS, 610.0)
         self.assertGreater(
             SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
-            ollama_inference_handler_ceiling,
+            SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS,
         )
 
         manager = _manager(

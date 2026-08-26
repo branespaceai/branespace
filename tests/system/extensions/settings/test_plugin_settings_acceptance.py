@@ -4,7 +4,6 @@ import io
 import json
 import tempfile
 import unittest
-import urllib.error
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -45,53 +44,28 @@ from tests.support.memory.plugin import (
     install_enable_activate,
     write_memory_settings_fixture,
 )
-from tests.support.models.ollama_inference_runtime import (
-    patched_snapshot_ollama_transport,
-)
-from tests.support.models.ollama_runtime import (
-    DIGEST_A,
-    OLLAMA_CONNECTION_TYPE_ID,
-    OLLAMA_EMBEDDING_DIMENSIONS,
-    OLLAMA_EMBEDDING_MODEL_ID,
-    OLLAMA_EMBEDDING_PROVIDER_ID,
-    OLLAMA_PLUGIN_ID,
-    RouteOllamaHTTP,
-    show_model,
-    tag_model,
+from tests.support.models.settings_options_provider import (
+    SETTINGS_CONNECTION_TYPE_ID,
+    SETTINGS_EMBEDDING_MODEL_ID,
+    SETTINGS_EMBEDDING_PROVIDER_ID,
+    SETTINGS_PROVIDER_PLUGIN_ID,
+    write_settings_model_provider_fixture,
 )
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 REPOSITORY_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
-OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
-OPENAI_INFERENCE_PROVIDER_ID = "ai.branespace.provider.openai.default"
-OPENAI_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.openai.embedding"
-
 PLUGIN_SETTINGS_PATH = f"/api/v1/plugin-settings/{MEMORY_SETTINGS_PLUGIN_ID}"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 
-OPENAI_SETTINGS = {
+PROVIDER_NEUTRAL_SETTINGS = {
     "retention_target": {
-        "provider_id": OPENAI_INFERENCE_PROVIDER_ID,
-        "model_id": "gpt-5.5",
-    },
-    "embedding_target": {
-        "provider_id": OPENAI_EMBEDDING_PROVIDER_ID,
-        "model_id": "text-embedding-3-small",
-    },
-}
-OLLAMA_SETTINGS = {
-    "retention_target": OPENAI_SETTINGS["retention_target"],
-    "embedding_target": {
-        "provider_id": OLLAMA_EMBEDDING_PROVIDER_ID,
-        "model_id": OLLAMA_EMBEDDING_MODEL_ID,
-    },
-}
-MANUAL_RETENTION_OLLAMA_SETTINGS = {
-    "retention_target": {
-        "provider_id": "ai.branespace.provider.manual.inference",
+        "provider_id": "ai.branespace.fixture.manual.inference",
         "model_id": "manual-inference-model",
     },
-    "embedding_target": OLLAMA_SETTINGS["embedding_target"],
+    "embedding_target": {
+        "provider_id": SETTINGS_EMBEDDING_PROVIDER_ID,
+        "model_id": SETTINGS_EMBEDDING_MODEL_ID,
+    },
 }
 
 NO_EFFECT_TABLES = (
@@ -112,7 +86,14 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         self.app_home = ensure_home(root / ".branespace")
         initialize_database(self.app_home)
         self.source_root = root / "plugins"
+        self.query_log_path = root / "settings-options-queries.jsonl"
+        self.handler_log_path = root / "settings-provider-handlers.log"
         write_memory_settings_fixture(self.source_root)
+        write_settings_model_provider_fixture(
+            self.source_root,
+            query_log_path=self.query_log_path,
+            handler_log_path=self.handler_log_path,
+        )
         self.source_roots = (self.source_root, REPOSITORY_PLUGIN_ROOT)
         install_enable_activate(
             self.app_home,
@@ -120,36 +101,27 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             source_roots=self.source_roots,
         )
 
-    def test_exact_ollama_save_is_metadata_only_and_mutates_only_settings_truth(
+    def test_exact_provider_neutral_save_is_metadata_only_and_mutates_only_settings_truth(
         self,
     ) -> None:
-        self._activate(OPENAI_PLUGIN_ID)
-        self._activate(OLLAMA_PLUGIN_ID)
-        self._configure_ollama_connection()
+        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
+        self._configure_settings_connection(unavailable=False)
         before_counts = self._table_counts(("events", "settings", *NO_EFFECT_TABLES))
         before_event_count = len(self._event_types())
-        route_http = RouteOllamaHTTP(
-            tags_response={"models": [tag_model(OLLAMA_EMBEDDING_MODEL_ID, DIGEST_A)]},
-            show_responses={
-                OLLAMA_EMBEDDING_MODEL_ID: show_model(
-                    capabilities=["embedding"],
-                    dimensions=OLLAMA_EMBEDDING_DIMENSIONS,
-                )
-            },
-        )
+        saved = self._replace(PROVIDER_NEUTRAL_SETTINGS)
 
-        with patched_snapshot_ollama_transport(route_http.open):
-            saved = self._replace(OLLAMA_SETTINGS)
-
-        self.assertEqual(dict(saved.settings), OLLAMA_SETTINGS)
+        self.assertEqual(dict(saved.settings), PROVIDER_NEUTRAL_SETTINGS)
         self.assertEqual(
-            [(call["method"], call["url"].rsplit("/", 1)[-1]) for call in route_http.calls],
-            [("GET", "tags"), ("POST", "show"), ("GET", "tags")],
+            self._option_queries(),
+            [
+                {
+                    "max_options": 1,
+                    "requested_model_id": SETTINGS_EMBEDDING_MODEL_ID,
+                    "unavailable": False,
+                }
+            ],
         )
-        self.assertEqual(route_http.calls[1]["body"], {"model": OLLAMA_EMBEDDING_MODEL_ID})
-        self.assertFalse(
-            any(call["url"].endswith(("/embed", "/generate")) for call in route_http.calls)
-        )
+        self.assertFalse(self.handler_log_path.exists())
 
         after_counts = self._table_counts(("events", "settings", *NO_EFFECT_TABLES))
         self.assertEqual(after_counts["events"], before_counts["events"] + 1)
@@ -163,18 +135,15 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             (PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,),
         )
 
-    def test_saved_openai_targets_remain_exact_after_provider_disablement(self) -> None:
-        self._activate(OPENAI_PLUGIN_ID)
-        with patch(
-            "urllib.request.build_opener",
-            side_effect=AssertionError("OpenAI settings options must be metadata-only"),
-        ):
-            saved = self._replace(OPENAI_SETTINGS)
+    def test_saved_targets_remain_exact_after_provider_disablement(self) -> None:
+        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
+        self._configure_settings_connection(unavailable=False)
+        saved = self._replace(PROVIDER_NEUTRAL_SETTINGS)
         settings_event_count = self._event_types().count(PLUGIN_SETTINGS_REPLACED_EVENT_TYPE)
 
         disabled = disable_plugin(
             home=self.app_home,
-            plugin_id=OPENAI_PLUGIN_ID,
+            plugin_id=SETTINGS_PROVIDER_PLUGIN_ID,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         inspected = get_plugin_settings(
@@ -186,22 +155,23 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         self.assertEqual(disabled.state, "disabled")
         self.assertFalse(disabled.enabled)
         self.assertEqual(inspected.revision, saved.revision)
-        self.assertEqual(dict(inspected.settings), OPENAI_SETTINGS)
+        self.assertEqual(dict(inspected.settings), PROVIDER_NEUTRAL_SETTINGS)
         self.assertEqual(listed, (inspected,))
         self.assertEqual(
             self._event_types().count(PLUGIN_SETTINGS_REPLACED_EVENT_TYPE),
             settings_event_count,
         )
 
-    def test_trusted_explicit_unavailable_openai_model_is_rejected_without_write(
+    def test_trusted_explicit_unavailable_model_is_rejected_without_write(
         self,
     ) -> None:
-        self._activate(OPENAI_PLUGIN_ID)
+        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
+        self._configure_settings_connection(unavailable=False)
         unsupported = {
-            **OPENAI_SETTINGS,
+            **PROVIDER_NEUTRAL_SETTINGS,
             "embedding_target": {
-                "provider_id": OPENAI_EMBEDDING_PROVIDER_ID,
-                "model_id": "unsupported-openai-embedding-model",
+                "provider_id": SETTINGS_EMBEDDING_PROVIDER_ID,
+                "model_id": "unsupported-fixture-embedding-model",
             },
         }
         runtime_snapshot = load_plugin_runtime_providers(
@@ -209,57 +179,51 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             plugin_source_roots=self.source_roots,
         )
 
-        with patch(
-            "urllib.request.build_opener",
-            side_effect=AssertionError("OpenAI options must not perform provider HTTP"),
-        ):
-            inspection = inspect_model_provider_option(
-                home=self.app_home,
-                plugin_source_roots=self.source_roots,
-                runtime_snapshot=runtime_snapshot,
-                provider_id=OPENAI_EMBEDDING_PROVIDER_ID,
-                model_id="unsupported-openai-embedding-model",
-                capability_name="model.embed",
-            )
-            with self.assertRaises(PluginSettingsCommandValidationError):
-                self._replace(unsupported, runtime_snapshot=runtime_snapshot)
+        inspection = inspect_model_provider_option(
+            home=self.app_home,
+            plugin_source_roots=self.source_roots,
+            runtime_snapshot=runtime_snapshot,
+            provider_id=SETTINGS_EMBEDDING_PROVIDER_ID,
+            model_id="unsupported-fixture-embedding-model",
+            capability_name="model.embed",
+        )
+        with self.assertRaises(PluginSettingsCommandValidationError):
+            self._replace(unsupported, runtime_snapshot=runtime_snapshot)
 
         self.assertEqual(inspection.state, MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
         self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
         self.assertNotIn(PLUGIN_SETTINGS_REPLACED_EVENT_TYPE, self._event_types())
 
-    def test_transport_unavailable_ollama_metadata_preserves_manual_exact_save(
+    def test_unavailable_provider_metadata_preserves_manual_exact_save(
         self,
     ) -> None:
-        self._activate(OLLAMA_PLUGIN_ID)
-        self._configure_ollama_connection()
-        opener = RaisingMetadataOpener()
-
-        with patched_snapshot_ollama_transport(opener.open):
-            runtime_snapshot = load_plugin_runtime_providers(
-                home=self.app_home,
-                plugin_source_roots=self.source_roots,
-            )
-            inspection = inspect_model_provider_option(
-                home=self.app_home,
-                plugin_source_roots=self.source_roots,
-                runtime_snapshot=runtime_snapshot,
-                provider_id=OLLAMA_EMBEDDING_PROVIDER_ID,
-                model_id=OLLAMA_EMBEDDING_MODEL_ID,
-                capability_name="model.embed",
-            )
-            saved = self._replace(
-                MANUAL_RETENTION_OLLAMA_SETTINGS,
-                runtime_snapshot=runtime_snapshot,
-            )
+        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
+        self._configure_settings_connection(unavailable=True)
+        runtime_snapshot = load_plugin_runtime_providers(
+            home=self.app_home,
+            plugin_source_roots=self.source_roots,
+        )
+        inspection = inspect_model_provider_option(
+            home=self.app_home,
+            plugin_source_roots=self.source_roots,
+            runtime_snapshot=runtime_snapshot,
+            provider_id=SETTINGS_EMBEDDING_PROVIDER_ID,
+            model_id=SETTINGS_EMBEDDING_MODEL_ID,
+            capability_name="model.embed",
+        )
+        saved = self._replace(
+            PROVIDER_NEUTRAL_SETTINGS,
+            runtime_snapshot=runtime_snapshot,
+        )
 
         self.assertEqual(inspection.state, MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE)
-        self.assertEqual(dict(saved.settings), MANUAL_RETENTION_OLLAMA_SETTINGS)
-        self.assertEqual(len(opener.urls), 2)
-        self.assertTrue(all(url.endswith("/tags") for url in opener.urls))
+        self.assertEqual(dict(saved.settings), PROVIDER_NEUTRAL_SETTINGS)
+        self.assertEqual(len(self._option_queries()), 2)
+        self.assertTrue(all(query["unavailable"] for query in self._option_queries()))
+        self.assertFalse(self.handler_log_path.exists())
 
     def test_cli_and_http_are_coequal_adapters_over_one_snapshot(self) -> None:
-        initial = {**MANUAL_RETENTION_OLLAMA_SETTINGS, "label": "from-cli"}
+        initial = {**PROVIDER_NEUTRAL_SETTINGS, "label": "from-cli"}
         cli_code, cli_stdout, cli_stderr = self._run_cli(
             [
                 "plugin-settings",
@@ -292,7 +256,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         self.assertEqual(http_read.status_code, 200, http_read.text)
         self.assertEqual(http_read.json(), cli_saved)
 
-        replacement = {**MANUAL_RETENTION_OLLAMA_SETTINGS, "label": "from-http"}
+        replacement = {**PROVIDER_NEUTRAL_SETTINGS, "label": "from-http"}
         http_replaced = client.put(
             PLUGIN_SETTINGS_PATH,
             headers=AUTHORIZATION,
@@ -323,22 +287,30 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             source_roots=self.source_roots,
         )
 
-    def _configure_ollama_connection(self) -> None:
+    def _configure_settings_connection(self, *, unavailable: bool) -> None:
         connection = create_connection(
             home=self.app_home,
             plugin_source_roots=self.source_roots,
-            connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
-            display_name="Task 5 metadata-only Ollama",
-            settings={},
+            connection_type_id=SETTINGS_CONNECTION_TYPE_ID,
+            display_name="Settings metadata fixture",
+            settings={"unavailable": unavailable},
             secret_refs={},
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         set_global_default_connection(
             home=self.app_home,
-            connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
+            connection_type_id=SETTINGS_CONNECTION_TYPE_ID,
             connection_id=connection.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
+
+    def _option_queries(self) -> list[dict[str, object]]:
+        if not self.query_log_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.query_log_path.read_text(encoding="utf-8").splitlines()
+        ]
 
     def _replace(self, settings, *, runtime_snapshot=None):
         return replace_plugin_settings(
@@ -383,16 +355,6 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             except SystemExit as exc:
                 code = int(exc.code)
         return code, stdout.getvalue(), stderr.getvalue()
-
-
-class RaisingMetadataOpener:
-    def __init__(self) -> None:
-        self.urls: list[str] = []
-
-    def open(self, request, *, timeout: int):
-        del timeout
-        self.urls.append(request.full_url)
-        raise urllib.error.URLError("hermetic metadata transport unavailable")
 
 
 if __name__ == "__main__":

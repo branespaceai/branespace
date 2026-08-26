@@ -1,0 +1,155 @@
+# ADR-137: Core-Owned Live Agent Activity Stream Boundary
+
+Date: 2026-08-23
+
+## Status
+
+Accepted
+
+Accepted on 2026-08-23 after the owner required real model token streaming and
+Codex-style Agentic progress that survives ordinary Shell refresh without
+making the browser execution owner.
+
+Amends: ADR-116, ADR-123, ADR-134
+
+Builds on ADR-040, ADR-042, ADR-105, ADR-125, ADR-126, and ADR-136.
+
+## Context
+
+ADR-134 currently exposes only reconnectable durable lifecycle snapshots and
+explicitly forbids replaying a completed answer as fake token streaming. Model
+providers may deliver real incremental output, and dynamic agent engines may
+run multiple internal model calls and tools before their final response, but
+the current provider context and session stream have no typed live-activity
+boundary.
+
+Putting the provider request or agent loop in browser custody would break the
+durable session guarantee. Persisting every token in the event ledger would
+turn transport fragments into canonical domain truth and expose private or
+secret-bearing content. Returning hidden chain-of-thought would create an
+unsupported privacy and model-behavior contract.
+
+The architecture admission gate is met. Durable Web Shell sessions, direct
+model providers, and the sequential agent engine are concrete consumers; live
+activity ownership, buffering, reconnect, sanitization, and final-truth
+semantics cross process and plugin boundaries; fake replay, browser ownership,
+durable token events, and a Core-owned transient stream are materially
+different alternatives; and session, provider, agent, HTTP, and Shell owners
+are known.
+
+## Decision
+
+Core owns one operation-scoped, bounded **live Agent activity stream** for each
+claimed durable turn. It is a transient projection of work already owned by
+Core. Creating, reading, losing, reconnecting, or closing the stream never
+starts, completes, retries, cancels, or transfers a turn.
+
+The closed activity schema is `agent.activity.v1`. Every item has a turn-local
+monotonically increasing sequence, timestamp, kind, source class, and a
+kind-specific bounded payload. The first accepted kinds are:
+
+```text
+status
+output_text_delta
+reasoning_summary
+tool_started
+tool_progress
+tool_completed
+tool_failed
+```
+
+`output_text_delta` is admitted only when it is an actual incremental fragment
+received from the selected provider during the current attempt. A host must not
+split or replay an already completed response and label it live.
+
+`reasoning_summary` is a concise engine-authored progress summary suitable for
+the user. It is not raw chain-of-thought, hidden model state, scratchpad text,
+private prompts, or a claim that the provider exposes internal reasoning.
+
+Tool activity identifies only the bounded public tool display name, lifecycle
+state, and a sanitized summary admitted by the tool/agent boundary. Arguments,
+results, secrets, local paths, raw computer output, and private content are not
+included unless a later exact disclosure contract independently admits them.
+
+### Operation-Scoped Plugin Interface
+
+Core supplies an operation-scoped activity sink to the selected agent and model
+provider contexts. The sink is thread-affine or otherwise explicitly scoped,
+revoked when the attempt settles, and unavailable outside the exact turn.
+Providers and engines cannot choose a session, turn, sequence, durable event id,
+or downstream subscriber.
+
+Model providers parse their upstream streaming protocol inside their existing
+network-custody boundary, validate bounds, and emit real output deltas through
+the sink. They still aggregate and return one complete response that passes the
+unchanged terminal response validator. Streaming success without a valid final
+response is failure.
+
+An agent engine may keep individual inner model calls non-streaming. It may emit
+status, user-safe reasoning summaries, and tool lifecycle items as its own
+decomposition progresses. Core owns authority and durable Job/Run/Move facts;
+the engine owns semantic planning and the wording of public progress summaries.
+
+### Bounded Buffer And Reconnect
+
+Core retains a process-local ring buffer per active or recently terminal turn.
+The first implementation permits at most 512 items, 16 KiB UTF-8 per item, and
+1 MiB total retained activity per turn. When necessary it drops the oldest
+transient items and reports the new earliest cursor; it never drops or rewrites
+durable terminal truth.
+
+The authority-verified session SSE endpoint multiplexes durable `session`
+snapshots and transient `activity` items. A client may reconnect with separate
+durable-event and activity cursors. Within the same process generation Core
+replays retained activity after the cursor. After a process loss, unavailable
+transient fragments remain unavailable; the client rereads durable turn state
+and the final object-backed message if one exists.
+
+The Shell renders a provisional assistant response from deltas and replaces or
+reconciles it with the durable completed message. A refresh never posts another
+turn. Multiple projections may observe the same stream without gaining command
+authority.
+
+### Final Truth, Failure, And Cancellation
+
+The final validated provider response, generated message, Agent Run facts, and
+turn terminal event remain canonical. Activity items are not messages, events,
+Memory, model context, audit evidence, permission grants, or completion proof.
+
+If the live stream is interrupted while execution continues, the turn
+continues. If provider streaming fails before a valid terminal response, normal
+failure or `outcome_unknown` semantics apply. Cancellation may stop forwarding
+new activity after the fence but does not claim upstream rollback.
+
+No activity payload may contain credentials, authorization tokens, connection
+secrets, raw private chain-of-thought, or unbounded provider data. Logging the
+activity body is disabled by default.
+
+## Alternatives Rejected
+
+### Replay The Final Answer One Token At A Time
+
+That lies about latency and provider behavior and cannot expose real agent/tool
+progress.
+
+### Let The Browser Call Streaming Providers Directly
+
+The browser would own credentials and execution custody, and closing it would
+change backend behavior.
+
+### Persist Every Delta In The Event Ledger
+
+Transport fragments are high-volume, content-bearing projections rather than
+stable domain transitions. The final message already owns durable public
+content.
+
+### Expose Raw Reasoning Or Tool Payloads
+
+That would leak private content and create a false chain-of-thought contract.
+
+## Consequences
+
+Users receive real token deltas for direct model output and meaningful,
+sanitized progress for agentic work while Core remains the execution owner.
+Refresh and reconnect are safe, terminal results remain durable, and the UI can
+be responsive without confusing transient transport with canonical truth.

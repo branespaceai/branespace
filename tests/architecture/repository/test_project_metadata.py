@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import tomllib
 import unittest
 from datetime import date
 from pathlib import Path
 
+from branespace.app.services.plugin_runtime.onboarding_expansion import (
+    ONBOARDING_RUNTIME_PLUGIN_IDS,
+)
 from tests.support.architecture.adr_corpus import (
     ADR_ALLOWED_STATUSES,
     ADR_AMENDMENT_DECLARATION_PATTERN,
@@ -54,6 +59,38 @@ class ProjectMetadataTests(unittest.TestCase):
         )
         self.assertEqual(CORE_VERSION, "0.1.0rc1")
         validate_release_inputs(check_host=False, check_git=False)
+
+    def test_project_license_metadata_and_exact_legal_files(self) -> None:
+        pyproject = self.load_pyproject()
+        project = pyproject["project"]
+
+        self.assertEqual(project["license"], "AGPL-3.0-only")
+        self.assertEqual(
+            project["license-files"],
+            ["LICENSE", "COPYRIGHT", "LICENSING.md", "NOTICE"],
+        )
+        expected = {
+            "LICENSE": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6",
+            "COPYRIGHT": "c1e3e4911dd6d7218257bb156f9f54d7b0ad80103217eb83144d002a797cd579",
+            "LICENSING.md": "b44d754120b72103cbc92d7c1e8a8b413ea58f605ff065e981bcdd968c5bfde6",
+            "NOTICE": "666ae43416381478c1aff5835178eb6bce932b82c66285886a669add436afc91",
+            "LICENSES/AGPL-3.0-only.txt": (
+                "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+            ),
+            "LICENSES/Apache-2.0.txt": (
+                "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+            ),
+        }
+        for relative, expected_digest in expected.items():
+            with self.subTest(relative=relative):
+                contents = (PROJECT_ROOT / relative).read_bytes()
+                self.assertEqual(hashlib.sha256(contents).hexdigest(), expected_digest)
+
+        shell_package = json.loads((PROJECT_ROOT / "shell/web/package.json").read_bytes())
+        shell_lock = json.loads((PROJECT_ROOT / "shell/web/package-lock.json").read_bytes())
+        self.assertTrue(shell_package["private"])
+        self.assertEqual(shell_package["license"], "AGPL-3.0-only")
+        self.assertEqual(shell_lock["packages"][""]["license"], "AGPL-3.0-only")
 
     def test_dev_dependencies_include_ruff(self) -> None:
         pyproject = self.load_pyproject()
@@ -173,7 +210,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 128)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 143)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -183,7 +220,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `128`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `143`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -320,6 +357,161 @@ class ProjectMetadataTests(unittest.TestCase):
                     rf"(?m)^Amended by ADR-{amender}\b",
                     paths_by_number[target],
                 )
+
+        adr_138 = contents_by_number["138"]
+        normalized_138 = " ".join(adr_138.split())
+        self.assertEqual(adr_status(adr_138), "Accepted")
+        self.assertEqual(
+            declared_targets["138"],
+            {"040", "079", "116", "134", "136"},
+        )
+        self.assertLessEqual(len(adr_138.splitlines()), 300)
+        for required in (
+            "agent.run.single_move.conversation_history.model_only.v1",
+            "agent.run.single_move.conversation_history.contextual.v1",
+            "context.read_bounded_conversation_history()",
+            "agent.run.conversation_history_egress_authority_scope.v1",
+            "existing `model.infer.authority_scope.v1` grant and this "
+            "history-egress grant are conjunctive",
+            "Neither can substitute for the other",
+            "before any history materialization or handle issuance",
+            "immediately before accepting the bound model callback",
+            "atomically activates both exact records",
+            "history-profile revoke revokes only the history grant",
+            "already hard-bounded and materialized immutable snapshot",
+            "full issued ordered handle tuple exactly once",
+            "Zero prior context is valid",
+            "newest whole pairs that fit all limits",
+            "kernel.conversation.turn.context_selected",
+            "all-or-none ADR-105 input-lineage batch",
+            "No prior turn contributes an attachment",
+        ):
+            self.assertIn(required, normalized_138)
+        for forbidden in (
+            "conversation.context.compose",
+            "agent.run.composition_preset.conversation_context.v1",
+            "agent.run.single_move.conversation_history.v1",
+            "agent.run.single_move.conversation_history_contextual.v1",
+        ):
+            self.assertNotIn(forbidden, normalized_138)
+
+        for reciprocal_number in ("040", "079", "116", "134", "136"):
+            reciprocal = " ".join(contents_by_number[reciprocal_number].split())
+            self.assertIn(
+                "agent.run.conversation_history_egress_authority_scope.v1",
+                reciprocal,
+                paths_by_number[reciprocal_number],
+            )
+
+        adr_004 = contents_by_number["004"]
+        adr_136 = contents_by_number["136"]
+        normalized_004 = " ".join(adr_004.split())
+        normalized_136 = " ".join(adr_136.split())
+        self.assertEqual(
+            declared_targets["136"],
+            {"004", "071", "079", "081", "116", "132", "134"},
+        )
+        self.assertIn("Amended by ADR-136 on 2026-08-23", adr_004)
+        self.assertIn("facade alignment recorded on 2026-08-25", normalized_004)
+        self.assertIn(
+            "branespace.plugin_api.contracts.models.infer_contextual_v1",
+            normalized_004,
+        )
+        self.assertIn("Facade alignment recorded on 2026-08-25", adr_136)
+        for required in (
+            "no artifact access or materialization",
+            "Import availability alone proves neither provider compatibility nor authority, "
+            "disclosure admission, native encoding correctness, or successful materialization",
+        ):
+            self.assertIn(required, normalized_004)
+        self.assertIn(
+            "grants no artifact access, materialization, egress authority, routing, "
+            "compatibility, or native encoding correctness",
+            normalized_136,
+        )
+
+    def test_accepted_spatial_semantic_neighborhood_adr_is_closed_and_bounded(self) -> None:
+        path = (
+            ADR_DIRECTORY
+            / "ADR-140-plugin-owned-cross-session-semantic-neighborhood-and-spatial-projection-boundary.md"
+        )
+        adr = path.read_text(encoding="utf-8")
+        status = markdown_section(adr, "Status")
+        normalized = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertEqual(adr_declared_amendment_targets(adr), {"088", "133", "134"})
+        self.assertNotIn("Normative companion:", status)
+        self.assertLessEqual(len(adr.splitlines()), 300)
+        for required in (
+            "ai.branespace.core.spatial_semantics",
+            "ai.branespace.spatial.local_lexical",
+            "ai.branespace.spatial.local_lexical.default",
+            "spatial.semantic_neighborhood.rank",
+            "spatial.semantic_neighborhood.rank.request.v1",
+            "spatial.semantic_neighborhood.rank.response.v1",
+            "both requires and provides the exact capability",
+            "no-network, no-external-effect lexical ranking proof at `low` risk",
+            "optional canonical string `focus_turn_id`",
+            "the field is never present as null",
+            "integer `score_micros`",
+            "`score_micros` is not an integer in `[0, 1_000_000]`",
+            "score = score_micros / 1_000_000",
+            "newest at most eight completed turns",
+            "at most sixteen messages and 64 KiB",
+            "newest sixty-four non-archived sessions other than the active session",
+            "at most four newest completed turns per session",
+            "at most 128 candidate turns",
+            "at most 256 messages, and 512 KiB",
+            "Each individual item is capped at 32 KiB",
+            "between one and twenty-four neighbors",
+            "descending score_micros ascending target session id ascending target message id "
+            "ascending source message id",
+            "never merges sessions",
+            "supplies model context",
+            "The initial provider is stateless",
+            "Decorative atmosphere must not masquerade as semantic objects",
+            "must not fabricate particles when Core returned no neighbors",
+            "ADR-133's closed onboarding expansion",
+            "no other spatial provider or generic runtime operation inherits eligibility",
+        ):
+            self.assertIn(required, normalized, path)
+
+        for forbidden in (
+            "Core-owned vector index",
+            "Shell-owned semantic truth",
+            "persistent similarity relation",
+            "Memory-private rows are spatial candidates",
+            "required `focus_turn_id`",
+            "`focus_turn_id`: null",
+        ):
+            self.assertNotIn(forbidden, normalized, path)
+
+        adr_133_path = ADR_DIRECTORY / "ADR-133-bounded-onboarding-runtime-generation-expansion.md"
+        adr_133 = adr_133_path.read_text(encoding="utf-8")
+        self.assertIn("Amended by ADR-140 on 2026-08-26", adr_133)
+        closed_runtime_match = re.search(
+            r"The operation may add only these first-party onboarding runtimes:\n\n"
+            r"```text\n(?P<plugin_ids>.*?)\n```",
+            adr_133,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(closed_runtime_match, adr_133_path)
+        if closed_runtime_match is None:
+            self.fail(adr_133_path)
+        expected_runtime_plugin_ids = frozenset(
+            {
+                "ai.branespace.core.agentic_engine",
+                "ai.branespace.provider.openai",
+                "ai.branespace.provider.ollama",
+                "ai.branespace.spatial.local_lexical",
+            }
+        )
+        self.assertEqual(
+            frozenset(closed_runtime_match.group("plugin_ids").splitlines()),
+            expected_runtime_plugin_ids,
+        )
+        self.assertEqual(ONBOARDING_RUNTIME_PLUGIN_IDS, expected_runtime_plugin_ids)
 
     def test_normative_companions_are_exact_single_layer_and_status_bound(self) -> None:
         records = adr_records()

@@ -16,7 +16,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from branespace.kernel.services.permissions.scoped_grants import (
+    ScopedPermissionGrantRequest,
+    ScopedPermissionGrantService,
+)
 
 SCOPE = {"schema_version": 1}
 
@@ -81,6 +84,57 @@ class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
 
 
 class ScopedPermissionGrantServiceTests(unittest.TestCase):
+    def test_grant_many_ensures_active_leaf_and_history_in_one_transaction(self) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
+        )
+        leaf_scope = {"schema_version": 1, "kind": "leaf"}
+        history_scope = {"schema_version": 1, "kind": "conversation_history"}
+        leaf = ScopedPermissionGrantRequest(
+            grant=ScopedPermissionGrant(
+                caller_plugin_id="core.agent",
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id="model.infer.authority_scope.v1",
+                authority_scope_digest=scoped_authority_scope_digest(leaf_scope),
+            ),
+            authority_scope=leaf_scope,
+        )
+        history = ScopedPermissionGrantRequest(
+            grant=ScopedPermissionGrant(
+                caller_plugin_id="core.agent",
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=(
+                    "agent.run.conversation_history_egress_authority_scope.v1"
+                ),
+                authority_scope_digest=scoped_authority_scope_digest(history_scope),
+            ),
+            authority_scope=history_scope,
+        )
+        service.grant_many(requests=(leaf,), actor_id="user")
+
+        records = service.grant_many(requests=(leaf, history), actor_id="user")
+
+        self.assertEqual(len(records), 2)
+        self.assertTrue(
+            all(record.status is ScopedPermissionGrantStatus.ACTIVE for record in records)
+        )
+        self.assertEqual(transactions.calls, ["begin", "commit", "begin", "commit"])
+        self.assertEqual(len(events.appended), 2)
+        self.assertEqual(
+            [event["payload"]["authority_scope_schema_id"] for event in events.appended],
+            [
+                "model.infer.authority_scope.v1",
+                "agent.run.conversation_history_egress_authority_scope.v1",
+            ],
+        )
+
     def test_grant_appends_scoped_event_once(self) -> None:
         store = FakeScopedPermissionGrantStore()
         events = FakeEventAppender()

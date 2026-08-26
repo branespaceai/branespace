@@ -90,9 +90,15 @@ def manifest_provided_capability_names(manifest: Mapping[str, object]) -> tuple[
     return tuple(names)
 
 
-def text_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
+def text_symbol_references(
+    path: Path,
+    forbidden_symbols: Iterable[str],
+    *,
+    source: str | None = None,
+) -> tuple[str, ...]:
     offenders = []
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    inspected_source = path.read_text(encoding="utf-8") if source is None else source
+    for lineno, line in enumerate(inspected_source.splitlines(), start=1):
         for forbidden_symbol in sorted(forbidden_symbols):
             if forbidden_symbol in line:
                 offenders.append(

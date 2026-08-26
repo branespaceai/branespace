@@ -86,7 +86,7 @@ from tests.support.agents.sequential_runtime import (
     _delegation_times,
     sequential_runtime_fixture,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_plans import (
     _TOKEN,
     _plan_payload,

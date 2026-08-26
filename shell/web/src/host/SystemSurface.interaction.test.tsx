@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -8,6 +9,7 @@ import type {
   PluginSettingsOperations,
   PluginSettingsSnapshot,
 } from "../contracts/pluginSettings";
+import type { OnboardingOperations } from "../contracts/onboarding";
 import { SystemSurface } from "./SystemSurface";
 
 const PLUGIN_ID = "ai.branespace.example";
@@ -18,6 +20,11 @@ let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 describe("SystemSurface Core projection boundary", () => {
   beforeEach(() => {
     document.body.replaceChildren();
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
     fetchMock = vi.fn<typeof fetch>(async (input) =>
       jsonResponse(readProjection(String(input))),
     );
@@ -36,31 +43,332 @@ describe("SystemSurface Core projection boundary", () => {
     const { host } = renderSystem(undefined);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
+    const header = host.querySelector<HTMLElement>(".system-surface__hero");
+    expect(
+      header?.querySelector("#system-surface-title")?.textContent,
+    ).toBe("Branespace Settings");
+    expect(header?.querySelector(".system-surface__eyebrow")).toBeNull();
+    expect(header?.textContent).not.toContain(
+      "Manage registries, plugins, provider settings, and profiles.",
+    );
+    expect(
+      Array.from(
+        host.querySelectorAll<HTMLElement>(
+          '.system-tabs [role="tab"]',
+        ),
+        (tab) => tab.textContent,
+      ),
+    ).toEqual(["Overview", "Registries", "Plugins", "Profiles", "Settings"]);
+    expect(host.querySelectorAll(".system-chart")).toHaveLength(2);
+    expect(host.textContent).toContain("Plugin lifecycle");
+    expect(host.textContent).toContain("Published contracts");
+    const overviewTooltipTriggers = host.querySelectorAll<HTMLElement>(
+      ".system-metric, .system-funnel__row, .system-composition-datum",
+    );
+    expect(overviewTooltipTriggers).toHaveLength(12);
+    for (const trigger of overviewTooltipTriggers) {
+      const descriptionId = trigger.getAttribute("aria-describedby");
+      const tooltip = descriptionId
+        ? document.getElementById(descriptionId)
+        : null;
+      expect(tooltip?.getAttribute("role")).toBe("tooltip");
+      expect(host.contains(tooltip)).toBe(false);
+      expect(tooltip?.closest(".system-surface, .system-panel, .system-chart"))
+        .toBeNull();
+    }
+
+    overviewTooltipTriggers[0]?.focus();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    const visibleTooltipId = overviewTooltipTriggers[0]?.getAttribute(
+      "aria-describedby",
+    );
+    expect(document.getElementById(visibleTooltipId ?? "")?.getAttribute(
+      "aria-hidden",
+    )).toBe("false");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(document.getElementById(visibleTooltipId ?? "")?.getAttribute(
+      "aria-hidden",
+    )).toBe("true");
     clickButton(host, "Plugins");
 
     const card = host.querySelector<HTMLElement>(".plugin-card");
     expect(card?.textContent).toContain("Example plugin");
-    expect(phaseText(card, "Source")).toContain("yes");
-    expect(phaseText(card, "Installed")).toContain("no");
-    expect(phaseText(card, "Enabled")).toContain("unknown");
-    expect(phaseText(card, "Activated")).toContain("no");
-    expect(phaseText(card, "Runtime")).toContain("no");
-    expect(host.textContent).toContain(
+    expect(card?.textContent).toContain(
+      "Available from a configured plugin source; not installed.",
+    );
+    expect(card?.querySelector(".plugin-phases")).toBeNull();
+    const lifecycleHelp = buttonByLabel(host, "About plugin lifecycle");
+    expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
       "Restart Core after a changed enable, disable, or activation command",
     );
-    const install = buttonByLabel(host, "Install");
+    buttonByLabel(host, "Actions and details for Example plugin").click();
+    await Promise.resolve();
+    const pluginMenu = document.querySelector<HTMLElement>(
+      '.plugin-card-menu__panel[role="menu"]',
+    );
+    expect(pluginMenu).not.toBeNull();
+    expect(card?.contains(pluginMenu)).toBe(false);
+    expect(pluginMenu?.textContent).toContain("Open details");
+    expect(pluginMenu?.textContent).not.toContain("SourceYes");
+    const install = buttonByLabel(pluginMenu!, "Install");
     expect(install.disabled).toBe(true);
+    clickButton(pluginMenu!, "Open details");
+    await Promise.resolve();
+    const details = host.querySelector<HTMLDialogElement>(
+      ".plugin-detail-dialog",
+    );
+    expect(details?.textContent).toContain("SourceYes");
+    expect(details?.textContent).toContain("InstalledNo");
+    expect(details?.textContent).toContain("EnabledUnknown");
+    expect(details?.textContent).toContain("ActivatedNo");
+    expect(details?.textContent).toContain("RuntimeNot loaded");
+    buttonByLabel(details!, "Close plugin details").click();
+    await Promise.resolve();
     expect(host.textContent).toContain("Command authority is unavailable");
 
     clickButton(host, "Profiles");
+    const category = profileCategorySelect(host);
+    expect(category.value).toBe("run");
+    expect(Array.from(category.options, (option) => option.textContent)).toEqual([
+      "Run profiles · 0",
+      "Embedding profiles · 0",
+      "Capability contracts · 1",
+    ]);
+    selectProfileCategory(host, "contracts");
+    clickButton(host, "Details");
     expect(host.textContent).toContain("model-only.v1");
-    expect(host.textContent).toContain("Agentic composition presets");
-    expect(host.textContent).toContain("Capability contract profiles");
+    expect(host.textContent).toContain("Capability contracts");
 
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      "/api/v1/plugins",
+      "/api/v1/plugins/preflight",
+      "/api/v1/plugins/runtime",
+      "/api/v1/activated-plugin-contracts",
+      "/api/v1/plugin-contracts",
+      "/api/v1/status",
+      "/api/v1/plugins/runtime",
+    ]);
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ cache: "no-store", credentials: "omit" });
     }
+  });
+
+  test("keeps profile management compact and exposes persistent guidance through accessible help", async () => {
+    const { host } = renderSystem(undefined);
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Profiles");
+
+    expect(host.querySelector(".profiles-agenda__heading")).toBeNull();
+    expect(host.querySelector(".profile-inventory__header")).toBeNull();
+    expect(host.querySelector(".profile-boundary-note")).toBeNull();
+    expect(host.querySelector(".profile-panel-toolbar h4")).toBeNull();
+
+    const createProfile = buttonByLabel(host, "Create profile");
+    const agendaToolbar = host.querySelector(".profile-agenda-toolbar");
+    const runPanel = host.querySelector('[aria-label="Run profiles"]');
+    expect(agendaToolbar?.contains(createProfile)).toBe(true);
+    expect(runPanel?.contains(createProfile)).toBe(false);
+    expect(runPanel?.querySelector(".profile-panel-toolbar")).toBeNull();
+    const createDescriptionId = createProfile.getAttribute("aria-describedby");
+    const createTooltip = createDescriptionId
+      ? document.getElementById(createDescriptionId)
+      : null;
+    expect(
+      host.querySelector('button[aria-label="About run profiles"]'),
+    ).toBeNull();
+    expect(createTooltip?.textContent).toContain(
+      "separate families with independent optional defaults",
+    );
+
+    selectProfileCategory(host, "embedding");
+    const embeddingPanel = host.querySelector(
+      '[aria-label="Embedding target presets"]',
+    );
+    expect(embeddingPanel?.querySelector(".system-chart__eyebrow")).toBeNull();
+    expect(embeddingPanel?.querySelector(".profile-inventory__header")).toBeNull();
+    expect(embeddingPanel?.querySelector(".profile-boundary-note")).toBeNull();
+    const createEmbedding = buttonByLabel(host, "Create embedding target");
+    expect(agendaToolbar?.contains(createEmbedding)).toBe(true);
+    expect(embeddingPanel?.contains(createEmbedding)).toBe(false);
+    expect(
+      embeddingPanel?.querySelector(".profile-panel-toolbar"),
+    ).toBeNull();
+
+    const help = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="About embedding profiles"]',
+    );
+    const descriptionId = help?.getAttribute("aria-describedby");
+    const tooltip = descriptionId
+      ? document.getElementById(descriptionId)
+      : null;
+    expect(help).not.toBeNull();
+    expect(tooltip?.getAttribute("role")).toBe("tooltip");
+    expect(tooltip?.textContent).toContain(
+      "Embedding profiles are independent from inference",
+    );
+    expect(tooltip?.textContent).toContain("never mutates existing corpora");
+
+    selectProfileCategory(host, "contracts");
+    const contractsPanel = host.querySelector(
+      '[aria-label="Capability contract profiles"]',
+    );
+    const contractsHelp = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="About capability contract profiles"]',
+    );
+    expect(contractsHelp).not.toBeNull();
+    expect(agendaToolbar?.contains(contractsHelp)).toBe(true);
+    expect(contractsPanel?.contains(contractsHelp)).toBe(false);
+    expect(
+      contractsPanel?.querySelector(".profile-panel-toolbar"),
+    ).toBeNull();
+    expect(host.textContent).not.toContain("Create embedding target");
+  });
+
+  test("keeps plugin settings compact while preserving revision and safety guidance", async () => {
+    const { host } = renderSystem(undefined);
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Settings");
+
+    const panel = host.querySelector<HTMLElement>("#system-panel-settings");
+    const toolbar = panel?.querySelector<HTMLElement>(
+      '.plugin-settings-toolbar[aria-label="Plugin settings controls"]',
+    );
+    const navigation = panel?.querySelector<HTMLElement>(
+      'nav[aria-label="Plugins with settings"]',
+    );
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector(".system-section-heading")).toBeNull();
+    expect(panel?.querySelector(".system-note")).toBeNull();
+    expect(toolbar).not.toBeNull();
+    expect(navigation).not.toBeNull();
+    expect(navigation?.textContent).not.toContain(PLUGIN_ID);
+
+    const help = panel?.querySelector<HTMLButtonElement>(
+      'button[aria-label="About plugin settings"]',
+    );
+    const helpTooltip = describedTooltip(help);
+    expect(helpTooltip?.textContent).toContain("Secrets are references");
+    expect(helpTooltip?.textContent).toContain("never paste raw credentials");
+    expect(helpTooltip?.textContent).toContain("never retried automatically");
+    expect(
+      panel?.querySelector('button[aria-label="Refresh plugin settings"]'),
+    ).not.toBeNull();
+
+    const plugin = navigation?.querySelector<HTMLButtonElement>(
+      'button[aria-current="true"]',
+    );
+    expect(plugin?.getAttribute("aria-label")).toBe("Example settings");
+    expect(describedTooltip(plugin)?.textContent).toBe(PLUGIN_ID);
+
+    const editor = panel?.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Complete settings document for Example"]',
+    );
+    expect(editor).not.toBeNull();
+    expect(panel?.textContent).not.toContain("Complete settings document");
+    expect(panel?.querySelector(".system-chart__eyebrow")).toBeNull();
+
+    const fields = panel?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Accepted settings fields"]',
+    );
+    expect(fields?.textContent).toContain("1 field");
+    expect(describedTooltip(fields)?.textContent).toContain("mode");
+
+    const revision = panel?.querySelector<HTMLElement>(".settings-revision");
+    expect(revision?.getAttribute("aria-label")).toBe(
+      "Core revision new document",
+    );
+    expect(describedTooltip(revision)?.textContent).toContain(
+      "compare-and-swap",
+    );
+
+    const save = buttonByLabel(panel!, "Save current revision");
+    expect(describedTooltip(save)?.textContent).toContain(
+      "never retried automatically",
+    );
+    expect(panel?.querySelector(".settings-document__actions")).toBeNull();
+  });
+
+  test("distinguishes a Core state reload from a required process restart", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { restartPending: true })),
+    );
+    const { host } = renderSystem(undefined);
+
+    await waitFor(() => host.textContent?.includes("Core process restart required"));
+
+    expect(
+      host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Refresh system settings"]',
+      )?.disabled,
+    ).toBe(false);
+    expect(host.textContent).toContain("Stop and restart branespace serve");
+    expect(host.textContent).toContain(
+      "reloading Core state or refreshing the browser does not restart the process",
+    );
+  });
+
+  test("opens the exact section requested by the product System menu", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const [request, setRequest] = createSignal<
+      { id: number; section: "overview" | "plugins" | "profiles" } | undefined
+    >();
+    const disposeSolid = render(
+      () => (
+        <SystemSurface
+          pluginLifecycle={undefined}
+          pluginSettings={undefined}
+          sectionRequest={request()}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    setRequest({ id: 1, section: "plugins" });
+    await waitFor(
+      () =>
+        host
+          .querySelector("#system-tab-plugins")
+          ?.getAttribute("aria-selected") === "true",
+    );
+    setRequest({ id: 2, section: "profiles" });
+    await waitFor(
+      () =>
+        host
+          .querySelector("#system-tab-profiles")
+          ?.getAttribute("aria-selected") === "true",
+    );
+  });
+
+  test("refreshes Core projections after onboarding expands the runtime", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const [revision, setRevision] = createSignal(0);
+    const disposeSolid = render(
+      () => (
+        <SystemSurface
+          coreConfigurationRevision={revision()}
+          pluginLifecycle={undefined}
+          pluginSettings={undefined}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    const initialFetchCount = fetchMock.mock.calls.length;
+    setRevision(1);
+    await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
   });
 
   test("sends the exact projected lifecycle identity and refreshes without retry", async () => {
@@ -81,7 +389,9 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
-    clickButton(host, "Install");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Install");
 
     await waitFor(() => installPlugin.mock.calls.length === 1);
     expect(installPlugin).toHaveBeenCalledWith({
@@ -96,6 +406,46 @@ describe("SystemSurface Core projection boundary", () => {
     });
     await waitFor(() => host.textContent?.includes("Install completed"));
     expect(installPlugin).toHaveBeenCalledTimes(1);
+  });
+
+  test("offers an explicit update when the discovered release is newer", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue({
+        operation: "install",
+        pluginId: PLUGIN_ID,
+        state: "installed",
+        activated: null,
+        alreadyApplied: false,
+        runtimeRestartRequired: true,
+        failureCode: null,
+        failureDetail: null,
+      });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ installPlugin }),
+    );
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Update");
+
+    await waitFor(() => installPlugin.mock.calls.length === 1);
+    expect(installPlugin).toHaveBeenCalledWith({
+      plugin: expect.objectContaining({
+        sourceVersion: "1.1.0",
+        lifecycleVersion: "1.0.0",
+        lifecycleState: "enabled",
+      }),
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => host.textContent?.includes("Update completed"));
+    expect(host.textContent).toContain("Restart Core");
   });
 
   test("replaces the complete settings document against the current revision", async () => {
@@ -155,17 +505,416 @@ describe("SystemSurface Core projection boundary", () => {
     await Promise.resolve();
     expect(replacePluginSettings).toHaveBeenCalledTimes(1);
   });
+
+  test("reconciles an ambiguous embedding-default write without replaying it", async () => {
+    const listEmbeddingTargetPresets = vi
+      .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+      .mockResolvedValue(embeddingPresetList());
+    const setDefaultEmbeddingTargetPreset = vi
+      .fn<OnboardingOperations["setDefaultEmbeddingTargetPreset"]>()
+      .mockRejectedValueOnce(
+        new ApiClientError(
+          "Embedding preset default outcome is unknown; refetch before another command.",
+          "http",
+          503,
+        ),
+      );
+    const operations = onboardingOperations({
+      listEmbeddingTargetPresets,
+      setDefaultEmbeddingTargetPreset,
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    selectProfileCategory(host, "embedding");
+    await waitFor(() => host.textContent?.includes("Organization embeddings"));
+    clickButton(host, "Set default");
+
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 2);
+    await waitFor(() => host.textContent?.includes("outcome is unknown"));
+    expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
+    expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledWith({
+      presetId: "embed_preset_00000000000000000000000000000001",
+      expectedRevision: "rev_00000000000000000000000000000001",
+      signal: expect.any(AbortSignal),
+    });
+    await Promise.resolve();
+    expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
+  });
+
+  test("creates an Agentic composition preset and makes it the explicit default", async () => {
+    const listCompositionPresets = vi
+      .fn<OnboardingOperations["listCompositionPresets"]>()
+      .mockResolvedValue({ defaultPresetId: null, presets: [] });
+    const createCompositionPreset = vi
+      .fn<OnboardingOperations["createCompositionPreset"]>()
+      .mockResolvedValue(compositionPreset());
+    const setDefaultCompositionPreset = vi
+      .fn<OnboardingOperations["setDefaultCompositionPreset"]>()
+      .mockResolvedValue(undefined);
+    const operations = onboardingOperations({
+      listCompositionPresets,
+      createCompositionPreset,
+      setDefaultCompositionPreset,
+      listEmbeddingTargetPresets: vi
+        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    clickButton(host, "Create profile");
+    await waitForRunProviderSelection(host);
+    const modelInput = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Inference model ID"]',
+    );
+    setInputValue(modelInput, "gpt-5.5");
+    const nameInput = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Profile name"]',
+    );
+    const familyPicker = await waitForElement<HTMLFieldSetElement>(
+      host,
+      ".profile-family-picker",
+    );
+    expect(
+      Array.from(
+        familyPicker.form?.querySelectorAll(
+          'input[aria-label="Profile name"], .profile-family-picker',
+        ) ?? [],
+      ),
+    ).toEqual([nameInput, familyPicker]);
+    setInputValue(nameInput, "Research preset");
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    clickButton(editor, "Create profile");
+
+    await waitFor(() => setDefaultCompositionPreset.mock.calls.length === 1);
+    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    expect(createCompositionPreset).toHaveBeenCalledWith({
+      displayName: "Research preset",
+      agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      agentProviderPluginId: "ai.branespace.core.agentic_engine",
+      modelProviderId: "ai.branespace.provider.openai.default",
+      modelProviderPluginId: "ai.branespace.provider.openai",
+      modelId: "gpt-5.5",
+      signal: expect.any(AbortSignal),
+    });
+    expect(setDefaultCompositionPreset).toHaveBeenCalledWith({
+      presetId: "preset_00000000000000000000000000000001",
+      expectedRevision: "rev_00000000000000000000000000000001",
+      signal: expect.any(AbortSignal),
+    });
+    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+    expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
+    expect(nameInput.value).toBe("");
+  });
+
+  test("reconciles an ambiguous Agentic default write without replaying creation", async () => {
+    const created = compositionPreset();
+    const listCompositionPresets = vi
+      .fn<OnboardingOperations["listCompositionPresets"]>()
+      .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
+      .mockResolvedValueOnce({ defaultPresetId: null, presets: [created] });
+    const createCompositionPreset = vi
+      .fn<OnboardingOperations["createCompositionPreset"]>()
+      .mockResolvedValue(created);
+    const setDefaultCompositionPreset = vi
+      .fn<OnboardingOperations["setDefaultCompositionPreset"]>()
+      .mockRejectedValueOnce(
+        new ApiClientError(
+          "Composition preset default outcome is unknown; refetch before another command.",
+          "http",
+          503,
+        ),
+      );
+    const operations = onboardingOperations({
+      listCompositionPresets,
+      createCompositionPreset,
+      setDefaultCompositionPreset,
+      listEmbeddingTargetPresets: vi
+        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    clickButton(host, "Create profile");
+    await waitForRunProviderSelection(host);
+    const modelInput = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Inference model ID"]',
+    );
+    setInputValue(modelInput, "gpt-5.5");
+    const nameInput = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Profile name"]',
+    );
+    setInputValue(nameInput, "OpenAI research");
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    clickButton(editor, "Create profile");
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    await waitFor(() => host.textContent?.includes("outcome is unknown"));
+    expect(host.textContent).toContain("OpenAI research");
+    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+    expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+    expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
+  });
+
+  test("identifies and deletes only the selected broken run profile after confirmation", async () => {
+    const healthy = compositionPreset();
+    const broken = {
+      ...compositionPreset(),
+      presetId: "preset_00000000000000000000000000000002",
+      displayName: "Old broken profile",
+      modelId: "retired-model",
+      revision: "rev_00000000000000000000000000000002",
+      availability: "unavailable" as const,
+      availabilityReason: "The saved provider model is no longer available.",
+    };
+    const listCompositionPresets = vi
+      .fn<OnboardingOperations["listCompositionPresets"]>()
+      .mockResolvedValueOnce({
+        defaultPresetId: healthy.presetId,
+        presets: [healthy, broken],
+      })
+      .mockResolvedValue({
+        defaultPresetId: healthy.presetId,
+        presets: [healthy],
+      });
+    const deleteCompositionPreset = vi
+      .fn<OnboardingOperations["deleteCompositionPreset"]>()
+      .mockResolvedValue(undefined);
+    const operations = onboardingOperations({
+      listCompositionPresets,
+      deleteCompositionPreset,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    const healthyRow = await waitForElement<HTMLElement>(
+      host,
+      `[data-profile-id="${healthy.presetId}"]`,
+    );
+    const brokenRow = await waitForElement<HTMLElement>(
+      host,
+      `[data-profile-id="${broken.presetId}"]`,
+    );
+    expect(healthyRow?.textContent).toContain("OpenAI research");
+    expect(healthyRow?.textContent).toContain("Default for quick runs");
+    expect(brokenRow?.textContent).toContain("Old broken profile");
+    expect(brokenRow?.textContent).toContain("Unavailable");
+
+    clickButton(host, "Delete Old broken profile");
+    expect(host.textContent).toContain("Delete Old broken profile?");
+    expect(host.textContent).toContain("Durable history is preserved");
+    clickButton(host, "Cancel");
+    expect(deleteCompositionPreset).not.toHaveBeenCalled();
+
+    clickButton(host, "Delete Old broken profile");
+    clickButton(host, "Delete profile");
+
+    await waitFor(() => deleteCompositionPreset.mock.calls.length === 1);
+    expect(deleteCompositionPreset).toHaveBeenCalledWith({
+      presetId: broken.presetId,
+      expectedRevision: broken.revision,
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    await waitFor(
+      () =>
+        host.querySelector(`[data-profile-id="${broken.presetId}"]`) === null,
+    );
+    expect(
+      host.querySelector(`[data-profile-id="${healthy.presetId}"]`),
+    ).not.toBeNull();
+  });
+
+  test("edits the selected run profile with its exact Core revision", async () => {
+    const original = compositionPreset();
+    const updated = {
+      ...original,
+      displayName: "Primary research",
+      modelId: "gpt-5.6",
+      revision: "rev_00000000000000000000000000000003",
+    };
+    const listCompositionPresets = vi
+      .fn<OnboardingOperations["listCompositionPresets"]>()
+      .mockResolvedValueOnce({
+        defaultPresetId: original.presetId,
+        presets: [original],
+      })
+      .mockResolvedValue({
+        defaultPresetId: updated.presetId,
+        presets: [updated],
+      });
+    const replaceCompositionPreset = vi
+      .fn<OnboardingOperations["replaceCompositionPreset"]>()
+      .mockResolvedValue(updated);
+    const operations = onboardingOperations({
+      listCompositionPresets,
+      replaceCompositionPreset,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    clickButton(host, "Profiles");
+    await waitForElement(
+      host,
+      `[data-profile-id="${original.presetId}"]`,
+    );
+    clickButton(host, "Edit OpenAI research");
+    await waitForRunProviderSelection(host);
+    const name = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Profile name"]',
+    );
+    const model = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Inference model ID"]',
+    );
+    expect(name.value).toBe("OpenAI research");
+    expect(model.value).toBe("gpt-5.5");
+    setInputValue(name, "Primary research");
+    setInputValue(model, "gpt-5.6");
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    clickButton(editor, "Save changes");
+
+    await waitFor(() => replaceCompositionPreset.mock.calls.length === 1);
+    expect(replaceCompositionPreset).toHaveBeenCalledWith({
+      presetId: original.presetId,
+      expectedRevision: original.revision,
+      displayName: "Primary research",
+      agentProviderId: original.agentProviderId,
+      agentProviderPluginId: original.agentProviderPluginId,
+      modelProviderId: original.modelProviderId,
+      modelProviderPluginId: original.modelProviderPluginId,
+      modelId: "gpt-5.6",
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    await waitFor(() => host.textContent?.includes("Primary research"));
+  });
+
+  test("creates a durable autonomous profile from Core-compatible capability options", async () => {
+    const created = sequentialCompositionPreset();
+    const listSequentialCompositionPresets = vi
+      .fn<OnboardingOperations["listSequentialCompositionPresets"]>()
+      .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
+      .mockResolvedValue({
+        defaultPresetId: created.presetId,
+        presets: [created],
+      });
+    const listSequentialCompositionOptions = vi
+      .fn<OnboardingOperations["listSequentialCompositionOptions"]>()
+      .mockResolvedValue({
+        hostGenerationId: "00000000-0000-4000-8000-000000000001",
+        agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+        modelOptions: [
+          {
+            modelProviderId: "ai.branespace.provider.openai.default",
+            modelId: "gpt-5.6",
+            modelProviderClass: "remote_service",
+            modelDataEgressClass: "external",
+          },
+        ],
+        memoryDisabledAvailable: true,
+        memoryBoundOptions: [],
+        computerOptions: [
+          {
+            resourceReference: "00000000-0000-4000-8000-000000000002",
+            descriptor: {
+              display_label: "This Mac",
+              platform_family: "macos",
+              architecture: "arm64",
+            },
+          },
+        ],
+      });
+    const createSequentialCompositionPreset = vi
+      .fn<OnboardingOperations["createSequentialCompositionPreset"]>()
+      .mockResolvedValue(created);
+    const setDefaultSequentialCompositionPreset = vi
+      .fn<OnboardingOperations["setDefaultSequentialCompositionPreset"]>()
+      .mockResolvedValue(undefined);
+    const operations = onboardingOperations({
+      listCompositionPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+      listSequentialCompositionPresets,
+      listSequentialCompositionOptions,
+      createSequentialCompositionPreset,
+      setDefaultSequentialCompositionPreset,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    clickButton(host, "Profiles");
+    clickButton(host, "Create profile");
+    const sequentialFamily = await waitForElement<HTMLInputElement>(
+      host,
+      'input[name="run-profile-family"][value="sequential"]',
+    );
+    sequentialFamily.click();
+    await waitFor(() => listSequentialCompositionOptions.mock.calls.length === 1);
+    expect(host.textContent).toContain("This Mac");
+    const name = await waitForElement<HTMLInputElement>(
+      host,
+      'input[aria-label="Profile name"]',
+    );
+    setInputValue(name, "Research workstation");
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    clickButton(editor, "Create profile");
+
+    await waitFor(() => setDefaultSequentialCompositionPreset.mock.calls.length === 1);
+    expect(createSequentialCompositionPreset).toHaveBeenCalledWith({
+      displayName: "Research workstation",
+      agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      agentProviderPluginId: "ai.branespace.core.agentic_engine",
+      modelProviderId: "ai.branespace.provider.openai.default",
+      modelProviderPluginId: "ai.branespace.provider.openai",
+      modelId: "gpt-5.6",
+      memoryMode: "disabled",
+      memoryPluginId: null,
+      memoryRecallProviderId: null,
+      memoryObserveProviderId: null,
+      memoryScopeId: null,
+      computerResourceReference: "00000000-0000-4000-8000-000000000002",
+      signal: expect.any(AbortSignal),
+    });
+    expect(host.textContent).toContain("Research workstation");
+  });
 });
 
 function renderSystem(
   pluginSettings: PluginSettingsOperations | undefined,
   pluginLifecycle: PluginLifecycleOperations | undefined = undefined,
+  compositionPresets: OnboardingOperations | undefined = undefined,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
   const disposeSolid = render(
     () => (
       <SystemSurface
+        compositionPresets={compositionPresets}
         pluginLifecycle={pluginLifecycle}
         pluginSettings={pluginSettings}
       />
@@ -180,7 +929,16 @@ function renderSystem(
   return { host, dispose };
 }
 
-function readProjection(path: string): unknown {
+function readProjection(
+  path: string,
+  options: { restartPending?: boolean; updatePending?: boolean } = {},
+): unknown {
+  if (path === "/api/v1/status") {
+    return {
+      healthy: true,
+      checks: [{ name: "database", state: "pass", detail: "ready" }],
+    };
+  }
   if (path === "/api/v1/plugins") {
     return {
       app_home: "/not-rendered",
@@ -200,13 +958,15 @@ function readProjection(path: string): unknown {
           version: "1.0.0",
           source_discovered: true,
           manifest_path: "/not-rendered/plugin.json",
-          source_version: "1.0.0",
+          source_version: options.updatePending ? "1.1.0" : "1.0.0",
           source_manifest_digest: DIGEST,
-          installed: false,
-          lifecycle_version: null,
-          lifecycle_state: null,
-          enabled: null,
-          activated: false,
+          installed: options.restartPending || options.updatePending ? true : false,
+          lifecycle_version:
+            options.restartPending || options.updatePending ? "1.0.0" : null,
+          lifecycle_state:
+            options.restartPending || options.updatePending ? "enabled" : null,
+          enabled: options.restartPending || options.updatePending ? true : null,
+          activated: options.restartPending || options.updatePending || false,
           runtime_loaded: false,
         },
       ],
@@ -231,6 +991,31 @@ function readProjection(path: string): unknown {
   if (path === "/api/v1/plugins/runtime") {
     return {
       started: true,
+      lifecycle_error: null,
+      activation_error: null,
+      active_providers: [
+        {
+          provider_id: "ai.branespace.core.agentic_engine.agent_run",
+          provider_plugin_id: "ai.branespace.core.agentic_engine",
+          capability_name: "agent.run",
+          risk_class: "high",
+          handler_registered: true,
+        },
+        {
+          provider_id: "ai.branespace.provider.openai.default",
+          provider_plugin_id: "ai.branespace.provider.openai",
+          capability_name: "model.infer",
+          risk_class: "high",
+          handler_registered: true,
+        },
+        {
+          provider_id: "ai.branespace.enterprise.embedding",
+          provider_plugin_id: "ai.branespace.enterprise.provider",
+          capability_name: "model.embed",
+          risk_class: "high",
+          handler_registered: true,
+        },
+      ],
       plugin_results: [
         {
           plugin_id: PLUGIN_ID,
@@ -307,6 +1092,27 @@ function settingsSnapshot(
   };
 }
 
+function sequentialCompositionPreset() {
+  return {
+    presetId: "preset_11111111111111111111111111111111",
+    displayName: "Research workstation",
+    agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+    agentProviderPluginId: "ai.branespace.core.agentic_engine",
+    modelProviderId: "ai.branespace.provider.openai.default",
+    modelProviderPluginId: "ai.branespace.provider.openai",
+    modelId: "gpt-5.6",
+    memoryMode: "disabled" as const,
+    memoryPluginId: null,
+    memoryRecallProviderId: null,
+    memoryObserveProviderId: null,
+    memoryScopeId: null,
+    computerResourceReference: "00000000-0000-4000-8000-000000000002",
+    revision: "rev_11111111111111111111111111111111",
+    availability: "available" as const,
+    availabilityReason: null,
+  };
+}
+
 function jsonResponse(value: unknown): Response {
   return new Response(JSON.stringify(value), {
     status: 200,
@@ -318,14 +1124,37 @@ function clickButton(root: ParentNode, label: string): void {
   buttonByLabel(root, label).click();
 }
 
+function profileCategorySelect(root: ParentNode): HTMLSelectElement {
+  const select = root.querySelector<HTMLSelectElement>(
+    'select[aria-label="Profile category"]',
+  );
+  if (select === null) throw new Error("Missing profile category selector");
+  return select;
+}
+
+function selectProfileCategory(root: ParentNode, value: string): void {
+  const select = profileCategorySelect(root);
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function buttonByLabel(root: ParentNode, label: string): HTMLButtonElement {
   const button = Array.from(root.querySelectorAll("button")).find(
-    (candidate) => candidate.textContent?.trim() === label,
+    (candidate) =>
+      candidate.textContent?.trim() === label ||
+      candidate.getAttribute("aria-label") === label,
   );
   if (button === undefined) {
     throw new Error(`Missing button: ${label}`);
   }
   return button;
+}
+
+function describedTooltip(
+  element: Element | null | undefined,
+): HTMLElement | null {
+  const descriptionId = element?.getAttribute("aria-describedby");
+  return descriptionId ? document.getElementById(descriptionId) : null;
 }
 
 function lifecycleOperations(
@@ -340,17 +1169,93 @@ function lifecycleOperations(
   };
 }
 
-function phaseText(root: ParentNode | null, label: string): string {
-  const phase = Array.from(root?.querySelectorAll(".plugin-phase") ?? []).find(
-    (candidate) => candidate.textContent?.includes(label),
-  );
-  if (phase === undefined) {
-    throw new Error(`Missing phase: ${label}`);
-  }
-  return phase.textContent ?? "";
+function onboardingOperations(
+  overrides: Partial<OnboardingOperations>,
+): OnboardingOperations {
+  const unexpected = vi.fn(() => Promise.reject(new Error("unexpected operation")));
+  return {
+    inspectOnboarding: overrides.inspectOnboarding ?? unexpected,
+    prepareProvider: overrides.prepareProvider ?? unexpected,
+    applyOnboarding: overrides.applyOnboarding ?? unexpected,
+    onboardConnection: overrides.onboardConnection ?? unexpected,
+    listCompositionPresets:
+      overrides.listCompositionPresets ??
+      vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    createCompositionPreset: overrides.createCompositionPreset ?? unexpected,
+    setDefaultCompositionPreset:
+      overrides.setDefaultCompositionPreset ?? unexpected,
+    replaceCompositionPreset: overrides.replaceCompositionPreset ?? unexpected,
+    deleteCompositionPreset: overrides.deleteCompositionPreset ?? unexpected,
+    clearDefaultCompositionPreset:
+      overrides.clearDefaultCompositionPreset ?? unexpected,
+    listSequentialCompositionPresets:
+      overrides.listSequentialCompositionPresets ??
+      vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    createSequentialCompositionPreset:
+      overrides.createSequentialCompositionPreset ?? unexpected,
+    setDefaultSequentialCompositionPreset:
+      overrides.setDefaultSequentialCompositionPreset ?? unexpected,
+    replaceSequentialCompositionPreset:
+      overrides.replaceSequentialCompositionPreset ?? unexpected,
+    deleteSequentialCompositionPreset:
+      overrides.deleteSequentialCompositionPreset ?? unexpected,
+    clearDefaultSequentialCompositionPreset:
+      overrides.clearDefaultSequentialCompositionPreset ?? unexpected,
+    listSequentialCompositionOptions:
+      overrides.listSequentialCompositionOptions ?? unexpected,
+    listEmbeddingTargetPresets:
+      overrides.listEmbeddingTargetPresets ?? unexpected,
+    createEmbeddingTargetPreset:
+      overrides.createEmbeddingTargetPreset ?? unexpected,
+    setDefaultEmbeddingTargetPreset:
+      overrides.setDefaultEmbeddingTargetPreset ?? unexpected,
+    replaceEmbeddingTargetPreset:
+      overrides.replaceEmbeddingTargetPreset ?? unexpected,
+    deleteEmbeddingTargetPreset:
+      overrides.deleteEmbeddingTargetPreset ?? unexpected,
+    clearDefaultEmbeddingTargetPreset:
+      overrides.clearDefaultEmbeddingTargetPreset ?? unexpected,
+  };
 }
 
-function setInputValue(input: HTMLTextAreaElement, value: string): void {
+function embeddingPresetList() {
+  return {
+    defaultPresetId: null,
+    presets: [
+      {
+        presetId: "embed_preset_00000000000000000000000000000001",
+        displayName: "Organization embeddings",
+        embeddingProviderId: "ai.branespace.enterprise.embedding",
+        embeddingProviderPluginId: "ai.branespace.enterprise.provider",
+        embeddingModelId: "org-embed-v1",
+        revision: "rev_00000000000000000000000000000001",
+        availability: "available" as const,
+        availabilityReason: null,
+        resolvedVectorSpaceDigest: DIGEST,
+      },
+    ],
+  };
+}
+
+function compositionPreset() {
+  return {
+    presetId: "preset_00000000000000000000000000000001",
+    displayName: "OpenAI research",
+    agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+    agentProviderPluginId: "ai.branespace.core.agentic_engine",
+    modelProviderId: "ai.branespace.provider.openai.default",
+    modelProviderPluginId: "ai.branespace.provider.openai",
+    modelId: "gpt-5.5",
+    revision: "rev_00000000000000000000000000000001",
+    availability: "available" as const,
+    availabilityReason: null,
+  };
+}
+
+function setInputValue(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+): void {
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
@@ -368,6 +1273,17 @@ async function waitForElement<T extends Element>(
     throw new Error(`Missing element: ${selector}`);
   }
   return element;
+}
+
+async function waitForRunProviderSelection(root: ParentNode): Promise<void> {
+  await waitFor(
+    () =>
+      root.querySelector<HTMLSelectElement>('select[aria-label="Agent provider"]')
+        ?.value === "ai.branespace.core.agentic_engine.agent_run" &&
+      root.querySelector<HTMLSelectElement>(
+        'select[aria-label="Inference provider"]',
+      )?.value === "ai.branespace.provider.openai.default",
+  );
 }
 
 async function waitFor(assertion: () => boolean | undefined): Promise<void> {

@@ -22,6 +22,12 @@ from tools.release_gate_runner.coordinates import (
     digest,
     required_string,
 )
+from tools.web_shell_acceptance_contract import (
+    WebShellAcceptanceError,
+)
+from tools.web_shell_acceptance_contract import (
+    web_shell_details as derive_web_shell_details,
+)
 
 MAX_EVIDENCE_BYTES = 1024 * 1024
 
@@ -114,7 +120,7 @@ def load_final_inventory(
         raise ReleaseValidationError("pre-closeout evidence inventory is unavailable") from exc
     if names != expected | set(allowed_final_names):
         raise ReleaseValidationError(
-            "pre-closeout gate requires the exact other 45 evidence records"
+            "pre-closeout gate requires the exact other 47 evidence records"
         )
     records = {
         name.removesuffix(".json"): _read_named_record(
@@ -327,6 +333,7 @@ def direct_evidence_bytes(
     started_at_utc: str,
     completed_at_utc: str,
     final_inventory: FinalInventory | None,
+    web_shell_result: tuple[Mapping[str, object], bytes] | None = None,
 ) -> bytes:
     started = _timestamp(started_at_utc)
     completed = _timestamp(completed_at_utc)
@@ -339,6 +346,29 @@ def direct_evidence_bytes(
             "pre-closeout gate did not complete after every other evidence record"
         )
     procedure_id = required_string(procedure, "procedure_id")
+    details_kind = procedure.get("details_kind")
+    if (details_kind == "web_shell") != (web_shell_result is not None):
+        raise ReleaseValidationError("direct Web Shell evidence result is not exact")
+    required_checks = 1
+    details: dict[str, object]
+    if web_shell_result is None:
+        details = {
+            "generic_details": {
+                "schema_id": "branespace.release_generic_gate_details.v1",
+                "procedure_id": procedure_id,
+                "derivation": "direct",
+            }
+        }
+    else:
+        try:
+            derived = derive_web_shell_details(web_shell_result[0], raw=web_shell_result[1])
+        except WebShellAcceptanceError as exc:
+            raise ReleaseValidationError("direct Web Shell result is invalid") from exc
+        rows = derived.get("rows")
+        if type(rows) is not dict:
+            raise ReleaseValidationError("direct Web Shell row evidence is invalid")
+        required_checks = len(rows)
+        details = {"web_shell_details": derived}
     return canonical_json_bytes(
         {
             "schema_id": "branespace.release_acceptance_evidence.v1",
@@ -351,16 +381,12 @@ def direct_evidence_bytes(
             "completed_at_utc": completed_at_utc,
             "result": "passed",
             "exit_code": 0,
-            "required_checks_run": 1,
-            "required_checks_passed": 1,
+            "required_checks_run": required_checks,
+            "required_checks_passed": required_checks,
             "required_checks_failed": 0,
             "required_checks_skipped": 0,
             "summary": required_string(procedure, "required_assertion"),
-            "generic_details": {
-                "schema_id": "branespace.release_generic_gate_details.v1",
-                "procedure_id": procedure_id,
-                "derivation": "direct",
-            },
+            **details,
         }
     )
 

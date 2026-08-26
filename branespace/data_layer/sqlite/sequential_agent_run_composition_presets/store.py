@@ -1,0 +1,412 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.kernel.domain.agents.composition_presets import (
+    AgentRunCompositionPresetDefault,
+    AgentRunCompositionPresetStatus,
+    validate_preset_id,
+    validate_preset_revision,
+    validate_timestamp,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocument,
+    SequentialAgentRunCompositionPresetRecord,
+    SequentialAgentRunCompositionPresetValidationError,
+)
+
+
+class SequentialAgentRunCompositionPresetReadError(RuntimeError):
+    """Raised when the sequential preset projection cannot be read safely."""
+
+
+class SQLiteSequentialAgentRunCompositionPresetStore:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def create(
+        self,
+        *,
+        preset_id: str,
+        document: SequentialAgentRunCompositionPresetDocument,
+        revision: str,
+        timestamp: str,
+    ) -> SequentialAgentRunCompositionPresetRecord:
+        record = _active_record(
+            preset_id=preset_id,
+            document=document,
+            revision=revision,
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        self._connection.execute(
+            """
+            INSERT INTO agent_run_sequential_composition_presets (
+                preset_id,
+                display_name,
+                agent_provider_id,
+                agent_provider_plugin_id,
+                model_provider_id,
+                model_provider_plugin_id,
+                model_id,
+                memory_mode,
+                memory_plugin_id,
+                memory_recall_provider_id,
+                memory_observe_provider_id,
+                memory_scope_id,
+                computer_resource_reference,
+                revision,
+                status,
+                created_at,
+                updated_at,
+                deleted_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)
+            """,
+            _record_write_values(record),
+        )
+        return self._required_record(record.preset_id)
+
+    def replace(
+        self,
+        *,
+        preset_id: str,
+        document: SequentialAgentRunCompositionPresetDocument,
+        revision: str,
+        timestamp: str,
+    ) -> SequentialAgentRunCompositionPresetRecord:
+        current = self._required_record(validate_preset_id(preset_id))
+        record = _active_record(
+            preset_id=current.preset_id,
+            document=document,
+            revision=revision,
+            created_at=current.created_at,
+            updated_at=timestamp,
+        )
+        document = record.document
+        cursor = self._connection.execute(
+            """
+            UPDATE agent_run_sequential_composition_presets
+            SET
+                display_name = ?,
+                agent_provider_id = ?,
+                agent_provider_plugin_id = ?,
+                model_provider_id = ?,
+                model_provider_plugin_id = ?,
+                model_id = ?,
+                memory_mode = ?,
+                memory_plugin_id = ?,
+                memory_recall_provider_id = ?,
+                memory_observe_provider_id = ?,
+                memory_scope_id = ?,
+                computer_resource_reference = ?,
+                revision = ?,
+                status = 'active',
+                updated_at = ?,
+                deleted_at = NULL
+            WHERE preset_id = ? AND status = 'active'
+            """,
+            (
+                document.display_name,
+                document.agent_provider_id,
+                document.agent_provider_plugin_id,
+                document.model_provider_id,
+                document.model_provider_plugin_id,
+                document.model_id,
+                document.memory_mode.value,
+                document.memory_plugin_id,
+                document.memory_recall_provider_id,
+                document.memory_observe_provider_id,
+                document.memory_scope_id,
+                document.computer_resource_reference,
+                record.revision,
+                record.updated_at,
+                record.preset_id,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "active sequential composition preset was not replaced."
+            )
+        return self._required_record(record.preset_id)
+
+    def mark_deleted(
+        self,
+        *,
+        preset_id: str,
+        revision: str,
+        timestamp: str,
+    ) -> SequentialAgentRunCompositionPresetRecord:
+        preset_id = validate_preset_id(preset_id)
+        revision = validate_preset_revision(revision)
+        timestamp = validate_timestamp(timestamp)
+        cursor = self._connection.execute(
+            """
+            UPDATE agent_run_sequential_composition_presets
+            SET revision = ?, status = 'deleted', updated_at = ?, deleted_at = ?
+            WHERE preset_id = ? AND status = 'active'
+            """,
+            (revision, timestamp, timestamp, preset_id),
+        )
+        if cursor.rowcount != 1:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "active sequential composition preset was not deleted."
+            )
+        return self._required_record(preset_id)
+
+    def get(self, preset_id: str) -> SequentialAgentRunCompositionPresetRecord | None:
+        preset_id = validate_preset_id(preset_id)
+        row = self._connection.execute(
+            _PRESET_SELECT + " WHERE preset_id = ?",
+            (preset_id,),
+        ).fetchone()
+        return None if row is None else _record_from_row(row)
+
+    def list_records(
+        self,
+        *,
+        limit: int,
+        after_preset_id: str | None,
+        include_deleted: bool,
+    ) -> tuple[SequentialAgentRunCompositionPresetRecord, ...]:
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "limit must be between 1 and 101."
+            )
+        after = None if after_preset_id is None else validate_preset_id(after_preset_id)
+        clauses = []
+        values: list[object] = []
+        if not include_deleted:
+            clauses.append("status = 'active'")
+        if after is not None:
+            clauses.append("preset_id > ?")
+            values.append(after)
+        where = "" if not clauses else " WHERE " + " AND ".join(clauses)
+        rows = self._connection.execute(
+            _PRESET_SELECT + where + " ORDER BY preset_id LIMIT ?",
+            (*values, limit),
+        ).fetchall()
+        return tuple(_record_from_row(row) for row in rows)
+
+    def set_default(
+        self,
+        *,
+        preset_id: str,
+        preset_revision: str,
+        timestamp: str,
+    ) -> AgentRunCompositionPresetDefault:
+        default = AgentRunCompositionPresetDefault(
+            preset_id=preset_id,
+            preset_revision=preset_revision,
+            set_at=timestamp,
+        )
+        preset = self._required_record(default.preset_id)
+        if (
+            preset.status is not AgentRunCompositionPresetStatus.ACTIVE
+            or preset.revision != default.preset_revision
+        ):
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "default sequential composition preset is not current and active."
+            )
+        self._connection.execute(
+            """
+            INSERT INTO agent_run_sequential_composition_preset_default (
+                singleton, preset_id, preset_revision, set_at
+            )
+            VALUES (1, ?, ?, ?)
+            ON CONFLICT(singleton) DO UPDATE SET
+                preset_id = excluded.preset_id,
+                preset_revision = excluded.preset_revision,
+                set_at = excluded.set_at
+            """,
+            (default.preset_id, default.preset_revision, default.set_at),
+        )
+        stored = self.get_default()
+        if stored is None:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "sequential composition preset default was not persisted."
+            )
+        return stored
+
+    def get_default(self) -> AgentRunCompositionPresetDefault | None:
+        row = self._connection.execute(
+            """
+            SELECT preset_id, preset_revision, set_at
+            FROM agent_run_sequential_composition_preset_default
+            WHERE singleton = 1
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        default = AgentRunCompositionPresetDefault(
+            preset_id=row["preset_id"],
+            preset_revision=row["preset_revision"],
+            set_at=row["set_at"],
+        )
+        preset = self._required_record(default.preset_id)
+        if preset.status is not AgentRunCompositionPresetStatus.ACTIVE:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "sequential composition preset default references a deleted preset."
+            )
+        return default
+
+    def clear_default(self) -> None:
+        self._connection.execute(
+            "DELETE FROM agent_run_sequential_composition_preset_default WHERE singleton = 1"
+        )
+
+    def _required_record(self, preset_id: str) -> SequentialAgentRunCompositionPresetRecord:
+        record = self.get(preset_id)
+        if record is None:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "sequential composition preset was not persisted."
+            )
+        return record
+
+
+def read_sequential_agent_run_composition_presets(
+    path: Path,
+    *,
+    limit: int,
+    after_preset_id: str | None = None,
+    include_deleted: bool = False,
+) -> tuple[SequentialAgentRunCompositionPresetRecord, ...]:
+    return _read(
+        path,
+        lambda store: store.list_records(
+            limit=limit,
+            after_preset_id=after_preset_id,
+            include_deleted=include_deleted,
+        ),
+        "sequential composition preset registry could not be read.",
+    )
+
+
+def read_sequential_agent_run_composition_preset(
+    path: Path,
+    *,
+    preset_id: str,
+) -> SequentialAgentRunCompositionPresetRecord | None:
+    return _read(
+        path,
+        lambda store: store.get(preset_id),
+        "sequential composition preset could not be read.",
+    )
+
+
+def read_sequential_agent_run_composition_preset_default(
+    path: Path,
+) -> AgentRunCompositionPresetDefault | None:
+    return _read(
+        path,
+        lambda store: store.get_default(),
+        "sequential composition preset default could not be read.",
+    )
+
+
+def _read(path: Path, operation, message: str):
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            return operation(SQLiteSequentialAgentRunCompositionPresetStore(connection))
+        finally:
+            connection.close()
+    except (
+        OSError,
+        sqlite3.Error,
+        OverflowError,
+        ValueError,
+        SequentialAgentRunCompositionPresetValidationError,
+    ) as exc:
+        raise SequentialAgentRunCompositionPresetReadError(message) from exc
+
+
+_PRESET_SELECT = """
+SELECT
+    preset_id,
+    display_name,
+    agent_provider_id,
+    agent_provider_plugin_id,
+    model_provider_id,
+    model_provider_plugin_id,
+    model_id,
+    memory_mode,
+    memory_plugin_id,
+    memory_recall_provider_id,
+    memory_observe_provider_id,
+    memory_scope_id,
+    computer_resource_reference,
+    revision,
+    status,
+    created_at,
+    updated_at,
+    deleted_at
+FROM agent_run_sequential_composition_presets
+"""
+
+
+def _active_record(
+    *,
+    preset_id: str,
+    document: SequentialAgentRunCompositionPresetDocument,
+    revision: str,
+    created_at: str,
+    updated_at: str,
+) -> SequentialAgentRunCompositionPresetRecord:
+    return SequentialAgentRunCompositionPresetRecord(
+        preset_id=preset_id,
+        document=document,
+        revision=revision,
+        status=AgentRunCompositionPresetStatus.ACTIVE,
+        created_at=created_at,
+        updated_at=updated_at,
+    )
+
+
+def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> tuple[object, ...]:
+    document = record.document
+    return (
+        record.preset_id,
+        document.display_name,
+        document.agent_provider_id,
+        document.agent_provider_plugin_id,
+        document.model_provider_id,
+        document.model_provider_plugin_id,
+        document.model_id,
+        document.memory_mode.value,
+        document.memory_plugin_id,
+        document.memory_recall_provider_id,
+        document.memory_observe_provider_id,
+        document.memory_scope_id,
+        document.computer_resource_reference,
+        record.revision,
+        record.created_at,
+        record.updated_at,
+    )
+
+
+def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRecord:
+    return SequentialAgentRunCompositionPresetRecord(
+        preset_id=row["preset_id"],
+        document=SequentialAgentRunCompositionPresetDocument(
+            display_name=row["display_name"],
+            agent_provider_id=row["agent_provider_id"],
+            agent_provider_plugin_id=row["agent_provider_plugin_id"],
+            model_provider_id=row["model_provider_id"],
+            model_provider_plugin_id=row["model_provider_plugin_id"],
+            model_id=row["model_id"],
+            memory_mode=row["memory_mode"],
+            memory_plugin_id=row["memory_plugin_id"],
+            memory_recall_provider_id=row["memory_recall_provider_id"],
+            memory_observe_provider_id=row["memory_observe_provider_id"],
+            memory_scope_id=row["memory_scope_id"],
+            computer_resource_reference=row["computer_resource_reference"],
+        ),
+        revision=row["revision"],
+        status=row["status"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        deleted_at=row["deleted_at"],
+    )

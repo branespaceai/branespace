@@ -43,9 +43,30 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Provider selection is a data-egress decision. Cloud model providers receive
   the request data sent to them, while a genuinely local provider can keep that
   path local.
+- A trusted-Shell Agentic profile still needs its exact, persistent, revocable
+  leaf-model authorization. The loopback bearer admits the bounded command but
+  is not model-egress permission. Profile selection and onboarding do not grant
+  authority, and authorization never submits or automatically retries a Run.
+- An ordinary durable-session history profile additionally needs its own exact,
+  persistent, revocable completed-conversation-text disclosure grant for the
+  selected agent, model destination, execution profile, binding, and closed
+  history-selection contract. The leaf-model and history grants are
+  conjunctive: neither substitutes for the other. Historical attachments are
+  never selected, and revoking history disclosure leaves the independently
+  reusable leaf-model grant unchanged.
+- Registry probing and catalog browsing are explicit network-egress decisions.
+  Core validates and performs those reads, including to operator-approved
+  private or loopback destinations; it does not claim DNS pinning or complete
+  SSRF containment. This milestone accepts anonymous registry metadata only
+  and does not grant remote registries plugin-acquisition authority.
 - Secrets are references, not ordinary settings. They must remain in a
   supported external secret source and out of logs, prompts, URLs, telemetry,
   fixtures, snapshots, and release evidence.
+- Browser and CLI artifact import stores exact selected bytes in the local
+  Branespace home. Import alone grants no Agent, computer resource, plugin, or
+  model provider access and performs no content safety scan. The current
+  text-only Agent profile must not inline, materialize, or transmit an imported
+  artifact.
 - Local homes and snapshots remain sensitive. Branespace does not currently
   claim application-level encryption at rest, forensic erasure, protection
   from host compromise, or isolation from malicious same-user software.

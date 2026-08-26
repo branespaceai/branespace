@@ -8,10 +8,18 @@ import {
 import { ApiClientError } from "../bridge/apiClient";
 import { bootstrapShellSession } from "./trustedShellBootstrap";
 import type { CapturedLaunchFragment } from "./launchFragment";
+import {
+  reattachmentRecordFromMaterial,
+  type TrustedShellReattachmentRecord,
+  type TrustedShellReattachmentStore,
+} from "./trustedShellReattachment";
 
 const COMMAND_HANDOFF = "A".repeat(43);
 const PRESENTER_HANDOFF = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const PRESENTER_KEY = "Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA";
+const REATTACHMENT_KEY = "ERERERERERERERERERERERERERERERERERERERERERE";
+const REPLACEMENT_REATTACHMENT_KEY =
+  "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI";
 const SHELL_ORIGIN = "http://127.0.0.1:5173";
 const AUTHORITY_TOKEN = "opaque.token:with=punctuation";
 
@@ -36,6 +44,7 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("redeems command then presenter and exposes only typed operations", async () => {
+    const reattachment = memoryReattachmentStore();
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
       if (path.endsWith("/api/v1/shell/authority-handoff")) {
@@ -57,15 +66,31 @@ describe("trusted Web Shell bootstrap", () => {
         });
         return jsonResponse(presenterResponse(), 201);
       }
+      if (path.endsWith("/api/v1/shell/session-reattachments")) {
+        expect(new Headers(init?.headers).get("Authorization")).toBe(
+          `Bearer ${AUTHORITY_TOKEN}`,
+        );
+        expect(JSON.parse(String(init?.body))).toEqual({
+          schema_id: "shell.session_reattachment_registration.v1",
+          schema_version: 1,
+          presenter_session_id: "2aaaaaaa-0000-0000-8000-000000000002",
+        });
+        return jsonResponse(reattachmentMaterialResponse(), 201);
+      }
       return new Response(null, { status: 401 });
     });
 
     const result = await bootstrapShellSession(capturedLaunch(), {
       fetchImpl,
       shellOrigin: SHELL_ORIGIN,
+      reattachmentStore: reattachment.store,
     });
 
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(reattachment.current()?.reattachmentId).toBe(
+      "30000000-0000-4000-8000-000000000003",
+    );
+    expect(reattachment.current()?.reattachmentKey.extractable).toBe(false);
     expect(result.state).toBe("redeemed");
     if (result.state !== "redeemed") {
       throw new Error("expected redeemed session");
@@ -79,24 +104,47 @@ describe("trusted Web Shell bootstrap", () => {
     ]);
     expect(Object.keys(result.session.commands).sort()).toEqual([
       "activatePlugin",
+      "addPluginRegistry",
+      "applyOnboarding",
       "bindAgenticView",
       "clearDefaultCompositionPreset",
+      "clearDefaultEmbeddingTargetPreset",
+      "clearDefaultSequentialCompositionPreset",
       "createCompositionPreset",
+      "createEmbeddingTargetPreset",
+      "createSequentialCompositionPreset",
       "deleteCompositionPreset",
+      "deleteEmbeddingTargetPreset",
+      "deletePluginRegistry",
+      "deleteSequentialCompositionPreset",
       "disablePlugin",
       "enablePlugin",
       "fetchPermissionPromptability",
       "inspectOnboarding",
+      "inspectPluginRegistry",
       "installPlugin",
       "invokeSystemProviderProbe",
       "listCompositionPresets",
+      "listEmbeddingTargetPresets",
+      "listPluginRegistries",
+      "listPluginRegistryCatalog",
       "listPluginSettings",
+      "listSequentialCompositionOptions",
+      "listSequentialCompositionPresets",
       "onboardConnection",
       "preflightSystemProviderProbe",
+      "prepareProvider",
+      "probePluginRegistry",
       "recoverPermissionGate",
       "replaceCompositionPreset",
+      "replaceEmbeddingTargetPreset",
       "replacePluginSettings",
+      "replaceSequentialCompositionPreset",
+      "sessionWorkspace",
       "setDefaultCompositionPreset",
+      "setDefaultEmbeddingTargetPreset",
+      "setDefaultSequentialCompositionPreset",
+      "updatePluginRegistry",
     ]);
 
     const invalidated = vi.fn();
@@ -106,6 +154,44 @@ describe("trusted Web Shell bootstrap", () => {
     ).rejects.toBeInstanceOf(ApiClientError);
     expect(result.session.isActive()).toBe(false);
     expect(invalidated).toHaveBeenCalledOnce();
+  });
+
+  test("reattaches a bare reload with a one-use proof and rotates browser custody", async () => {
+    const reattachment = memoryReattachmentStore();
+    await reattachment.store.replace(
+      await reattachmentRecordFromMaterial(parsedReattachmentMaterial()),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toMatch(/\/api\/v1\/shell\/session-reattachments\/proofs$/);
+      const headers = new Headers(init?.headers);
+      expect(headers.has("Authorization")).toBe(false);
+      const proof = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(proof).toMatchObject({
+        schema_id: "shell.session_reattachment_proof.v1",
+        schema_version: 1,
+        reattachment_id: "30000000-0000-4000-8000-000000000003",
+        shell_origin: SHELL_ORIGIN,
+      });
+      expect(proof.nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(proof.mac).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+      return jsonResponse(reattachmentResultResponse(), 200);
+    });
+
+    const result = await bootstrapShellSession(
+      { state: "absent" },
+      {
+        fetchImpl,
+        shellOrigin: SHELL_ORIGIN,
+        reattachmentStore: reattachment.store,
+      },
+    );
+
+    expect(result.state).toBe("redeemed");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(reattachment.current()?.reattachmentId).toBe(
+      "40000000-0000-4000-8000-000000000004",
+    );
+    expect(reattachment.current()?.reattachmentKey.extractable).toBe(false);
   });
 
   test("fails closed without retry when either response is not exact", async () => {
@@ -216,6 +302,76 @@ function presenterResponse() {
     authority_scope: "app_home:/tmp/brane-home",
     issued_at: "2026-08-02T10:00:00Z",
     expires_at: "2026-08-02T18:00:00Z",
+  };
+}
+
+function replacementPresenterResponse() {
+  return {
+    ...presenterResponse(),
+    presenter_session_id: "5aaaaaaa-0000-4000-8000-000000000005",
+    presenter_session_key: "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM",
+  };
+}
+
+function reattachmentMaterialResponse() {
+  return {
+    schema_id: "shell.session_reattachment.v1" as const,
+    schema_version: 1 as const,
+    reattachment_id: "30000000-0000-4000-8000-000000000003",
+    reattachment_key: REATTACHMENT_KEY,
+    shell_origin: SHELL_ORIGIN,
+    issued_at: "2026-08-02T10:00:00Z",
+    expires_at: "2026-08-02T18:00:00Z",
+  };
+}
+
+function parsedReattachmentMaterial() {
+  return {
+    schemaId: "shell.session_reattachment.v1" as const,
+    schemaVersion: 1 as const,
+    reattachmentId: "30000000-0000-4000-8000-000000000003",
+    reattachmentKey: REATTACHMENT_KEY,
+    shellOrigin: SHELL_ORIGIN,
+    issuedAt: "2026-08-02T10:00:00Z",
+    expiresAt: "2026-08-02T18:00:00Z",
+  };
+}
+
+function reattachmentResultResponse() {
+  return {
+    schema_id: "shell.session_reattachment_result.v1",
+    schema_version: 1,
+    authorization_scheme: "Bearer",
+    authority_token: AUTHORITY_TOKEN,
+    presenter_session: replacementPresenterResponse(),
+    reattachment: {
+      ...reattachmentMaterialResponse(),
+      reattachment_id: "40000000-0000-4000-8000-000000000004",
+      reattachment_key: REPLACEMENT_REATTACHMENT_KEY,
+    },
+  };
+}
+
+function memoryReattachmentStore(): {
+  readonly store: TrustedShellReattachmentStore;
+  readonly current: () => TrustedShellReattachmentRecord | undefined;
+} {
+  let current: TrustedShellReattachmentRecord | undefined;
+  return {
+    store: {
+      async load(shellOrigin) {
+        return current?.shellOrigin === shellOrigin ? current : undefined;
+      },
+      async replace(record) {
+        current = record;
+      },
+      async clearIfMatches(reattachmentId) {
+        if (current?.reattachmentId === reattachmentId) {
+          current = undefined;
+        }
+      },
+    },
+    current: () => current,
   };
 }
 

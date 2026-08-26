@@ -17,7 +17,10 @@ from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 from tools.release_foundation.process import run_captured_process_bytes
-from tools.release_foundation.repository import reject_git_alternates
+from tools.release_foundation.repository import (
+    git_object_authority_snapshot,
+    require_git_object_authority_current,
+)
 from tools.release_foundation.trusted_tools import (
     trusted_git_environment,
     trusted_git_executable,
@@ -569,7 +572,7 @@ def _validate_release_source_name(relative: str) -> None:
 
 
 def _git_bytes(*arguments: str, input_bytes: bytes | None = None) -> bytes:
-    reject_git_alternates(REPOSITORY_ROOT)
+    authority = git_object_authority_snapshot(REPOSITORY_ROOT)
     contents = run_captured_process_bytes(
         (
             trusted_git_executable(),
@@ -585,7 +588,7 @@ def _git_bytes(*arguments: str, input_bytes: bytes | None = None) -> bytes:
         maximum_bytes=64 * 1024 * 1024,
         input_bytes=input_bytes,
     )
-    reject_git_alternates(REPOSITORY_ROOT)
+    require_git_object_authority_current(REPOSITORY_ROOT, authority)
     return contents
 
 

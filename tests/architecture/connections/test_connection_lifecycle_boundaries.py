@@ -51,6 +51,7 @@ from tests.support.architecture.source_references import (
 from tests.support.architecture.web_shell import (
     SHELL_WEB_SRC_ROOT,
 )
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 
 class ConnectionLifecycleArchitectureTests(unittest.TestCase):
@@ -303,6 +304,16 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
         )
         offenders = []
 
+        # ADR-128 admits one host-owned onboarding bridge for the already
+        # governed ADR-074 combined connection/secret ceremony. Keep the
+        # carve-out literal and path exact so no generic secret surface is
+        # admitted elsewhere in the Shell.
+        onboarding_route_literal = "/api/v1/connections/onboard"
+        onboarding_bridge_paths = {
+            SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.test.ts",
+        }
+
         for path in (*http_paths, *server_paths):
             offenders.extend(
                 mutating_route_path_offenders(
@@ -315,7 +326,16 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             )
 
         for path in shell_web_paths:
-            offenders.extend(text_symbol_references(path, shell_web_forbidden_symbols))
+            source = path.read_text(encoding="utf-8")
+            if path in onboarding_bridge_paths:
+                source = source.replace(onboarding_route_literal, "")
+            offenders.extend(
+                text_symbol_references(
+                    path,
+                    shell_web_forbidden_symbols,
+                    source=source,
+                )
+            )
 
         for path in python_source_files():
             offenders.extend(text_symbol_references(path, ("context.get_secret",)))
@@ -607,7 +627,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for plugin_dir, expectation in expected.items():
             with self.subTest(plugin_dir=plugin_dir):
-                manifest_path = PROJECT_ROOT / "plugins" / plugin_dir / "plugin.json"
+                manifest_path = conformance_plugin_directory(plugin_dir) / "plugin.json"
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 plugin_files = sorted(
                     str(path.relative_to(manifest_path.parent))

@@ -1,0 +1,464 @@
+# Plugin workspace and local Registry development
+
+This is an R&D workflow, not a release-qualification or production publication
+procedure. The governing ownership and trust decisions are ADR-130 and ADR-129.
+
+## First local start: Registry, Core, and Web Shell
+
+Use this path when starting the complete developer experience for the first
+time. It keeps four facts separate:
+
+- the Registry on `5179` serves inert plugin metadata;
+- Core on `8774` owns durable state and every command;
+- the Web Shell on `5173` is the browser UI and proxies `/api` to Core; and
+- plugin implementations are discovered only from source roots explicitly
+  supplied to Core.
+
+### 1. Prepare the three sibling checkouts
+
+Set paths for your machine. `BRANESPACE_DEV_HOME` is disposable in this
+example; choose a private persistent path when you want to retain data.
+
+```sh
+export BRANESPACE_WORKSPACE=/absolute/path/to/projects
+export BRANESPACE_CORE="$BRANESPACE_WORKSPACE/branespace"
+export BRANESPACE_PLUGINS="$BRANESPACE_WORKSPACE/branespace_plugins"
+export BRANESPACE_WEB="$BRANESPACE_WORKSPACE/branespace_web"
+export BRANESPACE_DEV_HOME=/tmp/branespace-dev
+```
+
+Prepare Core and the Web Shell once:
+
+```sh
+cd "$BRANESPACE_CORE"
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+npm --prefix shell/web ci
+branespace init --home "$BRANESPACE_DEV_HOME"
+```
+
+Prepare the public Web workspace once:
+
+```sh
+cd "$BRANESPACE_WEB"
+npm ci
+```
+
+`branespace init` is idempotent, but using a new development home is the
+clearest way to rehearse first-run onboarding. Never remove an existing home
+merely to retry a failed command; inspect its state first.
+
+After pulling Core source that adds a database migration, stop every Core
+process using the home and rerun `branespace init` for that home before
+restarting. `serve` never migrates a live or unrecognized database: it fails
+closed and prints the exact stopped-node upgrade command only when the existing
+ledger is a recognized prefix missing packaged tail migrations.
+
+### 2. Terminal 1 — start the local Registry
+
+```sh
+cd "$BRANESPACE_WEB"
+npm run dev:registry
+```
+
+Expected origin: `http://127.0.0.1:5179`. Leave this process running. The
+Registry package's `predev` hook applies local D1 migrations to its persistent
+Wrangler state before Vite starts. Do not run the prepare command separately as
+part of ordinary startup. The bounded development catalog does not fetch plugin
+repositories.
+
+Run exactly one local Registry instance. The development server intentionally
+uses `strictPort`, so `Port 5179 is already in use` normally means the Registry
+from an earlier terminal is still running; it does not mean another Branespace
+app was assigned the same port. Verify the existing listener before starting a
+replacement:
+
+```sh
+lsof -nP -iTCP:5179 -sTCP:LISTEN
+curl -fsS http://127.0.0.1:5179/api/registry/v1/health
+```
+
+If the response reports `status: "ok"` and the expected local Registry
+identity, reuse that process and continue with Terminal 2. Otherwise, identify
+the exact owning process from `lsof`, stop it from its original terminal, and
+then start the Registry once. Do not silently choose another port: Registry
+identity metadata, Core's development recommendation, and browser origins must
+continue to agree on the exact origin.
+
+### 3. Terminal 2 — start Core
+
+```sh
+cd "$BRANESPACE_CORE"
+source .venv/bin/activate
+
+export BRANESPACE_DEVELOPMENT_MODE=1
+export BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179
+
+branespace serve \
+  --home "$BRANESPACE_DEV_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" \
+  --plugin-source-root "$BRANESPACE_PLUGINS" \
+  --host 127.0.0.1 \
+  --port 8774 \
+  --shell-url http://127.0.0.1:5173/
+```
+
+Core prints a one-time `Trusted Web Shell launch URL`. Keep this complete URL;
+it is the primary browser entry after Vite starts. Opening the plain Shell URL
+does not provide command authority.
+
+### 4. Terminal 3 — start the Web Shell
+
+```sh
+cd "$BRANESPACE_CORE"
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 \
+  npm --prefix shell/web run dev
+```
+
+Expected origin: `http://127.0.0.1:5173`. Open Core's complete `Trusted Web
+Shell launch URL` in a **fresh browser tab**. Do not replace the address in a
+tab that already shows the plain Shell: changing only the fragment does not
+rerun trusted bootstrap, and the page stays read-only. The root path is the
+product Shell. Core diagnostics are available separately at
+`http://127.0.0.1:5173/developer/` when Core is launched with that path.
+
+### 5. Complete onboarding in the Shell
+
+Open **System → Onboarding Wizard**, then:
+
+1. Select **Local development Registry**, choose **Check registry**, verify the
+   presented identity, then choose **Confirm and add registry**.
+2. Select inference and embedding providers independently.
+3. For OpenAI, enter an API key unless an existing default connection is being
+   reused unchanged. The Shell sends the value only in the bounded onboarding
+   command; Core stores a secret reference rather than an ordinary setting.
+4. For Ollama, make sure the local Ollama service is running and pull the exact
+   inference and embedding models you intend to select.
+5. Review the exact choices, then choose **Finish setup**.
+
+The Core contract stewards should report **source ready**. They are inert
+contract manifests and are deliberately never installed, enabled, activated,
+or runtime-loaded. For a clean home, the wizard owns the complete lifecycle:
+it installs, enables, activates, and mounts the Agentic engine, the selected
+Ollama or OpenAI provider runtime, and the local lexical spatial runtime, then
+creates the provider connection and independent inference and embedding
+defaults. Do not run manual `plugins install`, `plugins enable`, or
+`plugins activate` commands before clean first-run onboarding.
+
+Core can expand the live runtime generation after a successful apply, so the
+new profile and spatial provider should become available without restarting
+Core. Restart is a recovery action only when the wizard explicitly reports
+that a restart is required. In that case, stop only Core, start it with the same
+command, and open the new one-time trusted launch URL in another fresh tab; the
+Registry and Vite processes can remain running.
+
+### 6. Verify the result
+
+From another terminal with the Core virtual environment active:
+
+```sh
+branespace onboarding status \
+  --home "$BRANESPACE_DEV_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" \
+  --plugin-source-root "$BRANESPACE_PLUGINS"
+
+branespace plugins preflight \
+  --home "$BRANESPACE_DEV_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" \
+  --plugin-source-root "$BRANESPACE_PLUGINS"
+
+branespace doctor \
+  --home "$BRANESPACE_DEV_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" \
+  --plugin-source-root "$BRANESPACE_PLUGINS"
+```
+
+A completed first run has both defaults, zero blocked activation candidates,
+and a healthy kernel status. The Shell's System overview is the live-process
+runtime projection; a separate CLI process can inspect durable lifecycle state
+but does not own the server's mounted runtime generation.
+
+In the Shell's **Agentic Workspace**, Core's saved default run profile should
+show the model chosen during onboarding. Select a non-default saved profile
+only deliberately. Before the first run, choose **Authorize this profile** to
+create the exact persistent, revocable model grant and the exact bounded prior
+completed-turn text disclosure grant for that destination and profile;
+authorization does not submit the goal. Historical attachments are excluded
+from that disclosure. Provider/plugin identities are available under
+**Technical details** for diagnosis without becoming the primary labels.
+The model selector is refreshed from a configured provider account when that
+provider implements account-catalog discovery. A temporary choice applies to
+one run and leaves the saved onboarding default unchanged.
+
+The file/image picker imports each selected file into Core's local artifact
+store. The currently shipped saved run profile is text-only: an imported file
+is shown in the composition but deliberately blocks **Run in Core** until it is
+removed. This proves local artifact import without pretending the current
+Agent can consume or materialize that file. Removing the selection does not
+delete the durable artifact.
+
+### First-start troubleshooting
+
+| Symptom | Meaning and next check |
+| --- | --- |
+| `Trusted command authority is required` or mutating controls are disabled | The plain Shell URL was opened without Core's one-time handoffs. Open the complete launch URL printed by Core in a fresh tab. |
+| A required API-key message appears | Supply the selected cloud provider's key, or leave its connection settings unchanged when reusing an existing default. Do not put keys in argv, URLs, logs, or ordinary settings. |
+| `The local branespace node returned HTTP 422` after updating | Do not click repeatedly. Run `branespace onboarding status` and `branespace plugins preflight`, then inspect the Core terminal. A home affected by the earlier steward-activation defect may show `core.models` enabled and blocked; rerunning current onboarding safely disables that stale steward lifecycle intent and resumes from authoritative state. |
+| The wizard explicitly reports that restart is required | Core could not safely expand the current live runtime generation. Restart Core once with the same command and use its new trusted launch URL. Do not restart merely because a separate CLI process does not report the server's mounted generation. |
+| `serve` refuses with `missing migration …` and prints an `init` command | Keep Core stopped and run that exact `branespace init --home …` command once, then restart Core. The command is offered only for a recognized missing migration tail. Never run it concurrently with Core. |
+| `serve` reports a checksum, unknown-history, or migration-ledger integrity problem without an `init` command | Keep the node stopped, preserve the affected home privately, and restore a separately verified pre-failure snapshot or diagnose the ledger. Do not force a migration. |
+| Core warns that an installed plugin release differs from its source release | Restarting Core remounts the durable activated artifact; it does not replace that immutable release. Stop Core and run the exact state-aware commands printed by the warning, then restart Core and use its new trusted launch URL. Replacement returns a release to `installed`; do not enable or activate a plugin unless the warning prints that command for its prior durable state. |
+| Agentic Workspace says exact authorization is required | Choose **Authorize this profile** once for the selected saved profile. This creates the exact revocable model grant and bounded prior completed-turn text grant for that destination/profile; attachments remain excluded. Onboarding and profile selection intentionally do not create these grants. |
+| The selected onboarding model is not shown | Confirm the default with `branespace onboarding status`, then use **Refresh Core**. The Workspace reads saved profiles and must not substitute the first model from a provider catalog. |
+| A provider model is visible but disabled | The configured account advertises it, but the installed provider adapter has not declared that model compatible with inference. Choose an adapter-supported model. |
+| Selecting a file disables `Run in Core` | The file was imported locally, but the current `agent.run.single_move.model_only.v1` profile is text-only. Remove it from this composition to run; an attachment-aware execution profile is required before an Agent can consume it. |
+| Registry browsing works but onboarding says a plugin source is missing | Registry acquisition is intentionally not admitted yet. Start Core with the explicit local `branespace_plugins` source root. |
+| Registry startup reports `Port 5179 is already in use` | A Registry instance is usually already running. Inspect `lsof -nP -iTCP:5179 -sTCP:LISTEN`, then call `curl -fsS http://127.0.0.1:5179/api/registry/v1/health`. Reuse a healthy expected Registry; otherwise stop only the exact owning process and start it once. Do not move the Registry to an arbitrary port. |
+| Registry startup says inspector port `9229` is unavailable and selects another inspector port | This is a development-inspector message, not an application-port assignment. With `5179` also occupied, it is another sign that a Registry development process may already be running; verify `5179` as above. |
+| One of `5173`, `5179`, or `8774` refuses connections | Check the process table above: Shell, Registry, and Core are separate listeners. Restart only the missing process with the documented command. |
+
+The remaining sections explain the same workspace as a reference for routine
+development, local catalog maintenance, and eventual publication design.
+
+## Repository layout
+
+Use three sibling workspaces:
+
+```text
+projects/
+  branespace/          Core, CLI, HTTP surface, and Web Shell
+  branespace_plugins/  independently versioned plugin repositories
+  branespace_web/      public site, docs, and Cloudflare Registry Worker
+```
+
+`branespace/plugins` contains only inert Core contract stewards. Concrete
+providers, agent engines, Memory implementations, channels, search adapters,
+and other integrations belong in their own repositories under
+`branespace_plugins`. Core never discovers that sibling path implicitly.
+
+The current extracted repositories are:
+
+- `agentic_computer_resource_local`
+- `agentic_engine`
+- `channel.slack`
+- `memory`
+- `provider.anthropic`
+- `provider.gemini`
+- `provider.ollama`
+- `provider.openai`
+- `provider.public_text_link_filter`
+- `search.brave`
+- `spatial.local_lexical`
+
+Each extracted directory is an independent Git repository. Before any public
+publication, assign its real origin, commit its source, select a license, and
+qualify it independently. A directory with no immutable commit and no origin is
+a development checkout, not a registry release coordinate.
+
+## Start the Registry Worker with local D1
+
+From `branespace_web`:
+
+```sh
+npm ci
+npm run dev:registry
+```
+
+The Registry package's `predev` hook applies D1 migrations, then the development
+command selects the Worker `development` environment, uses the dedicated
+persistent Wrangler state under `branespace_web/.wrangler/state/registry`, and
+serves the Registry on `http://127.0.0.1:5179`. The local Worker has a distinct
+non-official registry identity. Production builds retain
+`https://registry.branespace.ai` and `ai.branespace.registry.official`; no
+source rewrite is needed in CI.
+
+The local processes have distinct responsibilities and origins:
+
+| Origin | Owner | Required for |
+| --- | --- | --- |
+| `http://127.0.0.1:5179` | Registry Worker + local D1/R2 state | Registry metadata browsing and source probes |
+| `http://127.0.0.1:8774` | Branespace Core HTTP surface | Web Shell API operations |
+| `http://127.0.0.1:5173` | Branespace Web Shell Vite server | Browser UI |
+| `http://127.0.0.1:5177` | Public landing-page app | Optional landing-page development only |
+| `http://127.0.0.1:5178` | Public documentation app | Optional docs development only |
+
+The CLI is not another listener. It calls the same application services in its
+own process and reads the same Branespace home. Opening port `5179` therefore
+opens the Registry website, not Core or the Web Shell.
+
+Inspect local tables with:
+
+```sh
+npm run registry:db:inspect:local
+```
+
+The checked-in D1 migrations currently install a bounded prototype catalog.
+They do not fetch plugin repositories. That behavior is deliberate: starting a
+Worker must not perform ambient network access or make an unpinned working tree
+look published.
+
+For temporary local R&D metadata, prepare a reviewed SQL file and import it into
+local state only:
+
+```sh
+npm run registry:db:import:local -- /absolute/path/to/development-listing.sql
+```
+
+Do not use the local command with `--remote`. D1 state is a projection; the
+plugin repository and its exact immutable coordinate remain source truth.
+
+## Point Core and CLI at the local Registry
+
+In the shell used to start Branespace:
+
+```sh
+export BRANESPACE_DEVELOPMENT_MODE=1
+export BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179
+```
+
+These variables replace only the process-local, uncontacted recommendation.
+They do not probe, trust, persist, enable, or contact the Registry. Confirm it
+through the same ceremony used for every custom source:
+
+```sh
+branespace plugin-registries list --home /tmp/branespace-dev
+branespace plugin-registries probe \
+  --base-url http://127.0.0.1:5179 \
+  --allow-insecure-http
+branespace plugin-registries add --help
+```
+
+Use the exact registry id and identity digest returned by `probe` when running
+`add`. The Web Shell presents the same recommendation and calls the same
+application service through authenticated loopback HTTP.
+
+Remote package acquisition is not admitted in this milestone. Registry catalog
+browsing and lifecycle/onboarding are therefore connected by explicit local
+source material, not by an unverified download. Start Core with both catalogs:
+
+```sh
+branespace init --home /tmp/branespace-dev
+branespace serve \
+  --home /tmp/branespace-dev \
+  --plugin-source-root /absolute/path/to/branespace/plugins \
+  --plugin-source-root /absolute/path/to/branespace_plugins \
+  --host 127.0.0.1 \
+  --port 8774
+```
+
+The second root is explicit. Adding or moving a sibling repository changes no
+running node until the operator supplies a source root and restarts/reconciles
+the relevant lifecycle state.
+
+## Start Core and the Web Shell
+
+The Registry does not start or host Branespace. Keep it running, then start
+Core in a second terminal. Export the development Registry settings in this
+terminal because they are process-local composition settings:
+
+```sh
+export BRANESPACE_DEVELOPMENT_MODE=1
+export BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179
+
+branespace serve \
+  --home /tmp/branespace-dev \
+  --plugin-source-root /absolute/path/to/branespace/plugins \
+  --plugin-source-root /absolute/path/to/branespace_plugins \
+  --host 127.0.0.1 \
+  --port 8774 \
+  --shell-url http://127.0.0.1:5173/
+```
+
+Keep the one-time `Trusted Web Shell launch URL` printed by Core. Start Vite in
+a third terminal:
+
+```sh
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 \
+  npm --prefix shell/web run dev
+```
+
+Open Core's complete trusted launch URL in a fresh browser tab. This is the
+primary browser entry, not the plain `5173` URL. Do not paste it into an
+already-loaded plain Shell tab: a fragment-only navigation does not reload the
+bootstrap. The plain
+`http://127.0.0.1:5173/` page is deliberately read-only; without the two
+one-use handoffs it cannot mutate registries, plugins, connections, settings,
+or onboarding state.
+
+For diagnostics, start Core with the same command but set
+`--shell-url http://127.0.0.1:5173/developer/`, then open that new one-time URL.
+The developer console and product Shell share the same trusted bootstrap,
+and application services. They remain deliberately distinct browser
+applications: the product path owns registry, plugin, settings, and profile
+management without fetching diagnostic panels; the developer path hosts Core
+diagnostics without duplicating the product workspace or System manager.
+
+## CLI onboarding uses the same business logic
+
+The CLI may inspect, compile, and apply onboarding without the Web Shell:
+
+```sh
+branespace onboarding status \
+  --home /tmp/branespace-dev \
+  --plugin-source-root /absolute/path/to/branespace/plugins \
+  --plugin-source-root /absolute/path/to/branespace_plugins
+
+branespace onboarding plan \
+  --inference-provider ollama \
+  --inference-model qwen3:8b \
+  --embedding-provider ollama \
+  --embedding-model pplx-embed-context-v1-4B
+
+branespace onboarding apply \
+  --home /tmp/branespace-dev \
+  --plugin-source-root /absolute/path/to/branespace/plugins \
+  --plugin-source-root /absolute/path/to/branespace_plugins \
+  --inference-provider ollama \
+  --inference-model qwen3:8b \
+  --embedding-provider ollama \
+  --embedding-model pplx-embed-context-v1-4B
+```
+
+For a cloud provider, pass the exact bounded JSON secret document on standard
+input with `--secrets-json-stdin`; never put a key in argv, a URL, settings,
+logs, or checked-in development SQL. CLI calls the application service with
+`local.cli`; HTTP calls it with `local.http`. Provider selection, connection
+merging, lifecycle reconciliation, and independent inference/embedding preset
+compilation live only in that application service.
+
+## Development seed and publication maturity
+
+The next safe development-seed command should consume a reviewed lock whose
+entries contain either:
+
+- an origin URL plus exact immutable Git commit; or
+- an explicit local checkout plus `non_publishable: true`.
+
+It should validate Core `plugin.json`, create deterministic package and listing
+projections, record the resolved coordinate and dirty-tree state, upload only to
+local Wrangler storage, and import D1 rows transactionally. It must be an
+explicit command, never a `dev`, server-start, or migration side effect. The
+newly extracted repositories do not yet have origins or initial commits, so no
+truthful fetch lock can be checked in today.
+
+A production publication path should later be a separate authenticated
+ceremony:
+
+1. Plugin-repository CI validates the exact Core manifest, tests, package
+   contents, license, and compatibility against an immutable commit.
+2. A preparation tool emits one reviewable candidate containing listing
+   metadata, exact source coordinate, package bytes and size, manifest and
+   package digests, and publisher signatures.
+3. An authenticated staging endpoint verifies publisher ownership, closed
+   schemas, digests, compatibility, signatures, archive safety, and policy;
+   automated scanning and human moderation record an audit decision.
+4. A separate compare-and-swap promotion makes that exact candidate visible or
+   current. Yank, quarantine, rollback, and key rotation are explicit audited
+   state changes.
+
+Until that boundary and Core's signed acquisition/materialization boundary are
+Accepted and implemented, production package submission remains closed. Manual
+D1 SQL may support disposable local R&D and, if absolutely necessary, a
+reviewed production metadata correction, but it is not a plugin publication
+API and must not imply install authority.

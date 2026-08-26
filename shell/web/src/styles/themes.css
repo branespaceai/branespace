@@ -1,0 +1,421 @@
+/* User-selectable presentation themes. Theme state is intentionally a
+ * disposable Shell preference; no durable product state lives here. */
+.product-shell[data-theme="light"] {
+  --shell-bg: #eef3f6;
+  --shell-panel: #ffffff;
+  --shell-panel-subtle: #e8eef2;
+  --shell-text: #15232c;
+  --shell-muted: #596f7b;
+  --shell-border: rgba(48, 80, 96, 0.18);
+  --shell-accent: #147f91;
+  --shell-on-accent: #ffffff;
+  --shell-control-bg: #ffffff;
+  --shell-control-hover: #e8f0f3;
+  --shell-input-bg: #ffffff;
+  --shell-disabled-bg: #e6ecef;
+  --shell-disabled-text: #5d6c75;
+  --shell-disabled-border: #c8d1d6;
+  --shell-link: #1d6eb8;
+  --shell-pass: #147d4f;
+  --shell-pass-bg: #e8f6ef;
+  --shell-warn: #9a5b00;
+  --shell-warn-bg: #fff5db;
+  --shell-fail: #b42318;
+  --shell-fail-bg: #fff0ed;
+  --shell-focus: #1d6eb8;
+  --product-cyan: var(--shell-accent);
+  --product-blue: #2d76b8;
+  /* The source artwork is intentionally night-toned. In light mode, invert
+   * luminance while rotating the hue back to blue so the same immutable asset
+   * reads as a light mark instead of a black tile. */
+  --product-brand-mark-filter:
+    invert(0.94) hue-rotate(180deg) saturate(0.82) contrast(0.96) brightness(1.03)
+    drop-shadow(0 5px 11px rgba(28, 74, 98, 0.16));
+  color-scheme: light;
+}
+
+.product-shell[data-theme="light"] .product-brand__mark {
+  border-color: rgba(30, 104, 132, 0.24);
+  box-shadow: none;
+}
+
+.product-shell[data-theme="light"] .product-toolbar {
+  border-bottom-color: rgba(44, 76, 94, 0.16);
+  background: rgba(250, 253, 255, 0.92);
+  box-shadow: 0 10px 30px rgba(31, 62, 78, 0.1);
+}
+
+.product-shell[data-theme="light"] .product-brand__copy small,
+.product-shell[data-theme="light"] .system-menu__chevron,
+.product-shell[data-theme="light"] .system-menu__label,
+.product-shell[data-theme="light"] .system-menu__current-theme {
+  color: #607783;
+}
+
+.product-shell[data-theme="light"] .product-stage {
+  background:
+    radial-gradient(circle at 50% 0, rgba(70, 167, 185, 0.12), transparent 35%),
+    radial-gradient(circle at 88% 80%, rgba(74, 111, 180, 0.08), transparent 30%),
+    linear-gradient(180deg, #f5f9fb 0%, #e8f0f4 100%);
+}
+
+.product-shell[data-theme="light"] .product-stage::before {
+  opacity: 0.3;
+}
+
+.product-shell[data-theme="light"] .product-toolbar__action,
+.product-shell[data-theme="light"] .product-toolbar-tabs .workspace-tab-wrap,
+.product-shell[data-theme="light"] .product-toolbar-tabs .workspace-view-menu--toolbar > summary,
+.product-shell[data-theme="light"] .product-toolbar-tabs button.workspace-view-menu--toolbar {
+  color: #243943;
+  border-color: rgba(47, 87, 105, 0.2);
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.product-shell[data-theme="light"] .product-toolbar__action:hover {
+  color: var(--shell-text);
+  border-color: color-mix(in srgb, var(--shell-accent) 44%, var(--shell-border));
+  background: var(--shell-control-hover);
+}
+
+.product-shell[data-theme="light"] .product-view--workspace .workspace-action:not(:disabled) {
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: color-mix(in srgb, var(--shell-control-bg) 92%, transparent);
+}
+
+.product-shell[data-theme="light"] .product-view--workspace .workspace-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--shell-accent) 44%, var(--shell-border));
+  background: var(--shell-control-hover);
+}
+
+.product-shell[data-theme="light"] .product-toolbar-tabs .workspace-tab-wrap:has(.workspace-tab--active) {
+  border-color: rgba(34, 132, 150, 0.38);
+  background: linear-gradient(135deg, #e3f5f7, #edf4fa);
+}
+
+.product-shell[data-theme="light"] .system-menu__popover,
+.product-shell[data-theme="light"] .workspace-utility-menu__items,
+.product-shell[data-theme="light"] .workspace-view-menu__items,
+.product-shell[data-theme="light"] .workspace-tab-menu__items {
+  color: #1e303a;
+  border-color: rgba(47, 87, 105, 0.2);
+  background: rgba(252, 254, 255, 0.98);
+  box-shadow: 0 22px 58px rgba(32, 62, 77, 0.18);
+}
+
+.product-shell[data-theme="light"] .system-menu__popover > button:hover:not(:disabled),
+.product-shell[data-theme="light"] .system-menu__link:hover,
+.product-shell[data-theme="light"] .system-menu__submenu > summary:hover,
+.product-shell[data-theme="light"] .system-menu__theme-options button:hover,
+.product-shell[data-theme="light"] .workspace-utility-menu__items .workspace-action:hover:not(:disabled),
+.product-shell[data-theme="light"] .workspace-view-menu__items button:hover:not(:disabled),
+.product-shell[data-theme="light"] .workspace-tab-menu__items > button:hover:not(:disabled) {
+  background: rgba(35, 139, 156, 0.1);
+}
+
+.product-shell[data-theme="light"] .product-view--workspace .workspace-utility-menu__items .workspace-action:not(:disabled) {
+  color: var(--shell-text);
+  border-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.product-shell[data-theme="light"] .contribution-workspace {
+  --workspace-bg: transparent;
+  --workspace-panel: #ffffff;
+  --workspace-border: var(--shell-border);
+  --workspace-text: var(--shell-text);
+  --workspace-muted: var(--shell-muted);
+  --workspace-accent: var(--shell-accent);
+}
+
+.product-shell[data-theme="light"] .onboarding {
+  color: var(--shell-text);
+  border-color: rgba(45, 111, 128, 0.24);
+  background: rgba(252, 254, 255, 0.96);
+  box-shadow: 0 22px 60px rgba(36, 68, 82, 0.16);
+}
+
+.product-shell[data-theme="light"] .onboarding__header h2,
+.product-shell[data-theme="light"] .onboarding__provider,
+.product-shell[data-theme="light"] .shell-button:not(.shell-button--primary) {
+  color: var(--shell-text);
+}
+
+.product-shell[data-theme="light"] .onboarding__provider,
+.product-shell[data-theme="light"] .registry-manager,
+.product-shell[data-theme="light"] .registry-source-edit,
+.product-shell[data-theme="light"] .registry-proof,
+.product-shell[data-theme="light"] .registry-source-card,
+.product-shell[data-theme="light"] .registry-catalog article {
+  background: rgba(247, 251, 252, 0.96);
+}
+
+.product-shell[data-theme="light"] .onboarding__fields input,
+.product-shell[data-theme="light"] .onboarding__fields select,
+.product-shell[data-theme="light"] .registry-custom-fields input[type="url"],
+.product-shell[data-theme="light"] .registry-catalog-search input,
+.product-shell[data-theme="light"] .registry-source-edit input,
+.product-shell[data-theme="light"] .shell-button:not(.shell-button--primary) {
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-control-bg);
+}
+
+.product-shell[data-theme="light"] .shell-button--primary {
+  color: var(--shell-on-accent);
+  border-color: transparent;
+  background: var(--shell-accent);
+}
+
+.product-shell[data-theme="light"] .system-surface {
+  --system-bg: #f4f8fa;
+  --system-panel: rgba(255, 255, 255, 0.88);
+  --system-panel-strong: #e7f0f3;
+  --system-border: var(--shell-border);
+  --system-text: var(--shell-text);
+  --system-muted: var(--shell-muted);
+  --system-cyan: var(--shell-accent);
+  --system-on-accent: var(--shell-on-accent);
+  --system-green: #167a50;
+  --system-amber: #96621d;
+  --system-red: #b3443d;
+  --system-plugin-kind-default: #147f91;
+  --system-plugin-kind-provider: #1d6eb8;
+  --system-plugin-kind-core: #6652a3;
+  --system-plugin-kind-system: #147d4f;
+  border-color: rgba(45, 83, 101, 0.2);
+  background:
+    radial-gradient(circle at 12% 0, rgba(41, 170, 190, 0.12), transparent 30%),
+    linear-gradient(145deg, #f9fcfd, #edf4f6);
+  box-shadow: 0 24px 64px rgba(35, 63, 76, 0.14);
+}
+
+.product-shell[data-theme="light"] .system-action {
+  color: var(--system-on-accent, var(--shell-on-accent));
+}
+
+.product-shell[data-theme="light"] .system-action--quiet,
+.product-shell[data-theme="light"] .plugin-card,
+.product-shell[data-theme="light"] .profile-card,
+.product-shell[data-theme="light"] .system-metric {
+  color: var(--system-text);
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.product-shell[data-theme="light"] :is(.system-action, .shell-button):disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.product-shell[data-theme="windows98"] {
+  --shell-bg: #008080;
+  --shell-panel: #c0c0c0;
+  --shell-panel-subtle: #d4d0c8;
+  --shell-text: #000000;
+  --shell-muted: #444444;
+  --shell-border: #808080;
+  --shell-accent: #000080;
+  --shell-on-accent: #ffffff;
+  --shell-control-bg: #c0c0c0;
+  --shell-control-hover: #d4d0c8;
+  --shell-input-bg: #ffffff;
+  --shell-disabled-bg: #c0c0c0;
+  --shell-disabled-text: #444444;
+  --shell-disabled-border: #808080;
+  --shell-link: #000080;
+  --shell-pass: #006400;
+  --shell-pass-bg: #d4d0c8;
+  --shell-warn: #6b4300;
+  --shell-warn-bg: #d4d0c8;
+  --shell-fail: #8b0000;
+  --shell-fail-bg: #d4d0c8;
+  --shell-focus: #000080;
+  --product-cyan: #000080;
+  --product-blue: #000080;
+  --product-brand-mark-filter: none;
+  color-scheme: light;
+  color: #000000;
+  background: #008080;
+  font-family: "MS Sans Serif", Tahoma, Geneva, sans-serif;
+}
+
+.product-shell[data-theme="windows98"] .product-toolbar {
+  min-height: 54px;
+  border: 0;
+  border-bottom: 2px outset #ffffff;
+  background: #c0c0c0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.product-shell[data-theme="windows98"] .product-brand__mark,
+.product-shell[data-theme="windows98"] .product-toolbar__action,
+.product-shell[data-theme="windows98"] .workspace-tab-wrap,
+.product-shell[data-theme="windows98"] .workspace-action:not(:disabled) {
+  border: 2px outset #ffffff;
+  border-radius: 0;
+  color: #000000;
+  background: #c0c0c0;
+  box-shadow: none;
+}
+
+.product-shell[data-theme="windows98"] .product-brand__copy small {
+  color: #333333;
+}
+
+.product-shell[data-theme="windows98"] .product-stage {
+  background: #008080;
+}
+
+.product-shell[data-theme="windows98"] .product-stage::before,
+.product-shell[data-theme="windows98"] .product-stage::after {
+  display: none;
+}
+
+.product-shell[data-theme="windows98"] .workspace-empty,
+.product-shell[data-theme="windows98"] .workspace-empty p {
+  color: #000000;
+}
+
+.product-shell[data-theme="windows98"] .system-menu__popover,
+.product-shell[data-theme="windows98"] .workspace-utility-menu__items,
+.product-shell[data-theme="windows98"] .workspace-view-menu__items,
+.product-shell[data-theme="windows98"] .workspace-tab-menu__items,
+.product-shell[data-theme="windows98"] .onboarding,
+.product-shell[data-theme="windows98"] .system-surface {
+  color: #000000;
+  border: 2px outset #ffffff;
+  border-radius: 0;
+  background: #c0c0c0;
+  box-shadow: 3px 3px 0 #000000;
+  backdrop-filter: none;
+}
+
+.product-shell[data-theme="windows98"] .product-view--workspace .workspace-utility-menu__items .workspace-action:not(:disabled) {
+  color: #000000;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.product-shell[data-theme="windows98"] .system-menu__popover button,
+.product-shell[data-theme="windows98"] .system-menu__link,
+.product-shell[data-theme="windows98"] .system-menu__submenu > summary {
+  border-radius: 0;
+  color: #000000;
+}
+
+.product-shell[data-theme="windows98"] .system-menu__popover button:hover,
+.product-shell[data-theme="windows98"] .system-menu__link:hover,
+.product-shell[data-theme="windows98"] .system-menu__submenu > summary:hover {
+  color: #ffffff;
+  background: #000080;
+}
+
+.product-shell[data-theme="windows98"] .system-surface {
+  --system-bg: #c0c0c0;
+  --system-panel: #d4d0c8;
+  --system-panel-strong: #ffffff;
+  --system-border: #808080;
+  --system-text: #000000;
+  --system-muted: #333333;
+  --system-cyan: #000080;
+  --system-on-accent: #ffffff;
+  --system-green: #006400;
+  --system-amber: #805000;
+  --system-red: #a00000;
+  --system-plugin-kind-default: #000080;
+  --system-plugin-kind-provider: #000080;
+  --system-plugin-kind-core: #800080;
+  --system-plugin-kind-system: #006400;
+}
+
+.product-shell[data-theme="windows98"] .system-surface::before {
+  display: none;
+}
+
+.product-shell[data-theme="windows98"] .system-action,
+.product-shell[data-theme="windows98"] .system-action--quiet,
+.product-shell[data-theme="windows98"] .shell-button {
+  color: #000000;
+  border: 2px outset #ffffff;
+  border-radius: 0;
+  background: #c0c0c0;
+  box-shadow: none;
+}
+
+.product-shell[data-theme="windows98"] :is(.system-action, .shell-button):disabled {
+  color: var(--shell-disabled-text);
+  border-style: inset;
+  background: var(--shell-disabled-bg);
+  opacity: 1;
+}
+
+@media (max-width: 760px) {
+  .product-shell {
+    grid-template-rows: 52px minmax(0, 1fr);
+  }
+
+  .product-toolbar {
+    gap: 8px;
+    padding: 5px 7px;
+  }
+
+  .product-brand__mark {
+    width: 34px;
+    height: 34px;
+  }
+
+  .product-brand__copy {
+    display: none;
+  }
+
+  .product-toolbar-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .product-toolbar__action {
+    padding: 0 11px;
+  }
+
+  .product-view--workspace .workspace-header {
+    top: 8px;
+    right: 8px;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .product-view--workspace .workspace-runtime {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .product-toolbar-tabs .workspace-tab__label {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-toolbar__action {
+    font-size: 0.78rem;
+  }
+
+  .product-view--workspace .workspace-actions .workspace-action:last-child {
+    display: none;
+  }
+}

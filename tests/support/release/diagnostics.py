@@ -263,7 +263,7 @@ def assert_stalled_popen_deadlines(test: unittest.TestCase, *, gate_id: str) -> 
         )
         termination_patch = patch.object(
             foundation_process,
-            "_terminate_process_group",
+            "_abort_retained_process",
             side_effect=lambda *args, **kwargs: cleaned.set(),
         )
         popen_patch.start()
@@ -271,7 +271,9 @@ def assert_stalled_popen_deadlines(test: unittest.TestCase, *, gate_id: str) -> 
         try:
             with (
                 private_diagnostic_directory(diagnostic_root) as diagnostics,
-                test.assertRaisesRegex(ReleaseValidationError, "pinned timeout"),
+                test.assertRaisesRegex(
+                    ReleaseValidationError, "process acquisition outcome is unknown"
+                ),
             ):
                 run_gate_process(
                     ("/qualified/python", "-B"),
@@ -284,6 +286,9 @@ def assert_stalled_popen_deadlines(test: unittest.TestCase, *, gate_id: str) -> 
             test.assertTrue(entered.is_set())
             release.set()
             test.assertTrue(cleaned.wait(5))
+            contents = (diagnostic_root / f"{gate_id}.log").read_bytes()
+            test.assertIn(b"state=failed classification=outcome_unknown\n", contents)
+            test.assertNotIn(b"state=failed classification=timeout\n", contents)
         finally:
             release.set()
             termination_patch.stop()
@@ -297,8 +302,13 @@ def assert_stalled_popen_deadlines(test: unittest.TestCase, *, gate_id: str) -> 
             private_diagnostic_directory(diagnostic_root) as diagnostics,
             patch.object(foundation_process.subprocess, "Popen", return_value=fake),
             patch.object(
+                foundation_process.time,
+                "monotonic",
+                side_effect=(0.0, 0.0, 2.0),
+            ),
+            patch.object(
                 foundation_process,
-                "_terminate_process_group",
+                "_abort_retained_process",
                 side_effect=lambda *args, **kwargs: cleaned.set(),
             ),
             test.assertRaisesRegex(ReleaseValidationError, "pinned timeout"),
@@ -307,7 +317,7 @@ def assert_stalled_popen_deadlines(test: unittest.TestCase, *, gate_id: str) -> 
                 ("/qualified/python", "-B"),
                 cwd=Path("/tmp"),
                 environment={},
-                timeout_seconds=1e-9,  # type: ignore[arg-type]
+                timeout_seconds=1,
                 gate_id=gate_id,
                 diagnostics=diagnostics,
             )

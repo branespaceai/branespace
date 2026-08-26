@@ -35,9 +35,13 @@ def create_acceptance_audit(
     compatibility_lock: Path,
     evidence_directory: Path,
     runtime_pin: str,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
+    spatial_local_lexical_repository: Path,
 ) -> Path:
     """Validate E, construct canonical A, and atomically publish it once."""
 
@@ -75,9 +79,13 @@ def create_acceptance_audit(
                 output,
                 compatibility_lock=compatibility_lock,
                 runtime_pin=runtime_pin,
+                ollama_provider_repository=ollama_provider_repository,
+                openai_provider_repository=openai_provider_repository,
+                public_text_link_filter_repository=public_text_link_filter_repository,
                 agentic_engine_repository=agentic_engine_repository,
                 memory_repository=memory_repository,
                 macos_computer_repository=macos_computer_repository,
+                spatial_local_lexical_repository=spatial_local_lexical_repository,
                 lock=lock,
                 lock_bytes=lock_bytes,
                 procedures=procedures,
@@ -95,9 +103,13 @@ def _create_from_evidence(
     *,
     compatibility_lock: Path,
     runtime_pin: str,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
+    spatial_local_lexical_repository: Path,
     lock: dict[str, object],
     lock_bytes: bytes,
     procedures: dict[str, object],
@@ -141,15 +153,32 @@ def _create_from_evidence(
     except CompatibilityLockError as exc:
         raise ReleaseValidationError(f"acceptance evidence is invalid: {exc}") from exc
     _validate_final_gate_order(validated_evidence)
-    destination = _canonical_absent_output(output, evidence_root=evidence_root)
+    destination = _canonical_absent_output(
+        output,
+        evidence_root=evidence_root,
+        source_roots=(
+            REPOSITORY_ROOT,
+            ollama_provider_repository,
+            openai_provider_repository,
+            public_text_link_filter_repository,
+            agentic_engine_repository,
+            memory_repository,
+            macos_computer_repository,
+            spatial_local_lexical_repository,
+        ),
+    )
     if _read_private_file(compatibility_lock, label="compatibility lock") != lock_bytes:
         raise ReleaseValidationError("compatibility lock changed during audit construction")
     verify_clean_source_pins(
         runtime_pin=runtime_pin,
         compatibility_lock=compatibility_lock,
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
     evidence_tree.assert_current(evidence_snapshot)
 
@@ -173,9 +202,13 @@ def _create_from_evidence(
         verify_clean_source_pins(
             runtime_pin=runtime_pin,
             compatibility_lock=compatibility_lock,
+            ollama_provider_repository=ollama_provider_repository,
+            openai_provider_repository=openai_provider_repository,
+            public_text_link_filter_repository=public_text_link_filter_repository,
             agentic_engine_repository=agentic_engine_repository,
             memory_repository=memory_repository,
             macos_computer_repository=macos_computer_repository,
+            spatial_local_lexical_repository=spatial_local_lexical_repository,
         )
     except (CompatibilityLockError, ReleaseValidationError) as exc:
         raise ReleaseValidationError(
@@ -227,18 +260,23 @@ def _load_exact_lock(path: Path) -> dict[str, object]:
     return lock
 
 
-def _canonical_absent_output(path: Path, *, evidence_root: Path) -> Path:
+def _canonical_absent_output(
+    path: Path,
+    *,
+    evidence_root: Path,
+    source_roots: tuple[Path, ...],
+) -> Path:
     expanded = path.expanduser()
     if expanded.name in {"", ".", ".."}:
         raise ReleaseValidationError("acceptance audit output has an unsafe name")
     try:
         parent = expanded.parent.resolve(strict=True)
-        repository = REPOSITORY_ROOT.resolve(strict=True)
+        repositories = tuple(root.resolve(strict=True) for root in source_roots)
     except OSError as exc:
         raise ReleaseValidationError("acceptance audit output parent is unavailable") from exc
     output = parent / expanded.name
-    if output == repository or repository in output.parents:
-        raise ReleaseValidationError("acceptance audit output must be outside runtime R")
+    if any(output == repository or repository in output.parents for repository in repositories):
+        raise ReleaseValidationError("acceptance audit output must be outside source repositories")
     if output == evidence_root or evidence_root in output.parents:
         raise ReleaseValidationError("acceptance audit output must be outside evidence E")
     return output

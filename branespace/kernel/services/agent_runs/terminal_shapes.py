@@ -38,6 +38,9 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_FAILURE_REASON_PRECEDENCE,
     AgentRunMemoryAwareContractValidationError,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    CapabilityProviderFailureCode,
+)
 from branespace.kernel.domain.models.model_invocations import (
     parse_model_invocation_terminal_payload,
 )
@@ -484,6 +487,7 @@ def _failure_closure_payload_for_parent(
             model_intent_recorded=parsed["model_intent_recorded"],
             model_relation_recorded=parsed["model_relation_recorded"],
             outer_trace_recorded=parsed["outer_trace_recorded"],
+            execution_profile=parent.execution_profile,
         )
         if parsed != expected:
             return parsed, ("failure closure identities do not match the lifecycle.",)
@@ -605,7 +609,9 @@ def _canonical_outer_trace(
         "invocation_state": "succeeded" if succeeded else "provider_failed",
         "invocation_reason": (AGENT_RUN_COMPLETED_REASON if succeeded else failure_reason_code),
         "provider_error_type": None if succeeded else "provider_error",
-        "provider_error_reason": None if succeeded else failure_reason_code,
+        "provider_error_reason": (
+            None if succeeded else CapabilityProviderFailureCode.PROVIDER_FAILED.value
+        ),
         "response_error": None,
     }
     if initiator.caller_plugin_id is not None:

@@ -12,7 +12,7 @@ from tests.support.memory.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 MEMORY_RECALL_PROVIDER_ID = "ai.branespace.fixture.memory_plan_1.recall"
 MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.fixture.memory_plan_1.observe"

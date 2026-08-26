@@ -185,6 +185,9 @@ def load_plugin_runtime_providers(
                     agent_run_model_requirements=agent_run_model_requirements,
                     model_embedding_authorities=model_embedding_authorities,
                     model_provider_option_resolvers=model_provider_option_resolvers,
+                    model_provider_account_catalog_resolvers=(
+                        plugin_result.model_provider_account_catalog_resolvers
+                    ),
                     memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                     agent_run_memory_aware_requirements=(agent_run_memory_aware_requirements),
                     computer_provider_runtime_facets=computer_provider_runtime_facets,
@@ -214,6 +217,17 @@ def load_plugin_runtime_providers(
         active_plugins=active_plugins,
         contributions=contributions,
     )
+    loaded_plugin_ids = {
+        result.plugin_id
+        for result in plugin_results
+        if result.state == PluginRuntimeLoadState.LOADED
+    }
+    model_provider_account_catalog_resolvers = tuple(
+        resolver
+        for contribution in contributions
+        if contribution.plugin_result.plugin_id in loaded_plugin_ids
+        for resolver in contribution.model_provider_account_catalog_resolvers
+    )
 
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
@@ -236,6 +250,7 @@ def load_plugin_runtime_providers(
         model_inference_authorities=model_inference_authorities,
         model_embedding_authorities=model_embedding_authorities,
         model_provider_option_resolvers=model_provider_option_resolvers,
+        model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
         model_inference_downstream_requirements=model_inference_downstream_requirements,
         agent_run_model_requirements=agent_run_model_requirements,
         app_lifecycle_hooks=app_lifecycle_hooks,

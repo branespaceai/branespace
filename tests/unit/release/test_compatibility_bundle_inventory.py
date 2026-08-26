@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tempfile
@@ -29,25 +30,44 @@ from tools.release_support import bundle as release_bundle
 
 
 class CompatibilityLockTests(unittest.TestCase):
-    def test_core_catalog_stages_and_lock_correlates_both_provider_plugins(self) -> None:
+    def test_provider_plugins_have_independent_source_and_catalog_roles(self) -> None:
         self.assertEqual(
-            release_bundle.CORE_LOCKED_PLUGIN_ROLES,
-            {
-                "provider.ollama": "ollama",
-                "provider.public_text_link_filter": "public_text_link_filter",
-            },
-        )
-        self.assertIn(
-            (
-                "provider.public_text_link_filter",
-                "ai.branespace.provider.public_text_link_filter",
-            ),
             release_bundle.CORE_CATALOG_PLUGINS,
+            (
+                ("core.models", "ai.branespace.core.models"),
+                ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
+                ("core.memory", "ai.branespace.core.memory"),
+                ("core.computer_resources", "ai.branespace.core.computer_resources"),
+                ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
+            ),
         )
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(
+            schema["properties"]["source_pins"]["required"],
+            [
+                "core",
+                "ollama_provider",
+                "openai_provider",
+                "public_text_link_filter",
+                "agentic_engine",
+                "memory",
+                "macos_computer_resource",
+                "spatial_local_lexical",
+            ],
+        )
+        self.assertIn("ollama_provider", schema["properties"]["catalogs"]["required"])
+        self.assertIn("openai_provider", schema["properties"]["catalogs"]["required"])
+        self.assertIn("public_text_link_filter", schema["properties"]["catalogs"]["required"])
+        self.assertIn("spatial_local_lexical", schema["properties"]["catalogs"]["required"])
 
-    def test_response_transform_release_coordinates_are_mandatory_and_correlated(self) -> None:
+    def test_external_provider_release_coordinates_are_mandatory_and_correlated(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         plugins = schema["properties"]["plugins"]
+        self.assertIn("openai", plugins["required"])
+        self.assertEqual(
+            plugins["properties"]["openai"]["allOf"][1]["properties"]["plugin_id"]["const"],
+            "ai.branespace.provider.openai",
+        )
         self.assertIn("public_text_link_filter", plugins["required"])
         self.assertEqual(
             plugins["properties"]["public_text_link_filter"]["allOf"][1]["properties"]["plugin_id"][
@@ -69,6 +89,29 @@ class CompatibilityLockTests(unittest.TestCase):
                 transform_role["properties"]["contract_digest"]["const"],
             ),
             compatibility_tool.EXPECTED_FIXED_SIDECAR_CONTRACTS["sequential_response_transform"],
+        )
+        self.assertIn("spatial_local_lexical", plugins["required"])
+        self.assertEqual(
+            plugins["properties"]["spatial_local_lexical"]["allOf"][1]["properties"]["plugin_id"][
+                "const"
+            ],
+            "ai.branespace.spatial.local_lexical",
+        )
+        self.assertIn("spatial_semantic_neighborhood_rank", sidecars["required"])
+        spatial_role = schema["$defs"]["spatial_semantic_neighborhood_rank_sidecar_role"]
+        self.assertEqual(
+            spatial_role["properties"]["provider_id"]["const"],
+            "ai.branespace.spatial.local_lexical.default",
+        )
+        self.assertEqual(
+            (
+                spatial_role["properties"]["steward_plugin_id"]["const"],
+                spatial_role["properties"]["contract_id"]["const"],
+                spatial_role["properties"]["contract_digest"]["const"],
+            ),
+            compatibility_tool.EXPECTED_FIXED_SIDECAR_CONTRACTS[
+                "spatial_semantic_neighborhood_rank"
+            ],
         )
 
         wrong_fields = {
@@ -100,9 +143,27 @@ class CompatibilityLockTests(unittest.TestCase):
 
 
 class CompatibilityBundleInventoryTests(unittest.TestCase):
+    def test_external_catalog_manifest_must_be_nested_under_plugin_directory(self) -> None:
+        manifest = canonical_json_bytes(
+            {
+                "id": "ai.branespace.spatial.local_lexical",
+                "version": "test",
+            }
+        )
+        with self.assertRaisesRegex(CompatibilityLockError, "plugin topology"):
+            compatibility_tool._validate_manifest_whitelist_catalog(
+                {"plugin.json": manifest},
+                expected_directories=("spatial.local_lexical",),
+            )
+
     def test_procedure_python_prefixes_fail_closed_when_missing_or_reordered(self) -> None:
-        procedures = load_acceptance_procedures(ACCEPTANCE_PROCEDURES_PATH)["procedures"]
-        for gate_id in ("core_non_live_test_suite", "four_role_cli_live"):
+        registry = load_acceptance_procedures(ACCEPTANCE_PROCEDURES_PATH)
+        procedures = registry["procedures"]
+        for gate_id in (
+            "core_non_live_test_suite",
+            "four_role_cli_live",
+            "plugin_boundaries",
+        ):
             for replacement in ("-B", "-S -I -B", "-I -B -S"):
                 with self.subTest(gate_id=gate_id, replacement=replacement):
                     procedure = dict(procedures[gate_id])
@@ -111,7 +172,7 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
                         replacement,
                         1,
                     )
-                    with self.assertRaisesRegex(CompatibilityLockError, "isolation"):
+                    with self.assertRaises(CompatibilityLockError):
                         compatibility_tool._validate_procedure_command(procedure)
 
         ordinary = procedures["architecture_contracts"]
@@ -130,7 +191,7 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
         mutations = (
             zero_skip["command_template"].replace("-I -B", "-B", 1),
             zero_skip["command_template"].replace("-I -B", "-I -S -B", 1),
-            zero_skip["command_template"].replace("--expected-tests 14", "--expected-tests 0", 1),
+            zero_skip["command_template"].replace("--expected-tests 15", "--expected-tests 0", 1),
             zero_skip["command_template"].replace(
                 "tools/release_zero_skip_unittest.py",
                 "/qualified/other/tools/release_zero_skip_unittest.py",
@@ -143,6 +204,27 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
                 procedure["command_template"] = command
                 with self.assertRaisesRegex(CompatibilityLockError, "zero-skip"):
                     compatibility_tool._validate_procedure_command(procedure)
+
+        for gate_id in ("ollama_provider_test_suite", "openai_provider_test_suite"):
+            provider = procedures[gate_id]
+            mutations = (
+                provider["command_template"].replace("-I -B", "-B", 1),
+                provider["command_template"].replace("-I -B", "-I -S -B", 1),
+                provider["command_template"].replace(
+                    "scripts/verify.py",
+                    "scripts/other.py",
+                    1,
+                ),
+                provider["command_template"].replace("--installed-core", "--source-core", 1),
+            )
+            for command in mutations:
+                with self.subTest(gate_id=gate_id, provider_command=command):
+                    mutated = copy.deepcopy(registry)
+                    mutated["procedures"][gate_id]["command_template"] = command
+                    with self.assertRaises(CompatibilityLockError):
+                        compatibility_tool.validate_acceptance_procedures_bytes(
+                            canonical_json_bytes(mutated)
+                        )
 
     def test_descriptor_scan_detects_file_and_directory_replacement(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -391,7 +391,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             with patch(
-                "branespace.app.cli.conversations.read_local_main_conversation_latest_window",
+                "branespace.app.cli.commands.conversations.read_local_main_conversation_latest_window",
                 side_effect=ValueError("limit must not exceed 100."),
             ) as read_latest_window:
                 code, stdout, stderr = self.run_cli(

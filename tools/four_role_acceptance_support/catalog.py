@@ -87,7 +87,14 @@ def _remove_new_workspace(workspace: Path) -> None:
 
 
 def verify_all_repository_pins(config: AcceptanceConfig) -> None:
-    for pin in (config.core, config.agentic_engine, config.memory, config.computer):
+    for pin in (
+        config.core,
+        config.ollama_provider,
+        config.public_text_link_filter,
+        config.agentic_engine,
+        config.memory,
+        config.computer,
+    ):
         verify_repository_pin(pin)
 
 
@@ -115,6 +122,8 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
     replacements: dict[str, RepositoryPin] = {}
     for field_name, pin in (
         ("core", config.core),
+        ("ollama_provider", config.ollama_provider),
+        ("public_text_link_filter", config.public_text_link_filter),
         ("agentic_engine", config.agentic_engine),
         ("memory", config.memory),
         ("computer", config.computer),
@@ -146,6 +155,8 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
     qualified = replace(
         config,
         core=replacements["core"],
+        ollama_provider=replacements["ollama_provider"],
+        public_text_link_filter=replacements["public_text_link_filter"],
         agentic_engine=replacements["agentic_engine"],
         memory=replacements["memory"],
         computer=replacements["computer"],
@@ -158,7 +169,14 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
     config.release_catalogs.mkdir(mode=0o700)
     role_roots = {
         role: config.release_catalogs / role
-        for role in ("core", "agentic_engine", "memory", "macos_computer_resource")
+        for role in (
+            "core",
+            "ollama_provider",
+            "public_text_link_filter",
+            "agentic_engine",
+            "memory",
+            "macos_computer_resource",
+        )
     }
     role_roots["core"].mkdir(mode=0o700)
     staged: list[PluginSourceEvidence] = []
@@ -167,8 +185,6 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
         "core.agent_runtime": "ai.branespace.core.agent_runtime",
         "core.memory": "ai.branespace.core.memory",
         "core.computer_resources": "ai.branespace.core.computer_resources",
-        "provider.ollama": OLLAMA_PLUGIN_ID,
-        "provider.public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
     }
     for dirname in CORE_PLUGIN_DIRECTORIES:
         staged.append(
@@ -179,6 +195,22 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
                 expected_id=core_ids[dirname],
             )
         )
+    staged.append(
+        stage_manifest_plugin(
+            pin=config.ollama_provider,
+            source_relative=PurePosixPath("."),
+            destination=role_roots["ollama_provider"],
+            expected_id=OLLAMA_PLUGIN_ID,
+        )
+    )
+    staged.append(
+        stage_manifest_plugin(
+            pin=config.public_text_link_filter,
+            source_relative=PurePosixPath("."),
+            destination=role_roots["public_text_link_filter"],
+            expected_id=PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
+        )
+    )
     staged.append(
         stage_manifest_plugin(
             pin=config.agentic_engine,
@@ -223,6 +255,11 @@ def _assemble_runtime_catalog(
     config.catalog.mkdir(mode=0o700)
     for source in sorted(role_roots["core"].iterdir()):
         shutil.copytree(source, config.catalog / source.name)
+    shutil.copytree(role_roots["ollama_provider"], config.catalog / "provider.ollama")
+    shutil.copytree(
+        role_roots["public_text_link_filter"],
+        config.catalog / "provider.public_text_link_filter",
+    )
     shutil.copytree(role_roots["agentic_engine"], config.catalog / "agentic_engine")
     shutil.copytree(role_roots["memory"], config.catalog / "memory")
     shutil.copytree(
@@ -241,7 +278,14 @@ def _catalog_tree_sha256(root: Path) -> str:
 def current_role_catalog_digests(config: AcceptanceConfig) -> tuple[tuple[str, str], ...]:
     return tuple(
         (role, _catalog_tree_sha256(config.release_catalogs / role))
-        for role in ("core", "agentic_engine", "memory", "macos_computer_resource")
+        for role in (
+            "core",
+            "ollama_provider",
+            "public_text_link_filter",
+            "agentic_engine",
+            "memory",
+            "macos_computer_resource",
+        )
     )
 
 

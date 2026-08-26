@@ -10,6 +10,101 @@ from tools.compatibility_primitives import CompatibilityLockError
 
 _ZERO_SKIP_TEST_SELECTOR_PATTERN = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _ZERO_SKIP_RUNNER_TEMPLATE = "tools/release_zero_skip_unittest.py"
+_REPOSITORY_VERIFY_ARGUMENTS = (
+    "{installed_python}",
+    "-I",
+    "-B",
+    "scripts/verify.py",
+    "--installed-core",
+)
+_AGENTIC_ENGINE_TEST_ARGUMENTS = (
+    "{runtime_python}",
+    "-I",
+    "-S",
+    "-B",
+    "{release_tool}",
+    "agentic-engine-tests",
+    "--runtime-pin",
+    "{runtime_pin}",
+    "--openai-provider-repository",
+    "{openai_provider_repository}",
+    "--ollama-provider-repository",
+    "{ollama_provider_repository}",
+    "--dependency-wheelhouse",
+    "{dependency_wheelhouse}",
+    "--artifact-dir",
+    "{artifact_directory}",
+)
+_PLUGIN_BOUNDARY_TEST_ARGUMENTS = (
+    "{installed_python}",
+    "-I",
+    "-S",
+    "-B",
+    "tools/release.py",
+    "plugin-boundary-tests",
+    "--runtime-pin",
+    "{runtime_pin}",
+    "--public-text-link-filter-repository",
+    "{public_text_link_filter_repository}",
+    "--spatial-local-lexical-repository",
+    "{spatial_local_lexical_repository}",
+)
+_WEB_SHELL_ACCEPTANCE_ARGUMENTS = (
+    "{runtime_python}",
+    "-I",
+    "-S",
+    "-B",
+    "{release_tool}",
+    "web-shell-acceptance",
+    "--runtime-pin",
+    "{runtime_pin}",
+    "--compatibility-lock",
+    "{compatibility_lock}",
+    "--core-wheel",
+    "{core_wheel}",
+    "--core-artifact-directory",
+    "{artifact_directory}",
+    "--dependency-wheelhouse",
+    "{dependency_wheelhouse}",
+    "--shell-archive",
+    "{web_shell_archive}",
+    "--shell-compatibility",
+    "{web_shell_compatibility}",
+    "--expected-shell-compatibility-sha256",
+    "{expected_web_shell_compatibility_sha256}",
+    "--node-executable",
+    "{node_executable}",
+    "--npm-cli",
+    "{npm_cli}",
+    "--npm-cache",
+    "{npm_cache}",
+    "--integration-contract",
+    "{web_shell_integration_contract}",
+    "--accessibility-review",
+    "{accessibility_review}",
+    "--accessibility-review-signature",
+    "{accessibility_review_signature}",
+    "--rollback-record",
+    "{rollback_record}",
+    "--diagnostic-dir",
+    "{diagnostic_directory}",
+    "--ollama-provider-repository",
+    "{ollama_provider_repository}",
+    "--openai-provider-repository",
+    "{openai_provider_repository}",
+    "--public-text-link-filter-repository",
+    "{public_text_link_filter_repository}",
+    "--spatial-local-lexical-repository",
+    "{spatial_local_lexical_repository}",
+    "--agentic-engine-repository",
+    "{agentic_engine_repository}",
+    "--memory-repository",
+    "{memory_repository}",
+    "--macos-computer-repository",
+    "{macos_computer_repository}",
+    "--result",
+    "{web_shell_result}",
+)
 
 
 def validate_procedure_command(procedure: Mapping[str, object]) -> None:
@@ -43,7 +138,36 @@ def validate_procedure_command(procedure: Mapping[str, object]) -> None:
     direct_generic = (
         procedure["details_kind"] == "generic" and procedure["evidence_source"] == "direct"
     )
-    if zero_skip_positions:
+    direct_owned = (
+        procedure["details_kind"] in {"generic", "web_shell"}
+        and procedure["evidence_source"] == "direct"
+    )
+    web_shell_command = tuple(arguments) == _WEB_SHELL_ACCEPTANCE_ARGUMENTS
+    if "web-shell-acceptance" in arguments and (
+        procedure["details_kind"] != "web_shell" or not web_shell_command
+    ):
+        raise CompatibilityLockError(
+            "Web Shell acceptance procedure requires the exact fixed internal runner"
+        )
+    if "agentic-engine-tests" in arguments and (
+        not direct_generic or tuple(arguments) != _AGENTIC_ENGINE_TEST_ARGUMENTS
+    ):
+        raise CompatibilityLockError(
+            "Agentic Engine acceptance procedure requires exact provider repositories"
+        )
+    plugin_boundary_command = tuple(arguments) == _PLUGIN_BOUNDARY_TEST_ARGUMENTS
+    if "plugin-boundary-tests" in arguments and (not direct_generic or not plugin_boundary_command):
+        raise CompatibilityLockError(
+            "plugin-boundary acceptance procedure requires exact external repositories"
+        )
+    if web_shell_command or plugin_boundary_command:
+        pass
+    elif tuple(arguments) == _REPOSITORY_VERIFY_ARGUMENTS:
+        if not direct_generic:
+            raise CompatibilityLockError(
+                "repository verifier acceptance procedure requires direct generic evidence"
+            )
+    elif zero_skip_positions:
         if not direct_generic or not _valid_zero_skip_procedure_command(
             arguments,
             positions=zero_skip_positions,
@@ -100,7 +224,7 @@ def validate_procedure_command(procedure: Mapping[str, object]) -> None:
         raise CompatibilityLockError(
             "ordinary acceptance Python procedure requires the exact -B prefix"
         )
-    if direct_generic != ("timeout_seconds" in procedure):
+    if direct_owned != ("timeout_seconds" in procedure):
         raise CompatibilityLockError("acceptance procedure timeout authority is invalid")
 
 

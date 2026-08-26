@@ -7,7 +7,7 @@ from json import loads
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli.rendering_conversations import print_text_message_creation_result
+from branespace.app.cli.presenters.rendering_conversations import print_text_message_creation_result
 from branespace.app.services.conversations import TextMessageCreationResult
 from tests.support.substrate.cli import (
     LocalCliTestCase,

@@ -11,6 +11,7 @@ from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScope,
+    PluginRuntimeOperationScopeRegistry,
 )
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionAdmissionReason,
@@ -23,6 +24,15 @@ class _ConstructionRuntimeFence:
     runtime_snapshot: PluginRuntimeLoadingResult = field(repr=False, compare=False)
     app_home: Path = field(repr=False)
     source_roots: tuple[Path, ...] = field(repr=False)
+    _generation_lock: object = field(init=False, repr=False, compare=False)
+    _host_app_home: Path = field(init=False, repr=False, compare=False)
+    _host_identity: object = field(init=False, repr=False, compare=False)
+    _host_source_roots: tuple[Path, ...] = field(init=False, repr=False, compare=False)
+    _operation_scope_registry: PluginRuntimeOperationScopeRegistry = field(
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         if (
@@ -31,13 +41,42 @@ class _ConstructionRuntimeFence:
             or not isinstance(self.app_home, Path)
             or type(self.source_roots) is not tuple
             or any(not isinstance(root, Path) for root in self.source_roots)
-            or not self.static_current()
         ):
             raise ValueError("construction runtime fence is unavailable.")
+        try:
+            if (
+                self.mounted_runtime.loading_result_for_host(
+                    app_home=self.app_home,
+                    source_roots=self.source_roots,
+                )
+                is not self.runtime_snapshot
+            ):
+                raise ValueError
+            host_identity = object.__getattribute__(self.mounted_runtime, "_host_identity")
+            generation_lock = object.__getattribute__(self.mounted_runtime, "_generation_lock")
+            operation_scope_registry = object.__getattribute__(
+                self.mounted_runtime,
+                "_operation_scope_registry",
+            )
+            host_app_home = object.__getattribute__(host_identity, "app_home")
+            host_source_roots = object.__getattribute__(host_identity, "source_roots")
+            if (
+                not isinstance(host_app_home, Path)
+                or type(host_source_roots) is not tuple
+                or type(operation_scope_registry) is not PluginRuntimeOperationScopeRegistry
+            ):
+                raise ValueError
+        except BaseException:
+            raise ValueError("construction runtime fence is unavailable.") from None
+        object.__setattr__(self, "_host_identity", host_identity)
+        object.__setattr__(self, "_generation_lock", generation_lock)
+        object.__setattr__(self, "_host_app_home", host_app_home)
+        object.__setattr__(self, "_host_source_roots", host_source_roots)
+        object.__setattr__(self, "_operation_scope_registry", operation_scope_registry)
         probe: PluginRuntimeOperationScope | None = None
         failed = False
         try:
-            probe = self.mounted_runtime.open_operation_scope()
+            probe = self._operation_scope_registry.open_scope()
             if type(probe) is not PluginRuntimeOperationScope:
                 raise ValueError
             probe._run_while_active(self.require_static_current)
@@ -58,10 +97,20 @@ class _ConstructionRuntimeFence:
         """Classify the exact host snapshot without exporting raw host custody."""
 
         try:
-            current = self.mounted_runtime.loading_result_for_host(
-                app_home=self.app_home,
-                source_roots=self.source_roots,
-            )
+            mounted = self.mounted_runtime
+            if (
+                object.__getattribute__(mounted, "_host_identity") is not self._host_identity
+                or object.__getattribute__(mounted, "_generation_lock") is not self._generation_lock
+                or object.__getattribute__(mounted, "_operation_scope_registry")
+                is not self._operation_scope_registry
+                or object.__getattribute__(self._host_identity, "app_home")
+                is not self._host_app_home
+                or object.__getattribute__(self._host_identity, "source_roots")
+                is not self._host_source_roots
+            ):
+                return ConstructionAdmissionReason.IDENTITY_DRIFT
+            with self._generation_lock:  # type: ignore[attr-defined]
+                current = object.__getattribute__(mounted, "_loading_result")
         except BaseException:
             return ConstructionAdmissionReason.UNAVAILABLE
         if current is self.runtime_snapshot:
@@ -75,7 +124,7 @@ class _ConstructionRuntimeFence:
         bound_scope: _ConstructionRuntimeScope | None = None
         failed = False
         try:
-            raw_scope = self.mounted_runtime.open_operation_scope()
+            raw_scope = self._operation_scope_registry.open_scope()
             if type(raw_scope) is not PluginRuntimeOperationScope:
                 raise ValueError
             raw_scope._run_while_active(self.require_static_current)

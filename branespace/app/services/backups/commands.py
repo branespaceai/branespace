@@ -74,6 +74,10 @@ _COMPATIBILITY_SOURCE_REPOSITORIES = {
     "core": "branespace",
     "macos_computer_resource": "agentic_computer_resource_local",
     "memory": "memory",
+    "ollama_provider": "provider.ollama",
+    "openai_provider": "provider.openai",
+    "public_text_link_filter": "provider.public_text_link_filter",
+    "spatial_local_lexical": "spatial.local_lexical",
 }
 _GIT_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 

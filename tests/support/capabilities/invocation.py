@@ -90,6 +90,7 @@ def write_context_aware_provider_fixture(
     returns_revealed_secret: bool = False,
     returns_hostile_mapping_with_revealed_secret: bool = False,
     raises_exception_type_named_revealed_secret: bool = False,
+    activity_text_fragments: tuple[str, ...] = (),
 ) -> Path:
     plugin_dir = source_root / "openai_context_provider"
     module_name = "openai_context_provider"
@@ -180,6 +181,10 @@ def write_context_aware_provider_fixture(
             *response_lines,
             "    }",
         ]
+    activity_lines = tuple(
+        "    context.emit_activity('output_text_delta', {'text': " + repr(fragment) + "})"
+        for fragment in activity_text_fragments
+    )
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
@@ -192,6 +197,7 @@ def write_context_aware_provider_fixture(
                 "def handle(request, context):",
                 "    connection = context.require_default_connection(CONNECTION_TYPE_ID)",
                 "    secret = connection.require_secret('api_key')",
+                *activity_lines,
                 *response_lines,
                 "",
                 "",
@@ -261,7 +267,11 @@ class InvocationRecordingVault:
         raise AssertionError("invocation must not delete secrets")
 
 
-def write_failing_provider_fixture(source_root: Path) -> Path:
+def write_failing_provider_fixture(
+    source_root: Path,
+    *,
+    failure_outcome: str = "exception",
+) -> Path:
     plugin_dir = source_root / "failing_provider"
     module_name = "failing_provider"
     write_manifest(
@@ -271,14 +281,78 @@ def write_failing_provider_fixture(source_root: Path) -> Path:
         provides=[{"name": FAILING_CAPABILITY_NAME, "risk_class": "low"}],
         requires=[],
     )
+    prelude: tuple[str, ...] = ()
+    handler_lines = ("    raise RuntimeError('secret-token-123 must not be printed')",)
+    if failure_outcome == "exact":
+        prelude = (
+            "from branespace.plugin_api.runtime.provider_failure_v1 import (",
+            "    CapabilityProviderFailure,",
+            "    CapabilityProviderFailureCode,",
+            ")",
+        )
+        handler_lines = (
+            "    return CapabilityProviderFailure(CapabilityProviderFailureCode.TIMEOUT)",
+        )
+    elif failure_outcome == "subclass":
+        prelude = (
+            "from branespace.plugin_api.runtime.provider_failure_v1 import (",
+            "    CapabilityProviderFailure,",
+            "    CapabilityProviderFailureCode,",
+            ")",
+            "",
+            "",
+            "class ProviderFailureSubclass(CapabilityProviderFailure):",
+            "    pass",
+        )
+        handler_lines = (
+            "    return ProviderFailureSubclass(CapabilityProviderFailureCode.TIMEOUT)",
+        )
+    elif failure_outcome == "malformed":
+        prelude = (
+            "from branespace.plugin_api.runtime.provider_failure_v1 import (",
+            "    CapabilityProviderFailure,",
+            ")",
+        )
+        handler_lines = (
+            "    failure = object.__new__(CapabilityProviderFailure)",
+            "    object.__setattr__(failure, 'code', 'timeout')",
+            "    return failure",
+        )
+    elif failure_outcome == "exception_with_code":
+        prelude = (
+            "class ProviderException(RuntimeError):",
+            "    code = 'authentication_failed'",
+        )
+        handler_lines = ("    raise ProviderException('authentication_failed: secret-token-123')",)
+    elif failure_outcome == "class_spoof":
+        prelude = (
+            "from branespace.plugin_api.runtime.provider_failure_v1 import (",
+            "    CapabilityProviderFailure,",
+            "    CapabilityProviderFailureCode,",
+            ")",
+            "",
+            "",
+            "class ProviderFailureSpoof:",
+            "    code = CapabilityProviderFailureCode.TIMEOUT",
+            "",
+            "    @property",
+            "    def __class__(self):",
+            "        return CapabilityProviderFailure",
+        )
+        handler_lines = ("    return ProviderFailureSpoof()",)
+    elif failure_outcome != "exception":
+        raise ValueError("failure_outcome is unsupported.")
+
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
                 "from __future__ import annotations",
                 "",
+                *prelude,
+                "",
                 "",
                 "def handle(request):",
-                "    raise RuntimeError('secret-token-123 must not be printed')",
+                *handler_lines,
                 "",
                 "",
                 "def register(context):",

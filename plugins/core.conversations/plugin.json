@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.conversations",
   "name": "Core Conversations",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -10,7 +10,8 @@
   },
   "brane_types": [
     "core.conversation",
-    "core.message"
+    "core.message",
+    "core.conversation.turn"
   ],
   "relation_types": [
     "core.conversation.has_message",
@@ -20,10 +21,32 @@
     "core.conversations.local_main_conversation",
     "core.message.authored_by",
     "core.message.generated_by_capability_invocation",
-    "core.model_invocation.requested_capability_invocation"
+    "core.model_invocation.requested_capability_invocation",
+    "core.conversation.has_turn",
+    "core.conversation.turn.submitted_message",
+    "core.conversation.turn.generated_message",
+    "core.conversation.turn.executed_as_agent_run",
+    "core.message.generated_by_agent_run",
+    "core.conversation.turn.input_artifact_version"
   ],
-  "event_types": [],
-  "projections": [],
+  "event_types": [
+    "kernel.conversation.session.renamed",
+    "kernel.conversation.session.archived",
+    "kernel.conversation.session.restored",
+    "kernel.conversation.turn.accepted",
+    "kernel.conversation.turn.dispatch_started",
+    "kernel.conversation.turn.cancellation_requested",
+    "kernel.conversation.turn.cancelled",
+    "kernel.conversation.turn.context_selected",
+    "kernel.conversation.turn.completed",
+    "kernel.conversation.turn.failed",
+    "kernel.conversation.turn.outcome_unknown"
+  ],
+  "projections": [
+    "conversation_agent_turns",
+    "conversation_agent_sessions",
+    "conversation_agent_turn_attachments"
+  ],
   "streams": [],
   "migrations": [],
   "settings_schema": {}

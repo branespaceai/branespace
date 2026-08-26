@@ -4,12 +4,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
 )
 from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunCommandProjection,
+    AgentRunModelAuthorityProjection,
     MemoryAwareAgentRunCommandProjection,
     MemoryAwareAgentRunLaneProjection,
 )
@@ -51,6 +53,91 @@ class AgentRunCommandRequest(BaseModel):
     model_provider_id: str
     model_id: str
     request: AgentRunPayloadRequest
+
+
+class AgentRunModelAuthorityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    agent_provider_id: str = Field(min_length=1, max_length=255)
+    expected_agent_provider_plugin_id: str = Field(min_length=1, max_length=255)
+    model_provider_id: str = Field(min_length=1, max_length=255)
+    expected_model_provider_plugin_id: str = Field(min_length=1, max_length=255)
+    model_id: str = Field(min_length=1, max_length=255)
+    execution_profile: str = Field(
+        default=AGENT_RUN_EXECUTION_PROFILE,
+        min_length=1,
+        max_length=255,
+    )
+
+
+class AgentRunModelAuthorityGrantResponse(BaseModel):
+    kind: str
+    state: Literal["active", "missing", "revoked"]
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+
+
+class AgentRunModelAuthorityResponse(BaseModel):
+    operation: Literal["inspect", "grant", "revoke"]
+    state: Literal["active", "missing", "revoked"]
+    reason: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
+    caller_plugin_id: str
+    capability_name: Literal["model.infer"]
+    risk_class: Literal["high"]
+    execution_profile: str
+    binding_digest: str
+    required_grants: list[AgentRunModelAuthorityGrantResponse]
+    conjunction_active: bool
+    already_granted: bool
+    reactivated: bool
+    grant_found: bool
+    already_revoked: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: AgentRunModelAuthorityProjection,
+    ) -> AgentRunModelAuthorityResponse:
+        return cls(
+            operation=projection.operation,
+            state=projection.state,
+            reason=projection.reason,
+            agent_provider_id=projection.agent_provider_id,
+            agent_provider_plugin_id=projection.agent_provider_plugin_id,
+            model_provider_id=projection.model_provider_id,
+            model_provider_plugin_id=projection.model_provider_plugin_id,
+            model_id=projection.model_id,
+            provider_class=projection.provider_class,
+            data_egress_class=projection.data_egress_class,
+            connection_type_id=projection.connection_type_id,
+            caller_plugin_id=projection.caller_plugin_id,
+            capability_name=projection.capability_name,
+            risk_class=projection.risk_class,
+            execution_profile=projection.execution_profile,
+            binding_digest=projection.binding_digest,
+            required_grants=[
+                AgentRunModelAuthorityGrantResponse(
+                    kind=grant.kind,
+                    state=grant.state,
+                    authority_scope_schema_id=grant.authority_scope_schema_id,
+                    authority_scope_digest=grant.authority_scope_digest,
+                )
+                for grant in projection.required_grants
+            ],
+            conjunction_active=projection.conjunction_active,
+            already_granted=projection.already_granted,
+            reactivated=projection.reactivated,
+            grant_found=projection.grant_found,
+            already_revoked=projection.already_revoked,
+        )
 
 
 class AgentRunTextBlockResponse(BaseModel):

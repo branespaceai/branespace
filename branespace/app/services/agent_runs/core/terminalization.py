@@ -36,6 +36,9 @@ from branespace.kernel.domain.agents.memory_aware_authority import (
 from branespace.kernel.domain.agents.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    CapabilityProviderFailureCode,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.transactions import (
@@ -80,7 +83,6 @@ from .terminal_values import (
     _model_only_terminalization_profile,
     _StructuralAgentFactInvalid,
     captured_child_facts_from_attempt,
-    failure_reason_code,
     lifecycle_identity,
 )
 
@@ -743,7 +745,11 @@ def _append_outer_trace_from_terminalization_profile(
         "invocation_state": invocation_state,
         "invocation_reason": invocation_reason,
         "provider_error_type": ("provider_error" if invocation_state != "succeeded" else None),
-        "provider_error_reason": failure_reason_code(invocation_reason),
+        "provider_error_reason": (
+            CapabilityProviderFailureCode.PROVIDER_FAILED.value
+            if invocation_state != "succeeded"
+            else None
+        ),
         "response_error": None,
     }
     if profile.initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:

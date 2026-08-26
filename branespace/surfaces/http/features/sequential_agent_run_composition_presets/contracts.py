@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+
+class SequentialAgentRunCompositionPresetEndpointError(RuntimeError):
+    pass
+
+
+class SequentialAgentRunCompositionPresetEndpointConflict(
+    SequentialAgentRunCompositionPresetEndpointError
+):
+    pass
+
+
+class SequentialAgentRunCompositionPresetEndpointNotFound(
+    SequentialAgentRunCompositionPresetEndpointError
+):
+    pass
+
+
+class SequentialAgentRunCompositionPresetEndpointRejected(
+    SequentialAgentRunCompositionPresetEndpointError
+):
+    pass
+
+
+class SequentialAgentRunCompositionPresetEndpointUnavailable(
+    SequentialAgentRunCompositionPresetEndpointError
+):
+    pass
+
+
+class SequentialAgentRunCompositionPresetEndpointOutcomeUnknown(
+    SequentialAgentRunCompositionPresetEndpointUnavailable
+):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetProjection:
+    family: str
+    execution_profile: str
+    preset_id: str
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: str
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_resource_reference: str
+    revision: str
+    status: str
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+    availability: str
+    availability_reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDefaultProjection:
+    preset_id: str
+    preset_revision: str
+    set_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetMutationProjection:
+    preset: SequentialAgentRunCompositionPresetProjection
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDefaultMutationProjection:
+    default: SequentialAgentRunCompositionPresetDefaultProjection | None
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetListProjection:
+    family: str
+    execution_profile: str
+    limit: int
+    returned_count: int
+    next_after_preset_id: str | None
+    default: SequentialAgentRunCompositionPresetDefaultProjection | None
+    presets: tuple[SequentialAgentRunCompositionPresetProjection, ...]
+
+
+class SequentialAgentRunCompositionPresetEndpoint(Protocol):
+    def list_presets(
+        self,
+        *,
+        limit: int,
+        after_preset_id: str | None,
+    ) -> SequentialAgentRunCompositionPresetListProjection: ...
+
+    def get_preset(
+        self,
+        *,
+        preset_id: str,
+    ) -> SequentialAgentRunCompositionPresetProjection: ...
+
+    def create_preset(
+        self,
+        *,
+        display_name: str,
+        agent_provider_id: str,
+        agent_provider_plugin_id: str,
+        model_provider_id: str,
+        model_provider_plugin_id: str,
+        model_id: str,
+        memory_mode: str,
+        memory_plugin_id: str | None,
+        memory_recall_provider_id: str | None,
+        memory_observe_provider_id: str | None,
+        memory_scope_id: str | None,
+        computer_resource_reference: str,
+    ) -> SequentialAgentRunCompositionPresetMutationProjection: ...
+
+    def replace_preset(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        display_name: str,
+        agent_provider_id: str,
+        agent_provider_plugin_id: str,
+        model_provider_id: str,
+        model_provider_plugin_id: str,
+        model_id: str,
+        memory_mode: str,
+        memory_plugin_id: str | None,
+        memory_recall_provider_id: str | None,
+        memory_observe_provider_id: str | None,
+        memory_scope_id: str | None,
+        computer_resource_reference: str,
+    ) -> SequentialAgentRunCompositionPresetMutationProjection: ...
+
+    def delete_preset(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+    ) -> SequentialAgentRunCompositionPresetMutationProjection: ...
+
+    def set_default(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+    ) -> SequentialAgentRunCompositionPresetDefaultMutationProjection: ...
+
+    def clear_default(
+        self,
+        *,
+        expected_preset_id: str | None,
+        expected_preset_revision: str | None,
+    ) -> SequentialAgentRunCompositionPresetDefaultMutationProjection: ...

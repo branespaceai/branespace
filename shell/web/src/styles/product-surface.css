@@ -1,0 +1,298 @@
+/* Product-facing form controls shared by registry and Settings projections. */
+.product-shell .registry-custom-fields input[type="url"],
+.product-shell .registry-catalog-search input,
+.product-shell .registry-source-edit input {
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-input-bg);
+}
+
+.product-shell .shell-button {
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-control-bg);
+}
+
+.product-shell .shell-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--shell-accent) 44%, var(--shell-border));
+  background: var(--shell-control-hover);
+}
+
+.product-shell .shell-button--primary {
+  color: var(--shell-on-accent);
+  border-color: transparent;
+  background: var(--shell-accent);
+  font-weight: 780;
+}
+
+.product-shell :is(.shell-button, .system-action):disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.product-shell .system-callout {
+  color: var(--shell-muted);
+}
+
+.product-shell .system-callout--warning {
+  color: var(--shell-warn);
+}
+
+.product-shell .system-callout--error {
+  color: var(--shell-fail);
+}
+
+.product-shell .system-eyebrow {
+  margin: 0 0 5px;
+  color: var(--product-cyan);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.product-shell .registry-manager,
+.product-shell .registry-source-edit {
+  background: rgba(9, 22, 30, 0.82);
+}
+
+.product-shell .registry-proof,
+.product-shell .registry-source-card,
+.product-shell .registry-catalog article {
+  background: rgba(13, 28, 37, 0.9);
+}
+
+.product-shell a {
+  color: var(--shell-link);
+}
+
+/* The contribution host becomes the stage itself. Its lifecycle controls stay
+ * compact and the independent view deck receives all remaining viewport room.
+ */
+.product-view--workspace .contribution-workspace {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.product-view--workspace .workspace-header {
+  position: absolute;
+  z-index: 70;
+  top: 12px;
+  right: 14px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.product-view--workspace .workspace-header__copy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.product-view--workspace .workspace-actions {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.product-view--workspace .workspace-action {
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  background: rgba(8, 22, 30, 0.8);
+  backdrop-filter: blur(16px);
+  font-size: 0.66rem;
+}
+
+.product-view--workspace .workspace-action:disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
+  box-shadow: none;
+  opacity: 1;
+  backdrop-filter: none;
+}
+
+.product-view--workspace .workspace-utility-menu {
+  position: relative;
+}
+
+.product-view--workspace .workspace-utility-menu__summary {
+  width: 34px;
+  padding: 0;
+  list-style: none;
+}
+
+.product-view--workspace .workspace-utility-menu__summary::-webkit-details-marker {
+  display: none;
+}
+
+.product-view--workspace .workspace-utility-menu__items {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  gap: 5px;
+  width: 180px;
+  padding: 6px;
+  border: 1px solid rgba(126, 184, 205, 0.18);
+  border-radius: 11px;
+  background: rgba(6, 18, 26, 0.96);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(18px);
+}
+
+.product-view--workspace .workspace-utility-menu__items .workspace-action {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.product-view--workspace .workspace-runtime {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.product-view--workspace .workspace-tabs {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 auto;
+  padding: 7px 18px 0;
+  background: rgba(4, 12, 18, 0.3);
+}
+
+.product-view--workspace .workspace-tab-wrap:has(.workspace-tab--active) {
+  background: rgba(12, 27, 36, 0.9);
+}
+
+.product-view--workspace .workspace-tab {
+  min-height: 38px;
+}
+
+.product-view--workspace .workspace-deck {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  padding: 0;
+}
+
+.product-view--workspace .workspace-pane,
+.product-view--workspace .workspace-pane__mount {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.product-view--workspace .workspace-empty {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.product-toolbar-tabs .workspace-tabs {
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+  max-width: 100%;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.product-toolbar-tabs .workspace-tab-list {
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.product-toolbar-tabs .workspace-tab-list::-webkit-scrollbar {
+  display: none;
+}
+
+.product-toolbar-tabs .workspace-tab-wrap {
+  align-self: center;
+  border: 1px solid rgba(123, 194, 211, 0.22);
+  border-radius: 11px;
+  background: rgba(11, 24, 34, 0.68);
+  transition:
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.product-toolbar-tabs .workspace-tab-wrap:has(.workspace-tab--active) {
+  border-color: rgba(106, 218, 229, 0.42);
+  background:
+    linear-gradient(135deg, rgba(78, 190, 205, 0.13), rgba(45, 93, 117, 0.16)),
+    rgba(11, 24, 34, 0.88);
+  box-shadow: inset 0 0 24px rgba(54, 171, 190, 0.055);
+}
+
+.product-toolbar-tabs .workspace-tab {
+  min-height: 36px;
+  padding: 0 12px 0 8px;
+  border-radius: 0 10px 10px 0;
+  font-size: 0.75rem;
+}
+
+.product-toolbar-tabs .workspace-tab-menu__summary {
+  min-width: 30px;
+  padding: 0 3px 0 8px;
+  border-radius: 10px 0 0 10px;
+  font-size: 0.68rem;
+}
+
+.product-toolbar-tabs .workspace-tab-menu__items {
+  position: fixed;
+  top: var(--workspace-tab-menu-top, 48px);
+  left: var(--workspace-tab-menu-left, 8px);
+  z-index: 240;
+}
+
+.product-toolbar-tabs .workspace-view-menu--toolbar {
+  flex: 0 0 auto;
+}
+
+.product-toolbar-tabs .workspace-view-menu--toolbar > summary,
+.product-toolbar-tabs button.workspace-view-menu--toolbar {
+  min-height: 36px;
+  padding: 0 11px;
+  border-color: rgba(123, 194, 211, 0.18);
+  color: #d7e6ee;
+  background: rgba(10, 24, 34, 0.62);
+  font-size: 0.74rem;
+}
+
+.product-toolbar-tabs .workspace-view-menu--toolbar > summary:hover,
+.product-toolbar-tabs button.workspace-view-menu--toolbar:hover {
+  border-color: rgba(116, 220, 229, 0.48);
+  background: rgba(19, 39, 51, 0.88);
+}
+
+.product-toolbar-tabs .workspace-view-menu--toolbar .workspace-view-menu__items {
+  right: auto;
+  left: 0;
+  z-index: 230;
+}

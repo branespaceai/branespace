@@ -147,6 +147,7 @@ def assert_no_plugin_origin_modules(
 
 
 def install_enabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
+    manifest_path = manifest_path.resolve(strict=True)
     manifest = load_manifest(manifest_path)
     lifecycle.install(
         plugin_id=manifest.id,
@@ -163,6 +164,7 @@ def append_activation_success(
     manifest_path: Path,
     manifest: PluginManifest,
 ) -> None:
+    manifest_path = manifest_path.resolve(strict=True)
     events.append(
         event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
         actor_id=None,

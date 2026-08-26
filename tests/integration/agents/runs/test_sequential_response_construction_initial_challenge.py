@@ -112,8 +112,8 @@ from tests.support.agents.sequential_runtime import (
     _binding,
     sequential_runtime_fixture,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
-from tools.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import conformance_plugin_directory
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _PROVIDER_PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
@@ -418,7 +418,7 @@ def _arranged(root: Path):
     ) as base:
         destination = base.source_root / "response_transform"
         shutil.copytree(
-            REPOSITORY_ROOT / "plugins" / "provider.public_text_link_filter",
+            conformance_plugin_directory("provider.public_text_link_filter"),
             destination,
         )
         _activate_provider(base.app_home, base.source_root)

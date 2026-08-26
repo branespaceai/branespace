@@ -14,6 +14,7 @@ from branespace.app.services.plugin_runtime.dtos import (
     MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderAccountCatalogResolverReference,
     ModelProviderOptionsResolverReference,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
@@ -42,8 +43,17 @@ from branespace.app.services.plugin_runtime.lifecycle import (
 )
 from branespace.app.services.plugin_runtime.mount import (
     MountedPluginRuntime,
+    current_runtime_loading_result,
     load_and_mount_plugin_runtime,
     mount_plugin_runtime,
+)
+from branespace.app.services.plugin_runtime.onboarding_expansion import (
+    ONBOARDING_RUNTIME_EXPANSION_UNAVAILABLE,
+    ONBOARDING_RUNTIME_PLUGIN_IDS,
+    OnboardingRuntimeExpansionError,
+    OnboardingRuntimeExpansionResult,
+    expand_mounted_onboarding_runtime,
+    load_ephemeral_onboarding_runtime,
 )
 from branespace.app.services.plugin_runtime.queries import (
     PluginRuntimeLoadingResult,
@@ -112,6 +122,7 @@ __all__ = [
     "ModelEmbeddingProviderAuthorityDescriptor",
     "ModelInferenceDownstreamProviderRequirementDescriptor",
     "ModelInferenceProviderAuthorityDescriptor",
+    "ModelProviderAccountCatalogResolverReference",
     "ModelProviderOptionsResolverReference",
     "PluginRuntimeInspectionResult",
     "PluginRuntimeLoadingResult",
@@ -130,7 +141,14 @@ __all__ = [
     "RUNTIME_SOURCE_UNCERTAIN_REASON",
     "RuntimeRegistrationContext",
     "MountedPluginRuntime",
+    "ONBOARDING_RUNTIME_EXPANSION_UNAVAILABLE",
+    "ONBOARDING_RUNTIME_PLUGIN_IDS",
+    "OnboardingRuntimeExpansionError",
+    "OnboardingRuntimeExpansionResult",
     "deliver_app_lifecycle_ready",
+    "current_runtime_loading_result",
+    "expand_mounted_onboarding_runtime",
+    "load_ephemeral_onboarding_runtime",
     "handler_ready_active_capabilities",
     "inspect_plugin_runtime_loading",
     "load_and_mount_plugin_runtime",

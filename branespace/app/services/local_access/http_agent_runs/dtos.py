@@ -32,3 +32,5 @@ class LocalHttpAgentRunResult:
     response_payload: Mapping[str, Any] | None
     trace_event_id: str | None
     trace_event_sequence: int | None
+    model_invocation_terminal_event_id: str | None = None
+    model_input_message_ids: tuple[str, ...] = ()

@@ -7,11 +7,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-from branespace.app.cli.sequential_agent_run_runtime import _SequentialRunLiveSigintControl
-from branespace.app.cli.sequential_response_construction_output import (
+from branespace.app.cli.sequential.sequential_agent_run_runtime import (
+    _SequentialRunLiveSigintControl,
+)
+from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
 )
-from branespace.app.cli.sequential_response_construction_runtime import (
+from branespace.app.cli.sequential.sequential_response_construction_runtime import (
     _best_effort_close,
     _canonical_source_roots,
     _complete_construction_output,
@@ -19,7 +21,7 @@ from branespace.app.cli.sequential_response_construction_runtime import (
     _settle_control,
     _validated_prepare_request,
 )
-from branespace.app.cli.sequential_response_construction_sink import (
+from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletion,
     LocalCliSequentialResponseConstructionCompletionState,
 )

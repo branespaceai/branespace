@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +8,11 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_composition_presets import (
     SQLiteAgentRunCompositionPresetStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    connect_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.composition_presets import (
@@ -25,14 +28,14 @@ from branespace.kernel.domain.governance.commands import (
     CommandValidationError,
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.agent_run_composition_presets import (
+from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
+from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetDeleted,
     AgentRunCompositionPresetError,
     AgentRunCompositionPresetNotFound,
     AgentRunCompositionPresetRevisionConflict,
     AgentRunCompositionPresetService,
 )
-from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 from .dtos import (
     AgentRunCompositionPresetDefaultMutationResult,
@@ -40,15 +43,9 @@ from .dtos import (
 )
 from .queries import default_result, preset_result
 
-CREATE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.composition_presets.create"
-)
-REPLACE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.composition_presets.replace"
-)
-DELETE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.composition_presets.delete"
-)
+CREATE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.create"
+REPLACE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.replace"
+DELETE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.delete"
 SET_DEFAULT_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
     "kernel.agent_run.composition_presets.default_set"
 )
@@ -83,9 +80,7 @@ class AgentRunCompositionPresetCommandUnavailable(AgentRunCompositionPresetComma
     pass
 
 
-class AgentRunCompositionPresetCommandOutcomeUnknown(
-    AgentRunCompositionPresetCommandUnavailable
-):
+class AgentRunCompositionPresetCommandOutcomeUnknown(AgentRunCompositionPresetCommandUnavailable):
     pass
 
 
@@ -134,7 +129,7 @@ def create_agent_run_composition_preset(
         ) from exc
     except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except (OSError, sqlite3.Error) as exc:
+    except DATABASE_OPERATION_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -235,7 +230,7 @@ def set_default_agent_run_composition_preset(
         AgentRunCompositionPresetValidationError,
     ) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except (OSError, sqlite3.Error) as exc:
+    except DATABASE_OPERATION_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -272,7 +267,7 @@ def clear_default_agent_run_composition_preset(
         ) from exc
     except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except (OSError, sqlite3.Error) as exc:
+    except DATABASE_OPERATION_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -303,7 +298,7 @@ def _mutation(
         AgentRunCompositionPresetValidationError,
     ) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except (OSError, sqlite3.Error) as exc:
+    except DATABASE_OPERATION_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc

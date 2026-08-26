@@ -51,6 +51,69 @@ describe("frontend contribution composition boundary", () => {
     await harness.modules.disposeAll();
   });
 
+  test("releases an exact view attachment before a development remount", async () => {
+    let controllerNumber = 0;
+    let resolveFirstDisposal: (() => void) | undefined;
+    let firstDisposalStarted = false;
+    const firstDisposal = new Promise<void>((resolve) => {
+      resolveFirstDisposal = resolve;
+    });
+    const disposedControllers: number[] = [];
+    const harness = createHarness(async () =>
+      viewModule({
+        controller() {
+          controllerNumber += 1;
+          const exactControllerNumber = controllerNumber;
+          return {
+            kind: "dom",
+            mount(container) {
+              container.textContent = `controller ${exactControllerNumber}`;
+            },
+            async dispose() {
+              if (exactControllerNumber === 1) {
+                firstDisposalStarted = true;
+                await firstDisposal;
+              }
+              disposedControllers.push(exactControllerNumber);
+            },
+          };
+        },
+      }),
+    );
+    const viewId = harness.views.createView("ai.test.module", "workspace");
+    const originalRoot = document.createElement("div");
+    const replacementRoot = document.createElement("div");
+
+    harness.views.attachView(viewId, originalRoot);
+    await waitFor(() => harness.views.snapshot()[0]?.state === "mounted");
+    harness.views.attachView(viewId, originalRoot);
+    expect(() => harness.views.attachView(viewId, replacementRoot)).toThrow(
+      `Frontend view ${viewId} is already attached.`,
+    );
+
+    await harness.views.detachView(viewId, replacementRoot);
+    expect(harness.views.snapshot()[0]?.state).toBe("mounted");
+    expect(disposedControllers).toEqual([]);
+
+    const detachment = harness.views.detachView(viewId, originalRoot);
+    harness.views.attachView(viewId, replacementRoot);
+    await nextTasks();
+    expect(firstDisposalStarted).toBe(true);
+    expect(controllerNumber).toBe(1);
+    expect(harness.views.snapshot()[0]?.state).toBe("loading");
+
+    resolveFirstDisposal?.();
+    await detachment;
+    await waitFor(() => harness.views.snapshot()[0]?.state === "mounted");
+    expect(disposedControllers).toEqual([1]);
+    expect(replacementRoot.textContent).toBe("controller 2");
+    expect(harness.views.activeViewId).toBe(viewId);
+
+    await harness.views.closeAll();
+    expect(disposedControllers).toEqual([1, 2]);
+    await harness.modules.disposeAll();
+  });
+
   test("disposes scoped resources in LIFO order and remains idempotent", async () => {
     const order: string[] = [];
     const stack = new AsyncDisposalStack();

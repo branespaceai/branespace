@@ -30,10 +30,12 @@ from .commands import (
     retained_computer_resource_resolver_with_runtime_import_scope,
     retained_handler_with_runtime_import_scope,
     retained_memory_active_generation_pin_resolver_with_runtime_import_scope,
+    retained_model_provider_account_catalog_resolver_with_runtime_import_scope,
     retained_model_provider_options_resolver_with_runtime_import_scope,
     runtime_handler_origin_error,
     typed_model_embedding_contributions_from_context,
     typed_model_inference_authorities_from_context,
+    typed_model_provider_account_catalog_resolvers_from_context,
     validate_model_inference_composite_authority_contract,
 )
 from .computer_facets import (
@@ -70,16 +72,19 @@ from .facet_normalization import (
     typed_memory_active_generation_pin_resolvers_from_context,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
-from .registration import RuntimeRegistrationContext as RuntimeRegistrationContext
-from .registration import (
+from .provider_registration_views import (
+    staged_construction_operator_validation_error,
+)
+from .provider_registration_views import (
     typed_provider_contract_claims_from_context as typed_provider_contract_claims_from_context,
 )
-from .registration import (
+from .provider_registration_views import (
     typed_provider_descriptors_from_context as typed_provider_descriptors_from_context,
 )
-from .registration import (
+from .provider_registration_views import (
     typed_provider_handlers_from_context as typed_provider_handlers_from_context,
 )
+from .registration import RuntimeRegistrationContext as RuntimeRegistrationContext
 from .requirement_normalization import (
     AgentRunSequentialWorkerFacetValidationError,
     materialize_agent_run_sequential_worker_facets,
@@ -121,12 +126,31 @@ def materialize_runtime_contribution(
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
 ]:
+    runtime_snapshot_error = _runtime_artifact_snapshot_validation_error(
+        activated,
+        runtime_artifact_snapshot=runtime_artifact_snapshot,
+    )
+    if runtime_snapshot_error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, runtime_snapshot_error)
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
     if staged_descriptor_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, staged_descriptor_error)
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, staged_handler_error)
+    provider_contract_claims, staged_contract_claim_error = (
+        typed_provider_contract_claims_from_context(context)
+    )
+    if staged_contract_claim_error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, staged_contract_claim_error)
+    construction_operator_error = staged_construction_operator_validation_error(
+        plugin_id=activated.plugin_id,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+        claims=provider_contract_claims,
+    )
+    if construction_operator_error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, construction_operator_error)
 
     computer_resource_resolvers, staged_computer_resolver_error = (
         typed_computer_resource_resolvers_from_context(
@@ -167,6 +191,16 @@ def materialize_runtime_contribution(
         return _failed_runtime_contribution(activated.plugin_id, staged_model_embedding_error)
 
     (
+        model_provider_account_catalog_resolvers,
+        staged_account_catalog_error,
+    ) = typed_model_provider_account_catalog_resolvers_from_context(
+        context,
+        providers=provider_descriptors,
+    )
+    if staged_account_catalog_error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, staged_account_catalog_error)
+
+    (
         app_lifecycle_hook_descriptors,
         app_lifecycle_hook_handlers,
         staged_lifecycle_error,
@@ -185,6 +219,7 @@ def materialize_runtime_contribution(
                 provider_handlers=provider_handlers,
                 lifecycle_handlers=app_lifecycle_hook_handlers,
                 model_provider_option_resolvers=model_provider_option_resolvers,
+                model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
                 memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                 computer_resource_resolvers=computer_resource_resolvers,
                 provenance=runtime_import_provenance,
@@ -207,6 +242,7 @@ def materialize_runtime_contribution(
                 manifest_path=runtime_manifest_path,
                 runtime_artifact_snapshot=runtime_artifact_snapshot,
             ),
+            _runtime_artifact_snapshot=runtime_artifact_snapshot,
         )
         for handler in provider_handlers
         if handler.capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME
@@ -235,6 +271,18 @@ def materialize_runtime_contribution(
         )
         for resolver in model_provider_option_resolvers
     )
+    model_provider_account_catalog_resolvers = tuple(
+        replace(
+            resolver,
+            resolver=retained_model_provider_account_catalog_resolver_with_runtime_import_scope(
+                resolver.resolver,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
+        for resolver in model_provider_account_catalog_resolvers
+    )
     memory_active_generation_pin_resolvers = tuple(
         replace(
             resolver,
@@ -261,12 +309,6 @@ def materialize_runtime_contribution(
         )
         for resolver in computer_resource_resolvers
     )
-
-    provider_contract_claims, staged_contract_claim_error = (
-        typed_provider_contract_claims_from_context(context)
-    )
-    if staged_contract_claim_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_contract_claim_error)
 
     agent_run_model_requirements, staged_agent_requirement_error = (
         typed_agent_run_model_requirements_from_context(
@@ -440,6 +482,7 @@ def materialize_runtime_contribution(
             ),
             provider_contract_sidecars=provider_contract_sidecars,
             _agent_run_sequential_worker_facets=agent_run_sequential_worker_facets,
+            _model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
         ),
         active_plugin,
         provider_descriptors,
@@ -455,6 +498,46 @@ def materialize_runtime_contribution(
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
     )
+
+
+def _runtime_artifact_snapshot_validation_error(
+    activated: ActivatedPluginManifest,
+    *,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> str | None:
+    """Reject any caller-supplied snapshot that is not the activated generation."""
+
+    expected_revision = activated.runtime_artifact_revision
+    if expected_revision is None:
+        return (
+            None
+            if runtime_artifact_snapshot is None
+            else "runtime artifact snapshot is unexpected for this activation."
+        )
+    if type(runtime_artifact_snapshot) is not PluginRuntimeArtifactSnapshot:
+        return "runtime artifact snapshot is unavailable for this activation."
+    try:
+        plugin_id = object.__getattribute__(runtime_artifact_snapshot, "plugin_id")
+        revision = object.__getattribute__(
+            runtime_artifact_snapshot,
+            "runtime_artifact_revision",
+        )
+        artifacts = object.__getattribute__(runtime_artifact_snapshot, "artifacts")
+        contents = object.__getattribute__(runtime_artifact_snapshot, "contents")
+        artifact_paths = tuple(object.__getattribute__(item, "path") for item in artifacts)
+        content_paths = tuple(path for path, _content in contents)
+    except AttributeError, TypeError, ValueError:
+        return "runtime artifact snapshot is malformed for this activation."
+    if (
+        plugin_id != activated.plugin_id
+        or revision != expected_revision
+        or type(artifacts) is not tuple
+        or type(contents) is not tuple
+        or artifact_paths != activated.manifest.runtime_artifacts
+        or content_paths != artifact_paths
+    ):
+        return "runtime artifact snapshot does not match this activation."
+    return None
 
 
 def _failed_runtime_contribution(

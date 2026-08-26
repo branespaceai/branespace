@@ -1,8 +1,87 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Any, Literal
 
-from branespace.surfaces.http.features.onboarding.contracts import OnboardingProjection
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+
+from branespace.surfaces.http.features.onboarding.contracts import (
+    OnboardingApplyProjection,
+    OnboardingProjection,
+    OnboardingProviderPreparationProjection,
+)
+
+
+class OnboardingRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider_key: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=512)
+    settings: dict[str, Any]
+    secret_values: dict[str, SecretStr]
+
+    @field_validator("settings", "secret_values")
+    @classmethod
+    def require_bounded_object(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(value) > 16:
+            raise ValueError("onboarding role object exceeds its supported size.")
+        return value
+
+
+class OnboardingApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    inference: OnboardingRoleRequest
+    embedding: OnboardingRoleRequest
+
+
+class OnboardingProviderPreparationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider_key: str = Field(min_length=1, max_length=64)
+    settings: dict[str, Any]
+    secret_values: dict[str, SecretStr]
+
+    @field_validator("settings", "secret_values")
+    @classmethod
+    def require_bounded_object(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(value) > 16:
+            raise ValueError("onboarding provider object exceeds its supported size.")
+        return value
+
+
+class OnboardingApplyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int
+    state: str
+    completed_steps: list[str]
+    inference_preset_id: str
+    embedding_preset_id: str
+    restart_required: bool
+
+    @classmethod
+    def from_result(
+        cls,
+        result: OnboardingApplyProjection,
+    ) -> OnboardingApplyResponse:
+        return cls.model_validate(result, from_attributes=True)
+
+
+class OnboardingProviderPreparationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int
+    state: str
+    provider_key: str
+    completed_steps: list[str]
+    restart_required: bool
+
+    @classmethod
+    def from_result(
+        cls,
+        result: OnboardingProviderPreparationProjection,
+    ) -> OnboardingProviderPreparationResponse:
+        return cls.model_validate(result, from_attributes=True)
 
 
 class OnboardingPluginResponse(BaseModel):
@@ -10,6 +89,7 @@ class OnboardingPluginResponse(BaseModel):
     plugin_id: str
     label: str
     required: bool
+    readiness_requirement: Literal["source", "runtime"]
     source_discovered: bool
     installed: bool | None
     enabled: bool | None
@@ -22,13 +102,17 @@ class OnboardingProviderResponse(BaseModel):
     provider_key: str
     label: str
     required: bool
+    readiness_requirement: Literal["source", "runtime"]
     kind: str
     support_state: str
     plugin_id: str
     model_provider_id: str | None
+    embedding_provider_id: str | None
     connection_type_id: str
     required_secret_names: list[str]
     suggested_model_ids: list[str]
+    suggested_embedding_model_ids: list[str]
+    suggested_base_url: str | None
     source_discovered: bool
     installed: bool | None
     enabled: bool | None
@@ -38,12 +122,41 @@ class OnboardingProviderResponse(BaseModel):
     default_connection_available: bool
 
 
+class OnboardingDefaultSelectionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preset_id: str
+    provider_key: str | None
+    provider_id: str
+    provider_plugin_id: str
+    model_id: str
+
+
+class OnboardingReadinessBlockerResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plugin_id: str
+    phase: Literal["source", "lifecycle", "activation", "runtime"]
+    code: str
+
+
+class OnboardingRejectedResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1] = 1
+    state: Literal["rejected"] = "rejected"
+    failure_code: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    completed_steps: list[str] = Field(max_length=128)
+
+
 class OnboardingResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: int
     contribution_id: str
     state: str
     has_default_preset: bool
+    has_default_embedding_preset: bool
+    default_inference: OnboardingDefaultSelectionResponse | None
+    default_embedding: OnboardingDefaultSelectionResponse | None
+    readiness_state: Literal["ready", "repair_required", "indeterminate"]
+    readiness_blockers: list[OnboardingReadinessBlockerResponse]
     restart_required: bool
     agent_plugin_id: str
     agent_provider_id: str

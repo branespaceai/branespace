@@ -1,0 +1,76 @@
+{
+  "id": "ai.branespace.provider.openai",
+  "name": "OpenAI Provider",
+  "version": "0.1.12",
+  "type": "provider",
+  "entrypoints": {
+    "python": "openai_provider:register"
+  },
+  "runtime_artifacts": [
+    "openai_provider.py",
+    "branespace_openai_http_transport.py"
+  ],
+  "capabilities": {
+    "provides": [
+      {
+        "name": "model.infer",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.v1",
+            "contract_digest": "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.contextual.v1",
+            "contract_digest": "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397"
+          }
+        ]
+      },
+      {
+        "name": "model.embed",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.embed.v1",
+            "contract_digest": "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfccf9ec02b948c89a9776a1cc33"
+          }
+        ]
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {},
+  "connection_types": [
+    {
+      "id": "ai.branespace.provider.openai.connection.account",
+      "display_name": "OpenAI",
+      "aliases": ["openai"],
+      "settings_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "organization_id": {"type": "string"}
+        },
+        "required": []
+      },
+      "secret_requirements": {
+        "api_key": {
+          "kind": "api_key",
+          "required": true,
+          "display_name": "API key"
+        }
+      },
+      "advertised_roles": ["model.infer"],
+      "default_recommended": true
+    }
+  ]
+}

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -20,6 +22,7 @@ from branespace.app.server.application.main import (
 from branespace.app.services.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
     StatusCheck,
@@ -351,7 +354,7 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
             self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
 
-    def test_trusted_launch_and_real_server_redeem_two_distinct_handoffs(self) -> None:
+    def test_trusted_launch_real_server_bootstrap_and_reload_reattachment(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             with _patched_server_secrets():
@@ -403,6 +406,49 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
                     },
                     json=body,
                 )
+                registration = client.post(
+                    "/api/v1/shell/session-reattachments",
+                    headers={
+                        "Authorization": f"Bearer {bearer}",
+                        "Origin": SHELL_ORIGIN,
+                    },
+                    json={
+                        "schema_id": "shell.session_reattachment_registration.v1",
+                        "schema_version": 1,
+                        "presenter_session_id": created.json()["presenter_session_id"],
+                    },
+                )
+                material = registration.json()
+                issued = datetime.now(UTC).replace(microsecond=0)
+                unsigned_proof = {
+                    "schema_id": "shell.session_reattachment_proof.v1",
+                    "schema_version": 1,
+                    "reattachment_id": material["reattachment_id"],
+                    "shell_origin": SHELL_ORIGIN,
+                    "nonce": base64.urlsafe_b64encode(b"n" * 32).rstrip(b"=").decode("ascii"),
+                    "issued_at": issued.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "expires_at": (issued + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+                key = base64.urlsafe_b64decode(material["reattachment_key"] + "=")
+                proof = {
+                    **unsigned_proof,
+                    "mac": "hmac-sha256:"
+                    + hmac.digest(
+                        key,
+                        canonical_json_bytes(unsigned_proof),
+                        "sha256",
+                    ).hex(),
+                }
+                reattached = client.post(
+                    "/api/v1/shell/session-reattachments/proofs",
+                    headers={"Origin": SHELL_ORIGIN},
+                    json=proof,
+                )
+                reattachment_replay = client.post(
+                    "/api/v1/shell/session-reattachments/proofs",
+                    headers={"Origin": SHELL_ORIGIN},
+                    json=proof,
+                )
 
             self.assertEqual(authority.status_code, 200, authority.text)
             self.assertEqual(wrong_origin.status_code, 401, wrong_origin.text)
@@ -417,6 +463,28 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             self.assertEqual(replay.headers["cache-control"], "no-store")
             self.assertNotIn(PRESENTER_HANDOFF_CODE, replay.text)
             self.assertNotIn(created.json()["presenter_session_key"], replay.text)
+            self.assertEqual(registration.status_code, 201, registration.text)
+            self.assertEqual(registration.headers["cache-control"], "no-store")
+            self.assertEqual(material["shell_origin"], SHELL_ORIGIN)
+            self.assertEqual(len(material["reattachment_key"]), 43)
+            self.assertEqual(reattached.status_code, 200, reattached.text)
+            self.assertEqual(reattached.headers["cache-control"], "no-store")
+            self.assertEqual(reattached.json()["authority_token"], bearer)
+            self.assertNotEqual(
+                reattached.json()["presenter_session"]["presenter_session_id"],
+                created.json()["presenter_session_id"],
+            )
+            self.assertEqual(
+                reattached.json()["presenter_session"]["expires_at"],
+                created.json()["expires_at"],
+            )
+            self.assertNotEqual(
+                reattached.json()["reattachment"]["reattachment_id"],
+                material["reattachment_id"],
+            )
+            self.assertEqual(reattachment_replay.status_code, 401)
+            self.assertNotIn(material["reattachment_key"], reattachment_replay.text)
+            self.assertNotIn(proof["mac"], reattachment_replay.text)
 
     def test_launch_fragment_rejects_malformed_or_conflated_presenter_code(self) -> None:
         launch_url = shell_authority_handoff_launch_url(

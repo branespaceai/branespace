@@ -38,13 +38,18 @@ DEPENDENCY_WHEELHOUSE_GATES = {
     "installed_loopback_server_smoke",
     "macos_computer_test_suite",
     "metadata_only_fresh_process",
+    "memory_test_suite",
     "memory_revectorization_live",
     "ollama_embedding_source_live",
     "ollama_embedding_target_live",
     "ollama_inference_live",
+    "ollama_provider_test_suite",
+    "openai_provider_test_suite",
+    "plugin_boundaries",
     "restart_no_resumption_matrix",
     "sensitive_content_scan",
     "sqlite_integrity_foreign_keys",
+    "web_shell_presenter_contract",
 }
 FOUR_ROLE_GATES = (
     "external_clean_pins",
@@ -61,6 +66,8 @@ EXTERNAL_SUITE_TEMPLATES = {
     "agentic_engine_test_suite": (
         "{runtime_python} -I -S -B {release_tool} "
         "agentic-engine-tests --runtime-pin {runtime_pin} "
+        "--openai-provider-repository {openai_provider_repository} "
+        "--ollama-provider-repository {ollama_provider_repository} "
         "--dependency-wheelhouse {dependency_wheelhouse} "
         "--artifact-dir {artifact_directory}"
     ),
@@ -70,17 +77,31 @@ EXTERNAL_SUITE_TEMPLATES = {
         "--dependency-wheelhouse {dependency_wheelhouse} "
         "--artifact-dir {artifact_directory}"
     ),
-    "memory_test_suite": "{external_python} -B -m unittest discover -s tests -v",
+    "memory_test_suite": "{installed_python} -I -B scripts/verify.py --installed-core",
+    "plugin_boundaries": (
+        "{installed_python} -I -S -B tools/release.py "
+        "plugin-boundary-tests --runtime-pin {runtime_pin} "
+        "--public-text-link-filter-repository "
+        "{public_text_link_filter_repository} "
+        "--spatial-local-lexical-repository "
+        "{spatial_local_lexical_repository}"
+    ),
 }
+PROVIDER_SUITE_ROLES = {
+    "ollama_provider_test_suite": "ollama_provider",
+    "openai_provider_test_suite": "openai_provider",
+}
+PROVIDER_SUITE_TEMPLATE = "{installed_python} -I -B scripts/verify.py --installed-core"
 ZERO_SKIP_CONTROL_TEMPLATES = {
     "cli_control_matrix": (
         "{installed_python} -I -B tools/release_zero_skip_unittest.py "
-        "--expected-tests 14 "
+        "--expected-tests 15 "
         "tests.system.agents.runs.test_cli_sequential_agent_run_controls "
         "tests.system.agents.runs.test_cli_sequential_agent_run_approval "
         "tests.system.agents.runs.test_cli_sequential_response_construction_runtime."
         "SequentialResponseConstructionCliRealRuntimeTests."
-        "test_public_forkpty_provider_stage_transforms_before_one_stdout_result"
+        "test_public_forkpty_provider_stage_transforms_before_one_stdout_result "
+        "tests.system.construction_flows.test_cli_exact_subject_construction"
     ),
     "http_control_matrix": (
         "{installed_python} -I -B tools/release_zero_skip_unittest.py "
@@ -108,10 +129,16 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         for gate_id, procedure in procedures.items()
         if procedure["evidence_source"] == "direct" and procedure["details_kind"] == "generic"
     }
-    test.assertEqual(len(direct_generic), 37)
+    test.assertEqual(len(direct_generic), 38)
     for procedure in direct_generic.values():
         test.assertIs(type(procedure["timeout_seconds"]), int)
         test.assertIn(" -B ", procedure["command_template"])
+    test.assertEqual(
+        procedures["adr_corpus"]["command_template"],
+        "{runtime_python} -B -m unittest "
+        "tests.architecture.repository.test_accepted_runtime_contract_adrs "
+        "tests.architecture.repository.test_accepted_construction_operator_adr -v",
+    )
     test.assertEqual(
         procedures["core_non_live_test_suite"]["command_template"],
         "{runtime_python} -I -S -B tools/release.py non-live-tests "
@@ -135,7 +162,7 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         or "{release_tool}" in procedure["command_template"]
         or "tools/four_role_acceptance.py" in procedure["command_template"]
     }
-    test.assertEqual(len(qualified_templates), 17)
+    test.assertEqual(len(qualified_templates), 19)
     for template in qualified_templates.values():
         test.assertIn(" -I -S -B ", template)
         test.assertNotIn("{runtime_python} -B tools/release.py", template)
@@ -143,20 +170,35 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
             "{installed_python} -B {core_runtime}/tools/four_role_acceptance.py",
             template,
         )
+    web_shell = procedures["web_shell_presenter_contract"]
+    test.assertEqual(
+        web_shell["procedure_id"], "branespace.release.gate.web_shell_presenter_contract.v2"
+    )
+    test.assertEqual(web_shell["details_kind"], "web_shell")
+    test.assertEqual(web_shell["evidence_source"], "direct")
+    test.assertEqual(web_shell["working_directory_role"], "core_runtime")
+    test.assertEqual(web_shell["timeout_seconds"], 4800)
+    test.assertIn("--diagnostic-dir {diagnostic_directory}", web_shell["command_template"])
+    test.assertIn("--result {web_shell_result}", web_shell["command_template"])
     dependency_templates = {
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()
         if "{dependency_wheelhouse}" in procedure["command_template"]
-        or procedure["command_template"].startswith("{installed_python} -B ")
-        or procedure["command_template"].startswith("{installed_python} -I -B ")
+        or procedure["command_template"].startswith("{installed_python} ")
     }
     test.assertEqual(set(dependency_templates), DEPENDENCY_WHEELHOUSE_GATES)
     for gate_id in FOUR_ROLE_GATES:
+        test.assertIn(
+            "--ollama-provider-repo {ollama_provider_repository} "
+            "--public-text-link-filter-repo {public_text_link_filter_repository}",
+            procedures[gate_id]["command_template"],
+        )
         test.assertIn(
             "--python {installed_python} --dependency-wheelhouse "
             "{dependency_wheelhouse} --evidence-dir {evidence_directory}",
             procedures[gate_id]["command_template"],
         )
+        test.assertNotIn("openai", procedures[gate_id]["command_template"].lower())
     test.assertEqual(
         procedures["architecture_contracts"]["command_template"],
         "{runtime_python} -B tools/architecture_guard.py --check",
@@ -165,6 +207,54 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         test.assertEqual(
             procedures[gate_id]["command_template"],
             expected_template,
+        )
+    agentic_assertion = procedures["agentic_engine_test_suite"]["required_assertion"]
+    test.assertIn("frozen 133-test Core-source profile", agentic_assertion)
+    test.assertIn("frozen 27-test profile", agentic_assertion)
+    test.assertIn("exact two-manifest Core contract catalog", agentic_assertion)
+    test.assertIn("private exact materializations", agentic_assertion)
+    test.assertIn("all three materialized execution checkouts", agentic_assertion)
+    macos_assertion = procedures["macos_computer_test_suite"]["required_assertion"]
+    test.assertIn("repository-owned verifier", macos_assertion)
+    test.assertIn("frozen 94-test source profile", macos_assertion)
+    test.assertIn("exactly seven historical Debian skips", macos_assertion)
+    test.assertIn("24 native tests", macos_assertion)
+    test.assertIn("two installed-Core integration tests with zero skips", macos_assertion)
+    test.assertIn("exact one-manifest computer-resource contract catalog", macos_assertion)
+    memory_assertion = procedures["memory_test_suite"]["required_assertion"]
+    test.assertIn("frozen 42-test profile", memory_assertion)
+    test.assertIn("Core source discovery suppressed", memory_assertion)
+    plugin_assertion = procedures["plugin_boundaries"]["required_assertion"]
+    test.assertIn("public-text link-filter", plugin_assertion)
+    test.assertIn("spatial local-lexical", plugin_assertion)
+    test.assertIn("15-test installed-Core verifiers", plugin_assertion)
+    test.assertIn("private exact materialized locked checkouts", plugin_assertion)
+    test.assertIn("all three private materialized execution checkouts", plugin_assertion)
+    test.assertIn("90 + 225 + 225 + 60", plugin_assertion)
+    test.assertIn("no synthetic catalog", plugin_assertion)
+    test.assertNotIn(
+        "plugin_boundaries",
+        compatibility_tool.REPOSITORY_VERIFIER_GATES,
+    )
+    for gate_id, working_directory_role in PROVIDER_SUITE_ROLES.items():
+        procedure = procedures[gate_id]
+        provider_name = "Ollama" if gate_id.startswith("ollama") else "OpenAI"
+        test.assertEqual(
+            procedure,
+            {
+                "command_template": PROVIDER_SUITE_TEMPLATE,
+                "details_kind": "generic",
+                "evidence_source": "direct",
+                "procedure_id": f"branespace.release.gate.{gate_id}.v1",
+                "required_assertion": (
+                    f"The exact {provider_name} provider-owned verifier passes against the "
+                    "fresh noneditable R-bound Core artifact with its frozen test count, "
+                    "no skips, Ruff lint and format checks, a clean checkout, and Core "
+                    "source-tree discovery suppressed."
+                ),
+                "timeout_seconds": 1800,
+                "working_directory_role": working_directory_role,
+            },
         )
     for gate_id, expected_template in ZERO_SKIP_CONTROL_TEMPLATES.items():
         test.assertEqual(procedures[gate_id]["command_template"], expected_template)
@@ -176,6 +266,12 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
     test.assertEqual(
         procedures["pre_closeout_clean_source_worktrees"]["evidence_source"],
         "direct",
+    )
+    test.assertIn(
+        "--ollama-provider-repository {ollama_provider_repository} "
+        "--openai-provider-repository {openai_provider_repository} "
+        "--public-text-link-filter-repository {public_text_link_filter_repository}",
+        procedures["pre_closeout_clean_source_worktrees"]["command_template"],
     )
     test.assertEqual(
         sum(
@@ -192,6 +288,10 @@ def assert_qualified_python_flag_mutations_fail(test: unittest.TestCase) -> None
         ("four_role_cli_live", "-I -S -B", "-I -B"),
         ("cli_control_matrix", "-I -B", "-B"),
         ("http_control_matrix", "-I -B", "-I -S -B"),
+        ("ollama_provider_test_suite", "-I -B", "-B"),
+        ("openai_provider_test_suite", "-I -B", "-I -S -B"),
+        ("memory_test_suite", "-I -B", "-B"),
+        ("plugin_boundaries", "-I -S -B", "-I -B"),
     )
 
     for gate_id, expected, replacement in mutations:
@@ -239,6 +339,24 @@ def assert_dependency_wheelhouse_mutations_fail(test: unittest.TestCase) -> None
             "{installed_python}",
             "{runtime_python}",
             "installed-Core",
+        ),
+        (
+            "openai_provider_test_suite",
+            "{installed_python} -I -B",
+            "{runtime_python} -B",
+            "repository verifier acceptance procedure",
+        ),
+        (
+            "agentic_engine_test_suite",
+            " --openai-provider-repository {openai_provider_repository}",
+            "",
+            "Agentic Engine",
+        ),
+        (
+            "plugin_boundaries",
+            " --spatial-local-lexical-repository {spatial_local_lexical_repository}",
+            "",
+            "plugin-boundary",
         ),
     )
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,10 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    provider_failure_code_or_default,
+    provider_failure_code_or_none,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
@@ -33,6 +38,9 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_DELEGATION_PROVENANCE_FAILED_REASON,
@@ -89,6 +97,7 @@ class ModelInvocationEventContext:
     selected_provider_id: str
     selected_provider_plugin_id: str
     selected_model_id: str
+    request_schema_id: str
     provider_class: str
     data_egress_class: str
     connection_type_id: str | None
@@ -103,6 +112,15 @@ class ModelInvocationTerminalMetadata:
     provider_error_type: str | None
     provider_error_reason: str | None
     response_error: str | None
+
+
+def _request_contains_artifact(payload: object) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    blocks = payload.get("input")
+    if not isinstance(blocks, Sequence) or isinstance(blocks, str | bytes | bytearray):
+        return False
+    return any(isinstance(block, Mapping) and block.get("type") == "artifact" for block in blocks)
 
 
 def model_invocation_context_from_prepared(
@@ -153,6 +171,11 @@ def model_invocation_context_from_prepared(
         selected_provider_id=request_envelope.selected_provider_id,
         selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
         selected_model_id=model_id,
+        request_schema_id=(
+            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
+            if _request_contains_artifact(request_envelope.payload)
+            else MODEL_INFER_REQUEST_SCHEMA_ID
+        ),
         provider_class=authority.provider_class,
         data_egress_class=authority.data_egress_class,
         connection_type_id=authority.connection_type_id,
@@ -175,7 +198,7 @@ def record_model_invocation_started_event(
         selected_provider_id=context.selected_provider_id,
         selected_provider_plugin_id=context.selected_provider_plugin_id,
         selected_model_id=context.selected_model_id,
-        request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+        request_schema_id=context.request_schema_id,
         response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
         provider_class=context.provider_class,
         data_egress_class=context.data_egress_class,
@@ -272,7 +295,7 @@ def record_model_invocation_terminal_event_in_current_transaction(
         selected_provider_id=context.selected_provider_id,
         selected_provider_plugin_id=context.selected_provider_plugin_id,
         selected_model_id=context.selected_model_id,
-        request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+        request_schema_id=context.request_schema_id,
         response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
         provider_class=context.provider_class,
         data_egress_class=context.data_egress_class,
@@ -308,7 +331,10 @@ def _validate_terminal_metadata(
         raise ValueError("terminal_reason is not an accepted model invocation code.")
     if provider_error_type not in (None, MODEL_PROVIDER_ERROR_TYPE):
         raise ValueError("provider_error_type is not an accepted model invocation code.")
-    if provider_error_reason not in (None, MODEL_PROVIDER_FAILED_REASON):
+    if (
+        provider_error_reason is not None
+        and provider_failure_code_or_none(provider_error_reason) is None
+    ):
         raise ValueError("provider_error_reason is not an accepted model invocation code.")
     if response_error not in (None, MODEL_RESPONSE_ERROR_TYPE):
         raise ValueError("response_error is not an accepted model invocation code.")
@@ -411,7 +437,7 @@ def _provider_error_type_from_result(result: CapabilityProviderInvocationResult)
 def _provider_error_reason_from_result(result: CapabilityProviderInvocationResult) -> str | None:
     if terminal_state_from_result(result) != "failed":
         return None
-    return MODEL_PROVIDER_FAILED_REASON
+    return provider_failure_code_or_default(result.provider_error_reason)
 
 
 def _response_error_from_result(result: CapabilityProviderInvocationResult) -> str | None:

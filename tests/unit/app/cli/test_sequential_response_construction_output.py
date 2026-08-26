@@ -8,8 +8,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from branespace.app.cli import sequential_response_construction_output as output_module
-from branespace.app.cli.sequential_response_construction_output import (
+from branespace.app.cli.sequential import sequential_response_construction_output as output_module
+from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
     LocalCliSequentialResponseConstructionOutputReceipt,
     LocalCliSequentialResponseConstructionOutputState,

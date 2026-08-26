@@ -19,6 +19,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
     AgentRunContractValidationError,
+    agent_run_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
@@ -27,6 +28,11 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_COMPOSITE_MODEL,
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -62,6 +68,9 @@ MANIFEST_DIGEST_MISSING_REASON = (
 )
 MANIFEST_DIGEST_STALE_REASON = "activated manifest digest does not match selected provider plugin."
 REVALIDATION_DRIFT_REASON = "prepared agent run binding changed during revalidation."
+MODEL_CONTEXTUAL_CONTRACT_REASON = (
+    "model provider does not implement the contextual inference contract."
+)
 
 
 class AgentRunBindingError(ValueError):
@@ -121,6 +130,7 @@ def prepare_agent_run_binding(
     agent_provider_id: str | None,
     model_provider_id: str | None,
     model_id: str | None,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
 ) -> PreparedAgentRunBinding:
     """Derive a plugin-delegated agent/model binding from one runtime snapshot."""
     return _prepare_agent_run_binding(
@@ -129,6 +139,7 @@ def prepare_agent_run_binding(
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
         model_id=model_id,
+        execution_profile=execution_profile,
     )
 
 
@@ -139,6 +150,7 @@ def prepare_agent_run_surface_binding(
     agent_provider_id: str | None,
     model_provider_id: str | None,
     model_id: str | None,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
 ) -> PreparedAgentRunBinding:
     """Derive a direct local-operator binding from one runtime snapshot."""
     return _prepare_agent_run_binding(
@@ -147,6 +159,7 @@ def prepare_agent_run_surface_binding(
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
         model_id=model_id,
+        execution_profile=execution_profile,
     )
 
 
@@ -157,6 +170,7 @@ def _prepare_agent_run_binding(
     agent_provider_id: str | None,
     model_provider_id: str | None,
     model_id: str | None,
+    execution_profile: str,
 ) -> PreparedAgentRunBinding:
     """Derive one exact composed agent/model binding from one runtime snapshot."""
     if not isinstance(runtime_snapshot, PluginRuntimeLoadingResult):
@@ -206,6 +220,7 @@ def _prepare_agent_run_binding(
     runtime_requirement = _exact_runtime_requirement(
         runtime_snapshot=runtime_snapshot,
         agent_provider=agent_provider,
+        execution_profile=execution_profile,
     )
 
     model_provider = _selected_provider(
@@ -230,6 +245,19 @@ def _prepare_agent_run_binding(
         runtime_snapshot=runtime_snapshot,
         model_provider=model_provider,
     )
+    if agent_run_execution_profile_is_contextual(execution_profile):
+        contextual_sidecars = tuple(
+            sidecar
+            for sidecar in runtime_snapshot.provider_contract_sidecars
+            if sidecar.provider_id == model_provider.provider_id
+            and sidecar.provider_plugin_id == model_provider.provider_plugin_id
+            and sidecar.capability_name == MODEL_INFER_CAPABILITY_NAME
+            and sidecar.steward_plugin_id == MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
+            and sidecar.contract_id == MODEL_INFER_CONTEXTUAL_CONTRACT_ID
+            and sidecar.contract_digest == MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST
+        )
+        if len(contextual_sidecars) != 1:
+            raise AgentRunBindingError(MODEL_CONTEXTUAL_CONTRACT_REASON)
     if any(
         getattr(requirement, "provider_id", None) == model_provider.provider_id
         for requirement in runtime_snapshot.model_inference_downstream_requirements
@@ -272,12 +300,14 @@ def _prepare_agent_run_binding(
             selected_model_id=model_id,
             model_authority_scope_digest=model_authority_scope.digest,
             runtime_requirement_digest=runtime_requirement.digest,
+            execution_profile=execution_profile,
         )
         authority_scope = AgentRunAuthorityScope.from_parts(
             agent_provider_id=agent_provider.provider_id,
             agent_provider_plugin_id=agent_provider.provider_plugin_id,
             model_authority_scope=model_authority_scope,
             binding=binding,
+            execution_profile=execution_profile,
         )
     except (AgentRunContractValidationError, ModelInferenceAuthorityValidationError) as exc:
         raise AgentRunBindingError(str(exc)) from exc
@@ -309,6 +339,7 @@ def rederive_prepared_agent_run_binding(
         agent_provider_id=prepared.agent_provider_id,
         model_provider_id=prepared.model_provider_id,
         model_id=prepared.selected_model_id,
+        execution_profile=prepared.execution_profile,
     )
 
 
@@ -399,11 +430,13 @@ def _exact_runtime_requirement(
     *,
     runtime_snapshot: PluginRuntimeLoadingResult,
     agent_provider: ActiveCapabilityProviderDescriptor,
+    execution_profile: str,
 ) -> AgentRunModelRequirementDescriptor:
     matches = tuple(
         requirement
         for requirement in runtime_snapshot.agent_run_model_requirements
         if getattr(requirement, "provider_id", None) == agent_provider.provider_id
+        and getattr(requirement, "execution_profile", None) == execution_profile
     )
     if len(matches) != 1:
         raise AgentRunBindingError(RUNTIME_REQUIREMENT_MISSING_REASON)
@@ -414,7 +447,7 @@ def _exact_runtime_requirement(
         exact = AgentRunModelRequirementDescriptor(
             provider_id=agent_provider.provider_id,
             provider_plugin_id=agent_provider.provider_plugin_id,
-            execution_profile=AGENT_RUN_EXECUTION_PROFILE,
+            execution_profile=execution_profile,
         )
     except (TypeError, ValueError) as exc:
         raise AgentRunBindingError(RUNTIME_REQUIREMENT_STALE_REASON) from exc

@@ -38,6 +38,9 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.construction_flows.primitives import (
+    CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
@@ -63,6 +66,7 @@ _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
         AGENT_RUN_CAPABILITY_NAME,
         AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
         COMPUTER_EXECUTE_CAPABILITY_NAME,
+        CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,
         MEMORY_REVECTORIZE_CAPABILITY_NAME,

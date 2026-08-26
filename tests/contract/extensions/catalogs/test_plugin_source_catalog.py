@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -64,6 +65,7 @@ CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.artifact.has_content_obje
 CORE_CONVERSATIONS_PLUGIN_ID = "ai.branespace.core.conversations"
 CORE_CONVERSATION_BRANE_TYPE = "core.conversation"
 CORE_MESSAGE_BRANE_TYPE = "core.message"
+CORE_CONVERSATION_TURN_BRANE_TYPE = "core.conversation.turn"
 CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE = "core.conversation.has_message"
 CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.message.has_content_object"
 CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE = (
@@ -81,6 +83,32 @@ CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE = (
 )
 CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE = (
     "core.model_invocation.requested_capability_invocation"
+)
+CORE_CONVERSATION_TURN_RELATION_TYPES = (
+    "core.conversation.has_turn",
+    "core.conversation.turn.submitted_message",
+    "core.conversation.turn.generated_message",
+    "core.conversation.turn.executed_as_agent_run",
+    "core.message.generated_by_agent_run",
+    "core.conversation.turn.input_artifact_version",
+)
+CORE_CONVERSATION_EVENT_TYPES = (
+    "kernel.conversation.session.renamed",
+    "kernel.conversation.session.archived",
+    "kernel.conversation.session.restored",
+    "kernel.conversation.turn.accepted",
+    "kernel.conversation.turn.dispatch_started",
+    "kernel.conversation.turn.cancellation_requested",
+    "kernel.conversation.turn.cancelled",
+    "kernel.conversation.turn.context_selected",
+    "kernel.conversation.turn.completed",
+    "kernel.conversation.turn.failed",
+    "kernel.conversation.turn.outcome_unknown",
+)
+CORE_CONVERSATION_PROJECTIONS = (
+    "conversation_agent_turns",
+    "conversation_agent_sessions",
+    "conversation_agent_turn_attachments",
 )
 CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
     "core.model_invocation.delegated_model_inference"
@@ -147,6 +175,49 @@ class PluginSourceCatalogTests(unittest.TestCase):
             ["ai.branespace.m", "ai.branespace.a", "ai.branespace.z"],
         )
 
+    def test_discovery_uses_canonical_filesystem_identity_for_equivalent_roots(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            manifest_path = root / "fixture.plugin" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.fixture.canonical_source",
+            )
+            relative_root = Path(os.path.relpath(root, Path.cwd()))
+
+            discovery = discover_source_plugins((relative_root, root))
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(discovery.records), 1)
+        self.assertEqual(discovery.records[0].source_root, str(root.resolve()))
+        self.assertEqual(
+            discovery.records[0].manifest_path,
+            str(manifest_path.resolve()),
+        )
+
+    def test_discovery_rejects_manifest_symlink_that_escapes_explicit_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            root = base / "plugins"
+            external_manifest = base / "external" / "plugin.json"
+            write_manifest(
+                external_manifest,
+                plugin_id="ai.branespace.fixture.outside_source_root",
+            )
+            linked_plugin_dir = root / "linked.plugin"
+            linked_plugin_dir.parent.mkdir(parents=True)
+            linked_plugin_dir.symlink_to(external_manifest.parent, target_is_directory=True)
+
+            discovery = discover_source_plugins((root,))
+
+        self.assertEqual(discovery.records, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(discovery.errors), 1)
+        self.assertIn("resolves outside source root", discovery.errors[0].message)
+
     def test_invalid_manifests_are_collected_as_clean_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "plugins"
@@ -159,7 +230,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(discovery.records, ())
         self.assertEqual(discovery.conflicts, ())
         self.assertEqual(len(discovery.errors), 1)
-        self.assertEqual(discovery.errors[0].manifest_path, str(invalid_manifest))
+        self.assertEqual(
+            discovery.errors[0].manifest_path,
+            str(invalid_manifest.resolve()),
+        )
         self.assertIn("plugin manifest must be a JSON object", discovery.errors[0].message)
 
     def test_duplicate_canonical_ids_are_collected_as_conflicts(self) -> None:
@@ -283,7 +357,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIsNone(candidate.validation_error)
         self.assertEqual(
             candidate.missing_migration_paths,
-            (str(manifest_path.parent / "migrations" / "001_init.sql"),),
+            (str((manifest_path.parent / "migrations" / "001_init.sql").resolve()),),
         )
 
     def test_activation_candidate_accepts_existing_declared_migration_file(self) -> None:
@@ -394,10 +468,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
 
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(len(manifest.capabilities.contracts), 2)
+        self.assertEqual(len(manifest.capabilities.contracts), 3)
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
-            ("model.infer.v1", "model.embed.v1"),
+            ("model.infer.v1", "model.infer.contextual.v1", "model.embed.v1"),
         )
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.brane_types, ())
@@ -449,7 +523,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             MODEL_INFER_CAPABILITY,
         )
         self.assertEqual(declarations, ())
-        self.assertEqual(capability_contract_catalog.package_count(), 2)
+        self.assertEqual(capability_contract_catalog.package_count(), 3)
         packages_by_id = {
             package.contract_id: package for package in capability_contract_catalog.packages()
         }
@@ -649,6 +723,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             (
                 CORE_CONVERSATION_BRANE_TYPE,
                 CORE_MESSAGE_BRANE_TYPE,
+                CORE_CONVERSATION_TURN_BRANE_TYPE,
             ),
         )
         self.assertEqual(
@@ -662,10 +737,11 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 CORE_MESSAGE_AUTHORED_BY_RELATION_TYPE,
                 CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
                 CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+                *CORE_CONVERSATION_TURN_RELATION_TYPES,
             ),
         )
-        self.assertEqual(manifest.event_types, ())
-        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.event_types, CORE_CONVERSATION_EVENT_TYPES)
+        self.assertEqual(manifest.projections, CORE_CONVERSATION_PROJECTIONS)
         self.assertEqual(manifest.streams, ())
         self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
@@ -683,6 +759,11 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 (
                     PluginContractKind.BRANE_TYPE,
                     CORE_MESSAGE_BRANE_TYPE,
+                    CORE_CONVERSATIONS_PLUGIN_ID,
+                ),
+                (
+                    PluginContractKind.BRANE_TYPE,
+                    CORE_CONVERSATION_TURN_BRANE_TYPE,
                     CORE_CONVERSATIONS_PLUGIN_ID,
                 ),
                 (
@@ -725,17 +806,43 @@ class PluginSourceCatalogTests(unittest.TestCase):
                     CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
                     CORE_CONVERSATIONS_PLUGIN_ID,
                 ),
+                *[
+                    (
+                        PluginContractKind.RELATION_TYPE,
+                        relation_type,
+                        CORE_CONVERSATIONS_PLUGIN_ID,
+                    )
+                    for relation_type in CORE_CONVERSATION_TURN_RELATION_TYPES
+                ],
+                *[
+                    (
+                        PluginContractKind.EVENT_TYPE,
+                        event_type,
+                        CORE_CONVERSATIONS_PLUGIN_ID,
+                    )
+                    for event_type in CORE_CONVERSATION_EVENT_TYPES
+                ],
+                *[
+                    (
+                        PluginContractKind.PROJECTION,
+                        projection,
+                        CORE_CONVERSATIONS_PLUGIN_ID,
+                    )
+                    for projection in CORE_CONVERSATION_PROJECTIONS
+                ],
             ],
         )
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 2)
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 8)
-        for kind in (
-            PluginContractKind.EVENT_TYPE,
-            PluginContractKind.PROJECTION,
-            PluginContractKind.STREAM,
-        ):
-            with self.subTest(kind=kind):
-                self.assertEqual(contract_catalog.count_for_kind(kind), 0)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 3)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 14)
+        self.assertEqual(
+            contract_catalog.count_for_kind(PluginContractKind.EVENT_TYPE),
+            len(CORE_CONVERSATION_EVENT_TYPES),
+        )
+        self.assertEqual(
+            contract_catalog.count_for_kind(PluginContractKind.PROJECTION),
+            len(CORE_CONVERSATION_PROJECTIONS),
+        )
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.STREAM), 0)
 
 
 def write_manifest(

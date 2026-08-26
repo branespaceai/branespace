@@ -15,9 +15,7 @@ class PluginLifecycleIdentityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     expected_source_version: str | None = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")
-    expected_source_manifest_digest: str | None = Field(
-        pattern=r"^sha256:[0-9a-f]{64}$"
-    )
+    expected_source_manifest_digest: str | None = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     expected_lifecycle_version: str | None = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")
     expected_lifecycle_state: Literal["installed", "enabled", "disabled"] | None
 
@@ -104,7 +102,5 @@ class PluginActivationCommandResponse(BaseModel):
             runtime_artifact_revision=projection.runtime_artifact_revision,
             failure_code=projection.failure_code,
             failure_detail=projection.failure_detail,
-            runtime_restart_required=(
-                projection.activated and not projection.already_activated
-            ),
+            runtime_restart_required=(projection.activated and not projection.already_activated),
         )

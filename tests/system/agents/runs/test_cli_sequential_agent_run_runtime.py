@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.cli import sequential_agent_run_runtime as runtime_module
+from branespace.app.cli.sequential import sequential_agent_run_runtime as runtime_module
 from branespace.app.services.agent_runs.sequential import (
     execution_command_projection as projection_module,
 )

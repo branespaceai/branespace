@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+class AgentSessionEndpointError(RuntimeError):
+    pass
+
+
+class AgentSessionEndpointRejected(AgentSessionEndpointError):
+    pass
+
+
+class AgentSessionEndpointNotFound(AgentSessionEndpointRejected):
+    pass
+
+
+class AgentSessionEndpointBusy(AgentSessionEndpointRejected):
+    pass
+
+
+class AgentSessionEndpointUnavailable(AgentSessionEndpointError):
+    pass
+
+
+class AgentSessionEndpointOutcomeUnknown(AgentSessionEndpointUnavailable):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionSelectionProjection:
+    preset_id: str
+    preset_revision: str
+    preset_display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionAttachmentSelection:
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionAttachmentProjection:
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionTurnProjection:
+    turn_id: str
+    session_id: str
+    state: str
+    revision: int
+    selection: AgentSessionSelectionProjection
+    submitted_message_id: str
+    submitted_text_blocks: tuple[str, ...]
+    submitted_content_error: str | None
+    attachments: tuple[AgentSessionAttachmentProjection, ...]
+    attachment_egress_confirmed: bool
+    output_message_id: str | None
+    output_text_blocks: tuple[str, ...]
+    output_content_error: str | None
+    agent_run_invocation_id: str | None
+    job_id: str | None
+    run_id: str | None
+    move_id: str | None
+    reason_code: str
+    reason: str
+    provider_failure_code: str | None
+    accepted_event_sequence: int
+    latest_event_sequence: int
+    created_at: str
+    updated_at: str
+    started_at: str | None
+    terminal_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionSummaryProjection:
+    session_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    turn_count: int
+    latest_turn_id: str | None
+    latest_turn_state: str | None
+    active_turn_id: str | None
+    active_turn_state: str | None
+    archived: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionProjection:
+    summary: AgentSessionSummaryProjection
+    turns: tuple[AgentSessionTurnProjection, ...]
+    has_more: bool
+    next_cursor: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionCreateProjection:
+    session: AgentSessionSummaryProjection
+    duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionTurnSubmissionProjection:
+    turn: AgentSessionTurnProjection
+    duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionMutationProjection:
+    session: AgentSessionSummaryProjection
+    duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionTurnCancellationProjection:
+    turn: AgentSessionTurnProjection
+    duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionActivityProjection:
+    session_id: str
+    turn_id: str
+    sequence: int
+    timestamp: str
+    kind: str
+    source_class: str
+    payload: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionCorpusRevisionProjection:
+    revision: int
+
+
+class AgentSessionEndpoint(Protocol):
+    def corpus_revision(self) -> AgentSessionCorpusRevisionProjection: ...
+
+    def create(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionCreateProjection: ...
+
+    def list(
+        self,
+        *,
+        limit: int,
+        include_archived: bool,
+    ) -> tuple[AgentSessionSummaryProjection, ...]: ...
+
+    def rename(
+        self,
+        *,
+        session_id: str,
+        title: str,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionMutationProjection: ...
+
+    def archive(
+        self,
+        *,
+        session_id: str,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionMutationProjection: ...
+
+    def restore(
+        self,
+        *,
+        session_id: str,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionMutationProjection: ...
+
+    def get(
+        self,
+        *,
+        session_id: str,
+        limit: int,
+        after_sequence: int | None,
+    ) -> AgentSessionProjection: ...
+
+    def get_turn(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+    ) -> AgentSessionTurnProjection: ...
+
+    def submit_turn(
+        self,
+        *,
+        session_id: str,
+        preset_id: str,
+        preset_revision: str,
+        model_id: str | None,
+        text_blocks: tuple[str, ...],
+        attachments: tuple[AgentSessionAttachmentSelection, ...] = (),
+        attachment_egress_confirmed: bool = False,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionTurnSubmissionProjection: ...
+
+    def cancel_turn(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionTurnCancellationProjection: ...
+
+    def activity_snapshot(
+        self,
+        *,
+        session_id: str,
+        after_by_turn: Mapping[str, int],
+    ) -> tuple[AgentSessionActivityProjection, ...]: ...

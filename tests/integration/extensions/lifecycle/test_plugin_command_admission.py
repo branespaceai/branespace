@@ -54,7 +54,9 @@ class PluginCommandAdmissionTests(unittest.TestCase):
             )
 
             self.assertEqual(result.plugin_id, PLUGIN_ID)
-            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED})
+            self.assertEqual(
+                lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED}
+            )
             self.assertEqual(event_types(app_home), ("kernel.plugin.installed",))
 
     def test_enable_admits_http_origin_through_the_existing_command(self) -> None:
@@ -79,9 +81,7 @@ class PluginCommandAdmissionTests(unittest.TestCase):
                 command_origin=HTTP_ORIGIN,
             )
 
-            self.assertEqual(
-                lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED}
-            )
+            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
             self.assertTrue(result.changed)
             self.assertEqual(event_types(app_home), ("kernel.plugin.enabled",))
 
@@ -207,6 +207,10 @@ def install_lifecycle_record(
     manifest_path: Path,
     state: PluginLifecycleState,
 ) -> None:
+    source_root = source_root.resolve(strict=True)
+    manifest_path = manifest_path.resolve(strict=True)
+    if not manifest_path.is_file() or not manifest_path.is_relative_to(source_root):
+        raise ValueError("fixture manifest must be a file inside its source root")
     with closing(connect_database(database_path(app_home))) as connection:
         store = SQLitePluginLifecycleStore(connection)
         store.install(

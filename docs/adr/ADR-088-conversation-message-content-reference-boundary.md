@@ -6,6 +6,18 @@ Date: 2026-07-05
 
 Accepted
 
+Amended by ADR-134 on 2026-08-22 to reuse `core.conversation` as the public
+durable agent-session identity and to group object-backed messages through a
+separate canonical turn brane without creating a transcript table.
+
+Amended by ADR-140 on 2026-08-24. The old bounded-window rule admitted only
+ordinary traversal inside one conversation. The new rule lets the exact
+`spatial.semantic_neighborhood.rank` provider observe a host-sealed bounded
+set of completed canonical text messages and return a transient read-only
+cross-session ranking. Message, content-object, membership, and event truth;
+explicit content reveal; and per-conversation window semantics remain
+unchanged.
+
 ## Context
 
 branespace needs durable conversations without turning the substrate into a

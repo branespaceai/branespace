@@ -36,7 +36,7 @@ from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.agent_run_composition_presets import (
+from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
 
@@ -178,7 +178,9 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 self.assertFalse(connection.in_transaction)
 
     def test_migration_is_discovered_once_with_family_specific_tables(self) -> None:
-        migrations = tuple(migration for migration in load_migrations() if migration.version == "0016")
+        migrations = tuple(
+            migration for migration in load_migrations() if migration.version == "0016"
+        )
         self.assertEqual(len(migrations), 1)
         self.assertEqual(migrations[0].name, "agent_run_model_only_composition_presets")
 

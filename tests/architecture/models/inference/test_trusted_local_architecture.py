@@ -20,11 +20,69 @@ from tests.support.architecture.python_ast import (
 from tests.support.architecture.web_shell import (
     shell_web_source_map,
 )
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+
+_CONVERSATION_IDENTITY_TERMS = frozenset(("conversation_id", "message_id"))
+_SPATIAL_PROVIDER_AND_MESSAGE_TERMS = frozenset(("default_provider_id", "message_id"))
+_GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
+    (("branespace", "app", "server", "features", "agent_sessions"), _CONVERSATION_IDENTITY_TERMS),
+    (("branespace", "app", "server", "features", "agent_runs"), _CONVERSATION_IDENTITY_TERMS),
+    (("branespace", "app", "services", "agent_runs"), _CONVERSATION_IDENTITY_TERMS),
+    (("branespace", "app", "services", "agent_sessions"), _CONVERSATION_IDENTITY_TERMS),
+    (("branespace", "app", "services", "conversations"), _CONVERSATION_IDENTITY_TERMS),
+    (
+        ("branespace", "app", "services", "local_access", "http_agent_runs"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "data_layer", "sqlite", "conversation_agent_turns"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "kernel", "domain", "agents", "session_turns.py"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "surfaces", "http", "features", "agent_sessions"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "surfaces", "http", "features", "agent_runs"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "app", "services", "spatial_semantic_neighborhoods"),
+        _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
+    ),
+    (
+        ("branespace", "data_layer", "sqlite", "spatial_semantic_neighborhoods"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "kernel", "domain", "spatial"),
+        _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
+    ),
+    (
+        ("branespace", "plugin_api", "contracts", "spatial"),
+        _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
+    ),
+    (
+        ("plugins", "core.spatial_semantics", "plugin.json"),
+        frozenset(("message_id",)),
+    ),
+)
+
+
+def _is_governed_model_inference_scan_reference(relative: Path, term: str) -> bool:
+    return any(
+        term in admitted_terms and relative.parts[: len(prefix)] == prefix
+        for prefix, admitted_terms in _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES
+    )
 
 
 class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
     def test_model_inference_cli_does_not_accept_raw_payload_or_defaults(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "agents.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py"
         source = cli_path.read_text(encoding="utf-8")
         command_start = source.index(
             'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
@@ -124,6 +182,15 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             if "generated" in Path(relative_path).parts:
                 continue
+            if relative_path in {
+                "bridge/agenticClient.ts",
+                "bridge/agenticProfileProjections.ts",
+            }:
+                # ADR-127 and the bounded ADR-040/079/116 amendments admit the
+                # Agent Run bridge and its strict projection parser. Neutralize
+                # only their exact capability constant names; direct
+                # model-infer route strings remain forbidden.
+                source = source.replace("MODEL_INFER_CAPABILITY", "GENERIC_CAPABILITY")
             normalized_source = source.casefold()
             if any(term.casefold() in normalized_source for term in web_shell_terms):
                 offenders.append(str(Path("shell") / "web" / "src" / relative_path))
@@ -161,17 +228,25 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 source = path.read_text(encoding="utf-8", errors="ignore")
                 if relative.parts[:3] == ("branespace", "app", "cli"):
                     source = source_without_trusted_local_conversation_cli_blocks(source)
+                if relative.parts[:5] == (
+                    "branespace",
+                    "app",
+                    "services",
+                    "models",
+                    "provider_account_catalog",
+                ):
+                    # ADR-131 admits only this explicitly named transient catalog.
+                    source = source.replace("MODEL_CATALOG", "ACCOUNT_LISTING")
+                    source = source.replace("model_catalog", "account_listing")
+                    source = source.replace("model catalog", "account listing")
+                if relative == Path("branespace/app/cli/commands/agents.py"):
+                    source = source.replace(
+                        "Perform one bounded provider-account model catalog read.",
+                        "Perform one bounded provider-account listing read.",
+                    )
                 text = source.casefold()
                 for term in forbidden_terms:
-                    if term in {"conversation_id", "message_id"} and (
-                        relative.parts[:4]
-                        == (
-                            "branespace",
-                            "app",
-                            "services",
-                            "conversations",
-                        )
-                    ):
+                    if _is_governed_model_inference_scan_reference(relative, term):
                         continue
                     if term in text:
                         offenders.append(f"{relative} contains {term}")
@@ -181,7 +256,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
 
 class LocalModelCallerArchitectureTests(unittest.TestCase):
     def test_local_model_caller_manifest_remains_source_only(self) -> None:
-        plugin_dir = PROJECT_ROOT / "plugins" / "core.local_model_caller"
+        plugin_dir = CONFORMANCE_PLUGIN_SOURCE_ROOT / "core.local_model_caller"
         manifest_path = plugin_dir / "plugin.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
@@ -207,7 +282,7 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "data_layer",
             HTTP_SURFACE_ROOT,
             PROJECT_ROOT / "shell" / "web",
-            *sorted((PROJECT_ROOT / "plugins").glob("provider.*")),
+            *sorted(CONFORMANCE_PLUGIN_SOURCE_ROOT.glob("provider.*")),
         )
         forbidden_terms = (
             "ai.branespace.core.local_model_caller",
@@ -245,7 +320,9 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
         self.assertNotIn("ai.branespace.core.local_model_caller", source)
 
     def test_model_commands_still_require_explicit_caller_id(self) -> None:
-        source = (PACKAGE_ROOT / "app" / "cli" / "agents.py").read_text(encoding="utf-8")
+        source = (PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py").read_text(
+            encoding="utf-8"
+        )
         model_start = source.index(
             'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
         )
@@ -276,44 +353,12 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
 
         self.assertEqual(missing_required_caller_id, [])
 
-    def test_openai_smoke_path_uses_real_local_model_caller_not_fixture_runtime(
-        self,
-    ) -> None:
-        source = (
-            PROJECT_ROOT / "tests/integration/models/providers/test_openai_provider_invocation.py"
-        ).read_text(encoding="utf-8")
-        smoke_start = source.index(
-            "def test_local_model_caller_openai_smoke_path_uses_connections_authority_and_events"
-        )
-        smoke_end = source.index(
-            "def test_openai_runtime_records_started_before_http_and_completed_after_success",
-            smoke_start,
-        )
-        smoke_block = source[smoke_start:smoke_end]
-
-        required_terms = (
-            "LOCAL_MODEL_CALLER_PLUGIN_ID",
-            "activate_local_model_caller(app_home)",
-            "onboard_connection(",
-            "grant_model_inference_authority(",
-            "invoke_local_model_inference(",
-        )
-        forbidden_terms = (
-            "OPENAI_CALLER_PLUGIN_ID",
-            "write_openai_caller_fixture",
-            "activate_openai_caller_fixture",
-            "invoke_model_inference_with_trace(",
-        )
-
-        self.assertEqual([term for term in required_terms if term not in smoke_block], [])
-        self.assertEqual([term for term in forbidden_terms if term in smoke_block], [])
-
 
 class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
     def test_model_authority_command_does_not_accept_raw_scope_or_derived_fields(
         self,
     ) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "agents.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py"
         source = cli_path.read_text(encoding="utf-8")
         authority_start = source.index(
             "model_inference_authority_parser = model_inference_subcommands.add_parser("
@@ -409,7 +454,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_model_authority_adds_no_http_or_web_shell_mutation_surface(
+    def test_model_authority_http_surface_is_fixed_to_exact_agent_run_composition(
         self,
     ) -> None:
         route_terms = (
@@ -421,7 +466,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
             "grant-model-authority",
             "revoke-model-authority",
         )
-        offenders = []
+        observed_routes = []
 
         for path in sorted(HTTP_SURFACE_ROOT.rglob("*.py")):
             if "__pycache__" in path.parts:
@@ -429,18 +474,61 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
             for route_path, method in sorted(registered_http_mutating_route_path_methods(path)):
                 normalized_route_path = route_path.casefold()
                 if any(term in normalized_route_path for term in route_terms):
-                    offenders.append(
+                    observed_routes.append(
                         f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
                     )
 
+        observed_shell_files = []
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             if "generated" in Path(relative_path).parts:
                 continue
             normalized_source = source.casefold()
             if any(term in normalized_source for term in route_terms):
-                offenders.append(str(Path("shell") / "web" / "src" / relative_path))
+                observed_shell_files.append(str(Path("shell") / "web" / "src" / relative_path))
 
-        self.assertEqual(offenders, [])
+        self.assertEqual(
+            observed_routes,
+            [
+                "branespace/surfaces/http/features/agent_runs/model_only_routes.py "
+                "registers delete /api/v1/agent-runs/model-authority",
+                "branespace/surfaces/http/features/agent_runs/model_only_routes.py "
+                "registers put /api/v1/agent-runs/model-authority",
+            ],
+        )
+        self.assertEqual(
+            observed_shell_files,
+            [
+                "shell/web/src/bridge/agenticClient.ts",
+                "shell/web/src/bridge/agenticProfileProjections.ts",
+            ],
+        )
+        request_schema = (HTTP_SURFACE_ROOT / "features" / "agent_runs" / "schemas.py").read_text(
+            encoding="utf-8"
+        )
+        request_start = request_schema.index("class AgentRunModelAuthorityRequest")
+        request_end = request_schema.index(
+            "class AgentRunModelAuthorityGrantResponse",
+            request_start,
+        )
+        request_block = request_schema[request_start:request_end]
+        self.assertEqual(
+            [
+                term
+                for term in (
+                    "caller_plugin_id",
+                    "risk_class",
+                    "provider_class",
+                    "data_egress_class",
+                    "connection_type_id",
+                    "authority_scope",
+                    "authority_scope_digest",
+                    "command_origin",
+                    "actor_id",
+                )
+                if term in request_block
+            ],
+            [],
+        )
 
     def test_model_authority_adds_no_assistant_defaults_catalogs_or_prompt_output_store(
         self,
@@ -475,17 +563,25 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                 source = path.read_text(encoding="utf-8", errors="ignore")
                 if relative.parts[:3] == ("branespace", "app", "cli"):
                     source = source_without_trusted_local_conversation_cli_blocks(source)
+                if relative.parts[:5] == (
+                    "branespace",
+                    "app",
+                    "services",
+                    "models",
+                    "provider_account_catalog",
+                ):
+                    # ADR-131 admits only this explicitly named transient catalog.
+                    source = source.replace("MODEL_CATALOG", "ACCOUNT_LISTING")
+                    source = source.replace("model_catalog", "account_listing")
+                    source = source.replace("model catalog", "account listing")
+                if relative == Path("branespace/app/cli/commands/agents.py"):
+                    source = source.replace(
+                        "Perform one bounded provider-account model catalog read.",
+                        "Perform one bounded provider-account listing read.",
+                    )
                 text = source.casefold()
                 for term in forbidden_terms:
-                    if term in {"conversation_id", "message_id"} and (
-                        relative.parts[:4]
-                        == (
-                            "branespace",
-                            "app",
-                            "services",
-                            "conversations",
-                        )
-                    ):
+                    if _is_governed_model_inference_scan_reference(relative, term):
                         continue
                     if term in text:
                         offenders.append(f"{relative} contains {term}")

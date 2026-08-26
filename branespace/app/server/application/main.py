@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
+import os
 from collections.abc import Iterable
+from contextlib import suppress
 from importlib.util import find_spec
 from pathlib import Path
+from types import FrameType
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -14,6 +18,7 @@ from branespace.app.server.features.agent_run_composition_presets.composition im
 )
 from branespace.app.server.features.agent_runs.composition import (
     AppAgentRunCommand,
+    AppAgentRunModelAuthorityEndpoint,
     AppMemoryAwareAgentRunCommand,
 )
 from branespace.app.server.features.agent_runs.sequential_composition import (
@@ -22,6 +27,11 @@ from branespace.app.server.features.agent_runs.sequential_composition import (
 from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
+from branespace.app.server.features.agent_sessions import (
+    AgentSessionWorker,
+    AppAgentSessionEndpoint,
+)
+from branespace.app.server.features.artifacts.composition import AppArtifactImportEndpoint
 from branespace.app.server.features.capabilities.composition import (
     AppCapabilityCatalogReader,
     AppCapabilityInvocationCommand,
@@ -35,13 +45,23 @@ from branespace.app.server.features.computer_executions.composition import (
 from branespace.app.server.features.connections.composition import AppConnectionCommand
 from branespace.app.server.features.local_access.composition import (
     AppShellAuthorityHandoffCommand,
+    AppShellSessionReattachmentCommand,
     AppWebShellPresenterBootstrapCommand,
 )
 from branespace.app.server.features.memory.composition import (
     AppMemoryRevectorizationEndpoint,
 )
-from branespace.app.server.features.models.composition import AppModelProviderOptionsReader
-from branespace.app.server.features.onboarding.composition import AppOnboardingReader
+from branespace.app.server.features.model_embedding_target_presets.composition import (
+    AppModelEmbeddingTargetPresetEndpoint,
+)
+from branespace.app.server.features.models.composition import (
+    AppModelProviderAccountCatalogReader,
+    AppModelProviderOptionsReader,
+)
+from branespace.app.server.features.onboarding.composition import (
+    AppOnboardingCommand,
+    AppOnboardingReader,
+)
 from branespace.app.server.features.permissions.composition import (
     AppPermissionDecisionReader,
     AppPermissionGrantAuditReader,
@@ -60,11 +80,20 @@ from branespace.app.server.features.plugin_management.composition import (
 from branespace.app.server.features.plugin_management.settings_schemas import (
     AppPluginSettingsSchemaCatalogReader,
 )
+from branespace.app.server.features.plugin_registry_sources.composition import (
+    AppPluginRegistrySourceEndpoint,
+)
 from branespace.app.server.features.plugin_runtime.composition import (
     AppPluginRuntimeInspectionReader,
     AppPluginRuntimeObservationRecorder,
 )
 from branespace.app.server.features.secrets.composition import AppSecretCommand
+from branespace.app.server.features.sequential_agent_run_composition_presets import (
+    AppSequentialAgentRunCompositionPresetEndpoint,
+)
+from branespace.app.server.features.spatial_semantic_neighborhoods.composition import (
+    AppSpatialSemanticNeighborhoodEndpoint,
+)
 from branespace.app.server.features.substrate_inspection.composition import (
     AppBraneRegistryReader,
     AppEventLedgerReader,
@@ -100,6 +129,11 @@ from branespace.app.services.agent_runs.sequential.sqlite_http_command_metadata 
 from branespace.app.services.agent_runs.sequential.sqlite_http_response_construction_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
+from branespace.app.services.agent_sessions import (
+    AgentSessionActivityHub,
+    AgentSessionService,
+    read_agent_session_turn_provider_failure_code,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
@@ -114,6 +148,9 @@ from branespace.app.services.local_access.shell_authority_handoff import (
     generate_shell_authority_handoff_code,
     require_url_safe_handoff_code,
 )
+from branespace.app.services.local_access.shell_session_reattachment import (
+    InMemoryShellSessionReattachmentRegistry,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -122,6 +159,9 @@ from branespace.app.services.local_access.web_shell_presenter import (
 )
 from branespace.app.services.memory.revectorizations.wake_worker import (
     MemoryRevectorizationWakeWorker,
+)
+from branespace.app.services.plugin_registry_sources import (
+    plugin_registry_source_recommendation_from_environment,
 )
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeInspectionResult,
@@ -167,9 +207,11 @@ def create_server_app(
     enable_local_shell_authority_handoff: bool = False,
     local_shell_authority_handoff_shell_url: str | None = None,
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
+    request_drain_signal: asyncio.Event | None = None,
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
+    registry_recommendation = plugin_registry_source_recommendation_from_environment(os.environ)
     if local_shell_authority_handoff_shell_url is not None:
         _require_valid_shell_authority_handoff_shell_url(local_shell_authority_handoff_shell_url)
     should_create_shell_authority_handoff = (
@@ -180,7 +222,6 @@ def create_server_app(
         plugin_source_roots=source_roots,
         observation_recorder=AppPluginRuntimeObservationRecorder(app_home=app_home),
     )
-    runtime_inspection = mounted_runtime.runtime_inspection
     memory_revectorization_wake_worker = MemoryRevectorizationWakeWorker(
         app_home=app_home,
         plugin_source_roots=source_roots,
@@ -214,10 +255,46 @@ def create_server_app(
         expected_token=authority_token,
         authority_scope=authority_scope,
     )
+    agent_run_command = AppAgentRunCommand(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        runtime_loading_result=mounted_runtime,
+    )
+    agent_session_service = AgentSessionService(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+    )
+    agent_session_activity_hub = AgentSessionActivityHub()
+    agent_session_worker = (
+        AgentSessionWorker(
+            service=agent_session_service,
+            command=agent_run_command,
+            authority_scope=authority_scope,
+            generation_id=mounted_runtime.computer_resources.host_generation_id,
+            activity_hub=agent_session_activity_hub,
+        )
+        if (
+            database_inspection.exists
+            and database_inspection.reachable
+            and database_inspection.migration_problem is None
+        )
+        else None
+    )
+    agent_session_endpoint = AppAgentSessionEndpoint(
+        service=agent_session_service,
+        worker=agent_session_worker,
+        activity_hub=agent_session_activity_hub,
+        provider_failure_code_reader=lambda turn: read_agent_session_turn_provider_failure_code(
+            app_home=app_home,
+            turn=turn,
+        ),
+    )
     shell_authority_handoff_command = None
     shell_authority_handoff_url = None
     web_shell_presenter_bootstrap_command = None
     web_shell_presenter_registry = None
+    shell_session_reattachment_command = None
+    shell_session_reattachment_registry = None
     trusted_shell_origin = None
     if should_create_shell_authority_handoff:
         handoff_code = _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
@@ -248,6 +325,18 @@ def create_server_app(
                 shell_origin=trusted_shell_origin,
                 actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
                 host_generation_id=host_generation_id,
+            )
+            shell_session_reattachment_registry = InMemoryShellSessionReattachmentRegistry(
+                authority_token=authority_token,
+                presenter_registry=web_shell_presenter_registry,
+                shell_origin=trusted_shell_origin,
+                actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
+                authority_scope=authority_scope,
+                host_generation_id=host_generation_id,
+            )
+            shell_session_reattachment_command = AppShellSessionReattachmentCommand(
+                registry=shell_session_reattachment_registry,
+                shell_origin=trusted_shell_origin,
             )
             shell_authority_handoff_url = shell_authority_handoff_launch_url(
                 shell_url=local_shell_authority_handoff_shell_url,
@@ -324,6 +413,8 @@ def create_server_app(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
         memory_wake_worker=memory_wake_worker,
+        agent_session_worker=agent_session_worker,
+        web_shell_reattachment_registry=shell_session_reattachment_registry,
         web_shell_presenter_registry=web_shell_presenter_registry,
         sequential_http_challenge_custody=sequential_http_challenge_custody,
         sequential_http_execution_lanes=sequential_http_execution_lanes,
@@ -332,25 +423,44 @@ def create_server_app(
         status_service=local_status_service(
             app_home,
             plugin_source_roots=source_roots,
-            runtime_inspection=runtime_inspection,
+            runtime_inspection_reader=lambda: mounted_runtime.runtime_inspection,
         ),
         lifespan_startup_service=lifespan_service,
+        request_drain_signal=request_drain_signal,
         local_http_command_authority_verifier=local_http_command_authority_verifier,
         shell_authority_handoff_command=shell_authority_handoff_command,
+        shell_session_reattachment_command=shell_session_reattachment_command,
         web_shell_presenter_bootstrap_command=web_shell_presenter_bootstrap_command,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),
-        agent_run_command=AppAgentRunCommand(
+        agent_run_command=agent_run_command,
+        agent_session_endpoint=agent_session_endpoint,
+        agent_run_model_authority_endpoint=AppAgentRunModelAuthorityEndpoint(
             app_home=app_home,
-            plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime.loading_result,
+            runtime_snapshot=mounted_runtime,
         ),
         agent_run_composition_preset_endpoint=AppAgentRunCompositionPresetEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_snapshot=mounted_runtime.loading_result,
+            runtime_snapshot=mounted_runtime,
+        ),
+        sequential_agent_run_composition_preset_endpoint=(
+            AppSequentialAgentRunCompositionPresetEndpoint(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+        ),
+        artifact_import_endpoint=AppArtifactImportEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
+        model_embedding_target_preset_endpoint=AppModelEmbeddingTargetPresetEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_snapshot=mounted_runtime,
         ),
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
         capability_catalog_reader=AppCapabilityCatalogReader(
@@ -359,18 +469,18 @@ def create_server_app(
         capability_invocation_command=AppCapabilityInvocationCommand(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime.loading_result,
+            runtime_loading_result=mounted_runtime,
         ),
         capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime.loading_result,
+            runtime_loading_result=mounted_runtime,
         ),
         local_http_capability_invocation_preflight_reader=(
             AppLocalHttpCapabilityInvocationPreflightReader(
                 app_home=app_home,
                 plugin_source_roots=source_roots,
-                runtime_loading_result=mounted_runtime.loading_result,
+                runtime_loading_result=mounted_runtime,
             )
         ),
         capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
@@ -398,21 +508,31 @@ def create_server_app(
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
         ),
+        model_provider_account_catalog_reader=AppModelProviderAccountCatalogReader(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+        ),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
         onboarding_reader=AppOnboardingReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loaded_plugin_ids=runtime_loaded_plugin_ids(runtime_inspection),
+            mounted_runtime=mounted_runtime,
+        ),
+        onboarding_command=AppOnboardingCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
         ),
         permission_decision_reader=AppPermissionDecisionReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime.loading_result,
+            runtime_loading_result=mounted_runtime,
         ),
         permission_promptability_reader=AppPermissionPromptabilityReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime.loading_result,
+            runtime_loading_result=mounted_runtime,
         ),
         permission_recovery_command=AppPermissionRecoveryCommand(
             app_home=app_home,
@@ -430,7 +550,7 @@ def create_server_app(
         plugin_settings_service=AppPluginSettingsService(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_snapshot=mounted_runtime.loading_result,
+            runtime_snapshot=mounted_runtime,
         ),
         plugin_settings_schema_catalog_reader=AppPluginSettingsSchemaCatalogReader(
             plugin_source_roots=source_roots,
@@ -438,11 +558,15 @@ def create_server_app(
         plugin_list_reader=AppPluginListReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loaded_plugin_ids=runtime_loaded_plugin_ids(runtime_inspection),
+            mounted_runtime=mounted_runtime,
         ),
         plugin_preflight_reader=AppPluginPreflightReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+        ),
+        plugin_registry_source_endpoint=AppPluginRegistrySourceEndpoint(
+            app_home=app_home,
+            recommendation=registry_recommendation,
         ),
         plugin_runtime_inspection_reader=AppPluginRuntimeInspectionReader(
             mounted_runtime=mounted_runtime,
@@ -457,6 +581,11 @@ def create_server_app(
         ),
         sequential_agent_runs_http_endpoint=sequential_http_endpoint,
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
+        spatial_semantic_neighborhood_endpoint=AppSpatialSemanticNeighborhoodEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime,
+        ),
     )
     app = create_asgi_app(services=services)
     app.state.plugin_runtime = mounted_runtime
@@ -480,23 +609,54 @@ def run_server(
 
     import uvicorn
 
+    request_drain_signal = asyncio.Event()
     app = create_server_app(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         local_shell_authority_handoff_shell_url=shell_launch_url,
+        request_drain_signal=request_drain_signal,
     )
     launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
     if launch_url is not None:
         print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
         delattr(app.state, "shell_authority_handoff_launch_url")
         del launch_url
-    uvicorn.run(
-        app,
+    _run_uvicorn(
+        uvicorn=uvicorn,
+        app=app,
         host=host,
         port=port,
+        request_drain_signal=request_drain_signal,
         timeout_graceful_shutdown=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
     )
     return 0
+
+
+def _run_uvicorn(
+    app: Any,
+    *,
+    uvicorn: Any,
+    host: str,
+    port: int,
+    request_drain_signal: asyncio.Event,
+    timeout_graceful_shutdown: int,
+) -> None:
+    class RequestDrainServer(uvicorn.Server):
+        def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+            request_drain_signal.set()
+            super().handle_exit(sig, frame)
+
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        timeout_graceful_shutdown=timeout_graceful_shutdown,
+    )
+    server = RequestDrainServer(config=config)
+    with suppress(KeyboardInterrupt):  # pragma: full coverage
+        server.run()
+    if not server.started:
+        raise SystemExit(1)
 
 
 def _generate_http_command_authority_secret() -> str:

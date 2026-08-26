@@ -9,17 +9,54 @@ import type {
   AgenticViewOperations,
   DurableModelOnlyAgentRun,
   DurableModelOnlyAgentRunCatalog,
+  ModelOnlyCompositionPresetCatalog,
   ModelOnlyAgentRunIntent,
   ModelOnlyAgentRunResult,
   ModelOnlyAgentRunSubmission,
+  ModelOnlyRunAuthority,
+  ModelOnlyRunAuthorityInput,
   ModelOptionCatalog,
 } from "../contracts/agentic";
+import {
+  authorityRequestBody,
+  parseCompositionPresetCatalog,
+  parseModelOnlyRunAuthority,
+  validateAuthoritySelection,
+} from "./agenticProfileProjections";
+import {
+  MAX_IDENTITY_LENGTH,
+  requireArray,
+  requireBoolean,
+  requireBoundedText,
+  requireExactRecord,
+  requireIdentity,
+  requireNullableDigest,
+  requireNullableIdentity,
+  requireNullableSequence,
+  requireNullableString,
+  requireRecord,
+  requireSequence,
+  requireString,
+} from "./agenticProjectionValidation";
+import { listEmbeddingModelOptions } from "./embeddingOptionsClient";
+import { importLocalArtifact } from "./artifactImportClient";
+import { listProviderAccountModels } from "./providerAccountCatalogClient";
+import { querySpatialSemanticNeighborhood } from "./spatialSemanticNeighborhoodClient";
+import {
+  archiveAgentSession,
+  cancelAgentSessionTurn,
+  createAgentSession,
+  getAgentSession,
+  getAgentSessionTurn,
+  listAgentSessions,
+  renameAgentSession,
+  restoreAgentSession,
+  streamAgentSession,
+  submitAgentSessionTurn,
+  waitForAgentSessionCorpusRevision,
+} from "./agentSessionClient";
 
-const IDENTITY = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const MAX_IDENTITY_LENGTH = 255;
 const MAX_GOAL_BYTES = 16_384;
-const MAX_COLLECTION = 2_048;
 const MAX_OUTPUT_BLOCKS = 64;
 const MAX_OUTPUT_BYTES = 1_048_576;
 const EVENT_PAGE_LIMIT = 100;
@@ -31,6 +68,9 @@ const RUNTIME_SOURCE = "kernel.runtime";
 const JOB_CREATED_EVENT = "kernel.job.created";
 const AGENT_RUN_CAPABILITY = "agent.run";
 const MODEL_INFER_CAPABILITY = "model.infer";
+const MODEL_EMBED_CAPABILITY = "model.embed";
+const MEMORY_RECALL_CAPABILITY = "memory.recall";
+const MEMORY_OBSERVE_CAPABILITY = "memory.observe";
 
 interface RetainedAttempt {
   readonly attemptId: string;
@@ -58,16 +98,78 @@ export function createAgenticHostOperations(
   client: TrustedRouteClient,
 ): RevocableAgenticHostOperations {
   const attempts = new Map<string, RetainedAttempt>();
+  const sessionWorkspace = Object.freeze({
+    waitForAgentSessionCorpusRevision(options) {
+      return waitForAgentSessionCorpusRevision(client, options);
+    },
+    listAgentSessions(options = {}) {
+      return listAgentSessions(client, options);
+    },
+    createAgentSession(options = {}) {
+      return createAgentSession(client, options);
+    },
+    renameAgentSession(options) {
+      return renameAgentSession(client, options);
+    },
+    archiveAgentSession(options) {
+      return archiveAgentSession(client, options);
+    },
+    restoreAgentSession(options) {
+      return restoreAgentSession(client, options);
+    },
+  } satisfies AgenticHostOperations["sessionWorkspace"]);
 
   const operations: AgenticHostOperations = Object.freeze({
+    sessionWorkspace,
     bindAgenticView(attribution: AgenticViewAttribution): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const viewOperations: AgenticViewOperations = {
+        importLocalArtifact(options) {
+          return importLocalArtifact(client, options.input, options.signal);
+        },
+        listModelOnlyCompositionPresets(options = {}) {
+          return listModelOnlyCompositionPresets(client, options.signal);
+        },
+        inspectModelOnlyRunAuthority(options) {
+          return inspectModelOnlyRunAuthority(
+            client,
+            options.selection,
+            options.signal,
+          );
+        },
+        grantModelOnlyRunAuthority(options) {
+          return changeModelOnlyRunAuthority(
+            client,
+            "grant",
+            options.selection,
+            options.signal,
+          );
+        },
+        revokeModelOnlyRunAuthority(options) {
+          return changeModelOnlyRunAuthority(
+            client,
+            "revoke",
+            options.selection,
+            options.signal,
+          );
+        },
         listModelOptions(
           providerId: string,
           options: { signal?: AbortSignal } = {},
         ) {
           return listModelOptions(client, providerId, options.signal);
+        },
+        listProviderAccountModels(
+          providerId: string,
+          options: { signal?: AbortSignal } = {},
+        ) {
+          return listProviderAccountModels(client, providerId, options.signal);
+        },
+        listEmbeddingModelOptions(
+          providerId: string,
+          options: { signal?: AbortSignal } = {},
+        ) {
+          return listEmbeddingModelOptions(client, providerId, options.signal);
         },
         submitModelOnlyRun(options: {
           intent: ModelOnlyAgentRunIntent;
@@ -84,6 +186,39 @@ export function createAgenticHostOperations(
         listDurableModelOnlyRuns(options = {}) {
           return listDurableModelOnlyRuns(client, options.signal);
         },
+        listAgentSessions(options = {}) {
+          return listAgentSessions(client, options);
+        },
+        createAgentSession(options = {}) {
+          return createAgentSession(client, options);
+        },
+        getAgentSession(options) {
+          return getAgentSession(client, options);
+        },
+        getAgentSessionTurn(options) {
+          return getAgentSessionTurn(client, options);
+        },
+        submitAgentSessionTurn(options) {
+          return submitAgentSessionTurn(client, options);
+        },
+        renameAgentSession(options) {
+          return renameAgentSession(client, options);
+        },
+        archiveAgentSession(options) {
+          return archiveAgentSession(client, options);
+        },
+        restoreAgentSession(options) {
+          return restoreAgentSession(client, options);
+        },
+        cancelAgentSessionTurn(options) {
+          return cancelAgentSessionTurn(client, options);
+        },
+        streamAgentSession(options) {
+          return streamAgentSession(client, options);
+        },
+        querySpatialSemanticNeighborhood(options) {
+          return querySpatialSemanticNeighborhood(client, options);
+        },
       };
       return Object.freeze(viewOperations);
     },
@@ -95,6 +230,54 @@ export function createAgenticHostOperations(
       attempts.clear();
     },
   };
+}
+
+async function listModelOnlyCompositionPresets(
+  client: TrustedRouteClient,
+  signal: AbortSignal | undefined,
+): Promise<ModelOnlyCompositionPresetCatalog> {
+  return parseCompositionPresetCatalog(
+    await client.get("/api/v1/agent-run-composition-presets?limit=100", {
+      signal,
+      maxResponseBytes: 1_048_576,
+    }),
+  );
+}
+
+async function inspectModelOnlyRunAuthority(
+  client: TrustedRouteClient,
+  selection: ModelOnlyRunAuthorityInput,
+  signal: AbortSignal | undefined,
+): Promise<ModelOnlyRunAuthority> {
+  const exact = validateAuthoritySelection(selection);
+  const query = new URLSearchParams(authorityRequestBody(exact));
+  return parseModelOnlyRunAuthority(
+    await client.get(`/api/v1/agent-runs/model-authority?${query.toString()}`, {
+      signal,
+      maxResponseBytes: 65_536,
+    }),
+    exact,
+    "inspect",
+  );
+}
+
+async function changeModelOnlyRunAuthority(
+  client: TrustedRouteClient,
+  operation: "grant" | "revoke",
+  selection: ModelOnlyRunAuthorityInput,
+  signal: AbortSignal | undefined,
+): Promise<ModelOnlyRunAuthority> {
+  const exact = validateAuthoritySelection(selection);
+  const request = {
+    signal,
+    maxResponseBytes: 65_536,
+    body: authorityRequestBody(exact),
+  };
+  const value =
+    operation === "grant"
+      ? await client.put("/api/v1/agent-runs/model-authority", request)
+      : await client.delete("/api/v1/agent-runs/model-authority", request);
+  return parseModelOnlyRunAuthority(value, exact, operation);
 }
 
 async function listModelOptions(
@@ -263,7 +446,10 @@ function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
       if (
         item.handler_registered !== true ||
         (capabilityName !== AGENT_RUN_CAPABILITY &&
-          capabilityName !== MODEL_INFER_CAPABILITY)
+          capabilityName !== MODEL_INFER_CAPABILITY &&
+          capabilityName !== MODEL_EMBED_CAPABILITY &&
+          capabilityName !== MEMORY_RECALL_CAPABILITY &&
+          capabilityName !== MEMORY_OBSERVE_CAPABILITY)
       ) {
         return undefined;
       }
@@ -300,6 +486,15 @@ function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
       .sort(sort),
     modelProviders: exact
       .filter((provider) => provider.capabilityName === MODEL_INFER_CAPABILITY)
+      .sort(sort),
+    embeddingProviders: exact
+      .filter((provider) => provider.capabilityName === MODEL_EMBED_CAPABILITY)
+      .sort(sort),
+    memoryRecallProviders: exact
+      .filter((provider) => provider.capabilityName === MEMORY_RECALL_CAPABILITY)
+      .sort(sort),
+    memoryObserveProviders: exact
+      .filter((provider) => provider.capabilityName === MEMORY_OBSERVE_CAPABILITY)
       .sort(sort),
   };
 }
@@ -763,115 +958,4 @@ function trimAttempts(attempts: Map<string, RetainedAttempt>): void {
     }
     attempts.delete(oldest);
   }
-}
-
-function requireExactRecord(
-  value: unknown,
-  keys: readonly string[],
-): Record<string, unknown> {
-  const record = requireRecord(value, "Core projection");
-  const actual = Object.keys(record);
-  if (
-    actual.length !== keys.length ||
-    !keys.every((key) => Object.hasOwn(record, key))
-  ) {
-    throw new TypeError("Core projection shape is invalid.");
-  }
-  return record;
-}
-
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireArray(value: unknown, label: string): readonly unknown[] {
-  if (!Array.isArray(value) || value.length > MAX_COLLECTION) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireNullableString(
-  value: unknown,
-  maximum: number,
-  label: string,
-): string | null {
-  return value === null ? null : requireString(value, 1, maximum, label);
-}
-
-function requireBoundedText(
-  value: unknown,
-  maximum: number,
-  label: string,
-): string {
-  if (typeof value !== "string" || value.length > maximum) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireIdentity(value: unknown, label: string): string {
-  const identity = requireString(value, 1, MAX_IDENTITY_LENGTH, label);
-  if (!IDENTITY.test(identity)) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return identity;
-}
-
-function requireNullableIdentity(value: unknown, label: string): string | null {
-  return value === null ? null : requireIdentity(value, label);
-}
-
-function requireNullableDigest(value: unknown, label: string): string | null {
-  if (value === null) {
-    return null;
-  }
-  const digest = requireString(value, 71, 71, label);
-  if (!DIGEST.test(digest)) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return digest;
-}
-
-function requireBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireSequence(value: unknown, label: string): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isSafeInteger(value) ||
-    value < 0
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireNullableSequence(value: unknown): number | null {
-  return value === null ? null : requireSequence(value, "Trace event sequence");
 }

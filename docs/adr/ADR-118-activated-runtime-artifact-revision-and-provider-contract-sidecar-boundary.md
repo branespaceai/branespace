@@ -14,6 +14,11 @@ Builds on ADR-071, ADR-097, ADR-115, ADR-116, and ADR-117. This ADR does
 not authorize capability-contract enforcement during routing or binding and
 does not change `agent.run.binding.v1`.
 
+Amended by ADR-133 on 2026-08-21 to allow the standard exact-staged-artifact
+loader to construct a fully validated candidate for the closed, monotonic
+onboarding runtime expansion. This does not admit general dynamic reload or
+artifact replacement.
+
 ## Context
 
 ADR-117 source packages and compatibility references identify plugin-release

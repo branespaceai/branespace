@@ -2,6 +2,9 @@ import {
   ApiClientError,
   deleteJson,
   fetchJson,
+  fetchTextEventStream,
+  patchJson,
+  postBinaryJson,
   postJson,
   postJsonWithoutBody,
   putJson,
@@ -22,16 +25,20 @@ import {
   createPluginSettingsOperations,
 } from "./pluginSettingsClient";
 import { createPluginLifecycleOperations } from "./pluginLifecycleClient";
+import { createPluginRegistryOperations } from "./pluginRegistryClient";
 import { createOnboardingOperations } from "./onboardingClient";
 import { createAgenticHostOperations } from "./agenticClient";
 import type { AgenticHostOperations } from "../contracts/agentic";
 import type { OnboardingOperations } from "../contracts/onboarding";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
+import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type {
+  TrustedRouteBinaryPostOptions,
   TrustedRouteClient,
   TrustedRoutePostOptions,
   TrustedRouteRequestOptions,
+  TrustedRouteStreamOptions,
 } from "./trustedRouteClient";
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
 
@@ -41,6 +48,7 @@ export interface TrustedCommandOperations
     PermissionRecoveryOperations,
     PluginSettingsOperations,
     PluginLifecycleOperations,
+    PluginRegistryOperations,
     OnboardingOperations,
     AgenticHostOperations {}
 
@@ -164,9 +172,36 @@ export function createTrustedShellSession(
         }),
       );
     },
+    postBinary(path: string, requestOptions: TrustedRouteBinaryPostOptions) {
+      return withAuthority(() =>
+        postBinaryJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          body: requestOptions.body,
+          contentType: requestOptions.contentType,
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
+        }),
+      );
+    },
     put(path: string, requestOptions: TrustedRoutePostOptions) {
       return withAuthority(() =>
         putJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          body: requestOptions.body,
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
+        }),
+      );
+    },
+    patch(path: string, requestOptions: TrustedRoutePostOptions) {
+      return withAuthority(() =>
+        patchJson<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
           signal: requestOptions.signal,
@@ -205,6 +240,18 @@ export function createTrustedShellSession(
         }),
       );
     },
+    stream(path: string, requestOptions: TrustedRouteStreamOptions) {
+      return withAuthority(() =>
+        fetchTextEventStream(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          maxEventBytes: requestOptions.maxEventBytes,
+          onEvent: requestOptions.onEvent,
+        }),
+      );
+    },
   });
   const agentic = createAgenticHostOperations(routeClient);
   clearAgenticAttempts = agentic.clear;
@@ -213,6 +260,7 @@ export function createTrustedShellSession(
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),
     ...createPluginLifecycleOperations(routeClient),
+    ...createPluginRegistryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
     ...createOnboardingOperations(routeClient),
     ...agentic.operations,

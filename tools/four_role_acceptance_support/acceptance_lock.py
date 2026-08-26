@@ -38,7 +38,14 @@ from tools.four_role_acceptance_support.base import (
     required_mapping,
 )
 
-SOURCE_ROLES = ("core", "agentic_engine", "memory", "macos_computer_resource")
+SOURCE_ROLES = (
+    "core",
+    "ollama_provider",
+    "public_text_link_filter",
+    "agentic_engine",
+    "memory",
+    "macos_computer_resource",
+)
 PLUGIN_ROLES = (
     "ollama",
     "public_text_link_filter",
@@ -107,6 +114,8 @@ class LockedModel:
 class FourRoleLock:
     sha256: str
     core_commit: str
+    ollama_provider_commit: str
+    public_text_link_filter_commit: str
     agentic_engine_commit: str
     memory_commit: str
     computer_commit: str
@@ -200,6 +209,11 @@ def load_four_role_lock(path: Path) -> FourRoleLock:
     lock = FourRoleLock(
         sha256="sha256:" + hashlib.sha256(validated_bytes).hexdigest(),
         core_commit=_commit(source_pins, "core"),
+        ollama_provider_commit=_commit(source_pins, "ollama_provider"),
+        public_text_link_filter_commit=_commit(
+            source_pins,
+            "public_text_link_filter",
+        ),
         agentic_engine_commit=_commit(source_pins, "agentic_engine"),
         memory_commit=_commit(source_pins, "memory"),
         computer_commit=_commit(source_pins, "macos_computer_resource"),

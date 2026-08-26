@@ -26,11 +26,44 @@ from branespace.kernel.domain.substrate.json_values import (
 AGENT_RUN_CAPABILITY_NAME = "agent.run"
 AGENT_RUN_EXECUTION_PROFILE = "agent.run.single_move.model_only.v1"
 AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE = AGENT_RUN_EXECUTION_PROFILE
+AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE = "agent.run.single_move.contextual.v1"
+AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE = (
+    "agent.run.single_move.conversation_history.model_only.v1"
+)
+AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE = (
+    "agent.run.single_move.conversation_history.contextual.v1"
+)
+AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES = frozenset(
+    (
+        AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    )
+)
+
+
+def agent_run_execution_profile_is_contextual(execution_profile: str) -> bool:
+    return execution_profile in {
+        AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    }
+
+
+def agent_run_execution_profile_uses_conversation_history(
+    execution_profile: str,
+) -> bool:
+    return execution_profile in {
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    }
+
 
 AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID = "agent.run.authority_scope.v1"
 AGENT_RUN_BINDING_SCHEMA_ID = "agent.run.binding.v1"
 AGENT_RUN_RUNTIME_REQUIREMENT_SCHEMA_ID = "agent.run.runtime_requirement.v1"
 AGENT_RUN_REQUEST_SCHEMA_ID = "agent.run.request.v1"
+AGENT_RUN_CONTEXTUAL_REQUEST_SCHEMA_ID = "agent.run.contextual.request.v1"
 AGENT_RUN_PROVIDER_RESULT_SCHEMA_ID = "agent.run.provider_result.v1"
 AGENT_RUN_RESPONSE_SCHEMA_ID = "agent.run.response.v1"
 AGENT_RUN_JOB_METADATA_SCHEMA_ID = "agent.run.job_metadata.v1"
@@ -123,6 +156,9 @@ AGENT_RUN_BOUND_MODEL_ATTEMPT_STATES = frozenset(
 )
 
 AGENT_RUN_REQUEST_FIELDS = frozenset(("schema_version", "goal", "metadata"))
+AGENT_RUN_CONTEXTUAL_REQUEST_FIELDS = frozenset(
+    ("schema_version", "goal", "attachments", "metadata")
+)
 AGENT_RUN_PROVIDER_RESULT_FIELDS = frozenset(("schema_version", "output"))
 AGENT_RUN_RESPONSE_FIELDS = frozenset(("schema_version", "job_id", "run_id", "move_id", "output"))
 AGENT_RUN_RUNTIME_REQUIREMENT_FIELDS = frozenset(
@@ -374,12 +410,15 @@ def _closed_durable_payload(
 
 
 def _validate_common_profile_and_digest_fields(payload: Mapping[str, Any]) -> None:
-    _require_fixed_text(
-        "execution_profile",
-        payload["execution_profile"],
-        AGENT_RUN_EXECUTION_PROFILE,
-    )
+    _require_supported_single_move_execution_profile(payload["execution_profile"])
     _required_digest("binding_digest", payload["binding_digest"])
+
+
+def _require_supported_single_move_execution_profile(value: Any) -> str:
+    profile = _required_text("execution_profile", value)
+    if profile not in AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES:
+        raise AgentRunContractValidationError("execution_profile is unsupported.")
+    return profile
 
 
 def _validate_required_text_fields(payload: Mapping[str, Any], fields: Iterable[str]) -> None:

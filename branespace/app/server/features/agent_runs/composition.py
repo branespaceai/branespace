@@ -1,9 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.agent_runs.core import (
+    AgentRunModelAuthorityOutcomeUnknown,
+    AgentRunModelAuthorityRejected,
+    AgentRunModelAuthorityResult,
+    AgentRunModelAuthorityUnavailable,
+    grant_agent_run_model_authority,
+    inspect_agent_run_model_authority,
+    revoke_agent_run_model_authority,
+)
+from branespace.app.services.agent_runs.core.context import (
+    AgentRunConversationHistorySourceReader,
+)
 from branespace.app.services.agent_runs.memory_aware import (
     AgentRunMemoryObserveSelection,
     AgentRunMemoryRecallSelection,
@@ -18,13 +30,26 @@ from branespace.app.services.local_access.http_memory_aware_agent_runs import (
     LocalHttpMemoryAwareAgentRunResult,
     invoke_memory_aware_agent_run_from_local_http,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+)
+from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunCommandProjection,
+    AgentRunModelAuthorityEndpointOutcomeUnknown,
+    AgentRunModelAuthorityEndpointRejected,
+    AgentRunModelAuthorityEndpointUnavailable,
+    AgentRunModelAuthorityGrantProjection,
+    AgentRunModelAuthorityProjection,
     MemoryAwareAgentRunCommandProjection,
     MemoryAwareAgentRunLaneProjection,
     MemoryAwareAgentRunSelection,
 )
+
+LOCAL_OPERATOR_ACTOR_ID = "local.node.operator"
 
 
 class AppAgentRunCommand:
@@ -33,7 +58,7 @@ class AppAgentRunCommand:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
-        runtime_loading_result: PluginRuntimeLoadingResult,
+        runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -48,6 +73,9 @@ class AppAgentRunCommand:
         model_provider_id: str,
         model_id: str,
         request_payload: Mapping[str, Any],
+        activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     ) -> AgentRunCommandProjection:
         return agent_run_command_projection_from_result(
             invoke_agent_run_from_local_http(
@@ -59,7 +87,10 @@ class AppAgentRunCommand:
                 model_id=model_id,
                 request_payload=request_payload,
                 plugin_source_roots=self._plugin_source_roots,
-                runtime_loading_result=self._runtime_loading_result,
+                runtime_loading_result=current_runtime_loading_result(self._runtime_loading_result),
+                activity_sink=activity_sink,
+                execution_profile=execution_profile,
+                conversation_history_source=conversation_history_source,
             )
         )
 
@@ -90,9 +121,143 @@ def agent_run_command_projection_from_result(
         run_id=result.run_id,
         move_id=result.move_id,
         child_model_invocation_id=result.child_model_invocation_id,
+        model_invocation_terminal_event_id=result.model_invocation_terminal_event_id,
+        model_input_message_ids=result.model_input_message_ids,
         response_payload=result.response_payload,
         trace_event_id=result.trace_event_id,
         trace_event_sequence=result.trace_event_sequence,
+    )
+
+
+class AppAgentRunModelAuthorityEndpoint:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
+    ) -> None:
+        self._app_home = app_home
+        self._runtime_snapshot = runtime_snapshot
+
+    def inspect(
+        self,
+        *,
+        agent_provider_id: str,
+        expected_agent_provider_plugin_id: str,
+        model_provider_id: str,
+        expected_model_provider_plugin_id: str,
+        model_id: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    ) -> AgentRunModelAuthorityProjection:
+        return self._run(
+            inspect_agent_run_model_authority,
+            agent_provider_id=agent_provider_id,
+            expected_agent_provider_plugin_id=expected_agent_provider_plugin_id,
+            model_provider_id=model_provider_id,
+            expected_model_provider_plugin_id=expected_model_provider_plugin_id,
+            model_id=model_id,
+            execution_profile=execution_profile,
+        )
+
+    def grant(
+        self,
+        *,
+        agent_provider_id: str,
+        expected_agent_provider_plugin_id: str,
+        model_provider_id: str,
+        expected_model_provider_plugin_id: str,
+        model_id: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    ) -> AgentRunModelAuthorityProjection:
+        return self._run(
+            grant_agent_run_model_authority,
+            actor_id=LOCAL_OPERATOR_ACTOR_ID,
+            agent_provider_id=agent_provider_id,
+            expected_agent_provider_plugin_id=expected_agent_provider_plugin_id,
+            model_provider_id=model_provider_id,
+            expected_model_provider_plugin_id=expected_model_provider_plugin_id,
+            model_id=model_id,
+            execution_profile=execution_profile,
+        )
+
+    def revoke(
+        self,
+        *,
+        agent_provider_id: str,
+        expected_agent_provider_plugin_id: str,
+        model_provider_id: str,
+        expected_model_provider_plugin_id: str,
+        model_id: str,
+        execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    ) -> AgentRunModelAuthorityProjection:
+        return self._run(
+            revoke_agent_run_model_authority,
+            actor_id=LOCAL_OPERATOR_ACTOR_ID,
+            agent_provider_id=agent_provider_id,
+            expected_agent_provider_plugin_id=expected_agent_provider_plugin_id,
+            model_provider_id=model_provider_id,
+            expected_model_provider_plugin_id=expected_model_provider_plugin_id,
+            model_id=model_id,
+            execution_profile=execution_profile,
+        )
+
+    def _run(self, operation, **selection: Any) -> AgentRunModelAuthorityProjection:
+        try:
+            result = operation(
+                home=self._app_home,
+                runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                **selection,
+            )
+        except AgentRunModelAuthorityOutcomeUnknown:
+            raise AgentRunModelAuthorityEndpointOutcomeUnknown(
+                "Exact model authorization outcome is unknown; inspect before another command."
+            ) from None
+        except AgentRunModelAuthorityRejected:
+            raise AgentRunModelAuthorityEndpointRejected(
+                "Exact model authorization selection was rejected."
+            ) from None
+        except AgentRunModelAuthorityUnavailable:
+            raise AgentRunModelAuthorityEndpointUnavailable(
+                "Exact model authorization service is unavailable."
+            ) from None
+        return agent_run_model_authority_projection(result)
+
+
+def agent_run_model_authority_projection(
+    result: AgentRunModelAuthorityResult,
+) -> AgentRunModelAuthorityProjection:
+    return AgentRunModelAuthorityProjection(
+        operation=result.operation,
+        state=result.state,
+        reason=result.reason,
+        agent_provider_id=result.agent_provider_id,
+        agent_provider_plugin_id=result.agent_provider_plugin_id,
+        model_provider_id=result.model_provider_id,
+        model_provider_plugin_id=result.model_provider_plugin_id,
+        model_id=result.model_id,
+        provider_class=result.provider_class,
+        data_egress_class=result.data_egress_class,
+        connection_type_id=result.connection_type_id,
+        caller_plugin_id=result.caller_plugin_id,
+        capability_name=result.capability_name,
+        risk_class=result.risk_class,
+        execution_profile=result.execution_profile,
+        binding_digest=result.binding_digest,
+        required_grants=tuple(
+            AgentRunModelAuthorityGrantProjection(
+                kind=grant.kind,
+                state=grant.state,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            for grant in result.required_grants
+        ),
+        conjunction_active=result.conjunction_active,
+        already_granted=result.already_granted,
+        reactivated=result.reactivated,
+        grant_found=result.grant_found,
+        already_revoked=result.already_revoked,
     )
 
 

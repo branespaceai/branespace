@@ -36,6 +36,7 @@ from .dtos import (
     MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderAccountCatalogResolverReference,
     ModelProviderOptionsResolverReference,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
@@ -65,6 +66,9 @@ class PluginRuntimeLoadingResult:
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
+    model_provider_account_catalog_resolvers: tuple[
+        ModelProviderAccountCatalogResolverReference, ...
+    ] = ()
     model_inference_downstream_requirements: tuple[
         ModelInferenceDownstreamProviderRequirementDescriptor, ...
     ] = ()
@@ -334,6 +338,34 @@ class _ExactProviderRuntimeRouteSeal:
     _sidecar_snapshot: tuple[str, str, str, str, str, str, str, str] = field(repr=False)
     _load_result_snapshot: tuple[str, PluginRuntimeLoadState, int, int, int] = field(repr=False)
     _handler_snapshot: tuple[str, str, str, bool] = field(repr=False)
+    _runtime_snapshot: PluginRuntimeLoadingResult = field(repr=False, compare=False)
+    _registry: ActiveCapabilityRegistry = field(repr=False, compare=False)
+    _registry_providers_by_capability: dict[
+        str,
+        set[ActiveCapabilityProviderDescriptor],
+    ] = field(repr=False, compare=False)
+    _registry_providers: set[ActiveCapabilityProviderDescriptor] = field(
+        repr=False,
+        compare=False,
+    )
+    _registry_provider_count: int = field(repr=False)
+    _activations: tuple[ActivatedPluginManifestDigest, ...] = field(
+        repr=False,
+        compare=False,
+    )
+    _activation_index: int = field(repr=False)
+    _sidecars: tuple[ProviderContractSidecarResult, ...] = field(repr=False, compare=False)
+    _sidecar_index: int = field(repr=False)
+    _load_results: tuple[PluginRuntimeLoadResult, ...] = field(repr=False, compare=False)
+    _load_result_index: int = field(repr=False)
+    _handlers: tuple[ProviderHandlerReference, ...] = field(repr=False, compare=False)
+    _handler_index: int = field(repr=False)
+    _load_provider_ids: tuple[str, ...] = field(repr=False, compare=False)
+    _load_handler_ids: tuple[str, ...] = field(repr=False, compare=False)
+    _load_sidecars: tuple[ProviderContractSidecarResult, ...] = field(
+        repr=False,
+        compare=False,
+    )
 
     def __repr__(self) -> str:
         return "<exact provider runtime route seal>"
@@ -372,7 +404,7 @@ def _seal_exact_provider_runtime_route(
         )
     except _ExactProviderRuntimeRouteUnavailable:
         raise
-    except Exception:
+    except AttributeError, IndexError, KeyError, TypeError, ValueError:
         raise _route_unavailable() from None
 
 
@@ -386,27 +418,69 @@ def _revalidate_exact_provider_runtime_route(
     try:
         if type(seal) is not _ExactProviderRuntimeRouteSeal:
             raise ValueError
-        current = _resolve_exact_provider_runtime_route(
-            runtime_snapshot=runtime_snapshot,
-            identity=seal._identity,
-        )
         if (
-            current._provider is not seal._provider
-            or current._activation is not seal._activation
-            or current._sidecar is not seal._sidecar
-            or current._load_result is not seal._load_result
-            or current._handler is not seal._handler
-            or current._handler_callable is not seal._handler_callable
-            or current._provider_snapshot != seal._provider_snapshot
-            or current._activation_snapshot != seal._activation_snapshot
-            or current._sidecar_snapshot != seal._sidecar_snapshot
-            or current._load_result_snapshot != seal._load_result_snapshot
-            or current._handler_snapshot != seal._handler_snapshot
+            type(runtime_snapshot) is not PluginRuntimeLoadingResult
+            or runtime_snapshot is not seal._runtime_snapshot
+            or object.__getattribute__(runtime_snapshot, "active_capabilities")
+            is not seal._registry
+            or not seal._registry.sealed
+            or object.__getattribute__(seal._registry, "_descriptors_by_capability")
+            is not seal._registry_providers_by_capability
+            or seal._registry_providers_by_capability.get(seal._identity[2])
+            is not seal._registry_providers
+            or len(seal._registry_providers) != seal._registry_provider_count
+            or seal._provider not in seal._registry_providers
+            or object.__getattribute__(runtime_snapshot, "activated_manifest_digests")
+            is not seal._activations
+            or seal._activations[seal._activation_index] is not seal._activation
+            or object.__getattribute__(runtime_snapshot, "provider_contract_sidecars")
+            is not seal._sidecars
+            or seal._sidecars[seal._sidecar_index] is not seal._sidecar
+            or object.__getattribute__(runtime_snapshot, "plugin_results") is not seal._load_results
+            or seal._load_results[seal._load_result_index] is not seal._load_result
+            or object.__getattribute__(runtime_snapshot, "provider_handlers") is not seal._handlers
+            or seal._handlers[seal._handler_index] is not seal._handler
+            or object.__getattribute__(seal._load_result, "provider_ids")
+            is not seal._load_provider_ids
+            or object.__getattribute__(seal._load_result, "provider_handler_ids")
+            is not seal._load_handler_ids
+            or object.__getattribute__(seal._load_result, "provider_contract_sidecars")
+            is not seal._load_sidecars
+            or seal._provider_snapshot
+            != (
+                _field(seal._provider, "provider_id"),
+                _field(seal._provider, "provider_plugin_id"),
+                _field(seal._provider, "capability_name"),
+                _field(seal._provider, "risk_class"),
+            )
+            or seal._activation_snapshot
+            != (
+                _field(seal._activation, "plugin_id"),
+                validate_sha256_digest(
+                    "manifest_digest",
+                    _field(seal._activation, "manifest_digest"),
+                ),
+                validate_sha256_digest(
+                    "runtime_artifact_revision",
+                    _field(seal._activation, "runtime_artifact_revision"),
+                ),
+            )
+            or seal._sidecar_snapshot != _sidecar_snapshot(seal._sidecar)
+            or seal._load_result_snapshot[0] != _field(seal._load_result, "plugin_id")
+            or seal._load_result_snapshot[1] is not _field(seal._load_result, "state")
+            or seal._handler_snapshot
+            != (
+                _field(seal._handler, "provider_id"),
+                _field(seal._handler, "provider_plugin_id"),
+                _field(seal._handler, "capability_name"),
+                _field(seal._handler, "accepts_context"),
+            )
+            or object.__getattribute__(seal._handler, "handler") is not seal._handler_callable
         ):
             raise ValueError
     except _ExactProviderRuntimeRouteUnavailable:
         raise
-    except Exception:
+    except AttributeError, IndexError, KeyError, TypeError, ValueError:
         raise _route_unavailable() from None
 
 
@@ -445,7 +519,7 @@ def _require_exact_provider_runtime_route_identity(
             raise ValueError
     except _ExactProviderRuntimeRouteUnavailable:
         raise
-    except Exception:
+    except AttributeError, IndexError, KeyError, TypeError, ValueError:
         raise _route_unavailable() from None
 
 
@@ -485,7 +559,7 @@ def _require_exact_provider_runtime_route_values(
             raise ValueError
     except _ExactProviderRuntimeRouteUnavailable:
         raise
-    except Exception:
+    except AttributeError, IndexError, KeyError, TypeError, ValueError:
         raise _route_unavailable() from None
 
 
@@ -510,8 +584,9 @@ def _resolve_exact_provider_runtime_route(
     if type(registry) is not ActiveCapabilityRegistry or not registry.sealed:
         raise _route_unavailable()
 
+    provider_values = registry.descriptors_for(capability_name)
     provider = _exact_selected_entry(
-        registry.descriptors_for(capability_name),
+        provider_values,
         selected_identity=(provider_id,),
         expected_type=ActiveCapabilityProviderDescriptor,
         identity_fields=("provider_id",),
@@ -525,8 +600,9 @@ def _resolve_exact_provider_runtime_route(
     if provider_snapshot != (provider_id, provider_plugin_id, capability_name, risk_class):
         raise _route_unavailable()
 
+    activations = _runtime_tuple(runtime_snapshot, "activated_manifest_digests")
     activation = _exact_selected_entry(
-        _runtime_tuple(runtime_snapshot, "activated_manifest_digests"),
+        activations,
         selected_identity=(provider_plugin_id,),
         expected_type=ActivatedPluginManifestDigest,
         identity_fields=("plugin_id",),
@@ -548,8 +624,9 @@ def _resolve_exact_provider_runtime_route(
         contract_id,
         contract_digest,
     )
+    sidecars = _runtime_tuple(runtime_snapshot, "provider_contract_sidecars")
     sidecar = _exact_selected_entry(
-        _runtime_tuple(runtime_snapshot, "provider_contract_sidecars"),
+        sidecars,
         selected_identity=selected_sidecar_identity,
         expected_type=ProviderContractSidecarResult,
         identity_fields=_SIDECAR_SELECTION_FIELDS,
@@ -562,8 +639,9 @@ def _resolve_exact_provider_runtime_route(
     ):
         raise _route_unavailable()
 
+    load_results = _runtime_tuple(runtime_snapshot, "plugin_results")
     load_result = _exact_selected_entry(
-        _runtime_tuple(runtime_snapshot, "plugin_results"),
+        load_results,
         selected_identity=(provider_plugin_id,),
         expected_type=PluginRuntimeLoadResult,
         identity_fields=("plugin_id",),
@@ -583,8 +661,9 @@ def _resolve_exact_provider_runtime_route(
     ):
         raise _route_unavailable()
 
+    handlers = _runtime_tuple(runtime_snapshot, "provider_handlers")
     handler = _exact_selected_entry(
-        _runtime_tuple(runtime_snapshot, "provider_handlers"),
+        handlers,
         selected_identity=(provider_id, provider_plugin_id, capability_name),
         expected_type=ProviderHandlerReference,
         identity_fields=("provider_id", "provider_plugin_id", "capability_name"),
@@ -604,6 +683,19 @@ def _resolve_exact_provider_runtime_route(
     ):
         raise _route_unavailable()
 
+    registry_providers_by_capability = object.__getattribute__(
+        registry,
+        "_descriptors_by_capability",
+    )
+    registry_providers = registry_providers_by_capability.get(capability_name)
+    if (
+        type(registry_providers) is not set
+        or sum(candidate is provider for candidate in registry_providers) != 1
+    ):
+        raise _route_unavailable()
+    load_provider_ids = object.__getattribute__(load_result, "provider_ids")
+    load_handler_ids = object.__getattribute__(load_result, "provider_handler_ids")
+    load_sidecars = object.__getattribute__(load_result, "provider_contract_sidecars")
     return _ExactProviderRuntimeRouteSeal(
         _identity=identity,
         _provider=provider,
@@ -617,7 +709,30 @@ def _resolve_exact_provider_runtime_route(
         _sidecar_snapshot=sidecar_snapshot,
         _load_result_snapshot=load_result_snapshot,
         _handler_snapshot=handler_snapshot,
+        _runtime_snapshot=runtime_snapshot,
+        _registry=registry,
+        _registry_providers_by_capability=registry_providers_by_capability,
+        _registry_providers=registry_providers,
+        _registry_provider_count=len(registry_providers),
+        _activations=activations,
+        _activation_index=_identity_index(activations, activation),
+        _sidecars=sidecars,
+        _sidecar_index=_identity_index(sidecars, sidecar),
+        _load_results=load_results,
+        _load_result_index=_identity_index(load_results, load_result),
+        _handlers=handlers,
+        _handler_index=_identity_index(handlers, handler),
+        _load_provider_ids=load_provider_ids,
+        _load_handler_ids=load_handler_ids,
+        _load_sidecars=load_sidecars,
     )
+
+
+def _identity_index(values: tuple[Any, ...], selected: object) -> int:
+    matches = tuple(index for index, value in enumerate(values) if value is selected)
+    if len(matches) != 1:
+        raise _route_unavailable()
+    return matches[0]
 
 
 def _selected_load_result_snapshot(

@@ -36,9 +36,9 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.plugins.activation_preflight import (
     REQUIRED_CAPABILITY_UNAVAILABLE,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
-PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
+PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 CALLER_PLUGIN_DIR = PLUGIN_SOURCE_ROOT / "system.caller_probe"
 CALLER_MANIFEST_PATH = CALLER_PLUGIN_DIR / "plugin.json"

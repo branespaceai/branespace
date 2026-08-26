@@ -172,6 +172,10 @@ Web Shell approval method        agent.run.approval.local_web_shell_explicit_act
 Web presenter bootstrap          agent.run.web_shell_presenter_bootstrap.v1
 Web presenter session            agent.run.web_shell_presenter_session.v1
 Web presenter proof              agent.run.web_shell_presenter_proof.v1
+Shell reattachment registration shell.session_reattachment_registration.v1
+Shell reattachment material     shell.session_reattachment.v1
+Shell reattachment proof        shell.session_reattachment_proof.v1
+Shell reattachment result       shell.session_reattachment_result.v1
 Run approval decision            agent.run.approval_decision.sequential_trusted_host.v1
 Run approval result              agent.run.approval_decision_result.v1
 operation approval packet        agent.run.computer_operation_approval_packet.v1
@@ -257,6 +261,9 @@ presenter nonce entropy bytes                                      32
 presenter nonce ASCII characters                                  43
 presenter handoff lifetime seconds                                300
 presenter session lifetime seconds                            28,800
+reattachment key entropy bytes                                    32
+reattachment key ASCII characters                                43
+reattachment proof lifetime seconds                               30
 active prepared/approved challenges database-wide                 256
 active challenge per authority scope/physical resource               1
 active computer-operation approval per Run                            1
@@ -278,6 +285,7 @@ canonical operation approval plan or packet bytes             262144
 canonical operation approval-decision bytes                    16384
 canonical presenter-bootstrap request bytes                    16384
 HTTP presenter-bootstrap body bytes                            16384
+HTTP reattachment registration/proof body bytes                16384
 HTTP prepare/start body bytes                              2,097,152
 HTTP initial approval-decision body bytes                  4,194,304
 HTTP operation approval-decision body bytes                    16384
@@ -986,8 +994,41 @@ text representation. Session lifetime is exactly eight hours or the remaining
 host generation, whichever is shorter; generation loss invalidates it. Prepare
 rejects a Web-presented plan unless the session `expires_at` is no earlier
 than `challenge_expires_at + delegation_lifetime_seconds` under the same host
-UTC snapshot. Browser
-reload loses the client key and cannot recover that session.
+UTC snapshot. Browser reload loses that presenter key and cannot recover that
+exact session; the separate reattachment exchange below may rotate it into one
+new session without recovering the old key or extending the original expiry.
+
+After that bootstrap, trusted Shell code may make one bearer-authenticated,
+exact-Origin registration at `POST /api/v1/shell/session-reattachments`. Its
+closed `shell.session_reattachment_registration.v1` body contains exactly
+`schema_id`, `schema_version=1`, and the live `presenter_session_id`. The host
+returns one no-store `shell.session_reattachment.v1` containing exactly
+`schema_id`, `schema_version=1`, `reattachment_id`, a fresh canonical
+43-character `reattachment_key`, `shell_origin`, `issued_at`, and `expires_at`.
+The Shell imports the key immediately as a non-extractable HMAC `CryptoKey`
+and stores only that key plus the selector and timestamps in Origin-scoped
+IndexedDB. The raw key text, command bearer, and presenter key are never
+persisted.
+
+On reload, trusted Shell code constructs
+`shell.session_reattachment_proof.v1` with exactly `schema_id`,
+`schema_version=1`, `reattachment_id`, `shell_origin`, one fresh canonical
+43-character nonce, canonical `issued_at`, `expires_at` exactly 30 seconds
+later, and `mac`. The MAC is `hmac-sha256:` plus lowercase hex HMAC-SHA-256
+over the canonical object without `mac`. Core requires the configured exact
+Origin and same live generation, verifies time and MAC before mutation, and
+atomically consumes the record. Success creates a fresh presenter session and
+returns `shell.session_reattachment_result.v1` with the ordinary bearer scheme
+and token, the exact nested presenter-session object, and fresh nested
+reattachment material. The replacement record and key rotate on every success;
+replay or uncertainty never retries. This exchange is not a session list,
+general refresh token, permission, approval, Run mutation, or durable Core
+session.
+
+The fresh presenter session retires the superseded presenter session and keeps
+the superseded session's exact original `issued_at` and `expires_at`. Rotation
+therefore changes key and session identity without extending the absolute
+eight-hour presenter lifetime.
 
 This parallel handoff reuses ADR-042's trusted-launch mechanics but does not
 change its command-bearer handoff or response. Neither HTTP prepare nor
@@ -2965,6 +3006,8 @@ Authenticated HTTP exposes:
 
 ```text
 POST /api/v1/shell/presenter-sessions
+POST /api/v1/shell/session-reattachments
+POST /api/v1/shell/session-reattachments/proofs
 GET  /api/v1/agent-runs/sequential/composition-options
 POST /api/v1/agent-runs/sequential/challenges
 POST /api/v1/agent-runs/sequential/challenges/{challenge_id}/approval-decisions
@@ -2982,7 +3025,8 @@ containing exactly `schema_id`, `schema_version=1`, and the canonical
 missing/stale/reused code rejects before session creation. One atomic
 process-local operation consumes the code and creates the memory-only session
 before returning the Section 5.3 no-store session result. There is no generic
-session-list, recovery, refresh, or plugin-facing route.
+session-list, session lookup, bearer refresh, or plugin-facing route. Only the
+exact one-use Section 5.3 reattachment registration and proof routes exist.
 
 The HTTP challenge POST body is exactly
 `agent.run.prepare_request.sequential_trusted_host.v1`, including its mandatory
@@ -3160,10 +3204,12 @@ Every HTTP response and error uses `Cache-Control: no-store`. Provider
 exceptions, worker details, idempotency keys, private handles, and unrelated
 or long-lived secret values never appear. Intentional transient sensitive
 responses are limited to: the one presenter session key in its bootstrap
-result; the challenge token plus raw request/cwd/predicates in the prepare
-result; and the exact executable/arguments/cwd in a live operation-approval
-packet. Each reaches only its exact trusted recipient, is no-store, bounded,
-never logged or persisted, and is unavailable through inspection or duplicate
+result; the reattachment key in registration; the fresh command, presenter,
+and replacement reattachment material after one valid proof; the challenge
+token plus raw request/cwd/predicates in the prepare result; and the exact
+executable/arguments/cwd in a live operation-approval packet. Each reaches
+only its exact trusted recipient, is no-store, bounded, never logged or
+persisted as raw text, and is unavailable through inspection or duplicate
 projection. Start/cancel results, approval decision results, duplicates,
 inspection, diagnostics, and errors carry none of them.
 
@@ -3397,8 +3443,12 @@ other state are metadata-only.
 - The trusted Web Shell renders approval in host-owned chrome after genuine
   user activation. Its separate five-minute launch-fragment handoff, one-use
   redemption, eight-hour generation-bound session, non-extractable client key,
-  exact HMAC proof, Origin binding, reload loss, and no-store behavior are
-  proved without changing ADR-042's command-bearer response. Plugin UI and raw
+  exact HMAC proof, Origin binding, and no-store behavior are proved without
+  changing ADR-042's command-bearer response. Reload loses the old command and
+  presenter material; the distinct non-extractable reattachment key proves
+  one-use rotation into fresh in-memory material without listing sessions,
+  approving a target, or mutating a Run. Wrong-Origin, expired, replayed,
+  storage-unavailable, and Core-restarted cases fail closed. Plugin UI and raw
   bearer clients receive no presenter material or approval RPC.
 - Different-key start races prove that challenge consumption plus lifecycle
   initialization is one launch fence and that no losing request imports or

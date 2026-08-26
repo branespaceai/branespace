@@ -15,6 +15,7 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
     CapabilityInvocationValidationError,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 from .dtos import CapabilityProviderInvocationResult
 
@@ -55,11 +56,14 @@ def result_from_provider_return(
     revealed_secret_values: frozenset[str] = frozenset(),
 ) -> CapabilityProviderInvocationResult:
     try:
+        provider_snapshot = to_json_compatible(provider_return)
+        if type(provider_snapshot) is not dict:
+            raise TypeError
         contains_revealed_secret = provider_payload_contains_revealed_secret(
-            provider_return,
+            provider_snapshot,
             revealed_secret_values=revealed_secret_values,
         )
-    except Exception:
+    except BaseException:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,
             command_name=preparation.command_name,
@@ -105,7 +109,7 @@ def result_from_provider_return(
             provider_id=request_envelope.selected_provider_id,
             provider_plugin_id=request_envelope.selected_provider_plugin_id,
             capability_name=request_envelope.selected_capability_name,
-            data=provider_return,
+            data=provider_snapshot,
         )
     except CapabilityInvocationValidationError:
         return CapabilityProviderInvocationResult(
@@ -126,7 +130,7 @@ def result_from_provider_return(
             provider_error_reason=None,
             response_error=RESPONSE_INVALID_REASON,
         )
-    except Exception:
+    except BaseException:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,
             command_name=preparation.command_name,

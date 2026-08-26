@@ -156,9 +156,7 @@ class SQLiteAgentRunCompositionPresetStore:
     ) -> tuple[AgentRunCompositionPresetRecord, ...]:
         # Query adapters request one look-ahead row for keyset pagination.
         if type(limit) is not int or not 1 <= limit <= 101:
-            raise AgentRunCompositionPresetValidationError(
-                "limit must be between 1 and 101."
-            )
+            raise AgentRunCompositionPresetValidationError("limit must be between 1 and 101.")
         after = None if after_preset_id is None else validate_preset_id(after_preset_id)
         clauses = []
         values: list[object] = []
@@ -247,9 +245,7 @@ class SQLiteAgentRunCompositionPresetStore:
     def _required_record(self, preset_id: str) -> AgentRunCompositionPresetRecord:
         record = self.get(preset_id)
         if record is None:
-            raise AgentRunCompositionPresetValidationError(
-                "composition preset was not persisted."
-            )
+            raise AgentRunCompositionPresetValidationError("composition preset was not persisted.")
         return record
 
 
@@ -288,9 +284,7 @@ def read_agent_run_composition_preset(
         finally:
             connection.close()
     except (OSError, sqlite3.Error, OverflowError, AgentRunCompositionPresetValidationError) as exc:
-        raise AgentRunCompositionPresetReadError(
-            "composition preset could not be read."
-        ) from exc
+        raise AgentRunCompositionPresetReadError("composition preset could not be read.") from exc
 
 
 def read_agent_run_composition_preset_default(

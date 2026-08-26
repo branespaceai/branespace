@@ -216,6 +216,11 @@ def plugin_list_entry(
             statuses=activation_statuses,
         )
     )
+    activation_failure_code = current_activation_failure_code(
+        lifecycle_record=lifecycle_record,
+        source_record=source_record,
+        activation_statuses=activation_statuses,
+    )
 
     return PluginListEntry(
         plugin_id=plugin_id,
@@ -232,8 +237,29 @@ def plugin_list_entry(
         lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
         enabled=enabled,
         activated=activated,
+        activation_failure_code=activation_failure_code,
         runtime_loaded=plugin_id in runtime_loaded_plugin_ids,
     )
+
+
+def current_activation_failure_code(
+    *,
+    lifecycle_record: PluginLifecycleRecord | None,
+    source_record: SourcePluginRecord | None,
+    activation_statuses: Mapping[str, PluginActivationStatus],
+) -> str | None:
+    if lifecycle_record is None or source_record is None:
+        return None
+    status = activation_statuses.get(lifecycle_record.plugin_id)
+    if status is None or status.activated:
+        return None
+    if (
+        status.version != lifecycle_record.version
+        or status.manifest_path != source_record.manifest_path
+        or status.manifest_digest != manifest_contract_digest(source_record.manifest)
+    ):
+        return None
+    return status.failure_code
 
 
 def plugin_preflight_entry(

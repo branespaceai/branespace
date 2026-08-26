@@ -39,7 +39,7 @@ from tests.integration.agents.runs.test_sequential_response_construction_initial
     _arranged_bound,
     _run_custody,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 
 class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase):

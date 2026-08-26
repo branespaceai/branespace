@@ -4,6 +4,7 @@ export interface OnboardingPluginStatus {
   readonly pluginId: string;
   readonly label: string;
   readonly required: boolean;
+  readonly readinessRequirement: "source" | "runtime";
   readonly sourceDiscovered: boolean;
   readonly installed: boolean | null;
   readonly enabled: boolean | null;
@@ -16,16 +17,30 @@ export interface OnboardingProviderStatus extends OnboardingPluginStatus {
   readonly kind: "cloud" | "local";
   readonly supportState: "supported" | "contract_only";
   readonly modelProviderId: string | null;
+  readonly embeddingProviderId: string | null;
   readonly connectionTypeId: string;
   readonly requiredSecretNames: readonly string[];
   readonly suggestedModelIds: readonly string[];
+  readonly suggestedEmbeddingModelIds: readonly string[];
+  readonly suggestedBaseUrl: string | null;
   readonly connectionConfigured: boolean;
   readonly defaultConnectionAvailable: boolean;
+}
+
+export interface OnboardingReadinessBlocker {
+  readonly pluginId: string;
+  readonly phase: "source" | "lifecycle" | "activation" | "runtime";
+  readonly code: string;
 }
 
 export interface OnboardingSnapshot {
   readonly state: "needs_setup" | "configured";
   readonly hasDefaultPreset: boolean;
+  readonly hasDefaultEmbeddingPreset: boolean;
+  readonly defaultInference: OnboardingDefaultSelection | null;
+  readonly defaultEmbedding: OnboardingDefaultSelection | null;
+  readonly readinessState: "ready" | "repair_required" | "indeterminate";
+  readonly readinessBlockers: readonly OnboardingReadinessBlocker[];
   readonly restartRequired: boolean;
   readonly agentPluginId: string;
   readonly agentProviderId: string;
@@ -33,6 +48,14 @@ export interface OnboardingSnapshot {
   readonly ollamaDownloadUrl: string;
   readonly foundations: readonly OnboardingPluginStatus[];
   readonly providers: readonly OnboardingProviderStatus[];
+}
+
+export interface OnboardingDefaultSelection {
+  readonly presetId: string;
+  readonly providerKey: string | null;
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly modelId: string;
 }
 
 export interface CompositionPreset {
@@ -53,6 +76,77 @@ export interface CompositionPresetList {
   readonly presets: readonly CompositionPreset[];
 }
 
+export type SequentialCompositionMemoryMode = "disabled" | "bound";
+
+export interface SequentialCompositionPreset {
+  readonly presetId: string;
+  readonly displayName: string;
+  readonly agentProviderId: string;
+  readonly agentProviderPluginId: string;
+  readonly modelProviderId: string;
+  readonly modelProviderPluginId: string;
+  readonly modelId: string;
+  readonly memoryMode: SequentialCompositionMemoryMode;
+  readonly memoryPluginId: string | null;
+  readonly memoryRecallProviderId: string | null;
+  readonly memoryObserveProviderId: string | null;
+  readonly memoryScopeId: string | null;
+  readonly computerResourceReference: string;
+  readonly revision: string;
+  readonly availability: "available" | "unavailable" | "indeterminate";
+  readonly availabilityReason: string | null;
+}
+
+export interface SequentialCompositionPresetList {
+  readonly defaultPresetId: string | null;
+  readonly presets: readonly SequentialCompositionPreset[];
+}
+
+export interface SequentialCompositionModelOption {
+  readonly modelProviderId: string;
+  readonly modelId: string;
+  readonly modelProviderClass: string;
+  readonly modelDataEgressClass: string;
+}
+
+export interface SequentialCompositionMemoryOption {
+  readonly memoryRecallProviderId: string;
+  readonly memoryObserveProviderId: string;
+  readonly memoryPluginId: string;
+  readonly memoryScopeId: string;
+}
+
+export interface SequentialCompositionComputerOption {
+  readonly resourceReference: string;
+  readonly descriptor: Readonly<Record<string, JsonValue>>;
+}
+
+export interface SequentialCompositionOptions {
+  readonly hostGenerationId: string;
+  readonly agentProviderId: string;
+  readonly modelOptions: readonly SequentialCompositionModelOption[];
+  readonly memoryDisabledAvailable: boolean;
+  readonly memoryBoundOptions: readonly SequentialCompositionMemoryOption[];
+  readonly computerOptions: readonly SequentialCompositionComputerOption[];
+}
+
+export interface EmbeddingTargetPreset {
+  readonly presetId: string;
+  readonly displayName: string;
+  readonly embeddingProviderId: string;
+  readonly embeddingProviderPluginId: string;
+  readonly embeddingModelId: string;
+  readonly revision: string;
+  readonly availability: "available" | "unavailable" | "indeterminate";
+  readonly availabilityReason: string | null;
+  readonly resolvedVectorSpaceDigest: string | null;
+}
+
+export interface EmbeddingTargetPresetList {
+  readonly defaultPresetId: string | null;
+  readonly presets: readonly EmbeddingTargetPreset[];
+}
+
 export interface ConnectionOnboardingInput {
   readonly connectionTypeId: string;
   readonly displayName: string;
@@ -71,8 +165,43 @@ export interface PresetCreateInput {
   readonly signal?: AbortSignal;
 }
 
+export interface EmbeddingTargetPresetCreateInput {
+  readonly displayName: string;
+  readonly embeddingProviderId: string;
+  readonly embeddingProviderPluginId: string;
+  readonly embeddingModelId: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface SequentialCompositionPresetCreateInput {
+  readonly displayName: string;
+  readonly agentProviderId: string;
+  readonly agentProviderPluginId: string;
+  readonly modelProviderId: string;
+  readonly modelProviderPluginId: string;
+  readonly modelId: string;
+  readonly memoryMode: SequentialCompositionMemoryMode;
+  readonly memoryPluginId: string | null;
+  readonly memoryRecallProviderId: string | null;
+  readonly memoryObserveProviderId: string | null;
+  readonly memoryScopeId: string | null;
+  readonly computerResourceReference: string;
+  readonly signal?: AbortSignal;
+}
+
 export interface OnboardingOperations {
   inspectOnboarding(options?: { signal?: AbortSignal }): Promise<OnboardingSnapshot>;
+  prepareProvider(input: {
+    readonly providerKey: string;
+    readonly settings: Readonly<Record<string, JsonValue>>;
+    readonly secretValues: Readonly<Record<string, string>>;
+    readonly signal?: AbortSignal;
+  }): Promise<OnboardingProviderPreparationResult>;
+  applyOnboarding(input: {
+    readonly inference: OnboardingRoleInput;
+    readonly embedding: OnboardingRoleInput;
+    readonly signal?: AbortSignal;
+  }): Promise<OnboardingApplyResult>;
   onboardConnection(input: ConnectionOnboardingInput): Promise<void>;
   listCompositionPresets(options?: { signal?: AbortSignal }): Promise<CompositionPresetList>;
   createCompositionPreset(input: PresetCreateInput): Promise<CompositionPreset>;
@@ -95,4 +224,89 @@ export interface OnboardingOperations {
     expectedPresetRevision: string | null;
     signal?: AbortSignal;
   }): Promise<void>;
+  listSequentialCompositionPresets(options?: {
+    signal?: AbortSignal;
+  }): Promise<SequentialCompositionPresetList>;
+  createSequentialCompositionPreset(
+    input: SequentialCompositionPresetCreateInput,
+  ): Promise<SequentialCompositionPreset>;
+  setDefaultSequentialCompositionPreset(input: {
+    presetId: string;
+    expectedRevision: string;
+    signal?: AbortSignal;
+  }): Promise<void>;
+  replaceSequentialCompositionPreset(
+    input: SequentialCompositionPresetCreateInput & {
+      presetId: string;
+      expectedRevision: string;
+    },
+  ): Promise<SequentialCompositionPreset>;
+  deleteSequentialCompositionPreset(input: {
+    presetId: string;
+    expectedRevision: string;
+    signal?: AbortSignal;
+  }): Promise<void>;
+  clearDefaultSequentialCompositionPreset(input: {
+    expectedPresetId: string | null;
+    expectedPresetRevision: string | null;
+    signal?: AbortSignal;
+  }): Promise<void>;
+  listSequentialCompositionOptions(input: {
+    agentProviderId: string;
+    memoryCandidate?: {
+      readonly memoryRecallProviderId: string;
+      readonly memoryObserveProviderId: string;
+      readonly memoryScopeId: string;
+    };
+    signal?: AbortSignal;
+  }): Promise<SequentialCompositionOptions>;
+  listEmbeddingTargetPresets(options?: {
+    signal?: AbortSignal;
+  }): Promise<EmbeddingTargetPresetList>;
+  createEmbeddingTargetPreset(
+    input: EmbeddingTargetPresetCreateInput,
+  ): Promise<EmbeddingTargetPreset>;
+  setDefaultEmbeddingTargetPreset(input: {
+    presetId: string;
+    expectedRevision: string;
+    signal?: AbortSignal;
+  }): Promise<void>;
+  replaceEmbeddingTargetPreset(
+    input: EmbeddingTargetPresetCreateInput & {
+      presetId: string;
+      expectedRevision: string;
+    },
+  ): Promise<EmbeddingTargetPreset>;
+  deleteEmbeddingTargetPreset(input: {
+    presetId: string;
+    expectedRevision: string;
+    signal?: AbortSignal;
+  }): Promise<void>;
+  clearDefaultEmbeddingTargetPreset(input: {
+    expectedPresetId: string | null;
+    expectedPresetRevision: string | null;
+    signal?: AbortSignal;
+  }): Promise<void>;
+}
+
+export interface OnboardingRoleInput {
+  readonly providerKey: string;
+  readonly modelId: string;
+  readonly settings: Readonly<Record<string, JsonValue>>;
+  readonly secretValues: Readonly<Record<string, string>>;
+}
+
+export interface OnboardingApplyResult {
+  readonly state: "configured";
+  readonly completedSteps: readonly string[];
+  readonly inferencePresetId: string;
+  readonly embeddingPresetId: string;
+  readonly restartRequired: boolean;
+}
+
+export interface OnboardingProviderPreparationResult {
+  readonly state: "prepared";
+  readonly providerKey: string;
+  readonly completedSteps: readonly string[];
+  readonly restartRequired: boolean;
 }

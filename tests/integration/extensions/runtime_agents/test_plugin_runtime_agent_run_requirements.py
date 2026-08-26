@@ -16,6 +16,11 @@ from branespace.app.services.plugin_runtime import (
     RuntimeRegistrationContext,
     runtime_loading,
 )
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
@@ -119,6 +124,53 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 provider_id=PROVIDER_ID,
                 execution_profile=PROFILE,
             )
+
+    def test_registration_accepts_all_single_move_profiles_for_one_provider(self) -> None:
+        context = registered_agent_context()
+
+        profiles = (
+            AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+        )
+        for profile in profiles:
+            context.declare_agent_run_model_requirement(
+                provider_id=PROVIDER_ID,
+                execution_profile=profile,
+            )
+
+        self.assertEqual(
+            tuple(
+                requirement.execution_profile
+                for requirement in context.agent_run_model_requirements
+            ),
+            profiles,
+        )
+
+    def test_loading_accepts_all_single_move_profiles_for_one_provider(self) -> None:
+        profiles = (
+            AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+        )
+
+        def register(context: RuntimeRegistrationContext) -> None:
+            register_agent_provider(context)
+            for profile in profiles:
+                context.declare_agent_run_model_requirement(
+                    provider_id=PROVIDER_ID,
+                    execution_profile=profile,
+                )
+
+        loaded = load_contribution(register=register)
+
+        self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(
+            tuple(requirement.execution_profile for requirement in loaded[8]),
+            profiles,
+        )
 
     def test_loading_stages_and_publishes_exact_requirement(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:

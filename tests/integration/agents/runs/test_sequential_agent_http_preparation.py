@@ -70,7 +70,7 @@ from tests.support.memory.operation_plan_dependencies import (
     RETENTION_MODEL_ID,
 )
 from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _HANDLER_SOURCE = (
     "def handle(request, context):\n"

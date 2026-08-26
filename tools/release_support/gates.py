@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,7 +37,6 @@ from tools.release_gate_runner.coordinates import (
     render_command,
     require_gate_id,
     require_repositories_current,
-    require_repository_pin,
     require_runtime_pin,
     required_string,
     role_paths,
@@ -63,6 +63,31 @@ from tools.release_gate_runner.publication import (
     target_name_for,
     validate_direct_contents,
 )
+from tools.release_gate_runner.source_custody import (
+    locked_role_commit,
+    require_execution_repositories_current,
+    require_optional_placeholder_exact,
+)
+from tools.release_gate_runner.source_custody import (
+    require_distinct_input_roots as _require_distinct_input_roots,
+)
+from tools.release_gate_runner.web_shell import (
+    WEB_SHELL_GATE_ID,
+    WebShellGateInputs,
+    capture_gate_inputs,
+)
+from tools.release_gate_runner.web_shell import (
+    execution_role_names as web_shell_execution_role_names,
+)
+from tools.release_gate_runner.web_shell import (
+    materialized_roles as web_shell_materialized_roles,
+)
+from tools.release_gate_runner.web_shell import (
+    prepare_child as prepare_web_shell_child,
+)
+from tools.release_gate_runner.web_shell import (
+    require_gate_alignment as require_web_shell_gate_alignment,
+)
 from tools.release_support.environment import qualified_dev_environment
 from tools.release_support.external_tests import (
     AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER,
@@ -88,11 +113,25 @@ def run_direct_acceptance_gate(
     runtime_pin: str,
     runtime_python: Path,
     external_python: Path,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
+    spatial_local_lexical_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
     artifact_directory: Path | None = None,
     verified_rebuild_directory: Path | None = None,
+    web_shell_archive: Path | None = None,
+    web_shell_compatibility: Path | None = None,
+    expected_web_shell_compatibility_sha256: str | None = None,
+    node_executable: Path | None = None,
+    npm_cli: Path | None = None,
+    npm_cache: Path | None = None,
+    web_shell_integration_contract: Path | None = None,
+    accessibility_review: Path | None = None,
+    accessibility_review_signature: Path | None = None,
+    rollback_record: Path | None = None,
 ) -> Path:
     """Run one R/L-pinned direct generic gate and publish its canonical evidence."""
 
@@ -104,6 +143,10 @@ def run_direct_acceptance_gate(
         raise ReleaseValidationError("direct gate requires an exact lowercase Core pin")
     lock_path = canonical_regular_file(compatibility_lock, label="compatibility lock")
     roles = role_paths(
+        ollama_provider_repository=ollama_provider_repository,
+        openai_provider_repository=openai_provider_repository,
+        public_text_link_filter_repository=public_text_link_filter_repository,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
         agentic_engine_repository=agentic_engine_repository,
         memory_repository=memory_repository,
         macos_computer_repository=macos_computer_repository,
@@ -112,6 +155,19 @@ def run_direct_acceptance_gate(
     rebuild_path = optional_new_directory(
         verified_rebuild_directory,
         label="verified rebuild directory",
+    )
+    web_shell_inputs = capture_gate_inputs(
+        gate_id=gate_id,
+        web_shell_archive=web_shell_archive,
+        web_shell_compatibility=web_shell_compatibility,
+        expected_web_shell_compatibility_sha256=(expected_web_shell_compatibility_sha256),
+        node_executable=node_executable,
+        npm_cli=npm_cli,
+        npm_cache=npm_cache,
+        web_shell_integration_contract=web_shell_integration_contract,
+        accessibility_review=accessibility_review,
+        accessibility_review_signature=accessibility_review_signature,
+        rollback_record=rollback_record,
     )
     root, directory_descriptor = open_private_evidence_directory(evidence_directory)
     try:
@@ -133,6 +189,7 @@ def run_direct_acceptance_gate(
                 roles=roles,
                 artifact_directory=artifact_path,
                 verified_rebuild_directory=rebuild_path,
+                web_shell_inputs=web_shell_inputs,
                 environment=environment,
             )
     finally:
@@ -153,6 +210,7 @@ def _run_with_custody(
     roles: RolePaths,
     artifact_directory: Path | None,
     verified_rebuild_directory: Path | None,
+    web_shell_inputs: WebShellGateInputs | None,
     environment: Mapping[str, str],
 ) -> Path:
     require_directory_current(root, directory_descriptor)
@@ -162,17 +220,18 @@ def _run_with_custody(
     require_runtime_pin(initial.lock, runtime_pin)
     command_template = required_string(procedure, "command_template")
     requires_installed_core = uses_installed_python(command_template)
-    _require_optional_placeholder_exact(
+    require_optional_placeholder_exact(
         command_template,
         name="artifact_directory",
         value=artifact_directory,
         implicitly_required=requires_installed_core,
     )
-    _require_optional_placeholder_exact(
+    require_optional_placeholder_exact(
         command_template,
         name="verified_rebuild_directory",
         value=verified_rebuild_directory,
     )
+    require_web_shell_gate_alignment(gate_id, web_shell_inputs)
     artifact_snapshot = (
         inspect_core_artifacts(
             artifact_directory,
@@ -182,6 +241,8 @@ def _run_with_custody(
         if artifact_directory is not None
         else None
     )
+    if gate_id == WEB_SHELL_GATE_ID and artifact_snapshot is None:
+        raise ReleaseValidationError("Web Shell acceptance requires exact Core artifacts")
     dependency_lock_bytes = _dependency_lock_bytes(initial.lock)
     wheelhouse_snapshot = inspect_locked_wheelhouse(
         dependency_wheelhouse,
@@ -208,15 +269,18 @@ def _run_with_custody(
         compatibility_lock=lock_path,
         artifact_directory=artifact_directory,
         verified_rebuild_directory=verified_rebuild_directory,
+        additional_roots=(web_shell_inputs.additional_roots if web_shell_inputs else ()),
     )
     working_role = required_string(procedure, "working_directory_role")
     working_directory = roles.for_working_role(working_role)
     process_environment = _gate_process_environment(
         environment,
+        gate_id=gate_id,
         roles=roles,
         working_role=working_role,
     )
     pinned_roles = roles.pinned_roles(
+        gate_id=gate_id,
         working_role=working_role,
         final_gate=gate_id == FINAL_GATE_ID,
     )
@@ -248,6 +312,7 @@ def _run_with_custody(
             environment=environment,
             final_inventory=final_inventory,
             artifact_snapshot=artifact_snapshot,
+            web_shell_inputs=web_shell_inputs,
         )
         _require_python_current(
             runtime_executable,
@@ -281,6 +346,7 @@ def _run_with_custody(
             environment=environment,
             final_inventory=final_inventory,
             artifact_snapshot=artifact_snapshot,
+            web_shell_inputs=web_shell_inputs,
         )
         _require_python_current(
             runtime_executable,
@@ -297,16 +363,59 @@ def _run_with_custody(
             lock=initial.lock,
             procedures=initial.procedures,
         )
-    execution_pin: str | None = None
+    execution_repositories: tuple[tuple[Path, str], ...] = ()
+    execution_roles = roles
     if gate_id != FINAL_GATE_ID:
-        execution_pin = _locked_role_commit(initial.lock, working_role)
-        working_directory = materialize_pinned_checkout(
-            working_directory,
-            expected_commit=execution_pin,
-            role=working_role,
-            workspace=Path(environment["HOME"]),
+        if gate_id == "plugin_boundaries":
+            execution_role_names = (
+                "core_runtime",
+                "public_text_link_filter",
+                "spatial_local_lexical",
+            )
+        elif gate_id == "agentic_engine_test_suite":
+            execution_role_names = (
+                "agentic_engine",
+                "openai_provider",
+                "ollama_provider",
+            )
+        elif web_shell_execution_role_names(gate_id) is not None:
+            execution_role_names = web_shell_execution_role_names(gate_id)
+            assert execution_role_names is not None
+        else:
+            execution_role_names = (working_role,)
+        materialized: dict[str, tuple[Path, str]] = {}
+        for role_name in execution_role_names:
+            execution_pin = locked_role_commit(initial.lock, role_name)
+            execution_repository = materialize_pinned_checkout(
+                roles.for_working_role(role_name),
+                expected_commit=execution_pin,
+                role=role_name,
+                workspace=Path(environment["HOME"]),
+                environment=environment,
+            )
+            materialized[role_name] = (execution_repository, execution_pin)
+        execution_repositories = tuple(materialized.values())
+        require_execution_repositories_current(
+            execution_repositories,
             environment=environment,
         )
+        working_directory = materialized[working_role][0]
+        if gate_id == "plugin_boundaries":
+            execution_roles = replace(
+                roles,
+                core_runtime=materialized["core_runtime"][0],
+                public_text_link_filter=materialized["public_text_link_filter"][0],
+                spatial_local_lexical=materialized["spatial_local_lexical"][0],
+            )
+        elif gate_id == "agentic_engine_test_suite":
+            execution_roles = replace(
+                roles,
+                agentic_engine=materialized["agentic_engine"][0],
+                openai_provider=materialized["openai_provider"][0],
+                ollama_provider=materialized["ollama_provider"][0],
+            )
+        elif gate_id == WEB_SHELL_GATE_ID:
+            execution_roles = web_shell_materialized_roles(roles, materialized)
     with ExitStack() as installed_stack:
         installed_environment = None
         installed_executable: Path | None = None
@@ -333,10 +442,15 @@ def _run_with_custody(
         expected_executable = installed_executable or (
             runtime_executable if working_role == "core_runtime" else external_executable
         )
+        web_shell_child = prepare_web_shell_child(
+            web_shell_inputs,
+            home=Path(environment["HOME"]),
+            diagnostics=diagnostics,
+        )
         arguments = render_command(
             command_template,
             placeholders=placeholder_values(
-                roles=roles,
+                roles=execution_roles,
                 compatibility_lock=lock_path,
                 dependency_wheelhouse=dependency_wheelhouse,
                 evidence_directory=root,
@@ -346,6 +460,8 @@ def _run_with_custody(
                 installed_python=installed_executable,
                 artifact_directory=artifact_directory,
                 verified_rebuild_directory=verified_rebuild_directory,
+                core_wheel=(artifact_snapshot.wheel if artifact_snapshot else None),
+                **(web_shell_child.placeholder_kwargs() if web_shell_child is not None else {}),
             ),
             expected_python=expected_executable,
         )
@@ -384,9 +500,9 @@ def _run_with_custody(
             pinned_roles=pinned_roles,
             environment=environment,
             final_inventory=final_inventory,
-            execution_repository=working_directory if execution_pin is not None else None,
-            execution_pin=execution_pin,
+            execution_repositories=execution_repositories,
             artifact_snapshot=artifact_snapshot,
+            web_shell_inputs=web_shell_inputs,
         )
         _require_python_current(
             runtime_executable,
@@ -396,6 +512,14 @@ def _run_with_custody(
             dependency_lock_bytes=dependency_lock_bytes,
             wheelhouse_snapshot=wheelhouse_snapshot,
         )
+        web_shell_outputs = (
+            web_shell_child.capture_outputs(
+                lock=initial.lock,
+                artifact_snapshot=artifact_snapshot,
+            )
+            if web_shell_child is not None
+            else None
+        )
         contents = direct_evidence_bytes(
             gate_id=gate_id,
             procedure=procedure,
@@ -403,6 +527,7 @@ def _run_with_custody(
             started_at_utc=started_at_utc,
             completed_at_utc=completed_at_utc,
             final_inventory=final_inventory,
+            web_shell_result=(web_shell_outputs.result if web_shell_outputs else None),
         )
         validate_direct_contents(
             contents,
@@ -427,9 +552,9 @@ def _run_with_custody(
             pinned_roles=pinned_roles,
             environment=environment,
             final_inventory=final_inventory,
-            execution_repository=working_directory if execution_pin is not None else None,
-            execution_pin=execution_pin,
+            execution_repositories=execution_repositories,
             artifact_snapshot=artifact_snapshot,
+            web_shell_inputs=web_shell_inputs,
         )
         _require_python_current(
             runtime_executable,
@@ -439,6 +564,8 @@ def _run_with_custody(
             dependency_lock_bytes=dependency_lock_bytes,
             wheelhouse_snapshot=wheelhouse_snapshot,
         )
+        if web_shell_outputs is not None:
+            web_shell_outputs.require_current()
 
     require_current(frozenset())
     return publish_record(
@@ -465,9 +592,9 @@ def _require_inputs_current(
     pinned_roles: Sequence[str],
     environment: Mapping[str, str],
     final_inventory: FinalInventory | None,
-    execution_repository: Path | None = None,
-    execution_pin: str | None = None,
+    execution_repositories: Sequence[tuple[Path, str]] = (),
     artifact_snapshot: CoreArtifactSnapshot | None = None,
+    web_shell_inputs: WebShellGateInputs | None = None,
 ) -> None:
     require_directory_current(root, directory_descriptor)
     current = load_input_snapshot(lock_path)
@@ -492,18 +619,18 @@ def _require_inputs_current(
         )
         if current_inventory != final_inventory:
             raise ReleaseValidationError("pre-closeout evidence changed before publication")
-    if execution_repository is not None and execution_pin is not None:
-        require_repository_pin(
-            execution_repository,
-            expected=execution_pin,
-            environment=environment,
-        )
+    require_execution_repositories_current(
+        execution_repositories,
+        environment=environment,
+    )
     if artifact_snapshot is not None:
         validate_core_artifacts_current(
             artifact_snapshot,
             runtime_pin=runtime_pin,
             compatibility_lock=current.lock,
         )
+    if web_shell_inputs is not None:
+        web_shell_inputs.require_current()
 
 
 def _current_final_inventory(
@@ -574,34 +701,34 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _locked_role_commit(lock: Mapping[str, object], working_role: str) -> str:
-    source_pins = lock.get("source_pins")
-    role_names = {
-        "core_runtime": "core",
-        "agentic_engine": "agentic_engine",
-        "memory": "memory",
-        "macos_computer": "macos_computer_resource",
-    }
-    lock_role = role_names.get(working_role)
-    if not isinstance(source_pins, Mapping) or lock_role is None:
-        raise ReleaseValidationError("direct gate working role has no locked source pin")
-    coordinate = source_pins.get(lock_role)
-    commit = coordinate.get("commit") if isinstance(coordinate, Mapping) else None
-    if type(commit) is not str or GIT_COMMIT_PATTERN.fullmatch(commit) is None:
-        raise ReleaseValidationError("direct gate working role source pin is invalid")
-    return commit
-
-
 def _gate_process_environment(
     environment: Mapping[str, str],
     *,
+    gate_id: str,
     roles: RolePaths,
     working_role: str,
 ) -> dict[str, str]:
     process_environment = dict(environment)
-    process_environment.pop("BRANESPACE_CORE_ROOT", None)
-    process_environment.pop("BRANESPACE_REPO", None)
-    if working_role != "core_runtime":
+    for name in (
+        "BRANESPACE_CORE_COMMIT",
+        "BRANESPACE_CORE_ROOT",
+        "BRANESPACE_REPO",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ):
+        process_environment.pop(name, None)
+    repository_owned_verifiers = {
+        "agentic_engine_test_suite",
+        "macos_computer_test_suite",
+        "memory_test_suite",
+        "ollama_provider_test_suite",
+        "openai_provider_test_suite",
+    }
+    if gate_id not in repository_owned_verifiers and working_role not in {
+        "core_runtime",
+        "ollama_provider",
+        "openai_provider",
+    }:
         core_runtime = str(roles.core_runtime)
         process_environment["BRANESPACE_CORE_ROOT"] = core_runtime
         process_environment["BRANESPACE_REPO"] = core_runtime
@@ -658,56 +785,6 @@ def _apply_agentic_engine_contention_policy(
         file=sys.stderr,
         flush=True,
     )
-
-
-def _require_optional_placeholder_exact(
-    command_template: str,
-    *,
-    name: str,
-    value: Path | None,
-    implicitly_required: bool = False,
-) -> None:
-    referenced = f"{{{name}}}" in command_template or implicitly_required
-    if referenced != (value is not None):
-        raise ReleaseValidationError("direct gate optional placeholder input is not exact")
-
-
-def _require_distinct_input_roots(
-    *,
-    roles: RolePaths,
-    evidence_directory: Path,
-    diagnostic_directory: Path,
-    dependency_wheelhouse: Path,
-    python_environment: Path,
-    compatibility_lock: Path,
-    artifact_directory: Path | None,
-    verified_rebuild_directory: Path | None,
-) -> None:
-    repositories = (
-        roles.core_runtime,
-        roles.agentic_engine,
-        roles.memory,
-        roles.macos_computer,
-    )
-    roots = [
-        evidence_directory,
-        diagnostic_directory,
-        dependency_wheelhouse,
-        python_environment,
-    ]
-    roots.extend(path for path in (artifact_directory, verified_rebuild_directory) if path)
-    if any(
-        compatibility_lock == repository or repository in compatibility_lock.parents
-        for repository in repositories
-    ):
-        raise ReleaseValidationError("direct gate compatibility lock must be outside source trees")
-    if any(compatibility_lock == root or root in compatibility_lock.parents for root in roots):
-        raise ReleaseValidationError("direct gate compatibility lock must be outside gate roots")
-    all_roots = (*repositories, *roots)
-    for index, left in enumerate(all_roots):
-        for right in all_roots[index + 1 :]:
-            if left == right or left in right.parents or right in left.parents:
-                raise ReleaseValidationError("direct gate inputs and outputs must not overlap")
 
 
 __all__ = ["run_direct_acceptance_gate"]

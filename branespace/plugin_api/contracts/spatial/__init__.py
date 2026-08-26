@@ -1,0 +1,1 @@
+"""Public spatial provider contracts."""

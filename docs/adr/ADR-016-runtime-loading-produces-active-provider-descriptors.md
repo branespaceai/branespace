@@ -12,6 +12,11 @@ exclusive-import rule: only the exact per-Run clean-exec child bootstrap for
 dynamic-handler module from the sealed launch recipe. Parent runtime loading
 and every other profile retain the existing rule.
 
+Amended by ADR-133 on 2026-08-21 to admit one host-owned, monotonic expansion
+of a mounted generation for the closed first-party onboarding runtime set.
+Activation remains inert; generic load, reload, replacement, and unload remain
+unavailable.
+
 ## Context
 
 An activated manifest proves that the local node admitted a release's

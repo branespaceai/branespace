@@ -25,6 +25,10 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     MAX_CAPABILITY_CONTRACT_REFERENCES,
     CapabilityContractDeclarationValidationError,
 )
+from branespace.kernel.domain.construction_flows.primitives import (
+    CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
+    CONSTRUCTION_TRANSFORM_REQUIRED_RISK_CLASS,
+)
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
     validate_runtime_artifact_paths,
@@ -219,6 +223,7 @@ class PluginCapabilities:
             )
         except CapabilityContractDeclarationValidationError as exc:
             raise PluginManifestValidationError(str(exc)) from exc
+        validate_construction_transform_declaration(provides)
 
         return cls(
             contracts=contracts,
@@ -674,6 +679,25 @@ def validate_provided_capabilities(
             f"{format_field_names(duplicates)}."
         )
     return capabilities
+
+
+def validate_construction_transform_declaration(
+    capabilities: tuple[ProvidedCapability, ...],
+) -> None:
+    matches = tuple(
+        capability
+        for capability in capabilities
+        if capability.name == CONSTRUCTION_TRANSFORM_CAPABILITY_NAME
+    )
+    if not matches:
+        return
+    capability = matches[0]
+    if capability.risk_class is not CONSTRUCTION_TRANSFORM_REQUIRED_RISK_CLASS:
+        raise PluginManifestValidationError("construction.transform must be declared at high risk.")
+    if not capability.contract_references:
+        raise PluginManifestValidationError(
+            "construction.transform must declare at least one exact contract reference."
+        )
 
 
 def validate_capability_risk_class(value: Any) -> RiskClass:

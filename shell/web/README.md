@@ -18,23 +18,31 @@ recovery, and fixed capability-probe controls and adds:
   disposal behavior;
 - one exact model-only Agent Run adapter backed by Core runtime, provider
   options, submission, event, and inspection routes;
-- reload-safe lifecycle inspection reconstructed from Core events while goals
-  and model output remain transient;
+- Core-owned durable Agentic sessions whose submitted text, validated terminal
+  output, exact run identity, and lifecycle survive Shell refresh, navigation,
+  browser closure, and Core restart according to the documented crash rules;
 - a host-owned System surface for plugin lifecycle commands, plugin-settings
-  whole-document compare-and-swap, and durable Agentic composition presets;
+  whole-document compare-and-swap, durable Agentic composition presets, and
+  independent embedding-target presets for every active `model.embed`
+  provider, plus explicit registry-source management and catalog browsing;
 - a bundled first-run contribution that installs and activates exact discovered
-  plugin releases, onboards one provider connection without exposing secrets,
-  and compiles an explicit model-only default preset;
-- an optional late-bound spatial presentation with selectable semantic
-  satellites, inspector, deterministic helix/sphere layouts, keyboard
-  orbit/zoom controls, full-mode DOM restoration, and a narrow-screen semantic
-  object list.
+  local plugin releases, first offers an explicitly checked official/custom
+  registry or an explicit local-sources-only path, onboards deduplicated
+  provider connections without exposing secrets, and independently compiles
+  inference and embedding defaults;
+- an optional late-bound spatial presentation with exact cross-session semantic
+  neighborhoods, labeled collision-safe reader artifacts, an accessible
+  Related list, and one shared-camera accelerated spatial view with
+  orbit/pan/dolly/touch/focus controls and full-mode DOM restoration.
 
 This remains an R&D candidate, not a production-qualified frontend. Spatial is
 lazy and uses pinned Three.js with WebGPU when available, WebGL otherwise, and
-an accessible DOM fallback if acceleration cannot initialize. Device-loss and
-real-browser conformance remain open. Spatial coordinates, selection,
-camera-like transforms, tabs, and open views are memory-only presentation state.
+an accessible DOM fallback if acceleration cannot initialize. Device-loss
+recovery remains open, and final release qualification has not been run.
+Semantic scores and spatial coordinates, selection, camera transforms,
+active-tab choice, and DOM instances are disposable presentation state.
+Non-archived Core sessions are reconstructed as Agentic views after trusted
+Shell reattachment.
 
 Bundled native modules execute in the Shell's JavaScript realm and are part of
 its trusted computing base. They are not sandboxed. There is no public
@@ -50,55 +58,84 @@ source discovered -> installed -> enabled -> activated -> runtime loaded
 The same lifecycle application commands are admitted from the CLI and trusted
 local HTTP. Settings edits require redeemed command authority and the exact
 activated settings schema; secrets remain references, never settings values.
-The only saved profile family is the exact model-only Agentic composition
-preset contract; capability-contract profile identities remain read-only
-semantics.
+Registry recommendations cause no network access on mount: the user must check
+and confirm an exact registry identity before Core persists it. Core, not the
+browser, performs bounded discovery and catalog reads. Registry acquisition is
+deliberately unavailable until package, manifest, digest, and signature
+contracts are compatible end to end.
+The saved families are the exact model-only Agentic composition preset and the
+independent embedding-target preset. The latter stores provider/plugin/model
+selection intent, not credentials or vector-space authority. Capability-contract
+profile identities remain read-only semantics.
 
 ## Development
 
-From the repository root, initialize a stable development home once:
+From the Core repository, initialize a stable development home and install
+dependencies once:
 
 ```sh
 python -m branespace init --home "$HOME/.branespace-dev"
 python -m branespace doctor --home "$HOME/.branespace-dev" --plugin-source-root plugins
+npm --prefix shell/web ci
 ```
 
-Start the local branespace HTTP node:
+Install the sibling public Web workspace once with `npm ci`. Then start the
+three local processes in this order so Vite never begins by proxying to a Core
+listener that does not exist yet.
+
+Terminal 1, from `branespace_web`:
 
 ```sh
+npm run dev:registry
+```
+
+The Registry package's `predev` hook applies its local D1 migrations. Do not
+run the D1 prepare command separately during ordinary startup.
+
+Terminal 2, from the Core repository:
+
+```sh
+export BRANESPACE_DEVELOPMENT_MODE=1
+export BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179
+
 python -m branespace serve \
   --home "$HOME/.branespace-dev" \
   --plugin-source-root plugins \
-  --host 127.0.0.1 \
-  --port 8774
-```
-
-Install Node dependencies once, then start the Web Shell in another terminal:
-
-```sh
-npm --prefix shell/web install
-BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev
-```
-
-For the default read-only flow, open Chrome at `http://127.0.0.1:5173/`.
-
-As an alternative handoff flow, stop the Python server above and restart it
-with a trusted launch URL while the Web Shell dev server is already running:
-
-```sh
-python -m branespace serve \
-  --home "$HOME/.branespace-dev" \
-  --plugin-source-root plugins \
+  --plugin-source-root ../branespace_plugins \
   --host 127.0.0.1 \
   --port 8774 \
   --shell-url http://127.0.0.1:5173/
 ```
 
-Open the printed `Trusted Web Shell launch URL`. It contains two short-lived,
-one-use handoff codes in the URL fragment. The irreducible bootstrap erases the
-complete fragment before rendering or network access, redeems command authority
-first and presenter material second, and never places the resulting bearer or
-key in browser storage or contribution contexts.
+Keep the complete one-time `Trusted Web Shell launch URL` printed by Core.
+
+Terminal 3, from the Core repository:
+
+```sh
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev
+```
+
+Open Core's complete trusted launch URL in a fresh browser tab. This is the
+primary product entry, rather than the plain `http://127.0.0.1:5173/` URL. Do
+not paste it into an already-loaded plain Shell tab. It contains two
+short-lived, one-use handoff codes in the URL fragment. The irreducible
+bootstrap erases the complete fragment before rendering or network access,
+redeems command authority first and presenter material second, and never places
+the resulting bearer or key in browser storage or contribution contexts.
+
+For a clean home, **System → Onboarding Wizard** owns the complete setup. On
+**Finish setup**, Core installs, enables, activates, and mounts the Agentic
+engine, the selected Ollama or OpenAI provider, and the local lexical spatial
+runtime, then compiles the independent inference and embedding defaults. Do
+not manually run lifecycle commands first. Core can expand the live runtime
+generation without a restart; restart only if the wizard explicitly reports
+that recovery is required, then use Core's newly printed trusted URL.
+
+The product includes user-facing System management for registries, plugins,
+settings, and profiles. Core diagnostics are confined to the separate developer
+console at `http://127.0.0.1:5173/developer/`; that diagnostic application does
+not duplicate the product's System manager. To give that console authority,
+launch Core with its developer path and open the resulting trusted URL.
 
 To test the capability probe control, prepare the first-party probe plugins
 through the CLI before starting or restarting the Python server:
@@ -106,34 +143,106 @@ through the CLI before starting or restarting the Python server:
 ```sh
 python -m branespace plugins install ai.branespace.system.provider_probe \
   --home "$HOME/.branespace-dev" \
-  --plugin-source-root plugins
+  --plugin-source-root tests/fixtures/plugin_catalog
 python -m branespace plugins enable ai.branespace.system.provider_probe \
   --home "$HOME/.branespace-dev"
 python -m branespace plugins activate ai.branespace.system.provider_probe \
   --home "$HOME/.branespace-dev" \
-  --plugin-source-root plugins
+  --plugin-source-root tests/fixtures/plugin_catalog
 
 python -m branespace plugins install ai.branespace.system.caller_probe \
   --home "$HOME/.branespace-dev" \
-  --plugin-source-root plugins
+  --plugin-source-root tests/fixtures/plugin_catalog
 python -m branespace plugins enable ai.branespace.system.caller_probe \
   --home "$HOME/.branespace-dev"
 python -m branespace plugins activate ai.branespace.system.caller_probe \
   --home "$HOME/.branespace-dev" \
-  --plugin-source-root plugins
+  --plugin-source-root tests/fixtures/plugin_catalog
 ```
 
 Then open the trusted launch URL and inspect the capability probe panel. The
 shell first checks authenticated local HTTP readiness for the fixed probe. When
-readiness reports `ready`, click `Invoke` and inspect the result. The shell does
-not install, enable, activate, or grant plugins over HTTP.
+readiness reports `ready`, click `Invoke` and inspect the result. That probe
+panel does not mutate lifecycle or grants; lifecycle controls live in System.
 
 The Agentic workspace never substitutes fake providers when Core has no active
 provider. A usable run requires one active handled `agent.run` provider, one
 active handled `model.infer` provider, and at least one available model from the
-selected provider's protected options projection. Every submission receives a
-fresh private idempotency key. A lost or ambiguous response locks that view and
-is not automatically retried.
+saved default or explicitly selected run profile. The normal view shows the
+profile's display name and exact model; provider and plugin ids remain in a
+closed **Technical details** disclosure. If the exact profile is not yet
+authorized, **Authorize this profile** creates its exact persistent, revocable
+model grant together with the exact bounded prior completed-turn text
+disclosure grant for that destination and profile. Historical attachments are
+excluded from the disclosure. Authorization does not run the profile. Every
+later submission receives a fresh private idempotency key. A lost or ambiguous
+response locks that view and is not automatically retried.
+
+For providers that implement an account catalog, the workspace fetches the
+configured account's current model list when it opens a saved profile. The
+saved model remains the explicit default. Choosing another adapter-supported
+model changes only the next run composition; it does not silently rewrite the
+saved profile. Account-visible models whose adapter compatibility is not yet
+declared remain visible but disabled.
+
+### Durable Agentic sessions
+
+An Agentic tab is a projection of exactly one Core-owned durable session. Core
+accepts each turn before provider execution and retains its submitted text,
+validated terminal output, exact selected composition, and Agent Run
+identities. Reloading or closing the Shell only disconnects the lifecycle
+projection; it never cancels accepted work. A later trusted Shell launch lists
+the non-archived Core sessions and recreates their tabs. A direct
+`/?session=<session-id>` link selects the exact session after authority
+reattachment.
+
+Core exposes the lifecycle states `queued`, `running`,
+`cancellation_requested`, `cancelled`, `completed`, `failed`, and
+`outcome_unknown`. The Shell reconnects through bounded Server-Sent Events and
+falls back to polling, always rebuilding from Core rather than browser state.
+This is lifecycle snapshot streaming, not provider-token streaming: the current
+`model.infer.v1` contract publishes output only after Core has validated and
+durably attached the terminal message.
+
+**Stop** is an explicit idempotent cancellation request. A queued turn can be
+cancelled before dispatch. A running turn first becomes
+`cancellation_requested`; Core does not claim that an already dispatched model
+request or external effect stopped. Rename and Delete are also Core commands;
+Delete archives the session without erasing its history. A plain tab close only
+closes that disposable view.
+
+After a graceful server shutdown, the worker settles its bounded in-flight
+call before runtime unload. After hard process loss, undispatched queued turns
+may continue on restart, while an unproven dispatched turn becomes
+`outcome_unknown` and is never retried automatically. The current session
+profile remains model-only. Core may select bounded text from prior completed
+turns as model context only when the exact persistent, revocable
+completed-conversation-text disclosure grant is also active for the selected
+destination and profile. That authority is separate from leaf-model
+authorization; historical attachments are never included, and without it
+retained history remains a display-only projection.
+
+The workspace also accepts bounded files and images into local artifact
+storage. Import creates durable artifact/version identities over exact local
+bytes and does not send content to a model provider. The currently shipped
+model-only profile is still text-only, so selecting an imported artifact
+blocks **Run in Core** and explains the limitation. Removing it from the
+composition does not delete the durable local artifact. Branespace will only
+let an Agent consume files after an attachment-aware profile defines exact
+materialization or multimodal encoding and the corresponding egress authority.
+
+Inference and embeddings need not use the same provider. First-run setup can,
+for example, compile OpenAI inference and Ollama embeddings as separate defaults.
+System → Profiles also exposes any active conforming `model.embed` provider,
+including self-hosted and organization plugins. The resolved vector-space digest
+is shown live but is not persisted as preset authority, and changing the default
+never mutates or revectorizes an existing corpus.
+
+The bundled executable onboarding paths in this R&D milestone are OpenAI and
+Ollama. Anthropic and Gemini are displayed as contract-only and cannot be
+selected yet because their shipped plugin manifests declare connection schemas
+but no inference or embedding capability entrypoints. The Shell does not invent
+provider authority that those plugins do not implement.
 
 The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to
 `BRANESPACE_API_TARGET` during development. This variable is read by
@@ -158,12 +267,24 @@ URL it prints. `BRANESPACE_SHELL_HOST`, `BRANESPACE_SHELL_PORT`, and
 `BRANESPACE_SHELL_DIST` are process-only server settings; the host must remain
 loopback and the Core origin must be exact loopback HTTP with an explicit port.
 
+To open the production-style developer console with trusted command authority,
+start Core with `--shell-url http://127.0.0.1:4173/developer/`. Use the root
+Shell URL for ordinary product sessions and System management; diagnostic
+panels remain developer-only.
+
 Vite uses port `5173` with `strictPort: true`. If the port is already occupied,
-stop the old dev server or pass a different port explicitly:
+first determine whether the expected Shell is already running and reuse it when
+appropriate. If an alternate port is genuinely required, Core's trusted Shell
+origin must use that exact same origin. Stop Core, restart it with
+`--shell-url http://127.0.0.1:5174/`, and then start Vite explicitly:
 
 ```sh
 BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev -- --port 5174
 ```
+
+Open only the new one-time trusted launch URL printed by that Core process.
+Changing Vite's port without changing Core's `--shell-url` produces an origin
+mismatch and cannot create trusted Shell authority.
 
 ## JetBrains / PyCharm
 

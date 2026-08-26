@@ -2,6 +2,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-j
 
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
+import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
 import type { KernelStatus } from "../contracts/status";
 import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
@@ -9,7 +10,7 @@ import { OverlayHost } from "./OverlayHost";
 import { PermissionDecisionPanel } from "./PermissionDecisionPanel";
 import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";
 import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
-import { SurfaceHost } from "./SurfaceHost";
+import { ProductSurfaceHost } from "./SurfaceHost";
 
 interface ShellRootProps {
   bootstrap: ShellBootstrapResult;
@@ -24,6 +25,47 @@ export function ShellRoot(props: ShellRootProps) {
   const commandOperations = createMemo(() =>
     authorityActive() ? session?.commands : undefined,
   );
+  let unsubscribeInvalidation: () => void = () => {};
+  onMount(() => {
+    if (session !== undefined) {
+      unsubscribeInvalidation = session.subscribeInvalidation(() => {
+        setAuthorityActive(false);
+      });
+    }
+  });
+  onCleanup(() => {
+    unsubscribeInvalidation();
+  });
+
+  return shellApplicationForPath(window.location.pathname) === "developer" ? (
+    <DeveloperConsole commands={commandOperations()} />
+  ) : (
+    <ProductShell commands={commandOperations()} />
+  );
+}
+
+interface ShellApplicationProps {
+  commands: TrustedCommandOperations | undefined;
+}
+
+function ProductShell(props: ShellApplicationProps) {
+  return (
+    <div class="shell-root shell-root--product">
+      <main class="shell-main">
+        <ProductSurfaceHost
+          onboarding={props.commands}
+          pluginLifecycle={props.commands}
+          pluginSettings={props.commands}
+          pluginRegistries={props.commands}
+          agenticHost={props.commands}
+        />
+        <OverlayHost />
+      </main>
+    </div>
+  );
+}
+
+function DeveloperConsole(props: ShellApplicationProps) {
   const [status, setStatus] = createSignal<KernelStatus>();
   const [error, setError] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
@@ -40,29 +82,25 @@ export function ShellRoot(props: ShellRootProps) {
       setLoading(false);
     }
   }
-
-  let unsubscribeInvalidation: () => void = () => {};
-  onMount(() => {
-    if (session !== undefined) {
-      unsubscribeInvalidation = session.subscribeInvalidation(() => {
-        setAuthorityActive(false);
-      });
-    }
-    void refreshStatus();
-  });
-  onCleanup(() => {
-    unsubscribeInvalidation();
-  });
+  onMount(() => void refreshStatus());
 
   return (
-    <div class="shell-root">
+    <div class="shell-root shell-root--developer">
       <header class="shell-header">
         <div class="shell-brand">
-          <p class="shell-name">branespace.ai</p>
-          <p class="shell-tagline">
-            Your personal AI operating space for agentic, multimodal human-machine
-            collaboration.
-          </p>
+          <img
+            class="shell-brand__logo"
+            src="/brane-manifold-logo.png"
+            alt=""
+            aria-hidden="true"
+          />
+          <div>
+            <p class="shell-name">branespace.ai</p>
+            <p class="shell-tagline">
+              Your personal AI operating space for agentic, multimodal human-machine
+              collaboration.
+            </p>
+          </div>
         </div>
       </header>
       <main class="shell-main">
@@ -130,20 +168,20 @@ export function ShellRoot(props: ShellRootProps) {
             )}
           </Show>
         </section>
-        <CapabilityInvocationDogfood commands={commandOperations()} />
+        <CapabilityInvocationDogfood commands={props.commands} />
         <PermissionDecisionPanel />
-        <PermissionPromptabilityPanel commands={commandOperations()} />
+        <PermissionPromptabilityPanel commands={props.commands} />
         <PermissionGrantAuditPanel />
-        <SurfaceHost
-          onboarding={commandOperations()}
-          pluginLifecycle={commandOperations()}
-          pluginSettings={commandOperations()}
-          agenticHost={commandOperations()}
-        />
         <OverlayHost />
       </main>
     </div>
   );
+}
+
+export function shellApplicationForPath(pathname: string): "product" | "developer" {
+  return pathname === "/developer" || pathname.startsWith("/developer/")
+    ? "developer"
+    : "product";
 }
 
 interface StatusSummaryProps {

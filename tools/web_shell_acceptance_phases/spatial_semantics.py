@@ -1,0 +1,325 @@
+"""Installed-product Spatial semantics acceptance in stable Safari."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from contextlib import suppress
+
+from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi
+from tools.web_shell_acceptance_phases.browser import BrowserPhase, safari_phase
+from tools.web_shell_acceptance_phases.contracts import AcceptanceContext, phase_evidence
+from tools.web_shell_acceptance_phases.live_activity_ollama import (
+    ScriptedOllama,
+    happy_scenario,
+    scripted_ollama,
+)
+from tools.web_shell_acceptance_phases.onboarding_system_ui import ProductUi, open_system
+from tools.web_shell_acceptance_phases.runtime import installed_web_shell_workspace
+from tools.web_shell_acceptance_phases.spatial_semantics_probe import SpatialSemanticsProbe
+from tools.web_shell_accessibility_coordinates import accessibility_review_coordinates
+from tools.web_shell_accessibility_review import (
+    ValidatedAccessibilityReview,
+    validate_signed_accessibility_owner_review_bytes,
+)
+
+_SPATIAL_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
+_SCENARIO_NAMES = (
+    "spatial_empty",
+    "spatial_candidate_one",
+    "spatial_candidate_two",
+    "spatial_candidate_three",
+    "spatial_full_inventory",
+    "spatial_degraded",
+    "spatial_recovered",
+    "spatial_malformed",
+)
+_GOAL_PREFIX = "Exact spatial semantic navigation common durable subject"
+
+
+def run(context: AcceptanceContext) -> Mapping[str, object]:
+    """Run ordinary installed Safari and bind the independent reduced review."""
+
+    coordinates = accessibility_review_coordinates(context)
+    captures = context.captures
+    review = validate_signed_accessibility_owner_review_bytes(
+        captures["accessibility_review"].contents,
+        captures["accessibility_review_signature"].contents,
+        expected_coordinates=coordinates,
+    )
+    if review.signature_sha256 != captures["accessibility_review_signature"].sha256:
+        raise WebShellAcceptanceError("Spatial accessibility signature changed")
+    reduced_observations = _reduced_review_observations(review)
+
+    model_id, model_digest = _locked_inference_coordinate(context)
+    with (
+        scripted_ollama(model_id=model_id, model_digest=model_digest) as peer,
+        installed_web_shell_workspace(context) as workspace,
+        safari_phase(context) as browser,
+    ):
+        if browser.reduced_motion:
+            raise WebShellAcceptanceError(
+                "Spatial direct Safari coverage requires genuine ordinary motion"
+            )
+        profile = workspace.prepare_ollama_agentic_profile(
+            scripted_ollama_base_url=peer.base_url,
+        )
+        if profile.model_id != model_id or profile.endpoint_kind != "scripted_loopback":
+            raise WebShellAcceptanceError("Spatial installed profile was invalid")
+        for scenario in _SCENARIO_NAMES:
+            peer.enqueue(happy_scenario(model_id=model_id, name=scenario))
+
+        first_session: Mapping[str, object]
+        with workspace.launch() as product:
+            product_ui = ProductUi(browser)
+            product_ui.open(product.launch)
+            try:
+                direct_observations = _exercise_current_spatial_product(browser, peer)
+                _disable_spatial_provider(product_ui)
+            finally:
+                first_session = product_ui.finish_session()
+        first_cleanup = workspace.require_quiescent()
+
+        with workspace.launch() as product:
+            product_ui = ProductUi(browser)
+            product_ui.open(product.launch)
+            try:
+                ui = AgenticUi(browser)
+                ui.wait_ready()
+                ui.wait_session()
+                probe = SpatialSemanticsProbe(browser)
+                provider_loss_sha256, provider_loss_query_count = (
+                    probe.provider_unavailable_after_restart()
+                )
+            finally:
+                final_session = product_ui.finish_session()
+        second_cleanup = workspace.require_quiescent()
+        provider = peer.observation()
+
+    if (
+        first_session.get("session_id_sha256") != final_session.get("session_id_sha256")
+        or first_session.get("reduced_motion") is not False
+        or final_session.get("reduced_motion") is not False
+    ):
+        raise WebShellAcceptanceError("Spatial row did not retain one ordinary Safari session")
+
+    return phase_evidence(
+        "spatial_semantics",
+        {
+            **direct_observations,
+            **reduced_observations,
+            "fresh_installed_launch_count": 2,
+            "orphan_child_count": (
+                first_cleanup.orphan_child_count + second_cleanup.orphan_child_count
+            ),
+            "orphan_listener_count": (
+                first_cleanup.orphan_listener_count + second_cleanup.orphan_listener_count
+            ),
+            "provider_loss_no_fabrication_sha256": provider_loss_sha256,
+            "provider_loss_query_count": provider_loss_query_count,
+            "provider_scenario_count": provider.completed_scenario_count,
+        },
+        webdriver_sessions=(final_session,),
+    )
+
+
+def _exercise_current_spatial_product(
+    browser: BrowserPhase,
+    peer: ScriptedOllama,
+) -> dict[str, object]:
+    ui = AgenticUi(browser)
+    ui.wait_ready()
+    ui.wait_session()
+    ui.wait_authority_required()
+    ui.authorize()
+    probe = SpatialSemanticsProbe(browser)
+    probe.install_observer()
+
+    probe.configure_observer("capture")
+    _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[0], suffix=0)
+    if probe.wait_projection(expected_state="empty") is not None:
+        raise WebShellAcceptanceError("Spatial empty projection exposed targets")
+    empty_sha256 = probe.require_no_fabrication(projection_state="current")
+
+    for index, scenario in enumerate(_SCENARIO_NAMES[1:4], start=1):
+        ui.open_new_session()
+        ui.wait_authority_active()
+        probe.configure_observer("capture")
+        _complete_turn(ui, peer, scenario=scenario, suffix=index)
+        candidate_inventory = probe.wait_projection(expected_state="ready")
+        if candidate_inventory is None:
+            raise WebShellAcceptanceError("Spatial candidate projection was empty")
+        probe.wait_state("current")
+
+    ui.open_new_session()
+    ui.wait_authority_active()
+    probe.configure_observer("capture")
+    _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[4], suffix=4)
+    inventory = probe.wait_projection(expected_state="ready")
+    if inventory is None:
+        raise WebShellAcceptanceError("Spatial complete projection was empty")
+    observations = probe.require_current_linear(inventory)
+    observations.update(probe.require_full_exit_and_acceleration_loss(inventory))
+
+    probe.configure_observer("hold_reject")
+    _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[5], suffix=5)
+    probe.wait_held_projection()
+    refreshing_sha256 = probe.require_stale_inventory(inventory, state="refreshing")
+    probe.release_held_projection()
+    degraded_sha256 = probe.require_stale_inventory(inventory, state="degraded")
+    degraded_no_retry_sha256 = probe.require_no_retry(expected_count=1)
+
+    probe.configure_observer("capture")
+    _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[6], suffix=6)
+    recovered = probe.wait_projection(expected_state="ready")
+    if recovered is None:
+        raise WebShellAcceptanceError("Spatial recovery projection was empty")
+    probe.require_current_inventory(recovered)
+    navigation_sha256 = probe.navigate_exact_target(recovered)
+
+    ui.open_new_session()
+    ui.wait_authority_active()
+    probe.configure_observer("malformed")
+    _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[7], suffix=7)
+    malformed_source = probe.wait_projection(expected_state="ready")
+    if malformed_source is None:
+        raise WebShellAcceptanceError("Spatial malformed fixture source was empty")
+    malformed_sha256 = probe.require_no_fabrication(projection_state="unavailable")
+    malformed_no_retry_sha256 = probe.require_no_retry(expected_count=1)
+
+    observations.update(
+        {
+            "degraded_no_retry_sha256": degraded_no_retry_sha256,
+            "degraded_state_sha256": degraded_sha256,
+            "empty_no_fabrication_sha256": empty_sha256,
+            "exact_target_navigation_sha256": navigation_sha256,
+            "malformed_no_fabrication_sha256": malformed_sha256,
+            "malformed_no_retry_sha256": malformed_no_retry_sha256,
+            "recovered_target_inventory_sha256": recovered.sha256,
+            "refreshing_state_sha256": refreshing_sha256,
+        }
+    )
+    return observations
+
+
+def _complete_turn(
+    ui: AgenticUi,
+    peer: ScriptedOllama,
+    *,
+    scenario: str,
+    suffix: int,
+) -> None:
+    ui.set_goal(f"{_GOAL_PREFIX} {suffix}")
+    previous = ui.submit()
+    peer.wait_held(scenario)
+    peer.release(scenario)
+    peer.wait_completed(scenario)
+    if ui.wait_terminal(previous_turn_count=previous) != "completed":
+        raise WebShellAcceptanceError("Spatial fixture turn did not complete")
+    ui.latest_output()
+
+
+def _disable_spatial_provider(ui: ProductUi) -> None:
+    open_system(ui)
+    panel = "#system-panel-plugins:not([hidden])"
+    dialog = "dialog.plugin-detail-dialog"
+    try:
+        ui.click("#system-tab-plugins")
+        ui.wait_element(panel)
+        ui.click_text_prefix("Installed", root=panel)
+        ui.set_value(f'{panel} input[type="search"]', _SPATIAL_PLUGIN_ID)
+        ui.open_plugin(_SPATIAL_PLUGIN_ID)
+        ui.wait_definition_field(dialog, "Enabled", "Yes")
+        ui.wait_definition_field(dialog, "Runtime", "Loaded")
+        ui.click_text("Disable", root=dialog)
+        ui.wait_definition_field(dialog, "Enabled", "No")
+        ui.click('button[aria-label="Close plugin details"]')
+        ui.wait_hidden(dialog)
+    finally:
+        with suppress(BaseException):
+            ui.click('button[aria-label="Close system settings"]')
+            ui.wait_hidden("dialog.system-modal[open]")
+
+
+def _reduced_review_observations(
+    review: ValidatedAccessibilityReview,
+) -> dict[str, str]:
+    sessions = tuple(review.signed_review_sessions)
+    reduced_sessions = [session for session in sessions if session.get("reduced_motion") is True]
+    value = review.value
+    runs = value.get("probe_runs") if type(value) is dict else None
+    reduced = runs.get("reduced_motion") if type(runs) is dict else None
+    transcript = reduced.get("transcript") if type(reduced) is dict else None
+    required = (
+        "motion_preference_observed",
+        "primary_transcript_operable",
+        "related_target_identity_order",
+        "related_targets_operable",
+        "spatial_entry_blocked",
+        "acceleration_unavailable_linear_operation",
+        "target_navigation",
+    )
+    if (
+        len(sessions) != 2
+        or len(reduced_sessions) != 1
+        or type(reduced) is not dict
+        or type(transcript) is not dict
+        or any(type(transcript.get(name)) is not dict for name in required)
+    ):
+        raise WebShellAcceptanceError("Spatial signed reduced-motion review is incomplete")
+    reduced_session = reduced_sessions[0]
+    session_digest = reduced_session.get("session_id_sha256")
+    transcript_digest = reduced.get("transcript_sha256")
+    probe_digest = reduced.get("evidence_sha256")
+    if (
+        session_digest != review.signed_review_sessions[1].get("session_id_sha256")
+        or probe_digest != review.probe_evidence_sha256[1]
+        or not all(
+            _valid_digest(item) for item in (session_digest, transcript_digest, probe_digest)
+        )
+    ):
+        raise WebShellAcceptanceError("Spatial signed reduced-motion binding changed")
+    observations = {
+        "signed_reduced_motion_probe_sha256": probe_digest,
+        "signed_reduced_motion_session_sha256": session_digest,
+        "signed_reduced_motion_transcript_sha256": transcript_digest,
+        "signed_review_signature_sha256": review.signature_sha256,
+        "signed_reviewer_key_fingerprint": review.reviewer_key_fingerprint,
+    }
+    for name in required:
+        digest = transcript[name].get("observation_sha256")
+        if not _valid_digest(digest):
+            raise WebShellAcceptanceError("Spatial signed reduced-motion check changed")
+        observations[f"signed_reduced_{name}_sha256"] = digest
+    return observations
+
+
+def _locked_inference_coordinate(context: AcceptanceContext) -> tuple[str, str]:
+    models = context.lock.get("models")
+    inference = models.get("inference") if type(models) is dict else None
+    if type(inference) is not dict:
+        raise WebShellAcceptanceError("Spatial locked inference model is unavailable")
+    model_id = inference.get("model_id")
+    digest = inference.get("manifest_sha256")
+    if (
+        type(model_id) is not str
+        or not model_id
+        or model_id != model_id.strip()
+        or len(model_id.encode("utf-8")) > 255
+        or not _valid_digest(digest)
+    ):
+        raise WebShellAcceptanceError("Spatial locked inference model is invalid")
+    return model_id, digest[7:]
+
+
+def _valid_digest(value: object) -> bool:
+    return (
+        type(value) is str
+        and len(value) == 71
+        and value.startswith("sha256:")
+        and all(character in "0123456789abcdef" for character in value[7:])
+        and any(character != "0" for character in value[7:])
+    )
+
+
+__all__ = ("run",)

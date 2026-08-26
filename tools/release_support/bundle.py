@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from tools.compatibility_lock import (
     ACCEPTANCE_AUDIT_BUNDLE_PATH,
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    EXPECTED_CATALOG_PLUGIN_DIRECTORIES,
     CompatibilityLockError,
     acceptance_gate_names,
     canonical_json_bytes,
@@ -69,7 +70,6 @@ from tools.release_foundation.publication import (
     publish_directory_no_replace,
 )
 from tools.release_foundation.repository import (
-    reject_git_alternates,
     verify_exact_pinned_worktree,
 )
 from tools.release_support.archives import (
@@ -87,16 +87,8 @@ CORE_CATALOG_PLUGINS = (
     ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
     ("core.memory", "ai.branespace.core.memory"),
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
-    ("provider.ollama", "ai.branespace.provider.ollama"),
-    (
-        "provider.public_text_link_filter",
-        "ai.branespace.provider.public_text_link_filter",
-    ),
+    ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
 )
-CORE_LOCKED_PLUGIN_ROLES = {
-    "provider.ollama": "ollama",
-    "provider.public_text_link_filter": "public_text_link_filter",
-}
 BUNDLE_DOCUMENTS = {
     "docs/release/0.1.0rc1-release-notes.md": (
         "changelog",
@@ -180,15 +172,28 @@ def construct_release_bundle(
     artifact_directory: Path,
     evidence_directory: Path,
     closeout: BundleRepository,
+    ollama_provider: BundleRepository,
+    openai_provider: BundleRepository,
+    public_text_link_filter: BundleRepository,
     agentic_engine: BundleRepository,
     memory: BundleRepository,
     macos_computer: BundleRepository,
+    spatial_local_lexical: BundleRepository,
 ) -> Path:
     """Construct, self-verify, and atomically publish one exact closed bundle."""
     validate_release_inputs(runtime_pin=runtime_pin)
     lock, lock_bytes = _load_lock(compatibility_lock)
     _require_pin(lock, "core", runtime_pin)
-    for repository in (agentic_engine, memory, macos_computer):
+    plugin_repositories = (
+        ollama_provider,
+        openai_provider,
+        public_text_link_filter,
+        agentic_engine,
+        memory,
+        macos_computer,
+        spatial_local_lexical,
+    )
+    for repository in plugin_repositories:
         _require_pin(lock, repository.role, repository.commit)
     if closeout.role != "closeout":
         raise ReleaseValidationError("closeout repository role is invalid")
@@ -200,13 +205,12 @@ def construct_release_bundle(
     if pinned_lock != lock_bytes:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")
     _validate_bundle_path_topology(lock)
-    for repository in (agentic_engine, memory, macos_computer):
+    for repository in plugin_repositories:
         _validate_repository(repository)
     core = BundleRepository("core", REPOSITORY_ROOT, runtime_pin)
     _validate_repository(core)
     source_roots = tuple(
-        repository.root.resolve()
-        for repository in (core, closeout, agentic_engine, memory, macos_computer)
+        repository.root.resolve() for repository in (core, closeout, *plugin_repositories)
     )
     artifact_directory = _canonical_external_input_directory(
         artifact_directory,
@@ -240,9 +244,13 @@ def construct_release_bundle(
             repositories={
                 "core": core,
                 "closeout": closeout,
+                "ollama_provider": ollama_provider,
+                "openai_provider": openai_provider,
+                "public_text_link_filter": public_text_link_filter,
                 "agentic_engine": agentic_engine,
                 "memory": memory,
                 "macos_computer_resource": macos_computer,
+                "spatial_local_lexical": spatial_local_lexical,
             },
         )
         try:
@@ -253,7 +261,7 @@ def construct_release_bundle(
         _require_exact_bundle_lock(stage, verified, expected=lock_bytes)
         validate_release_inputs(runtime_pin=runtime_pin)
         validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
-        for repository in (agentic_engine, memory, macos_computer):
+        for repository in plugin_repositories:
             _validate_repository(repository)
         fsync_directory_tree(stage)
         try:
@@ -285,9 +293,13 @@ def verify_qualified_release_bundle(
     *,
     runtime_pin: str,
     closeout: BundleRepository,
+    ollama_provider_root: Path,
+    openai_provider_root: Path,
+    public_text_link_filter_root: Path,
     agentic_engine_root: Path,
     memory_root: Path,
     macos_computer_root: Path,
+    spatial_local_lexical_root: Path,
 ) -> dict[str, object]:
     """Prove a closed bundle against R, K, and every external Git object."""
 
@@ -314,6 +326,21 @@ def verify_qualified_release_bundle(
     repositories = {
         "core": BundleRepository("core", REPOSITORY_ROOT, runtime_pin),
         "closeout": closeout,
+        "ollama_provider": BundleRepository(
+            "ollama_provider",
+            ollama_provider_root,
+            _pin(lock, "ollama_provider"),
+        ),
+        "openai_provider": BundleRepository(
+            "openai_provider",
+            openai_provider_root,
+            _pin(lock, "openai_provider"),
+        ),
+        "public_text_link_filter": BundleRepository(
+            "public_text_link_filter",
+            public_text_link_filter_root,
+            _pin(lock, "public_text_link_filter"),
+        ),
         "agentic_engine": BundleRepository(
             "agentic_engine",
             agentic_engine_root,
@@ -324,6 +351,11 @@ def verify_qualified_release_bundle(
             "macos_computer_resource",
             macos_computer_root,
             _pin(lock, "macos_computer_resource"),
+        ),
+        "spatial_local_lexical": BundleRepository(
+            "spatial_local_lexical",
+            spatial_local_lexical_root,
+            _pin(lock, "spatial_local_lexical"),
         ),
     }
     for repository in repositories.values():
@@ -579,17 +611,22 @@ def _stage_catalogs(
     seen_ids: set[str] = set()
     core_root = _catalog_root(stage, catalogs, "core")
     for directory, plugin_id in CORE_CATALOG_PLUGINS:
-        locked_role = CORE_LOCKED_PLUGIN_ROLES.get(directory)
-        locked = plugins[locked_role] if locked_role is not None else None
         _stage_manifest_plugin(
             repository=repositories["core"],
             source_root=PurePosixPath("plugins") / directory,
             destination=core_root / directory,
             expected_plugin_id=plugin_id,
-            locked_plugin=locked,
+            locked_plugin=None,
             seen_ids=seen_ids,
         )
     external = (
+        ("ollama_provider", PurePosixPath("."), "ollama"),
+        ("openai_provider", PurePosixPath("."), "openai"),
+        (
+            "public_text_link_filter",
+            PurePosixPath("."),
+            "public_text_link_filter",
+        ),
         ("agentic_engine", PurePosixPath("."), "agentic_engine"),
         ("memory", PurePosixPath("."), "memory"),
         (
@@ -597,17 +634,34 @@ def _stage_catalogs(
             PurePosixPath("plugins/provider.computer.local_macos"),
             "macos_computer_resource",
         ),
+        (
+            "spatial_local_lexical",
+            PurePosixPath("."),
+            "spatial_local_lexical",
+        ),
     )
     for catalog_role, source_root, plugin_role in external:
         _stage_manifest_plugin(
             repository=repositories[catalog_role],
             source_root=source_root,
-            destination=_catalog_root(stage, catalogs, catalog_role),
+            destination=(
+                _catalog_root(stage, catalogs, catalog_role)
+                / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[catalog_role][0]
+            ),
             expected_plugin_id=str(_mapping(plugins[plugin_role], label=plugin_role)["plugin_id"]),
             locked_plugin=plugins[plugin_role],
             seen_ids=seen_ids,
         )
-    for role in ("core", "agentic_engine", "memory", "macos_computer_resource"):
+    for role in (
+        "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
+        "agentic_engine",
+        "memory",
+        "macos_computer_resource",
+        "spatial_local_lexical",
+    ):
         record = _mapping(catalogs[role], label=f"catalogs.{role}")
         root = _resolve_under(stage, _safe_relative(record["bundle_path"]))
         if catalog_tree_sha256(root) != record["tree_sha256"]:
@@ -732,7 +786,8 @@ def _validate_bundle_path_topology(lock: Mapping[str, object]) -> None:
     catalogs = _mapping(lock["catalogs"], label="catalogs")
     paths.extend(
         _safe_relative(_mapping(catalogs[role], label=f"catalogs.{role}")["bundle_path"])
-        for role in ("core", "agentic_engine", "memory", "macos_computer_resource")
+        for role in catalogs
+        if role != "digest_protocol"
     )
     for section_name in ("dependency_locks", "artifacts", "operator_documents"):
         section = _mapping(lock[section_name], label=section_name)
@@ -776,7 +831,6 @@ def _validate_repository(repository: BundleRepository) -> None:
         raise ReleaseValidationError(f"{repository.role} Git root is unavailable") from exc
     if canonical_found != resolved:
         raise ReleaseValidationError(f"{repository.role} path is not its Git root")
-    reject_git_alternates(resolved)
     _git_bytes(resolved, "cat-file", "-e", f"{repository.commit}^{{commit}}")
 
 

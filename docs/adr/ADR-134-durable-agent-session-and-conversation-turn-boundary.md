@@ -1,0 +1,364 @@
+# ADR-134: Durable Agent Session And Conversation Turn Boundary
+
+Date: 2026-08-22
+
+## Status
+
+Accepted
+
+Accepted on 2026-08-22 after the owner required the product Shell and CLI to
+provide reload-safe, Core-owned Agentic sessions rather than transient browser
+invocations.
+
+Amended in place on 2026-08-22. The old rule stopped the first contract at
+polling and omitted durable display metadata and cancellation. The amended
+rule admits event-backed session rename/archive metadata, a reconnectable
+lifecycle projection stream, and conservative queued/running cancellation.
+The reason is concrete product pressure from the same Shell and CLI consumers;
+these are bounded corrections to the already-admitted durable session rather
+than a second session identity or execution profile.
+
+Amended in place on 2026-08-25 to clarify the existing reversible-archive
+presentation boundary. An archived session may appear in a bounded inventory
+solely so the user can invoke Restore for that exact Core session identity. It
+remains unavailable as a view, conversation or history selector, and
+model-context source while archived. This narrows the existing metadata and
+view rule; it creates no new session identity, content-selection path, or
+execution profile.
+
+Amends: ADR-040, ADR-088, ADR-103, ADR-105, ADR-116
+
+Builds on ADR-042, ADR-095, ADR-126, and ADR-127.
+
+Amended by ADR-136 on 2026-08-23 to let a distinct contextual turn retain exact
+artifact-version selectors and invoke the new attachment-aware profile without
+reinterpreting the original model-only turn.
+
+Amended by ADR-137 on 2026-08-23 to add a bounded Core-owned transient activity
+projection alongside durable lifecycle snapshots. Activity loss never changes
+turn state, and only the validated terminal message is durable public content.
+
+Amended by ADR-138 on 2026-08-24 to replace the display-only-history stop line
+for ordinary durable turns with two explicit, agent-owned conversation-history
+profiles and their separate exact history-egress grant. Session identity,
+state, browser independence, and conservative recovery remain unchanged.
+
+Amended by ADR-139 on 2026-08-24 to let a failed turn projection expose one
+optional closed `provider_failure_code` derived only from its exact linked
+child model-terminal provenance. The session state machine, outer Agent Run
+closure, content exclusion, and no-automatic-retry rule remain unchanged.
+
+Amended by ADR-140 on 2026-08-24. The old one-session-per-Agentic-view rule
+still owns the transcript and execution context, while the new exact
+`spatial.semantic_neighborhood.rank` projection may return bounded read-only
+links to completed canonical messages in other non-archived sessions. It does
+not merge sessions, append messages or relations, alter lifecycle, or add any
+neighbor to model context.
+
+## Context
+
+Branespace already has durable conversations, messages, objects, Agent Run
+Job/Run/Move facts, exact model-only composition presets, and a separately
+served Web Shell. The current Shell nevertheless invokes the model-only Agent
+Run synchronously and retains its goal and output only in browser memory. A
+refresh, closed browser, or lost HTTP response therefore destroys the product
+view even though Core has durable execution metadata.
+
+ADR-103 explicitly deferred canonical turn identity. ADR-116 explicitly made
+request and result content transient and did not admit a background session.
+Changing either behavior as an implementation detail would silently alter
+durable truth, crash semantics, provenance, and HTTP idempotency.
+
+The architecture admission gate is met. The trusted Web Shell and local CLI
+are concrete consumers of one transport-neutral application service; browser
+custody and Core custody have materially different failure behavior; the
+existing conversation graph and Agent Run runtime are insufficient without a
+durable grouping and recovery contract; and the first supported execution
+profile, states, inputs, outputs, and restart outcomes are closed.
+
+## Decision
+
+Branespace admits one Core-owned **durable agent session** projection over an
+existing `core.conversation` brane. The public session id is exactly the
+conversation brane id. There is no second durable session object, transcript
+table, browser session identity, or Shell-owned source of truth.
+
+One submitted supported single-move operation creates a durable
+`core.conversation.turn` brane. The turn groups one submitted message, at most
+one generated message, and the exact Agent Run Job/Run/Move that executed it.
+It does not infer authorship, participation, reply structure, or provider
+roles.
+
+The inert `ai.branespace.core.conversations` manifest declares:
+
+```text
+brane type
+  core.conversation.turn
+
+relations
+  core.conversation.has_turn
+  core.conversation.turn.submitted_message
+  core.conversation.turn.generated_message
+  core.conversation.turn.executed_as_agent_run
+  core.message.generated_by_agent_run
+
+events
+  kernel.conversation.session.renamed
+  kernel.conversation.session.archived
+  kernel.conversation.session.restored
+  kernel.conversation.turn.accepted
+  kernel.conversation.turn.dispatch_started
+  kernel.conversation.turn.context_selected
+  kernel.conversation.turn.cancellation_requested
+  kernel.conversation.turn.cancelled
+  kernel.conversation.turn.completed
+  kernel.conversation.turn.failed
+  kernel.conversation.turn.outcome_unknown
+```
+
+### Graph Meaning
+
+The participant shapes are:
+
+```text
+core.conversation.has_turn
+  conversation -> core.conversation brane
+  turn         -> core.conversation.turn brane
+
+core.conversation.turn.submitted_message
+  turn    -> core.conversation.turn brane
+  message -> core.message brane
+
+core.conversation.turn.generated_message
+  turn    -> core.conversation.turn brane
+  message -> core.message brane
+
+core.conversation.turn.executed_as_agent_run
+  turn -> core.conversation.turn brane
+  job  -> Job
+  run  -> Run
+  move -> Move
+
+core.message.generated_by_agent_run
+  message -> core.message brane
+  job     -> Job
+  run     -> Run
+  move    -> Move
+```
+
+The first three relations define grouping only. The execution relation links
+the episode to exact lifecycle truth. The message provenance relation means
+that the message stores the validated public output of that exact completed
+Agent Run. It does not claim direct model production, assistant authorship,
+truth, contextual use, or authority.
+
+### Turn State Machine
+
+The accepted states are:
+
+```text
+queued  -> running -> completed
+  |          |     -> failed
+  |          |     -> outcome_unknown
+  |          -> cancellation_requested -> cancelled
+  -> cancelled
+```
+
+`accepted` creates the turn, submitted message, exact selected composition,
+and `queued` projection in one database transaction after the message object
+has been stored. Acceptance returns before provider execution. At most one
+turn per conversation may be non-terminal in this first contract.
+
+`dispatch_started` is durably committed before calling `agent.run`. The
+process-generation claim that owns dispatch is stored only in the rebuildable
+turn projection. Browser disconnection, navigation, refresh, presenter-token
+rotation, or HTTP response loss never changes turn state or cancels work.
+
+`completed` requires a successful exact Agent Run, validated response blocks,
+an object-backed output message, conversation membership, generated-message
+grouping, exact Job/Run/Move linkage, and Agent Run output provenance in one
+transaction. Known rejection or failure records `failed` without fabricating
+an output message. Once dispatch may have crossed an effect boundary but its
+outcome cannot be proven, Core records `outcome_unknown`; it never
+automatically redispatches that turn.
+
+For a known ADR-139 provider failure, the failed turn projection may expose
+`provider_failure_code` only when Core derives it from the exact validated
+child model-terminal fact linked through that turn's Agent Run provenance. It
+does not create another event or diagnosis authority. Missing, legacy,
+malformed, contradictory, foreign, or unlinked child facts retain the generic
+failed diagnosis; the Shell must not infer a code from text, timing, provider
+identity, or browser state.
+
+Queued turns that were never claimed may be claimed after process restart.
+Turns left `running` or `cancellation_requested` by a lost process generation
+become `outcome_unknown` on startup.
+
+Cancellation is a separate idempotent command. A queued turn may become
+`cancelled` before dispatch. A running turn first becomes
+`cancellation_requested`; this fences successful output publication but does
+not claim that a provider request, payment, remote computation, or other
+already-dispatched effect was stopped. The owning worker continues to settle
+the bounded provider call. A known settled result then closes the turn as
+`cancelled` without a generated message; an uncertain provider outcome closes
+as `outcome_unknown`, never `cancelled`. Cancellation does not redispatch,
+retry, detach, or transfer provider custody.
+
+The contract still has no automatic retry, resumable provider checkpoint,
+parallel turn in one conversation, or fallback transition. A future contract
+may add those only with exact provider and external-effect semantics.
+
+### Durable Session Display Metadata
+
+Session display metadata is an event-backed projection over the same
+`core.conversation` identity. A bounded explicit title may override the
+derived first-message title. Archiving is a reversible tombstone for ordinary
+session listing; it does not delete graph facts, messages, objects, Run facts,
+or events, and it never cancels active work. Rename, archive, and restore are
+separate idempotent commands. Their projection may be rebuilt from the durable
+events above.
+
+An Agentic Shell view binds one-to-one to one session id. The Shell restores
+non-archived sessions as views after reattachment, and creating an Agentic view
+first creates its Core session. Browser view ids, selected-tab state, DOM,
+menus, scroll position, and theme remain disposable presentation state. A
+closed tab may disappear from the current projection without changing the
+session; explicit Delete in the product UI means durable archive, not physical
+erasure.
+
+An archived session may appear in one bounded restore inventory with its exact
+Core session identity and bounded display metadata. The only action admitted
+from that inventory is Restore for that exact identity. The inventory row is
+not an Agentic view, transcript, active session, conversation selector,
+history selector, or alternate model-context selector; opening the inventory
+must not bind or disclose the archived conversation. Only a successful exact
+Restore returns the session to the non-archived listing and makes it eligible
+for an ordinary one-to-one Agentic view. The restore inventory is therefore
+not a historical-session selector. No historical-session selector or second
+browser session identity is admitted.
+
+### Content And Selection
+
+Submitted and generated text use the existing
+`core.message.content.v1` object envelope. Events and the turn projection
+contain no prompt or output bytes. The accepted event records only bounded
+identity, lifecycle, selection, and reason metadata.
+
+The turn seals one current ADR-127 composition selection: preset id and
+revision, exact agent provider and plugin, exact model provider and plugin, and
+model id. It also seals the session-owned execution profile and, where
+applicable, ADR-136's exact current-turn attachment selection and confirmation.
+The saved preset remains independently mutable; the turn retains the accepted
+operation intent. It stores no secret, bearer, grant, connection credential,
+runtime callable, or context-preset identity.
+
+Every dispatch revalidates the current provider/runtime binding and exact
+profile-required authority through ADR-116. A legacy profile requires its
+unchanged leaf-model grant. Either ADR-138 history profile requires both that
+grant and its exact
+`agent.run.conversation_history_egress_authority_scope.v1` grant. Core checks
+the pair from one current permission snapshot before history materialization
+and again immediately before model custody. Session acceptance is neither
+grant and does not reserve a provider effect. A later model override affects
+only the newly accepted turn and does not mutate the preset.
+
+Ordinary durable turns select ADR-138's history model-only profile when they
+have no current attachment and its history contextual profile when they do.
+The exact bound agent provider owns prior completed-text composition through
+the restricted host source; Core records the closed selection and ADR-105
+message-level input lineage. Zero earlier history is valid. No other prior
+message, prior attachment, failed output, Memory, or hidden Shell transcript
+may enter model context. The older model-only and contextual profiles remain
+explicit compatibility choices, never implicit fallback.
+
+A leaf-model grant created for an older turn or compatibility profile never
+authorizes the history-bearing dispatch. Missing, revoked, unreadable, or
+stale history authority fails the claimed turn before the next custody
+boundary; the worker neither drops history nor resubmits under a legacy
+profile. Restart and reconnect re-derive the same required set instead of
+trusting a browser projection or an earlier inspection result.
+
+### Application And Surface Semantics
+
+One transport-neutral application service owns session creation, bounded
+listing and inspection, turn acceptance, claiming, terminalization, and
+startup reconciliation. CLI and authority-verified local HTTP are consumers of
+that service. HTTP transport schemas, status codes, polling, and Shell view
+state do not own domain rules or durable facts.
+
+Turn submission is a dedicated ADR-040 command. It requires exactly one
+trusted local command authority and one bounded caller idempotency key. The
+idempotency reservation, accepted event, graph facts, and queued projection
+commit together. A matching duplicate returns the original turn identity;
+reuse for different content or selection conflicts. The background dispatch
+uses a separate deterministic idempotency key derived from the turn identity
+for the unchanged Agent Run command.
+
+Session reads that reveal message content require trusted local authority and
+`Cache-Control: no-store`. List and inspection results are bounded. The Shell
+may poll or reconstruct its entire visible state after reload; it cannot alter
+or complete work by rendering it.
+
+The server owns a bounded, single-consumer supported single-move turn worker in
+the first
+implementation. Graceful shutdown fences new claims and settles an in-flight
+call before unloading its runtime generation. Hard process loss follows the
+`running|cancellation_requested -> outcome_unknown` rule above.
+
+An authority-verified HTTP client may subscribe to a bounded Server-Sent
+Events lifecycle projection for one session. Each item is a validated current
+session snapshot or keepalive cursor derived from Core state; the connection
+is not canonical truth, does not own execution, and disconnect never cancels
+work. Reconnection rereads Core and can resume from durable turn event
+sequences. This lifecycle stream must not be described as provider-token
+streaming: under the current `model.infer.v1` contract, provider output becomes
+available only as the validated terminal message. True token streaming
+requires a separately admitted provider contract and may not be simulated by
+replaying a completed response as fake live deltas.
+
+## Alternatives Rejected
+
+### Keep The Transcript In Browser Storage
+
+Browser storage cannot own Agent Run lifecycle, prove output provenance, or
+survive another client, profile, or cleared browser state. It would make a
+projection canonical.
+
+### Infer Turns From Adjacent Messages Or Events
+
+Adjacency cannot distinguish retries, tools, multiple outputs, missing output,
+or an uncertain execution. ADR-103 already rejects that inference.
+
+### Automatically Retry Every Running Turn After Restart
+
+Dispatch may already have reached a paid model or another external effect.
+Blind replay would convert an uncertain outcome into an unproved second effect.
+
+### Change The Existing Agent Run Profiles To Become Sessions
+
+Agent Run profiles define execution semantics; a session groups durable human
+interaction around an exact execution. Collapsing them would reinterpret
+ADR-116 and ADR-123, and would make conversation concerns part of the agent
+provider contract.
+
+### Persist Prior Messages As Ambient Prompt Context
+
+History visibility does not prove relevance, policy admission, physical
+bounds, or exact lineage. Reusing display history directly remains rejected;
+ADR-138 later admits only its explicit bounded, agent-owned profiles.
+
+## Consequences
+
+Users can submit a turn, navigate elsewhere, close or refresh the Shell, and
+later reopen the same conversation to see queued, running, completed, failed,
+or uncertain state and retained text. Core remains the sole lifecycle owner;
+the Shell is disposable.
+
+The amended slice supports the admitted single-move compositions, one active
+turn per conversation, retained text, ADR-136 current-turn attachments,
+ADR-138's bounded earlier completed-text context, polling or reconnectable
+lifecycle snapshots, event-backed rename/archive metadata, conservative
+cancellation, and conservative crash recovery. Sequential resumable agents,
+ambient or summarized context, prior attachments, provider-token deltas,
+retry, semantic authors, and background scheduling beyond the bounded worker
+remain unadmitted here.

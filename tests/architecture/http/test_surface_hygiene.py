@@ -53,6 +53,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
             (
+                "features/artifacts/routes.py",
+                "/artifact-imports",
+                "post",
+            ): 1,
+            (
+                "features/models/account_catalog_routes.py",
+                "/{provider_id}/query",
+                "post",
+            ): 1,
+            (
                 "features/agent_run_composition_presets/routes.py",
                 "",
                 "post",
@@ -74,6 +84,56 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             (
                 "features/agent_run_composition_presets/routes.py",
+                "/default",
+                "delete",
+            ): 1,
+            (
+                "features/sequential_agent_run_composition_presets/routes.py",
+                "",
+                "post",
+            ): 1,
+            (
+                "features/sequential_agent_run_composition_presets/routes.py",
+                "/{preset_id}",
+                "put",
+            ): 1,
+            (
+                "features/sequential_agent_run_composition_presets/routes.py",
+                "/{preset_id}",
+                "delete",
+            ): 1,
+            (
+                "features/sequential_agent_run_composition_presets/routes.py",
+                "/default",
+                "put",
+            ): 1,
+            (
+                "features/sequential_agent_run_composition_presets/routes.py",
+                "/default",
+                "delete",
+            ): 1,
+            (
+                "features/model_embedding_target_presets/routes.py",
+                "",
+                "post",
+            ): 1,
+            (
+                "features/model_embedding_target_presets/routes.py",
+                "/{preset_id}",
+                "put",
+            ): 1,
+            (
+                "features/model_embedding_target_presets/routes.py",
+                "/{preset_id}",
+                "delete",
+            ): 1,
+            (
+                "features/model_embedding_target_presets/routes.py",
+                "/default",
+                "put",
+            ): 1,
+            (
+                "features/model_embedding_target_presets/routes.py",
                 "/default",
                 "delete",
             ): 1,
@@ -164,6 +224,64 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/plugins/{plugin_id}/activate",
                 "post",
             ): 1,
+            (
+                "features/plugin_registry_sources/routes.py",
+                "/probe",
+                "post",
+            ): 1,
+            (
+                "features/plugin_registry_sources/routes.py",
+                "",
+                "post",
+            ): 1,
+            (
+                "features/plugin_registry_sources/routes.py",
+                "/{source_id}",
+                "put",
+            ): 1,
+            (
+                "features/plugin_registry_sources/routes.py",
+                "/{source_id}",
+                "delete",
+            ): 1,
+            (
+                "features/agent_runs/model_only_routes.py",
+                "/agent-runs/model-authority",
+                "put",
+            ): 1,
+            (
+                "features/agent_runs/model_only_routes.py",
+                "/agent-runs/model-authority",
+                "delete",
+            ): 1,
+            ("features/agent_sessions/routes.py", "", "post"): 1,
+            (
+                "features/agent_sessions/routes.py",
+                "/{session_id}",
+                "patch",
+            ): 1,
+            (
+                "features/agent_sessions/routes.py",
+                "/{session_id}",
+                "delete",
+            ): 1,
+            (
+                "features/agent_sessions/routes.py",
+                "/{session_id}/restore",
+                "post",
+            ): 1,
+            (
+                "features/agent_sessions/routes.py",
+                "/{session_id}/turns",
+                "post",
+            ): 1,
+            (
+                "features/agent_sessions/routes.py",
+                "/{session_id}/turns/{turn_id}/cancel",
+                "post",
+            ): 1,
+            ("features/onboarding/routes.py", "/apply", "post"): 1,
+            ("features/onboarding/routes.py", "/prepare-provider", "post"): 1,
             ("features/secrets/routes.py", "/connections/onboard", "post"): 1,
             ("features/secrets/routes.py", "/secrets/delete", "post"): 1,
             ("features/secrets/routes.py", "/secrets/store", "post"): 1,
@@ -176,6 +294,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (
                 "features/local_access/presenter_routes.py",
                 "/api/v1/shell/presenter-sessions",
+                "post",
+            ): 1,
+            (
+                "features/local_access/presenter_routes.py",
+                "/api/v1/shell/session-reattachments",
+                "post",
+            ): 1,
+            (
+                "features/local_access/presenter_routes.py",
+                "/api/v1/shell/session-reattachments/proofs",
+                "post",
+            ): 1,
+            (
+                "features/spatial_semantic_neighborhoods/routes.py",
+                "/query",
                 "post",
             ): 1,
         }
@@ -231,7 +364,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            69,
+            111,
         )
         self.assertEqual(
             tuple(

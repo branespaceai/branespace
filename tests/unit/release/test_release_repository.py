@@ -13,13 +13,46 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.execution import sanitized_environment
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
+from tools.release_lock_creation import git_capture as lock_creation_git
 from tools.release_support import audit as release_audit
-from tools.release_support import identity, inputs
+from tools.release_support import external_tests, identity, inputs
 
 _GIT = "/usr/bin/git"
 
 
 class ExactReleaseRepositoryTests(unittest.TestCase):
+    def test_acceptance_audit_output_is_outside_every_source_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            evidence = root / "evidence"
+            evidence.mkdir()
+            closeout = root / "closeout"
+            closeout.mkdir()
+            sources = tuple(root / name for name in ("core", "ollama", "openai", "plugin"))
+            for source in sources:
+                source.mkdir()
+
+            for source in sources:
+                with (
+                    self.subTest(source=source.name),
+                    self.assertRaisesRegex(
+                        ReleaseValidationError,
+                        "outside source repositories",
+                    ),
+                ):
+                    release_audit._canonical_absent_output(
+                        source / "acceptance-audit.json",
+                        evidence_root=evidence,
+                        source_roots=sources,
+                    )
+
+            destination = release_audit._canonical_absent_output(
+                closeout / "acceptance-audit.json",
+                evidence_root=evidence,
+                source_roots=sources,
+            )
+            self.assertEqual(destination, closeout / "acceptance-audit.json")
+
     def test_audit_registry_input_mode_and_stability_contract(self) -> None:
         runtime_pin = "a" * 40
         procedure_path = identity.REPOSITORY_ROOT / release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH
@@ -54,9 +87,13 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 compatibility_lock=Path("/tmp/compatibility-lock.json"),
                 evidence_directory=Path("/tmp/evidence"),
                 runtime_pin=runtime_pin,
+                ollama_provider_repository=Path("/tmp/ollama"),
+                openai_provider_repository=Path("/tmp/openai"),
+                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
                 agentic_engine_repository=Path("/tmp/engine"),
                 memory_repository=Path("/tmp/memory"),
                 macos_computer_repository=Path("/tmp/computer"),
+                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
             )
         validate.assert_called_once_with(procedure_bytes)
 
@@ -156,9 +193,13 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 compatibility_lock=Path("/tmp/compatibility-lock.json"),
                 evidence_directory=Path("/tmp/evidence"),
                 runtime_pin=runtime_pin,
+                ollama_provider_repository=Path("/tmp/ollama"),
+                openai_provider_repository=Path("/tmp/openai"),
+                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
                 agentic_engine_repository=Path("/tmp/engine"),
                 memory_repository=Path("/tmp/memory"),
                 macos_computer_repository=Path("/tmp/computer"),
+                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
             )
         validate.assert_not_called()
         publish.assert_not_called()
@@ -257,12 +298,42 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             root = _repository(base / "source")
+            (root / "tests").mkdir()
             commit = _commit(root)
             alias = base / "alias"
             alias.symlink_to(root, target_is_directory=True)
 
             with self.assertRaisesRegex(ReleaseValidationError, "must be canonical"):
                 verify_exact_pinned_worktree(alias, commit, "probe")
+
+            ollama = _repository(base / "ollama")
+            (ollama / "tests").mkdir()
+            agentic = base / "agentic"
+            agentic.mkdir()
+            environment = external_tests._canonical_provider_repository_environment(
+                repository=agentic,
+                openai_provider_repository=root,
+                ollama_provider_repository=ollama,
+            )
+            self.assertEqual(
+                environment,
+                {
+                    external_tests.OPENAI_PROVIDER_REPOSITORY_ENV: str(root),
+                    external_tests.OLLAMA_PROVIDER_REPOSITORY_ENV: str(ollama),
+                },
+            )
+            with self.assertRaisesRegex(ReleaseValidationError, "not canonical"):
+                external_tests._canonical_provider_repository_environment(
+                    repository=agentic,
+                    openai_provider_repository=alias,
+                    ollama_provider_repository=ollama,
+                )
+            with self.assertRaisesRegex(ReleaseValidationError, "must be distinct"):
+                external_tests._canonical_provider_repository_environment(
+                    repository=agentic,
+                    openai_provider_repository=root,
+                    ollama_provider_repository=root,
+                )
 
     def test_rejects_a_git_replace_attempt(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -291,14 +362,72 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             self.assertFalse(marker.exists())
 
     def test_rejects_repository_alternate_object_authority(self) -> None:
+        redirects = (
+            (Path(".git/objects/info/alternates"), "alternate-object", "file"),
+            (Path(".git/commondir"), "common-directory", "file"),
+            (Path(".git/info/grafts"), "graft", "file"),
+            (Path(".git/refs/replace"), "replacement-ref", "directory"),
+        )
+        for relative, message, kind in redirects:
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
+                root = _repository(Path(temporary).resolve() / "source")
+                commit = _commit(root)
+                redirect = root / relative
+                if kind == "directory":
+                    redirect.mkdir()
+                else:
+                    redirect.write_text("/private/tmp/foreign-objects\n", encoding="utf-8")
+
+                with self.assertRaisesRegex(ReleaseValidationError, message):
+                    verify_exact_pinned_worktree(root, commit, "probe")
+
         with tempfile.TemporaryDirectory() as temporary:
             root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
             alternates = root / ".git/objects/info/alternates"
             alternates.write_text("/private/tmp/foreign-objects\n", encoding="utf-8")
+            with (
+                patch.object(lock_creation_git, "run_captured_process_bytes") as run,
+                self.assertRaisesRegex(ReleaseValidationError, "alternate-object"),
+            ):
+                lock_creation_git.git_bytes(root, "rev-parse", "HEAD")
+            run.assert_not_called()
 
-            with self.assertRaisesRegex(ReleaseValidationError, "alternate-object"):
-                verify_exact_pinned_worktree(root, commit, "probe")
+        transient_authorities = (
+            *((relative, kind) for relative, _message, kind in redirects),
+            (Path(".git/packed-refs"), "file"),
+        )
+        for relative, kind in transient_authorities:
+            with self.subTest(late_relative=relative), tempfile.TemporaryDirectory() as temporary:
+                root = _repository(Path(temporary).resolve() / "source")
+                redirect = root / relative
+
+                def inject_redirect(
+                    *_args: object,
+                    target: Path = redirect,
+                    target_kind: str = kind,
+                    **_kwargs: object,
+                ) -> bytes:
+                    if target_kind == "directory":
+                        target.mkdir()
+                        target.rmdir()
+                    else:
+                        target.write_text("/private/tmp/foreign-objects\n", encoding="utf-8")
+                        target.unlink()
+                    return b"trusted output"
+
+                with (
+                    patch.object(
+                        lock_creation_git,
+                        "run_captured_process_bytes",
+                        side_effect=inject_redirect,
+                    ) as run,
+                    self.assertRaisesRegex(
+                        ReleaseValidationError,
+                        "object authority changed",
+                    ),
+                ):
+                    lock_creation_git.git_bytes(root, "rev-parse", "HEAD")
+                run.assert_called_once()
 
     def test_rejects_a_late_nested_inventory_change(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

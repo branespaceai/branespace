@@ -10,6 +10,10 @@ Amended by ADR-121 on 2026-07-17 to admit the separate high-risk
 `model.embed.v1` contract and inert `model.provider_options.v1` runtime facet
 without changing `model.infer.v1`.
 
+Amended by ADR-136 on 2026-08-23 to admit the separate
+`model.infer.contextual.v1` request contract for exact host-materialized
+artifact versions. The existing `model.infer.v1` contract remains text-only.
+
 ## Context
 
 Model inference is a shared effect used by conversation, agent, memory,

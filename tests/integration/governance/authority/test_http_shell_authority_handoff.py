@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import io
 import tempfile
@@ -478,15 +479,22 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 return sentinel_app
 
             def fake_uvicorn_run(
-                app: object,
                 *,
+                uvicorn: object,
+                app: object,
                 host: str,
                 port: int,
+                request_drain_signal: asyncio.Event,
                 timeout_graceful_shutdown: int,
             ) -> None:
                 events.append("uvicorn_run")
                 self.assertEqual(stdout.flush_count, 1)
                 self.assertIs(app, sentinel_app)
+                self.assertEqual(uvicorn.__name__, "uvicorn")
+                self.assertIs(
+                    request_drain_signal,
+                    create_app.call_args.kwargs["request_drain_signal"],
+                )
                 self.assertEqual(host, "127.0.0.1")
                 self.assertEqual(port, 8765)
                 self.assertEqual(
@@ -500,7 +508,10 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     "branespace.app.server.application.main.create_server_app",
                     side_effect=fake_create_server_app,
                 ) as create_app,
-                patch("uvicorn.run", side_effect=fake_uvicorn_run) as uvicorn_run,
+                patch(
+                    "branespace.app.server.application.main._run_uvicorn",
+                    side_effect=fake_uvicorn_run,
+                ) as uvicorn_run,
                 redirect_stdout(stdout),
             ):
                 code = run_server(
@@ -544,9 +555,11 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 create_app.call_args.kwargs,
             )
             uvicorn_run.assert_called_once_with(
-                sentinel_app,
+                uvicorn=unittest.mock.ANY,
+                app=sentinel_app,
                 host="127.0.0.1",
                 port=8765,
+                request_drain_signal=create_app.call_args.kwargs["request_drain_signal"],
                 timeout_graceful_shutdown=(SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS),
             )
 

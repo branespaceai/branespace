@@ -33,7 +33,24 @@ export interface JsonPostRequestOptions extends JsonRequestOptions {
   headers?: Record<string, string>;
 }
 
+export interface BinaryPostRequestOptions extends JsonRequestOptions {
+  body: Blob;
+  contentType: string;
+}
+
+export interface TextEventStreamEvent {
+  readonly event: string;
+  readonly data: string;
+  readonly id: string | null;
+}
+
+export interface TextEventStreamOptions extends JsonRequestOptions {
+  onEvent(event: TextEventStreamEvent): void;
+  maxEventBytes?: number;
+}
+
 export type JsonPutRequestOptions = JsonPostRequestOptions;
+export type JsonPatchRequestOptions = JsonPostRequestOptions;
 
 export async function fetchJson<T>(
   path: string,
@@ -93,6 +110,13 @@ export async function putJson<T>(
   return sendJson<T>("PUT", path, options);
 }
 
+export async function patchJson<T>(
+  path: string,
+  options: JsonPatchRequestOptions,
+): Promise<T> {
+  return sendJson<T>("PATCH", path, options);
+}
+
 export async function deleteJson<T>(
   path: string,
   options: JsonPostRequestOptions,
@@ -125,8 +149,122 @@ export async function postJsonWithoutBody<T>(
   return parseJsonResponse<T>(response, options);
 }
 
+export async function postBinaryJson<T>(
+  path: string,
+  options: BinaryPostRequestOptions,
+): Promise<T> {
+  const url = requestUrl(path, options.apiBase);
+  let response: Response;
+
+  try {
+    response = await (options.fetchImpl ?? fetch)(url, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": options.contentType,
+        ...options.headers,
+      },
+      body: options.body,
+      signal: options.signal,
+    });
+  } catch {
+    throw requestFailure(options.signal);
+  }
+
+  return parseJsonResponse<T>(response, options);
+}
+
+export async function fetchTextEventStream(
+  path: string,
+  options: TextEventStreamOptions,
+): Promise<void> {
+  const url = requestUrl(path, options.apiBase);
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(url, {
+      credentials: "omit",
+      cache: "no-store",
+      headers: {
+        Accept: "text/event-stream",
+        ...options.headers,
+      },
+      signal: options.signal,
+    });
+  } catch {
+    throw requestFailure(options.signal);
+  }
+  if (!response.ok) {
+    throw new ApiClientError(
+      `The local branespace node returned HTTP ${response.status}.`,
+      "http",
+      response.status,
+    );
+  }
+  if (!(response.headers.get("Content-Type") ?? "").startsWith("text/event-stream")) {
+    throw new ApiClientError(
+      "The local branespace node returned an invalid event stream.",
+      "invalid_json",
+      response.status,
+    );
+  }
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    throw new ApiClientError(
+      "The local branespace node returned an unavailable event stream.",
+      "network",
+      response.status,
+    );
+  }
+  const maximum = options.maxEventBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isInteger(maximum) || maximum < 1) {
+    throw new TypeError("Event stream item bound is invalid.");
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const encoder = new TextEncoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const source = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        if (encoder.encode(source).byteLength > maximum) {
+          throw new ApiClientError(
+            "The local branespace node returned an oversized event.",
+            "response_too_large",
+            response.status,
+          );
+        }
+        dispatchTextEvent(source, options.onEvent);
+        boundary = buffer.indexOf("\n\n");
+      }
+      if (encoder.encode(buffer).byteLength > maximum) {
+        throw new ApiClientError(
+          "The local branespace node returned an oversized event.",
+          "response_too_large",
+          response.status,
+        );
+      }
+      if (chunk.done) {
+        return;
+      }
+    }
+  } catch (error) {
+    if (error instanceof ApiClientError || error instanceof TypeError) {
+      throw error;
+    }
+    throw requestFailure(options.signal);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function sendJson<T>(
-  method: "PUT" | "DELETE",
+  method: "PUT" | "PATCH" | "DELETE",
   path: string,
   options: JsonPostRequestOptions,
 ): Promise<T> {
@@ -220,6 +358,29 @@ function requestFailure(signal: AbortSignal | undefined): ApiClientError {
         "Unable to reach the local branespace node.",
         "network",
       );
+}
+
+function dispatchTextEvent(
+  source: string,
+  onEvent: (event: TextEventStreamEvent) => void,
+): void {
+  const lines = source.replaceAll("\r\n", "\n").split("\n");
+  let event = "message";
+  let id: string | null = null;
+  const data: string[] = [];
+  for (const line of lines) {
+    if (line === "" || line.startsWith(":")) continue;
+    const separator = line.indexOf(":");
+    const field = separator < 0 ? line : line.slice(0, separator);
+    const value =
+      separator < 0
+        ? ""
+        : line.slice(separator + 1).replace(/^ /, "");
+    if (field === "event") event = value;
+    else if (field === "id") id = value;
+    else if (field === "data") data.push(value);
+  }
+  if (data.length > 0) onEvent({ event, id, data: data.join("\n") });
 }
 
 function requestUrl(path: string, apiBase = ""): string {

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -54,6 +54,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_INFER_REQUEST_SCHEMA_VERSION,
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
@@ -63,6 +64,12 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+    ContextualModelInferenceContractValidationError,
+    ContextualModelInferenceRequest,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.secrets import SecretVault
@@ -76,6 +83,9 @@ from .dtos import BoundModelInferenceInvocationResult, LocalModelInferenceInvoca
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
+MODEL_CONTEXTUAL_CONTRACT_REQUIRED_REASON = (
+    "selected provider does not implement contextual model inference."
+)
 GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON = "risk class high requires an explicit grant."
 MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON = (
     "selected provider handler cannot receive model inference binding context."
@@ -621,9 +631,24 @@ def prepare_model_inference_provider_invocation_result(
             reason=decision.reason,
             request_envelope=None,
         )
+    contextual = _is_contextual_model_request_payload(request_payload)
+    if contextual and not _contextual_provider_contract_is_exact(prepared):
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="not_routed",
+            reason=MODEL_CONTEXTUAL_CONTRACT_REQUIRED_REASON,
+            request_envelope=None,
+        )
     try:
-        request = ModelInferenceRequest.from_payload(request_payload)
-    except ModelInferenceContractValidationError as exc:
+        request = (
+            ContextualModelInferenceRequest.from_payload(request_payload)
+            if contextual
+            else ModelInferenceRequest.from_payload(request_payload)
+        )
+    except (
+        ContextualModelInferenceContractValidationError,
+        ModelInferenceContractValidationError,
+    ) as exc:
         return prepared_with_model_preparation_state(
             prepared=prepared,
             state="payload_invalid",
@@ -936,7 +961,7 @@ def scoped_model_authority_route_eligible(
 def prepared_with_scoped_model_authority(
     *,
     prepared: PreparedCapabilityProviderInvocation,
-    request: ModelInferenceRequest,
+    request: ModelInferenceRequest | ContextualModelInferenceRequest,
     reason: str,
 ) -> PreparedCapabilityProviderInvocation:
     request_envelope = prepared.request_envelope
@@ -957,6 +982,39 @@ def prepared_with_scoped_model_authority(
         preparation=preparation,
         request_envelope=request_envelope,
     )
+
+
+def _is_contextual_model_request_payload(payload: Any) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    blocks = payload.get("input")
+    if not isinstance(blocks, Sequence) or isinstance(blocks, str | bytes | bytearray):
+        return False
+    return any(isinstance(block, Mapping) and block.get("type") == "artifact" for block in blocks)
+
+
+def _contextual_provider_contract_is_exact(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> bool:
+    preflight = prepared.preparation.preflight
+    if (
+        preflight is None
+        or preflight.selected_provider_id is None
+        or preflight.selected_provider_plugin_id is None
+    ):
+        return False
+    runtime = runtime_loading_result_for_prepared(prepared)
+    matches = tuple(
+        sidecar
+        for sidecar in runtime.provider_contract_sidecars
+        if sidecar.provider_id == preflight.selected_provider_id
+        and sidecar.provider_plugin_id == preflight.selected_provider_plugin_id
+        and sidecar.capability_name == MODEL_INFER_CAPABILITY_NAME
+        and sidecar.steward_plugin_id == MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
+        and sidecar.contract_id == MODEL_INFER_CONTEXTUAL_CONTRACT_ID
+        and sidecar.contract_digest == MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST
+    )
+    return len(matches) == 1
 
 
 def prepared_with_model_preparation_state(

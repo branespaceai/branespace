@@ -6,6 +6,16 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-135 to admit one separately owned, non-authorizing durable
+composition-preset family for this exact sequential trusted-host execution
+profile. Every Run still performs this ADR's complete resolution, plan,
+authority, and approval flow.
+
+Amended by ADR-137 on 2026-08-23 to admit an operation-scoped public activity
+sink for sanitized engine summaries and tool lifecycle while preserving
+plugin-owned decomposition and Core-owned durable Run truth. It does not expose
+raw reasoning, arguments, results, or secrets.
+
 Accepted on 2026-07-26.
 
 Normative companion: docs/adr/companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md
@@ -54,6 +64,12 @@ Shell Origin. Presenter bootstrap and both approval-decision POSTs still
 require that exact Origin. The command bearer, exact live Run-bound presenter
 session selector, no-store response, and no-effect query semantics remain
 unchanged; this narrow transport clarification grants no approval authority.
+
+Amended in place on 2026-08-22 with ADR-042's exact trusted-Shell
+reattachment proof. Reload may establish fresh memory-only command and
+presenter material for the same live host generation, but it does not resume,
+recreate, redispatch, or alter an Agent Run, recover transient output, or turn
+this synchronous non-resumable profile into background execution.
 
 Package implementation evidence finalized on 2026-08-01: the inert
 `ai.branespace.core.agent_runtime` `0.1.3` manifest now publishes the exact
@@ -462,6 +478,15 @@ redispatching a role, reconstructing transient history, or recovering lost
 final text. A new Run requires a new exact selection and fresh approval
 through either the trusted CLI controlling-terminal presenter or the
 host-owned Web Shell presenter.
+
+A browser reload or close is not host-generation loss. Once the HTTP start
+lane has accepted a Run, loss or cancellation of its response task does not
+signal, cancel, or redispatch the shielded server-owned execution. The exact
+ADR-042 reattachment proof may later establish a fresh presenter and command
+session for metadata-only inspection and live control that the Run's existing
+contracts admit. It neither recovers transient goal/output content nor makes
+the current synchronous response a durable conversation. Product surfaces
+must describe those limits honestly.
 
 CLI and HTTP use the same transport-neutral application service for challenge
 preparation, trusted presentation and approval, invocation, optional

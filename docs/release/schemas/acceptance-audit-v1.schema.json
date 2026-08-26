@@ -71,6 +71,10 @@
       "additionalProperties": false,
       "required": [
         "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
+        "spatial_local_lexical",
         "agentic_engine",
         "memory",
         "macos_computer_resource"
@@ -78,6 +82,18 @@
       "properties": {
         "core": {
           "$ref": "#/$defs/core_source_pin"
+        },
+        "ollama_provider": {
+          "$ref": "#/$defs/ollama_provider_source_pin"
+        },
+        "openai_provider": {
+          "$ref": "#/$defs/openai_provider_source_pin"
+        },
+        "public_text_link_filter": {
+          "$ref": "#/$defs/public_text_link_filter_source_pin"
+        },
+        "spatial_local_lexical": {
+          "$ref": "#/$defs/spatial_local_lexical_source_pin"
         },
         "agentic_engine": {
           "$ref": "#/$defs/agentic_engine_source_pin"
@@ -100,6 +116,70 @@
       "properties": {
         "repository_id": {
           "const": "branespace"
+        },
+        "commit": {
+          "$ref": "#/$defs/git_commit"
+        }
+      }
+    },
+    "ollama_provider_source_pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_id",
+        "commit"
+      ],
+      "properties": {
+        "repository_id": {
+          "const": "provider.ollama"
+        },
+        "commit": {
+          "$ref": "#/$defs/git_commit"
+        }
+      }
+    },
+    "openai_provider_source_pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_id",
+        "commit"
+      ],
+      "properties": {
+        "repository_id": {
+          "const": "provider.openai"
+        },
+        "commit": {
+          "$ref": "#/$defs/git_commit"
+        }
+      }
+    },
+    "public_text_link_filter_source_pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_id",
+        "commit"
+      ],
+      "properties": {
+        "repository_id": {
+          "const": "provider.public_text_link_filter"
+        },
+        "commit": {
+          "$ref": "#/$defs/git_commit"
+        }
+      }
+    },
+    "spatial_local_lexical_source_pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_id",
+        "commit"
+      ],
+      "properties": {
+        "repository_id": {
+          "const": "spatial.local_lexical"
         },
         "commit": {
           "$ref": "#/$defs/git_commit"
@@ -205,6 +285,8 @@
         "agentic_engine_test_suite",
         "memory_test_suite",
         "macos_computer_test_suite",
+        "ollama_provider_test_suite",
+        "openai_provider_test_suite",
         "external_clean_pins",
         "core_release_validation",
         "core_artifact_build",
@@ -273,6 +355,12 @@
           "$ref": "#/$defs/gate"
         },
         "macos_computer_test_suite": {
+          "$ref": "#/$defs/gate"
+        },
+        "ollama_provider_test_suite": {
+          "$ref": "#/$defs/gate"
+        },
+        "openai_provider_test_suite": {
           "$ref": "#/$defs/gate"
         },
         "external_clean_pins": {
@@ -475,6 +563,9 @@
         },
         "four_role_details": {
           "$ref": "#/$defs/four_role_evidence_details"
+        },
+        "web_shell_details": {
+          "$ref": "#/$defs/web_shell_evidence_details"
         }
       }
     },
@@ -505,6 +596,191 @@
         }
       }
     },
+    "web_shell_evidence_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_id",
+        "result_sha256",
+        "compatibility_record_sha256",
+        "shell_archive_sha256",
+        "artifact_manifest_sha256",
+        "qualified_build_receipt_sha256",
+        "core_compatibility_lock_sha256",
+        "core_wheel_sha256",
+        "integration_contract_sha256",
+        "accessibility_owner_review_sha256",
+        "accessibility_owner_review_signature_sha256",
+        "accessibility_probe_source_sha256",
+        "rollback_record_sha256",
+        "build_a_record_sha256",
+        "build_b_record_sha256",
+        "builds_equal",
+        "source_pins",
+        "host",
+        "rows",
+        "diagnostic_tree_sha256",
+        "privacy_scan_sha256",
+        "lifecycle"
+      ],
+      "properties": {
+        "schema_id": {
+          "const": "branespace.release_web_shell_gate_details.v1"
+        },
+        "result_sha256": {"$ref": "#/$defs/sha256"},
+        "compatibility_record_sha256": {"$ref": "#/$defs/sha256"},
+        "shell_archive_sha256": {"$ref": "#/$defs/sha256"},
+        "artifact_manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "qualified_build_receipt_sha256": {"$ref": "#/$defs/sha256"},
+        "core_compatibility_lock_sha256": {"$ref": "#/$defs/sha256"},
+        "core_wheel_sha256": {"$ref": "#/$defs/sha256"},
+        "integration_contract_sha256": {"$ref": "#/$defs/sha256"},
+        "accessibility_owner_review_sha256": {"$ref": "#/$defs/sha256"},
+        "accessibility_owner_review_signature_sha256": {"$ref": "#/$defs/sha256"},
+        "accessibility_probe_source_sha256": {"$ref": "#/$defs/sha256"},
+        "rollback_record_sha256": {"$ref": "#/$defs/sha256"},
+        "build_a_record_sha256": {"$ref": "#/$defs/sha256"},
+        "build_b_record_sha256": {"$ref": "#/$defs/sha256"},
+        "builds_equal": {"const": true},
+        "source_pins": {"$ref": "#/$defs/source_pins"},
+        "host": {"$ref": "#/$defs/web_shell_host"},
+        "rows": {"$ref": "#/$defs/web_shell_rows"},
+        "diagnostic_tree_sha256": {"$ref": "#/$defs/sha256"},
+        "privacy_scan_sha256": {"$ref": "#/$defs/sha256"},
+        "lifecycle": {"$ref": "#/$defs/web_shell_lifecycle"}
+      }
+    },
+    "web_shell_host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operating_system",
+        "operating_system_version",
+        "operating_system_build",
+        "architecture",
+        "safari"
+      ],
+      "properties": {
+        "operating_system": {"const": "macos"},
+        "operating_system_version": {"const": "26.5.2"},
+        "operating_system_build": {"const": "25F84"},
+        "architecture": {"const": "arm64"},
+        "safari": {"$ref": "#/$defs/web_shell_safari"}
+      }
+    },
+    "web_shell_safari": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "channel",
+        "version",
+        "build",
+        "bundle_identifier",
+        "safari_executable_sha256",
+        "safaridriver_version",
+        "safaridriver_binary_sha256",
+        "safaridriver_version_output_sha256",
+        "safari_info_plist_sha256",
+        "profile",
+        "webdriver_session_set_sha256",
+        "session_count",
+        "all_sessions_fresh",
+        "all_origin_storage_preflight_empty",
+        "all_origin_cache_storage_preflight_empty",
+        "all_origin_storage_postcondition_empty",
+        "all_origin_cache_storage_postcondition_empty",
+        "reduced_motion_session_count",
+        "ordinary_motion_session_count"
+      ],
+      "properties": {
+        "product": {"const": "Safari"},
+        "channel": {"const": "stable"},
+        "version": {"const": "26.5.2"},
+        "build": {"const": "21624.2.5.11.8"},
+        "bundle_identifier": {"const": "com.apple.Safari"},
+        "safari_executable_sha256": {"$ref": "#/$defs/sha256"},
+        "safaridriver_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[^\\r\\n]+$"
+        },
+        "safaridriver_binary_sha256": {"$ref": "#/$defs/sha256"},
+        "safaridriver_version_output_sha256": {"$ref": "#/$defs/sha256"},
+        "safari_info_plist_sha256": {"$ref": "#/$defs/sha256"},
+        "profile": {"const": "isolated_webdriver_automation"},
+        "webdriver_session_set_sha256": {"$ref": "#/$defs/sha256"},
+        "session_count": {"type": "integer", "minimum": 2},
+        "all_sessions_fresh": {"const": true},
+        "all_origin_storage_preflight_empty": {"const": true},
+        "all_origin_cache_storage_preflight_empty": {"const": true},
+        "all_origin_storage_postcondition_empty": {"const": true},
+        "all_origin_cache_storage_postcondition_empty": {"const": true},
+        "reduced_motion_session_count": {"type": "integer", "minimum": 1},
+        "ordinary_motion_session_count": {"type": "integer", "minimum": 1}
+      }
+    },
+    "web_shell_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "evidence_sha256", "skipped"],
+      "properties": {
+        "status": {"const": "passed"},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"},
+        "skipped": {"const": 0}
+      }
+    },
+    "web_shell_rows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_custody",
+        "static_server_and_proxy",
+        "initial_authority",
+        "reattachment",
+        "onboarding",
+        "system",
+        "durable_sessions",
+        "history_and_attachments",
+        "live_activity",
+        "spatial_semantics",
+        "accessibility",
+        "privacy_and_recovery",
+        "compatibility_closeout"
+      ],
+      "properties": {
+        "artifact_custody": {"$ref": "#/$defs/web_shell_row"},
+        "static_server_and_proxy": {"$ref": "#/$defs/web_shell_row"},
+        "initial_authority": {"$ref": "#/$defs/web_shell_row"},
+        "reattachment": {"$ref": "#/$defs/web_shell_row"},
+        "onboarding": {"$ref": "#/$defs/web_shell_row"},
+        "system": {"$ref": "#/$defs/web_shell_row"},
+        "durable_sessions": {"$ref": "#/$defs/web_shell_row"},
+        "history_and_attachments": {"$ref": "#/$defs/web_shell_row"},
+        "live_activity": {"$ref": "#/$defs/web_shell_row"},
+        "spatial_semantics": {"$ref": "#/$defs/web_shell_row"},
+        "accessibility": {"$ref": "#/$defs/web_shell_row"},
+        "privacy_and_recovery": {"$ref": "#/$defs/web_shell_row"},
+        "compatibility_closeout": {"$ref": "#/$defs/web_shell_row"}
+      }
+    },
+    "web_shell_lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "orphan_child_count",
+        "orphan_listener_count",
+        "evidence_sha256"
+      ],
+      "properties": {
+        "outcome": {"const": "clean"},
+        "orphan_child_count": {"const": 0},
+        "orphan_listener_count": {"const": 0},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
     "four_role_evidence_details": {
       "type": "object",
       "additionalProperties": false,
@@ -513,6 +789,8 @@
         "surface",
         "compatibility_lock_sha256",
         "core_commit",
+        "ollama_provider_commit",
+        "public_text_link_filter_commit",
         "agentic_engine_commit",
         "memory_commit",
         "macos_computer_commit",
@@ -537,6 +815,8 @@
         "target_embedding_model_sha256",
         "target_embedding_dimensions",
         "core_catalog_sha256",
+        "ollama_provider_catalog_sha256",
+        "public_text_link_filter_catalog_sha256",
         "agentic_engine_catalog_sha256",
         "memory_catalog_sha256",
         "macos_computer_catalog_sha256",
@@ -589,6 +869,12 @@
           "$ref": "#/$defs/sha256"
         },
         "core_commit": {
+          "$ref": "#/$defs/git_commit"
+        },
+        "ollama_provider_commit": {
+          "$ref": "#/$defs/git_commit"
+        },
+        "public_text_link_filter_commit": {
           "$ref": "#/$defs/git_commit"
         },
         "agentic_engine_commit": {
@@ -665,6 +951,12 @@
           "maximum": 1048576
         },
         "core_catalog_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "ollama_provider_catalog_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "public_text_link_filter_catalog_sha256": {
           "$ref": "#/$defs/sha256"
         },
         "agentic_engine_catalog_sha256": {
@@ -827,6 +1119,8 @@
         "agentic_engine_test_suite",
         "memory_test_suite",
         "macos_computer_test_suite",
+        "ollama_provider_test_suite",
+        "openai_provider_test_suite",
         "external_clean_pins",
         "core_release_validation",
         "core_artifact_build",
@@ -895,6 +1189,12 @@
           "$ref": "#/$defs/procedure"
         },
         "macos_computer_test_suite": {
+          "$ref": "#/$defs/procedure"
+        },
+        "ollama_provider_test_suite": {
+          "$ref": "#/$defs/procedure"
+        },
+        "openai_provider_test_suite": {
           "$ref": "#/$defs/procedure"
         },
         "external_clean_pins": {
@@ -1036,7 +1336,7 @@
         },
         "details_kind": {
           "type": "string",
-          "pattern": "^(?:generic|four_role)$"
+          "pattern": "^(?:generic|four_role|web_shell)$"
         },
         "evidence_source": {
           "type": "string",

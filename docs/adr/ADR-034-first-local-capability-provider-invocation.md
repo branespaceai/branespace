@@ -17,6 +17,16 @@ revalidation, contract-valid response, sanitized failure, and content-free
 attribution; provider-less routing and plugin-visible generic invocation remain
 unavailable.
 
+Amended by ADR-139 on 2026-08-24 to recognize one exact immutable
+`capability.provider_failure.v1` value as a closed alternate provider outcome.
+Generic state remains `provider_failed`; arbitrary exceptions and malformed or
+unknown values still collapse to the fixed generic failure.
+
+Amended by ADR-141 on 2026-08-25 to reserve `construction.transform` for the
+dedicated host-sealed construction path. Generic invocation rejects it before
+routing or provider work; typed construction registration grants no generic
+caller or trace authority.
+
 ## Context
 
 ADR-028 establishes command-aware routing, selected-provider admission, and
@@ -137,6 +147,21 @@ fixed, sanitized provider-failure category and reason. Exception messages,
 tracebacks, locals, source paths, callable metadata, and secret values are not
 returned or persisted. Invalid or secret-bearing provider output maps to
 `response_invalid`.
+
+ADR-139 adds one non-exception alternate outcome. The host recognizes only the
+exact canonical `CapabilityProviderFailure` value containing one closed
+`CapabilityProviderFailureCode`; it copies that code into the typed invocation
+result and eligible metadata-only trace while preserving state
+`provider_failed`. Duck-typed, subclassed, malformed, or unknown values are not
+recognized. Arbitrary exceptions still follow the fixed collapse above and
+cannot acquire signal meaning from their type, message, cause, or attributes.
+
+New provider-failure traces use only ADR-139's closed code in
+`provider_error_reason`. Existing fixed generic reasons remain readable and
+normalize to `provider_failed` in new diagnostic projections; Core does not
+rewrite durable history. The code is diagnostic only and never changes
+admission, routing, permission, handler selection, retry, fallback, or effect
+semantics.
 
 ## Durable Invocation Trace
 

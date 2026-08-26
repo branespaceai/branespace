@@ -327,7 +327,7 @@ class AgentRunFactValidationTests(unittest.TestCase):
             "provider_failed": {
                 "invocation_reason": CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
                 "provider_error_type": CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-                "provider_error_reason": CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+                "provider_error_reason": "provider_failed",
                 "response_error": None,
             },
             "response_invalid": {

@@ -32,6 +32,7 @@ from tests.support.architecture.paths import (
     python_source_files,
     write_temporary_source,
 )
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 
 class ImportReferenceTests(unittest.TestCase):
@@ -637,10 +638,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app",
             "branespace.data_layer",
         )
-        process_isolated_http_transports = {
-            PROJECT_ROOT / "plugins/provider.ollama/branespace_ollama_http_transport.py",
-            PROJECT_ROOT / "plugins/provider.openai/branespace_openai_http_transport.py",
-        }
+        opaque_external_snapshot_roots = (
+            CONFORMANCE_PLUGIN_SOURCE_ROOT / "provider.ollama",
+            CONFORMANCE_PLUGIN_SOURCE_ROOT / "provider.openai",
+        )
         offenders = []
 
         for path in executable_plugin_source_files():
@@ -650,17 +651,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{path.relative_to(PROJECT_ROOT)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
                     )
-            # ADR-081 keeps provider HTTP transport plugin-local. These two
-            # closed helpers use the running Python interpreter as bounded
-            # transport custody; they do not load plugin code or shell out to
-            # provider executables.
-            if path not in process_isolated_http_transports:
+            # ADR-130 treats independently released provider snapshots as
+            # opaque interoperability inputs. Their private process custody is
+            # verified in provider-owned repositories, not by Core source
+            # inspection.
+            if not any(path.is_relative_to(root) for root in opaque_external_snapshot_roots):
                 offenders.extend(runtime_loading_symbol_references(path))
 
         self.assertEqual(offenders, [])
 
     def test_executable_plugins_do_not_import_sibling_entrypoint_modules(self) -> None:
         self.assertEqual(plugin_sibling_import_offenders(PROJECT_ROOT / "plugins"), ())
+        self.assertEqual(
+            plugin_sibling_import_offenders(PROJECT_ROOT / "tests" / "fixtures" / "plugin_catalog"),
+            (),
+        )
 
     def test_generic_permission_broker_decision_stays_in_permission_service(self) -> None:
         allowed_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "decision_queries.py"

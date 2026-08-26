@@ -1,6 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { createOnboardingOperations } from "./onboardingClient";
+import {
+  createOnboardingOperations,
+  OnboardingCommandRejectedError,
+} from "./onboardingClient";
 import type {
   TrustedRouteClient,
   TrustedRoutePostOptions,
@@ -9,14 +12,38 @@ import type {
 describe("onboarding trusted route client", () => {
   test("reads the closed recommendation and submits credentials only in the onboarding body", async () => {
     const post = vi.fn(async (path: string, _options: TrustedRoutePostOptions) => {
+      if (path === "/api/v1/onboarding/apply") {
+        return {
+          schema_version: 1,
+          state: "configured",
+          completed_steps: ["plugin:ai.branespace.provider.openai"],
+          inference_preset_id: "preset_00000000000000000000000000000000",
+          embedding_preset_id:
+            "embed_preset_00000000000000000000000000000000",
+          restart_required: false,
+        };
+      }
+      if (path === "/api/v1/onboarding/prepare-provider") {
+        return {
+          schema_version: 1,
+          state: "prepared",
+          provider_key: "ollama",
+          completed_steps: ["plugin:ai.branespace.provider.ollama:activated"],
+          restart_required: true,
+        };
+      }
       if (path === "/api/v1/connections/onboard") {
         return { result_state: "completed", connection: { connection_id: "conn_test" } };
+      }
+      if (path === "/api/v1/model-embedding-target-presets") {
+        return { preset: embeddingPreset() };
       }
       return { preset: preset() };
     });
     const client: TrustedRouteClient = {
       get: vi.fn(async () => onboarding()),
       post,
+      postBinary: vi.fn(),
       put: vi.fn(async () => ({ default: { preset_id: "preset_00000000000000000000000000000000" } })),
       delete: vi.fn(),
       postWithoutBody: vi.fn(),
@@ -28,6 +55,67 @@ describe("onboarding trusted route client", () => {
       "supported",
       "contract_only",
     ]);
+    expect(snapshot.providers[0]?.embeddingProviderId).toBe(
+      "ai.branespace.provider.openai.embedding",
+    );
+    expect(snapshot.providers[0]?.suggestedBaseUrl).toBeNull();
+    expect(snapshot.hasDefaultEmbeddingPreset).toBe(false);
+
+    const applied = await operations.applyOnboarding({
+      inference: {
+        providerKey: "openai",
+        modelId: "gpt-5.5",
+        settings: { organization_id: "org_test" },
+        secretValues: { api_key: "test-only-secret" },
+      },
+      embedding: {
+        providerKey: "ollama",
+        modelId: "pplx-embed-context-v1-4b",
+        settings: { base_url: "http://127.0.0.1:11434" },
+        secretValues: {},
+      },
+    });
+    expect(applied.state).toBe("configured");
+    expect(post.mock.calls[0]?.[0]).toBe("/api/v1/onboarding/apply");
+    expect(post.mock.calls[0]?.[1]).toEqual({
+      signal: undefined,
+      acceptedStatuses: [422],
+      body: {
+        inference: {
+          provider_key: "openai",
+          model_id: "gpt-5.5",
+          settings: { organization_id: "org_test" },
+          secret_values: { api_key: "test-only-secret" },
+        },
+        embedding: {
+          provider_key: "ollama",
+          model_id: "pplx-embed-context-v1-4b",
+          settings: { base_url: "http://127.0.0.1:11434" },
+          secret_values: {},
+        },
+      },
+      maxResponseBytes: 65_536,
+    });
+
+    const prepared = await operations.prepareProvider({
+      providerKey: "ollama",
+      settings: { base_url: "http://127.0.0.1:11434" },
+      secretValues: {},
+    });
+    expect(prepared.restartRequired).toBe(true);
+    expect(post.mock.calls[1]?.[0]).toBe(
+      "/api/v1/onboarding/prepare-provider",
+    );
+    expect(post.mock.calls[1]?.[1]).toEqual({
+      signal: undefined,
+      acceptedStatuses: [422],
+      body: {
+        provider_key: "ollama",
+        settings: { base_url: "http://127.0.0.1:11434" },
+        secret_values: {},
+      },
+      maxResponseBytes: 65_536,
+    });
 
     await operations.onboardConnection({
       connectionTypeId: "ai.branespace.provider.openai.connection.account",
@@ -35,13 +123,235 @@ describe("onboarding trusted route client", () => {
       settings: {},
       secretValues: { api_key: "test-only-secret" },
     });
-    expect(post.mock.calls[0]?.[0]).toBe("/api/v1/connections/onboard");
-    expect(post.mock.calls[0]?.[1]).toMatchObject({
+    expect(post.mock.calls[2]?.[0]).toBe("/api/v1/connections/onboard");
+    expect(post.mock.calls[2]?.[1]).toMatchObject({
       body: {
         secret_values: { api_key: "test-only-secret" },
         explicit_secret_refs: {},
         set_default: true,
       },
+    });
+
+    const embedding = await operations.createEmbeddingTargetPreset({
+      displayName: "Local embeddings",
+      embeddingProviderId: "ai.branespace.provider.ollama.embedding",
+      embeddingProviderPluginId: "ai.branespace.provider.ollama",
+      embeddingModelId: "pplx-embed-context-v1-4b",
+    });
+    expect(embedding.embeddingModelId).toBe("pplx-embed-context-v1-4b");
+    expect(post.mock.calls[3]?.[1]?.body).toEqual({
+      display_name: "Local embeddings",
+      embedding_provider_id: "ai.branespace.provider.ollama.embedding",
+      embedding_provider_plugin_id: "ai.branespace.provider.ollama",
+      embedding_model_id: "pplx-embed-context-v1-4b",
+    });
+  });
+
+  test("parses exact durable defaults for a fresh shell session", async () => {
+    const client: TrustedRouteClient = {
+      get: vi.fn(async () => ({
+        ...onboarding(),
+        state: "configured",
+        has_default_preset: true,
+        has_default_embedding_preset: true,
+        readiness_state: "ready",
+        default_inference: {
+          preset_id: "preset_00000000000000000000000000000001",
+          provider_key: "openai",
+          provider_id: "ai.branespace.provider.openai.default",
+          provider_plugin_id: "ai.branespace.provider.openai",
+          model_id: "gpt-5.5",
+        },
+        default_embedding: {
+          preset_id: "embed_preset_00000000000000000000000000000001",
+          provider_key: "ollama",
+          provider_id: "ai.branespace.provider.ollama.embedding",
+          provider_plugin_id: "ai.branespace.provider.ollama",
+          model_id: "pplx-embed-context-v1-4B",
+        },
+      })),
+      post: vi.fn(),
+      postBinary: vi.fn(),
+      put: vi.fn(),
+      delete: vi.fn(),
+      postWithoutBody: vi.fn(),
+    };
+
+    const snapshot = await createOnboardingOperations(client).inspectOnboarding();
+
+    expect(snapshot.defaultInference?.modelId).toBe("gpt-5.5");
+    expect(snapshot.defaultEmbedding?.modelId).toBe(
+      "pplx-embed-context-v1-4B",
+    );
+  });
+
+  test("preserves a bounded activation failure without exposing raw diagnostics", async () => {
+    const client: TrustedRouteClient = {
+      get: vi.fn(),
+      post: vi.fn(async () => ({
+        schema_version: 1,
+        state: "rejected",
+        failure_code: "activation_runtime_artifact_drift",
+        completed_steps: [
+          "plugin:ai.branespace.core.agentic_engine:enabled",
+        ],
+      })),
+      postBinary: vi.fn(),
+      put: vi.fn(),
+      delete: vi.fn(),
+      postWithoutBody: vi.fn(),
+    };
+
+    const operation = createOnboardingOperations(client).applyOnboarding({
+      inference: {
+        providerKey: "openai",
+        modelId: "gpt-5.5",
+        settings: {},
+        secretValues: {},
+      },
+      embedding: {
+        providerKey: "ollama",
+        modelId: "nomic-embed-text",
+        settings: {},
+        secretValues: {},
+      },
+    });
+
+    const error = await operation.catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OnboardingCommandRejectedError);
+    expect(error).toMatchObject({
+      failureCode: "activation_runtime_artifact_drift",
+      completedSteps: [
+        "plugin:ai.branespace.core.agentic_engine:enabled",
+      ],
+    });
+    expect((error as Error).message).toContain("new plugin release");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/onboarding/apply",
+      expect.objectContaining({ acceptedStatuses: [422] }),
+    );
+  });
+
+  test("manages durable sequential profiles and reads runtime-compatible options", async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path.startsWith("/api/v1/agent-run-sequential-composition-presets")) {
+        return {
+          family: "agent.run.composition_preset.sequential_trusted_host.v1",
+          execution_profile: "agent.run.sequential.trusted_host.v1",
+          limit: 100,
+          returned_count: 1,
+          next_after_preset_id: null,
+          default: {
+            preset_id: sequentialPreset().preset_id,
+            preset_revision: sequentialPreset().revision,
+            set_at: "2026-08-23T00:00:00.000Z",
+          },
+          presets: [sequentialPreset()],
+        };
+      }
+      if (path.startsWith("/api/v1/agent-runs/sequential/composition-options?")) {
+        return {
+          schema_id: "agent.run.sequential.composition_options.v1",
+          schema_version: 1,
+          execution_profile: "agent.run.sequential.trusted_host.v1",
+          host_generation_id: "00000000-0000-4000-8000-000000000001",
+          agent_provider_id:
+            "ai.branespace.core.agentic_engine.agent_run",
+          model_options: [
+            {
+              model_provider_id: "ai.branespace.provider.openai.default",
+              model_id: "gpt-5.6",
+              model_provider_class: "remote_service",
+              model_data_egress_class: "external",
+            },
+          ],
+          memory_disabled_available: true,
+          memory_bound_options: [
+            {
+              memory_recall_provider_id: "ai.branespace.memory.default.recall",
+              memory_observe_provider_id: "ai.branespace.memory.default.observe",
+              memory_plugin_id: "ai.branespace.memory.default",
+              memory_scope_id: "research",
+            },
+          ],
+          computer_options: [
+            {
+              resource_reference: "00000000-0000-4000-8000-000000000002",
+              descriptor: {
+                display_label: "This Mac",
+                platform_family: "macos",
+                architecture: "arm64",
+              },
+            },
+          ],
+        };
+      }
+      return onboarding();
+    });
+    const post = vi.fn(
+      async (_path: string, _options: TrustedRoutePostOptions) => ({
+        preset: sequentialPreset(),
+      }),
+    );
+    const put = vi.fn(async () => ({
+      default: {
+        preset_id: sequentialPreset().preset_id,
+        preset_revision: sequentialPreset().revision,
+        set_at: "2026-08-23T00:00:00.000Z",
+      },
+    }));
+    const client: TrustedRouteClient = {
+      get,
+      post,
+      postBinary: vi.fn(),
+      put,
+      delete: vi.fn(),
+      postWithoutBody: vi.fn(),
+    };
+    const operations = createOnboardingOperations(client);
+
+    const saved = await operations.listSequentialCompositionPresets();
+    expect(saved.defaultPresetId).toBe(sequentialPreset().preset_id);
+    expect(saved.presets[0]?.memoryScopeId).toBe("research");
+
+    const options = await operations.listSequentialCompositionOptions({
+      agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      memoryCandidate: {
+        memoryRecallProviderId: "ai.branespace.memory.default.recall",
+        memoryObserveProviderId: "ai.branespace.memory.default.observe",
+        memoryScopeId: "research",
+      },
+    });
+    expect(options.modelOptions[0]?.modelId).toBe("gpt-5.6");
+    expect(options.computerOptions[0]?.descriptor.display_label).toBe(
+      "This Mac",
+    );
+    expect(get.mock.calls[1]?.[0]).toContain(
+      "memory_scope_id=research",
+    );
+
+    await operations.createSequentialCompositionPreset({
+      displayName: "Research workstation",
+      agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      agentProviderPluginId: "ai.branespace.core.agentic_engine",
+      modelProviderId: "ai.branespace.provider.openai.default",
+      modelProviderPluginId: "ai.branespace.provider.openai",
+      modelId: "gpt-5.6",
+      memoryMode: "bound",
+      memoryPluginId: "ai.branespace.memory.default",
+      memoryRecallProviderId: "ai.branespace.memory.default.recall",
+      memoryObserveProviderId: "ai.branespace.memory.default.observe",
+      memoryScopeId: "research",
+      computerResourceReference: "00000000-0000-4000-8000-000000000002",
+    });
+    expect(post.mock.calls[0]?.[0]).toBe(
+      "/api/v1/agent-run-sequential-composition-presets",
+    );
+    expect(post.mock.calls[0]?.[1]?.body).toMatchObject({
+      memory_mode: "bound",
+      memory_scope_id: "research",
+      computer_resource_reference:
+        "00000000-0000-4000-8000-000000000002",
     });
   });
 });
@@ -51,6 +361,7 @@ function onboarding() {
     plugin_id: "ai.branespace.core.models",
     label: "Models",
     required: true,
+    readiness_requirement: "source",
     source_discovered: true,
     installed: true,
     enabled: true,
@@ -58,10 +369,15 @@ function onboarding() {
     runtime_loaded: true,
   };
   return {
-    schema_version: 1,
+    schema_version: 6,
     contribution_id: "ai.branespace.shell.onboarding",
     state: "needs_setup",
     has_default_preset: false,
+    has_default_embedding_preset: false,
+    default_inference: null,
+    default_embedding: null,
+    readiness_state: "indeterminate",
+    readiness_blockers: [],
     restart_required: false,
     agent_plugin_id: "ai.branespace.core.agentic_engine",
     agent_provider_id: "ai.branespace.core.agentic_engine.agent_run",
@@ -73,12 +389,19 @@ function onboarding() {
         ...plugin,
         provider_key: "openai",
         label: "OpenAI",
+        readiness_requirement: "runtime",
         kind: "cloud",
         support_state: "supported",
         model_provider_id: "ai.branespace.provider.openai.default",
+        embedding_provider_id: "ai.branespace.provider.openai.embedding",
         connection_type_id: "ai.branespace.provider.openai.connection.account",
         required_secret_names: ["api_key"],
         suggested_model_ids: ["gpt-5.5"],
+        suggested_embedding_model_ids: [
+          "text-embedding-3-small",
+          "text-embedding-3-large",
+        ],
+        suggested_base_url: null,
         connection_configured: false,
         default_connection_available: false,
       },
@@ -86,16 +409,39 @@ function onboarding() {
         ...plugin,
         provider_key: "anthropic",
         label: "Anthropic",
+        readiness_requirement: "runtime",
         kind: "cloud",
         support_state: "contract_only",
         model_provider_id: null,
+        embedding_provider_id: null,
         connection_type_id: "ai.branespace.provider.anthropic.connection.account",
         required_secret_names: ["api_key"],
         suggested_model_ids: [],
+        suggested_embedding_model_ids: [],
+        suggested_base_url: null,
         connection_configured: false,
         default_connection_available: false,
       },
     ],
+  };
+}
+
+function embeddingPreset() {
+  return {
+    family: "model.embedding_target_preset.v1",
+    preset_id: "embed_preset_00000000000000000000000000000000",
+    display_name: "Local embeddings",
+    embedding_provider_id: "ai.branespace.provider.ollama.embedding",
+    embedding_provider_plugin_id: "ai.branespace.provider.ollama",
+    embedding_model_id: "pplx-embed-context-v1-4b",
+    revision: "rev_00000000000000000000000000000000",
+    status: "active",
+    created_at: "2026-08-20T00:00:00.000Z",
+    updated_at: "2026-08-20T00:00:00.000Z",
+    deleted_at: null,
+    availability: "available",
+    availability_reason: null,
+    resolved_vector_space_digest: `sha256:${"a".repeat(64)}`,
   };
 }
 
@@ -109,6 +455,33 @@ function preset() {
     model_provider_plugin_id: "ai.branespace.provider.openai",
     model_id: "gpt-5.5",
     revision: "rev_00000000000000000000000000000000",
+    availability: "available",
+    availability_reason: null,
+  };
+}
+
+function sequentialPreset() {
+  return {
+    family: "agent.run.composition_preset.sequential_trusted_host.v1",
+    execution_profile: "agent.run.sequential.trusted_host.v1",
+    preset_id: "preset_11111111111111111111111111111111",
+    display_name: "Research workstation",
+    agent_provider_id: "ai.branespace.core.agentic_engine.agent_run",
+    agent_provider_plugin_id: "ai.branespace.core.agentic_engine",
+    model_provider_id: "ai.branespace.provider.openai.default",
+    model_provider_plugin_id: "ai.branespace.provider.openai",
+    model_id: "gpt-5.6",
+    memory_mode: "bound",
+    memory_plugin_id: "ai.branespace.memory.default",
+    memory_recall_provider_id: "ai.branespace.memory.default.recall",
+    memory_observe_provider_id: "ai.branespace.memory.default.observe",
+    memory_scope_id: "research",
+    computer_resource_reference: "00000000-0000-4000-8000-000000000002",
+    revision: "rev_11111111111111111111111111111111",
+    status: "active",
+    created_at: "2026-08-23T00:00:00.000Z",
+    updated_at: "2026-08-23T00:00:00.000Z",
+    deleted_at: null,
     availability: "available",
     availability_reason: null,
   };

@@ -15,9 +15,16 @@ HTTP_FEATURES_ROOT = HTTP_SURFACE_ROOT / "features"
 
 HTTP_TRANSPORT_ROOT = HTTP_SURFACE_ROOT / "transport"
 
-ADMIN_CLI_FILENAMES = ("administration.py", "main.py", "rendering_admin.py")
+ADMIN_CLI_PATHS = (
+    PACKAGE_ROOT / "app/cli/commands/administration.py",
+    PACKAGE_ROOT / "app/cli/main/__init__.py",
+    PACKAGE_ROOT / "app/cli/presenters/rendering_admin.py",
+)
 
-ADMIN_CLI_PATHS = tuple(PACKAGE_ROOT / f"app/cli/{name}" for name in ADMIN_CLI_FILENAMES)
+PLUGIN_SOURCE_ROOTS = (
+    PROJECT_ROOT / "plugins",
+    PROJECT_ROOT / "tests" / "fixtures" / "plugin_catalog",
+)
 
 
 def python_source_and_plugin_manifest_files_under(root: Path) -> tuple[Path, ...]:
@@ -62,12 +69,11 @@ def python_source_files() -> tuple[Path, ...]:
 
 
 def executable_plugin_source_files() -> tuple[Path, ...]:
-    plugin_root = PROJECT_ROOT / "plugins"
-    if not plugin_root.exists():
-        return ()
     return tuple(
         sorted(
             path
+            for plugin_root in PLUGIN_SOURCE_ROOTS
+            if plugin_root.exists()
             for path in plugin_root.rglob("*.py")
             if path.is_file() and "__pycache__" not in path.parts
         )

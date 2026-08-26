@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE = "available"
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE = "unavailable"
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE = "indeterminate"
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetResult:
+    family: str
+    execution_profile: str
+    preset_id: str
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: str
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_resource_reference: str
+    revision: str
+    status: str
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetMutationResult:
+    preset: SequentialAgentRunCompositionPresetResult
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDefaultResult:
+    preset_id: str
+    preset_revision: str
+    set_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDefaultMutationResult:
+    default: SequentialAgentRunCompositionPresetDefaultResult | None
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetListResult:
+    family: str
+    execution_profile: str
+    limit: int
+    returned_count: int
+    next_after_preset_id: str | None
+    default: SequentialAgentRunCompositionPresetDefaultResult | None
+    presets: tuple[SequentialAgentRunCompositionPresetResult, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetAvailabilityResult:
+    state: str
+    reason: str | None
+
+    def __post_init__(self) -> None:
+        if self.state not in {
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
+        }:
+            raise ValueError("sequential composition preset availability is invalid.")
+        if self.state == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE:
+            if self.reason is not None:
+                raise ValueError("available sequential preset must not have a reason.")
+            return
+        if (
+            not isinstance(self.reason, str)
+            or not self.reason
+            or self.reason != self.reason.strip()
+            or len(self.reason.encode("utf-8")) > 160
+        ):
+            raise ValueError("unavailable sequential preset requires a bounded reason.")

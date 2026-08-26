@@ -39,12 +39,12 @@ class ReleaseToolTests(unittest.TestCase):
                 "all",
                 "smoke",
                 "agentic-engine-tests",
-                "macos-computer-tests",
-                "verify-rebuild",
+                *("macos-computer-tests", "plugin-boundary-tests"),
+                *("verify-rebuild", "create-core-legal", "verify-core-legal"),
                 "install-dependencies",
                 "install-server",
                 "create-lock",
-                "run-gate",
+                *("run-gate", "web-shell-acceptance"),
                 "create-audit",
                 "verify-clean-pins",
                 "create-tag-receipt",
@@ -123,6 +123,10 @@ class ReleaseToolTests(unittest.TestCase):
                     runtime_pin,
                     "--dependency-wheelhouse",
                     "/tmp/wheels",
+                    "--openai-provider-repository",
+                    "/tmp/openai",
+                    "--ollama-provider-repository",
+                    "/tmp/ollama",
                     "--artifact-dir",
                     "/tmp/release-artifacts",
                 )
@@ -165,6 +169,18 @@ class ReleaseToolTests(unittest.TestCase):
                     "create-lock",
                     "--runtime-pin",
                     runtime_pin,
+                    "--ollama-provider-repository",
+                    "/tmp/ollama",
+                    "--ollama-provider-pin",
+                    "f" * 40,
+                    "--openai-provider-repository",
+                    "/tmp/openai",
+                    "--openai-provider-pin",
+                    "9" * 40,
+                    "--public-text-link-filter-repository",
+                    "/tmp/public-text-link-filter",
+                    "--public-text-link-filter-pin",
+                    "1" * 40,
                     "--agentic-engine-repository",
                     "/tmp/engine",
                     "--agentic-engine-pin",
@@ -177,6 +193,10 @@ class ReleaseToolTests(unittest.TestCase):
                     "/tmp/computer",
                     "--macos-computer-pin",
                     "d" * 40,
+                    "--spatial-local-lexical-repository",
+                    "/tmp/spatial-local-lexical",
+                    "--spatial-local-lexical-pin",
+                    "3" * 40,
                     "--artifact-dir",
                     "/tmp/artifacts",
                     "--ollama-base-url",
@@ -203,12 +223,20 @@ class ReleaseToolTests(unittest.TestCase):
                     "/tmp/compatibility-lock.json",
                     "--evidence-dir",
                     "/tmp/evidence",
+                    "--ollama-provider-repository",
+                    "/tmp/ollama",
+                    "--openai-provider-repository",
+                    "/tmp/openai",
+                    "--public-text-link-filter-repository",
+                    "/tmp/public-text-link-filter",
                     "--agentic-engine-repository",
                     "/tmp/engine",
                     "--memory-repository",
                     "/tmp/memory",
                     "--macos-computer-repository",
                     "/tmp/computer",
+                    "--spatial-local-lexical-repository",
+                    "/tmp/spatial-local-lexical",
                     "--output",
                     "/tmp/acceptance-audit.json",
                 )
@@ -240,12 +268,20 @@ class ReleaseToolTests(unittest.TestCase):
                     "/tmp/closeout",
                     "--closeout-pin",
                     "e" * 40,
+                    "--ollama-provider-repository",
+                    "/tmp/ollama",
+                    "--openai-provider-repository",
+                    "/tmp/openai",
+                    "--public-text-link-filter-repository",
+                    "/tmp/public-text-link-filter",
                     "--agentic-engine-repository",
                     "/tmp/engine",
                     "--memory-repository",
                     "/tmp/memory",
                     "--macos-computer-repository",
                     "/tmp/computer",
+                    "--spatial-local-lexical-repository",
+                    "/tmp/spatial-local-lexical",
                     "/tmp/release-bundle",
                 )
             ).command,
@@ -267,6 +303,18 @@ class ReleaseToolTests(unittest.TestCase):
                     "/tmp/artifacts",
                     "--evidence-dir",
                     "/tmp/evidence",
+                    "--ollama-provider-repository",
+                    "/tmp/ollama",
+                    "--ollama-provider-pin",
+                    "f" * 40,
+                    "--openai-provider-repository",
+                    "/tmp/openai",
+                    "--openai-provider-pin",
+                    "9" * 40,
+                    "--public-text-link-filter-repository",
+                    "/tmp/public-text-link-filter",
+                    "--public-text-link-filter-pin",
+                    "1" * 40,
                     "--agentic-engine-repository",
                     "/tmp/engine",
                     "--agentic-engine-pin",
@@ -279,6 +327,10 @@ class ReleaseToolTests(unittest.TestCase):
                     "/tmp/computer",
                     "--macos-computer-pin",
                     "d" * 40,
+                    "--spatial-local-lexical-repository",
+                    "/tmp/spatial-local-lexical",
+                    "--spatial-local-lexical-pin",
+                    "3" * 40,
                     "--output-dir",
                     "/tmp/bundle",
                 )
@@ -348,9 +400,13 @@ class ReleaseToolTests(unittest.TestCase):
                 closeout=release_bundle.BundleRepository(
                     "closeout", Path("/tmp/closeout"), "e" * 40
                 ),
+                ollama_provider_repository=Path("/tmp/ollama"),
+                openai_provider_repository=Path("/tmp/openai"),
+                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
                 agentic_engine_repository=Path("/tmp/engine"),
                 memory_repository=Path("/tmp/memory"),
                 macos_computer_repository=Path("/tmp/computer"),
+                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
             )
 
     def test_qualified_bundle_runs_a_full_content_check_last(self) -> None:
@@ -377,9 +433,13 @@ class ReleaseToolTests(unittest.TestCase):
                 closeout=release_bundle.BundleRepository(
                     "closeout", Path("/tmp/closeout"), "e" * 40
                 ),
+                ollama_provider_repository=Path("/tmp/ollama"),
+                openai_provider_repository=Path("/tmp/openai"),
+                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
                 agentic_engine_repository=Path("/tmp/engine"),
                 memory_repository=Path("/tmp/memory"),
                 macos_computer_repository=Path("/tmp/computer"),
+                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
             )
 
     def test_bundle_constructor_rejects_an_external_explicit_pin_mismatch(self) -> None:
@@ -387,9 +447,13 @@ class ReleaseToolTests(unittest.TestCase):
         lock = {
             "source_pins": {
                 "core": {"commit": runtime_pin},
+                "ollama_provider": {"commit": "1" * 40},
+                "openai_provider": {"commit": "9" * 40},
+                "public_text_link_filter": {"commit": "2" * 40},
                 "agentic_engine": {"commit": "b" * 40},
                 "memory": {"commit": "c" * 40},
                 "macos_computer_resource": {"commit": "d" * 40},
+                "spatial_local_lexical": {"commit": "3" * 40},
             }
         }
         with (
@@ -406,12 +470,28 @@ class ReleaseToolTests(unittest.TestCase):
                 closeout=release_bundle.BundleRepository(
                     "closeout", Path("/tmp/closeout"), "f" * 40
                 ),
+                ollama_provider=release_bundle.BundleRepository(
+                    "ollama_provider", Path("/tmp/ollama"), "1" * 40
+                ),
+                openai_provider=release_bundle.BundleRepository(
+                    "openai_provider", Path("/tmp/openai"), "9" * 40
+                ),
+                public_text_link_filter=release_bundle.BundleRepository(
+                    "public_text_link_filter",
+                    Path("/tmp/public-text-link-filter"),
+                    "2" * 40,
+                ),
                 agentic_engine=release_bundle.BundleRepository(
                     "agentic_engine", Path("/tmp/engine"), "e" * 40
                 ),
                 memory=release_bundle.BundleRepository("memory", Path("/tmp/memory"), "c" * 40),
                 macos_computer=release_bundle.BundleRepository(
                     "macos_computer_resource", Path("/tmp/computer"), "d" * 40
+                ),
+                spatial_local_lexical=release_bundle.BundleRepository(
+                    "spatial_local_lexical",
+                    Path("/tmp/spatial-local-lexical"),
+                    "3" * 40,
                 ),
             )
 
@@ -457,9 +537,9 @@ class ReleaseToolTests(unittest.TestCase):
         closeout = release_bundle.BundleRepository("closeout", Path("/tmp/closeout"), "e" * 40)
         runtime_pin = "a" * 40
         stable = ("100644", "blob", "1" * 40)
-        runtime_entries = {"branespace/app/cli/main.py": stable}
+        runtime_entries = {"branespace/app/cli/main/__init__.py": stable}
         closeout_entries = {
-            "branespace/app/cli/main.py": ("100644", "blob", "2" * 40),
+            "branespace/app/cli/main/__init__.py": ("100644", "blob", "2" * 40),
             "locks/compatibility-lock.json": ("100644", "blob", "3" * 40),
             "docs/release/0.1.0rc1-acceptance-audit.json": (
                 "100644",

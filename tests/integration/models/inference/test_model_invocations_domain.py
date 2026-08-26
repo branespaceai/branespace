@@ -59,6 +59,25 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
         self.assertFalse(payload["payload_persisted"])
         self.assertFalse(payload["response_data_persisted"])
 
+    def test_contextual_request_schema_round_trips_without_persisting_content(self) -> None:
+        request_schema_id = "model.infer.request.contextual.v1"
+        started = model_invocation_started_payload(
+            **{**started_kwargs(), "request_schema_id": request_schema_id}
+        )
+        terminal = model_invocation_terminal_payload(
+            **{
+                **terminal_kwargs("completed"),
+                "request_schema_id": request_schema_id,
+            }
+        )
+
+        self.assertEqual(parse_model_invocation_started_payload(started), started)
+        self.assertEqual(parse_model_invocation_terminal_payload(terminal), terminal)
+        self.assertEqual(started["request_schema_id"], request_schema_id)
+        self.assertEqual(terminal["request_schema_id"], request_schema_id)
+        self.assertFalse(started["payload_persisted"])
+        self.assertFalse(terminal["response_data_persisted"])
+
     def test_terminal_payload_rejects_unsupported_state(self) -> None:
         with self.assertRaises(ModelInvocationValidationError):
             terminal_payload("timed_out")
@@ -145,6 +164,48 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
                     model_invocation_terminal_payload(
                         **{**terminal_kwargs("failed"), field_name: value}
                     )
+
+    def test_terminal_provider_failure_code_builder_is_closed_and_legacy_parser_normalizes(
+        self,
+    ) -> None:
+        canonical = dict(
+            model_invocation_terminal_payload(
+                **{
+                    **terminal_kwargs("failed"),
+                    "terminal_reason": "model_provider_failed",
+                    "provider_error_type": "provider_error",
+                    "provider_error_reason": "provider_failed",
+                }
+            )
+        )
+        legacy = dict(canonical)
+        legacy["provider_error_reason"] = "model_provider_failed"
+
+        parsed = parse_model_invocation_terminal_payload(legacy)
+
+        self.assertEqual(parsed["provider_error_reason"], "provider_failed")
+        self.assertEqual(legacy["provider_error_reason"], "model_provider_failed")
+
+        class StringSubclass(str):
+            pass
+
+        for invalid in (
+            "model_provider_failed",
+            "provider handler raised an exception.",
+            "custom_failure",
+            StringSubclass("timeout"),
+            503,
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                model_invocation_terminal_payload(
+                    **{
+                        **terminal_kwargs("failed"),
+                        "provider_error_reason": invalid,
+                    }
+                )
 
     def test_parsers_reject_unknown_content_or_secret_reference_fields(self) -> None:
         for extra in (

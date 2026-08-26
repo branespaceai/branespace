@@ -58,7 +58,7 @@ class HttpPluginRuntimeCachePolicyTests(unittest.TestCase):
             self.assertEqual(child.status_code, 404)
             self.assertEqual(child.headers["cache-control"], "no-store")
 
-            near_miss = client.get("/api/v1/plugins/runtime-evil")
+            near_miss = client.get("/api/v1/plugins-evil")
             self.assertEqual(near_miss.status_code, 404)
             self.assertNotIn("cache-control", near_miss.headers)
 

@@ -385,6 +385,8 @@ def _diagnostic_failure_classification(exc: BaseException, *, label: str) -> str
     message = str(exc)
     if message == f"{label} timed out":
         return "timeout"
+    if message == f"{label} process acquisition outcome is unknown":
+        return "outcome_unknown"
     if message.endswith(" exceeded its bound"):
         return "output_limit"
     if message.endswith(" left a descendant process") or "process group" in message:

@@ -31,6 +31,7 @@ from .contracts import (
     _ConstructionSubjectSnapshot,
     _verify_subject_snapshot,
 )
+from .json_custody import _ConstructionCustodyUnavailable
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -38,6 +39,9 @@ class _SubjectCustody:
     subject_contract: ConstructionContractIdentity
     payload: bytes = field(repr=False)
     commitment: Sha256Digest
+    snapshot: _ConstructionSubjectSnapshot = field(repr=False, compare=False)
+    _commitment_value: str = field(repr=False)
+    _subject_identity: tuple[str, str, str] = field(repr=False)
 
     def __repr__(self) -> str:
         return "<construction subject custody>"
@@ -52,20 +56,21 @@ def _custody_from_snapshot(
     try:
         if type(snapshot) is not _ConstructionSubjectSnapshot:
             return None
-        subject_contract = snapshot.subject_contract
-        payload = memoryview(snapshot.payload).tobytes()
+        retainer = getattr(codec, "_retain_operation_snapshot", None)
+        if callable(retainer):
+            validation_copy = retainer(snapshot)
+            if validation_copy is not snapshot:
+                return None
+        else:
+            validation_copy = _ConstructionSubjectSnapshot(
+                subject_contract=snapshot.subject_contract,
+                payload=memoryview(snapshot.payload).tobytes(),
+            )
+        subject_contract = validation_copy.subject_contract
         supplied_commitment = snapshot.commitment
-        canonical = _ConstructionSubjectSnapshot(
-            subject_contract=subject_contract,
-            payload=payload,
-        )
-        validation_copy = _ConstructionSubjectSnapshot(
-            subject_contract=subject_contract,
-            payload=memoryview(payload).tobytes(),
-        )
         if (
             subject_contract != plan.subject_contract
-            or canonical.commitment != supplied_commitment
+            or validation_copy.commitment != supplied_commitment
             or not _verify_subject_snapshot(
                 snapshot=validation_copy,
                 subject_contract=plan.subject_contract,
@@ -74,10 +79,19 @@ def _custody_from_snapshot(
         ):
             return None
         return _SubjectCustody(
-            subject_contract=canonical.subject_contract,
-            payload=canonical.payload,
-            commitment=canonical.commitment,
+            subject_contract=validation_copy.subject_contract,
+            payload=validation_copy.payload,
+            commitment=validation_copy.commitment,
+            snapshot=validation_copy,
+            _commitment_value=validation_copy.commitment.value,
+            _subject_identity=(
+                validation_copy.subject_contract.steward_id,
+                validation_copy.subject_contract.contract_id,
+                validation_copy.subject_contract.contract_digest.value,
+            ),
         )
+    except _ConstructionCustodyUnavailable:
+        raise
     except BaseException:
         return None
 
@@ -104,11 +118,20 @@ def _host_snapshot(
     try:
         if type(custody) is not _SubjectCustody or type(custody.payload) is not bytes:
             return None
-        snapshot = _ConstructionSubjectSnapshot(
-            subject_contract=custody.subject_contract,
-            payload=memoryview(custody.payload).tobytes(),
-        )
-        if snapshot.commitment != custody.commitment:
+        snapshot = custody.snapshot
+        if (
+            type(snapshot) is not _ConstructionSubjectSnapshot
+            or snapshot.subject_contract is not custody.subject_contract
+            or snapshot.payload is not custody.payload
+            or snapshot.commitment is not custody.commitment
+            or snapshot.commitment.value != custody._commitment_value
+            or (
+                snapshot.subject_contract.steward_id,
+                snapshot.subject_contract.contract_id,
+                snapshot.subject_contract.contract_digest.value,
+            )
+            != custody._subject_identity
+        ):
             return None
         return snapshot
     except BaseException:
@@ -139,17 +162,19 @@ def _snapshot_matches_custody(
         if (
             type(snapshot) is not _ConstructionSubjectSnapshot
             or type(custody) is not _SubjectCustody
+            or snapshot is not custody.snapshot
             or snapshot.subject_contract != custody.subject_contract
             or type(snapshot.payload) is not bytes
-            or snapshot.payload != custody.payload
-            or snapshot.commitment != custody.commitment
+            or snapshot.payload is not custody.payload
+            or snapshot.commitment is not custody.commitment
+            or snapshot.commitment.value != custody._commitment_value
         ):
             return False
-        recomputed = _ConstructionSubjectSnapshot(
-            subject_contract=snapshot.subject_contract,
-            payload=memoryview(snapshot.payload).tobytes(),
-        )
-        return recomputed.commitment == snapshot.commitment
+        return (
+            snapshot.subject_contract.steward_id,
+            snapshot.subject_contract.contract_id,
+            snapshot.subject_contract.contract_digest.value,
+        ) == custody._subject_identity
     except BaseException:
         return False
 

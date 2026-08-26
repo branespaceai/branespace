@@ -11,43 +11,54 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from tools._compatibility_lock_procedures import (
+# Direct execution sets ``sys.path[0]`` to ``tools/``.  Re-admit only this
+# exact source repository so the documented CLI also works with ``-I -S -B``.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from tools._compatibility_lock_evidence import (  # noqa: E402
+    validate_evidence_details as _validate_evidence_details,
+)
+from tools._compatibility_lock_procedures import (  # noqa: E402
     procedure_uses_dependency_wheelhouse as _procedure_uses_dependency_wheelhouse,
 )
-from tools._compatibility_lock_procedures import (
+from tools._compatibility_lock_procedures import (  # noqa: E402
     procedure_uses_installed_python as _procedure_uses_installed_python,
 )
-from tools._compatibility_lock_procedures import (
+from tools._compatibility_lock_procedures import (  # noqa: E402
     validate_procedure_command as _validate_procedure_command,
 )
-from tools.compatibility_bundle_inventory import BoundPrivateTree, ExactTreeSnapshot
-from tools.compatibility_primitives import (
+from tools.compatibility_bundle_inventory import (  # noqa: E402
+    BoundPrivateTree,
+    ExactTreeSnapshot,
+)
+from tools.compatibility_primitives import (  # noqa: E402
     CompatibilityLockError,
     canonical_json_bytes,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     mapping as _mapping,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     parse_json_object as _parse_json_object,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     read_regular_file as _read_regular_file,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     safe_relative_path as _safe_relative_path,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     sha256_bytes as _sha256_bytes,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     strip_sha256 as _strip_sha256,
 )
-from tools.compatibility_primitives import (
+from tools.compatibility_primitives import (  # noqa: E402
     validate_schema_value as _validate_schema_value,
 )
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = REPOSITORY_ROOT / "docs/release/schemas/compatibility-lock-v1.schema.json"
 ACCEPTANCE_AUDIT_SCHEMA_PATH = (
     REPOSITORY_ROOT / "docs/release/schemas/acceptance-audit-v1.schema.json"
@@ -68,16 +79,38 @@ CHECKSUM_LINE_PATTERN = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._+/-]+)\n")
 
 EXPECTED_REPOSITORIES = {
     "core": "branespace",
+    "ollama_provider": "provider.ollama",
+    "openai_provider": "provider.openai",
+    "public_text_link_filter": "provider.public_text_link_filter",
     "agentic_engine": "agentic_engine",
     "memory": "memory",
     "macos_computer_resource": "agentic_computer_resource_local",
+    "spatial_local_lexical": "spatial.local_lexical",
 }
 EXPECTED_PLUGIN_IDS = {
     "ollama": "ai.branespace.provider.ollama",
+    "openai": "ai.branespace.provider.openai",
     "public_text_link_filter": "ai.branespace.provider.public_text_link_filter",
     "agentic_engine": "ai.branespace.core.agentic_engine",
     "memory": "ai.branespace.memory.local_vector",
     "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
+    "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
+}
+EXPECTED_CATALOG_PLUGIN_DIRECTORIES = {
+    "core": (
+        "core.models",
+        "core.agent_runtime",
+        "core.memory",
+        "core.computer_resources",
+        "core.spatial_semantics",
+    ),
+    "ollama_provider": ("provider.ollama",),
+    "openai_provider": ("provider.openai",),
+    "public_text_link_filter": ("provider.public_text_link_filter",),
+    "agentic_engine": ("agentic_engine",),
+    "memory": ("memory",),
+    "macos_computer_resource": ("provider.computer.local_macos",),
+    "spatial_local_lexical": ("spatial.local_lexical",),
 }
 EXPECTED_SIDECAR_CAPABILITIES = {
     "agent_run": "agent.run",
@@ -88,6 +121,7 @@ EXPECTED_SIDECAR_CAPABILITIES = {
     "memory_observe": "memory.observe",
     "memory_revectorize": "memory.revectorize",
     "computer_execute": "computer.execute",
+    "spatial_semantic_neighborhood_rank": "spatial.semantic_neighborhood.rank",
 }
 EXPECTED_SIDECAR_PLUGIN_ROLES = {
     "agent_run": "agentic_engine",
@@ -98,12 +132,18 @@ EXPECTED_SIDECAR_PLUGIN_ROLES = {
     "memory_observe": "memory",
     "memory_revectorize": "memory",
     "computer_execute": "macos_computer_resource",
+    "spatial_semantic_neighborhood_rank": "spatial_local_lexical",
 }
 EXPECTED_FIXED_SIDECAR_CONTRACTS = {
     "sequential_response_transform": (
         "ai.branespace.core.agent_runtime",
         "agent.run.sequential.response.transform.public_text.v1",
         "sha256:7ed9728c3260937476d825bd7b03d7756ca33e2e44fd264272e4039a1c0f716b",
+    ),
+    "spatial_semantic_neighborhood_rank": (
+        "ai.branespace.core.spatial_semantics",
+        "spatial.semantic_neighborhood.rank.v1",
+        "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056",
     ),
 }
 FOUR_ROLE_DERIVED_GATES = frozenset(
@@ -124,7 +164,11 @@ INSTALLED_CORE_DIRECT_GATES = frozenset(
         "computer_t1_process_crash",
         "computer_two_run_contention",
         "http_control_matrix",
+        "memory_test_suite",
         "metadata_only_fresh_process",
+        "ollama_provider_test_suite",
+        "openai_provider_test_suite",
+        "plugin_boundaries",
         "restart_no_resumption_matrix",
     }
 )
@@ -146,8 +190,16 @@ DEPENDENCY_WHEELHOUSE_GATES = frozenset(
         "ollama_inference_live",
         "sensitive_content_scan",
         "sqlite_integrity_foreign_keys",
+        "web_shell_presenter_contract",
     }
 )
+REPOSITORY_VERIFIER_GATES = {
+    "memory_test_suite": "memory",
+    "ollama_provider_test_suite": "ollama_provider",
+    "openai_provider_test_suite": "openai_provider",
+}
+REPOSITORY_VERIFIER_COMMAND = "{installed_python} -I -B scripts/verify.py --installed-core"
+_REPOSITORY_VERIFIER_ERROR = "repository verifier acceptance procedure inventory is invalid"
 
 
 def load_compatibility_lock(path: Path) -> dict[str, object]:
@@ -249,17 +301,22 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
     procedures = _mapping(registry["procedures"], path="acceptance procedures")
     procedure_ids: set[str] = set()
     four_role_gates: set[str] = set()
+    web_shell_gates: set[str] = set()
     derived_gates: set[str] = set()
     dependency_wheelhouse_gates: set[str] = set()
     installed_core_direct_gates: set[str] = set()
+    repository_verifier_gates: set[str] = set()
     for gate_id in acceptance_gate_names():
         procedure = _mapping(procedures[gate_id], path=f"acceptance procedures.{gate_id}")
-        expected_id = f"branespace.release.gate.{gate_id}.v1"
+        version = "v2" if gate_id == "web_shell_presenter_contract" else "v1"
+        expected_id = f"branespace.release.gate.{gate_id}.{version}"
         if procedure["procedure_id"] != expected_id or expected_id in procedure_ids:
             raise CompatibilityLockError("acceptance procedure identity is invalid")
         procedure_ids.add(expected_id)
         if procedure["details_kind"] == "four_role":
             four_role_gates.add(gate_id)
+        if procedure["details_kind"] == "web_shell":
+            web_shell_gates.add(gate_id)
         if procedure["evidence_source"] == "four_role_derived":
             derived_gates.add(gate_id)
         _validate_procedure_command(procedure)
@@ -271,8 +328,24 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
             installed_core_direct_gates.add(gate_id)
         if _procedure_uses_dependency_wheelhouse(procedure):
             dependency_wheelhouse_gates.add(gate_id)
+        expected_verifier_role = REPOSITORY_VERIFIER_GATES.get(gate_id)
+        if (
+            procedure["command_template"] == REPOSITORY_VERIFIER_COMMAND
+            or expected_verifier_role is not None
+        ):
+            if (
+                expected_verifier_role is None
+                or procedure["working_directory_role"] != expected_verifier_role
+                or procedure["command_template"] != REPOSITORY_VERIFIER_COMMAND
+                or procedure["details_kind"] != "generic"
+                or procedure["evidence_source"] != "direct"
+            ):
+                raise CompatibilityLockError(_REPOSITORY_VERIFIER_ERROR)
+            repository_verifier_gates.add(gate_id)
     if four_role_gates != {"four_role_cli_live", "four_role_http_live"}:
         raise CompatibilityLockError("acceptance four-role procedure inventory is invalid")
+    if web_shell_gates != {"web_shell_presenter_contract"}:
+        raise CompatibilityLockError("acceptance Web Shell procedure inventory is invalid")
     if derived_gates != FOUR_ROLE_DERIVED_GATES:
         raise CompatibilityLockError("derived acceptance procedure inventory is invalid")
     if installed_core_direct_gates != INSTALLED_CORE_DIRECT_GATES:
@@ -281,6 +354,8 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
         raise CompatibilityLockError(
             "acceptance dependency wheelhouse procedure inventory is invalid"
         )
+    if repository_verifier_gates != set(REPOSITORY_VERIFIER_GATES):
+        raise CompatibilityLockError(_REPOSITORY_VERIFIER_ERROR)
     return registry
 
 
@@ -501,7 +576,10 @@ def verify_bundle(root: Path) -> dict[str, object]:
             record = _mapping(catalogs[role], path=f"catalogs.{role}")
             catalog_relative = _safe_relative_path(record["bundle_path"])
             files = initial.subtree_files(catalog_relative)
-            _validate_manifest_whitelist_catalog(files)
+            _validate_manifest_whitelist_catalog(
+                files,
+                expected_directories=EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role],
+            )
             if _catalog_tree_sha256(files) != record["tree_sha256"]:
                 raise CompatibilityLockError("a release catalog digest does not match")
             catalog_files[role] = files
@@ -588,115 +666,6 @@ def _acceptance_audit_schema() -> dict[str, object]:
         _read_regular_file(ACCEPTANCE_AUDIT_SCHEMA_PATH, label="acceptance audit schema"),
         label="acceptance audit schema",
     )
-
-
-def _validate_evidence_details(
-    evidence: Mapping[str, object],
-    *,
-    lock: Mapping[str, object],
-    gate_id: str,
-    procedure_id: str,
-    details_kind: str,
-    evidence_source: str,
-    source_evidence_sha256: Mapping[str, object],
-) -> None:
-    generic = evidence.get("generic_details")
-    four_role = evidence.get("four_role_details")
-    if details_kind == "generic":
-        details = _mapping(generic, path="acceptance evidence generic_details")
-        if (
-            four_role is not None
-            or details["procedure_id"] != procedure_id
-            or details["derivation"] != evidence_source
-        ):
-            raise CompatibilityLockError("acceptance evidence details do not match the procedure")
-        source_fields = {
-            "cli": details.get("source_cli_evidence_sha256"),
-            "http": details.get("source_http_evidence_sha256"),
-        }
-        if evidence_source == "direct" and any(
-            value is not None for value in source_fields.values()
-        ):
-            raise CompatibilityLockError("direct acceptance evidence claims derived sources")
-        if evidence_source == "four_role_derived" and source_fields != source_evidence_sha256:
-            raise CompatibilityLockError("derived acceptance evidence has the wrong sources")
-        return
-    details = _mapping(four_role, path="acceptance evidence four_role_details")
-    if generic is not None or evidence_source != "direct":
-        raise CompatibilityLockError("acceptance evidence details do not match the procedure")
-    pins = _mapping(lock["source_pins"], path="source_pins")
-    host = _mapping(lock["qualified_host"], path="qualified_host")
-    ollama = _mapping(lock["ollama"], path="ollama")
-    models = _mapping(lock["models"], path="models")
-    inference = _mapping(models["inference"], path="models.inference")
-    source = _mapping(models["embedding_source"], path="models.embedding_source")
-    target = _mapping(models["embedding_target"], path="models.embedding_target")
-    catalogs = _mapping(lock["catalogs"], path="catalogs")
-    plugins = _mapping(lock["plugins"], path="plugins")
-    sidecars = _mapping(lock["provider_sidecars"], path="provider_sidecars")
-    memory = _mapping(lock["memory_candidate_probe"], path="memory_candidate_probe")
-    expected = {
-        "surface": "cli" if gate_id == "four_role_cli_live" else "http",
-        "compatibility_lock_sha256": f"sha256:{_sha256_bytes(canonical_json_bytes(lock))}",
-        "core_commit": _mapping(pins["core"], path="source_pins.core")["commit"],
-        "agentic_engine_commit": _mapping(
-            pins["agentic_engine"], path="source_pins.agentic_engine"
-        )["commit"],
-        "memory_commit": _mapping(pins["memory"], path="source_pins.memory")["commit"],
-        "macos_computer_commit": _mapping(
-            pins["macos_computer_resource"], path="source_pins.macos_computer_resource"
-        )["commit"],
-        "operating_system": host["operating_system"],
-        "operating_system_version": host["operating_system_version"],
-        "operating_system_build": host["operating_system_build"],
-        "architecture": host["architecture"],
-        "python_implementation": host["python_implementation"],
-        "python_version": host["python_version"],
-        "pip_version": host["pip_version"],
-        "ollama_base_url": ollama["base_url"],
-        "ollama_client_executable_path": ollama["client_executable_path"],
-        "ollama_client_executable_sha256": ollama["client_executable_sha256"],
-        "ollama_client_version": ollama["client_version"],
-        "ollama_server_version": ollama["server_version"],
-        "inference_model_id": inference["model_id"],
-        "inference_model_sha256": inference["manifest_sha256"],
-        "source_embedding_model_id": source["model_id"],
-        "source_embedding_model_sha256": source["manifest_sha256"],
-        "source_embedding_dimensions": source["dimensions"],
-        "target_embedding_model_id": target["model_id"],
-        "target_embedding_model_sha256": target["manifest_sha256"],
-        "target_embedding_dimensions": target["dimensions"],
-        "core_catalog_sha256": _mapping(catalogs["core"], path="catalogs.core")["tree_sha256"],
-        "agentic_engine_catalog_sha256": _mapping(
-            catalogs["agentic_engine"], path="catalogs.agentic_engine"
-        )["tree_sha256"],
-        "memory_catalog_sha256": _mapping(catalogs["memory"], path="catalogs.memory")[
-            "tree_sha256"
-        ],
-        "macos_computer_catalog_sha256": _mapping(
-            catalogs["macos_computer_resource"], path="catalogs.macos_computer_resource"
-        )["tree_sha256"],
-        "plugins_sha256": f"sha256:{_sha256_bytes(canonical_json_bytes(plugins))}",
-        "provider_sidecars_sha256": (f"sha256:{_sha256_bytes(canonical_json_bytes(sidecars))}"),
-        "agent_provider_id": _mapping(sidecars["agent_run"], path="sidecars.agent_run")[
-            "provider_id"
-        ],
-        "model_infer_provider_id": _mapping(
-            sidecars["leaf_model_infer"], path="sidecars.leaf_model_infer"
-        )["provider_id"],
-        "model_embed_provider_id": _mapping(sidecars["model_embed"], path="sidecars.model_embed")[
-            "provider_id"
-        ],
-        "memory_plugin_id": memory["memory_plugin_id"],
-        "memory_recall_provider_id": memory["memory_recall_provider_id"],
-        "memory_observe_provider_id": memory["memory_observe_provider_id"],
-        "memory_scope_id": memory["memory_scope_id"],
-        "computer_provider_id": _mapping(
-            sidecars["computer_execute"], path="sidecars.computer_execute"
-        )["provider_id"],
-    }
-    if any(details.get(name) != value for name, value in expected.items()):
-        raise CompatibilityLockError("four-role evidence details differ from the release lock")
 
 
 def _validate_release_correlations(lock: Mapping[str, object]) -> None:
@@ -795,11 +764,13 @@ def _verify_plugin_manifests(
 ) -> None:
     plugins = _mapping(lock["plugins"], path="plugins")
     catalog_role = {
-        "ollama": "core",
-        "public_text_link_filter": "core",
+        "ollama": "ollama_provider",
+        "openai": "openai_provider",
+        "public_text_link_filter": "public_text_link_filter",
         "agentic_engine": "agentic_engine",
         "memory": "memory",
         "macos_computer_resource": "macos_computer_resource",
+        "spatial_local_lexical": "spatial_local_lexical",
     }
     for plugin_role, role in catalog_role.items():
         plugin = _mapping(plugins[plugin_role], path=f"plugins.{plugin_role}")
@@ -820,12 +791,21 @@ def _verify_plugin_manifests(
             raise CompatibilityLockError("a source plugin manifest digest does not match")
 
 
-def _validate_manifest_whitelist_catalog(files: Mapping[str, bytes]) -> None:
+def _validate_manifest_whitelist_catalog(
+    files: Mapping[str, bytes],
+    *,
+    expected_directories: tuple[str, ...],
+) -> None:
     manifest_paths = tuple(
         relative for relative in files if PurePosixPath(relative).name == "plugin.json"
     )
     if not manifest_paths:
         raise CompatibilityLockError("release catalog contains no plugin manifest")
+    expected_manifest_paths = {
+        (PurePosixPath(directory) / "plugin.json").as_posix() for directory in expected_directories
+    }
+    if set(manifest_paths) != expected_manifest_paths:
+        raise CompatibilityLockError("release catalog plugin topology is invalid")
     expected: set[str] = set(manifest_paths)
     plugin_ids: set[str] = set()
     for manifest_relative in manifest_paths:

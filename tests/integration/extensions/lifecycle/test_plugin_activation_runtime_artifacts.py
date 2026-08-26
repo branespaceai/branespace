@@ -15,6 +15,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.plugin_management.lifecycle.queries import list_plugins
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -474,6 +475,15 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
             self.assertFalse(second_retry.activated)
             self.assertEqual(first_retry.failure_code, ACTIVATION_RUNTIME_ARTIFACT_DRIFT)
             self.assertEqual(second_retry.failure_code, ACTIVATION_RUNTIME_ARTIFACT_DRIFT)
+            entry = list_plugins(
+                home=app_home,
+                plugin_source_roots=(source_root,),
+            ).entries[0]
+            self.assertFalse(entry.activated)
+            self.assertEqual(
+                entry.activation_failure_code,
+                ACTIVATION_RUNTIME_ARTIFACT_DRIFT,
+            )
             events = activation_events(app_home)
             self.assertEqual(
                 [event.event_type for event in events],

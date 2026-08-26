@@ -11,6 +11,11 @@ provider-owned, content-free model target/options query over validated
 non-secret settings for one exact provider-owned connection, without widening
 the secret-capable `ProviderInvocationContext`.
 
+Amended by ADR-131 on 2026-08-21 to admit one separate provider-account model
+catalog context with secret access bound to one exact provider-owned connection
+and one content-free external metadata operation, without widening the
+secretless model-options query or ordinary provider invocation context.
+
 ## Context
 
 Model providers, search providers, channels, developer services, devices, and
@@ -324,6 +329,23 @@ This query is not `ProviderInvocationContext`. The latter remains
 secret-capable, operation-scoped, and available only after ordinary typed
 payload, routing, permission, and handler admission. No generic pre-authority
 connection or vault context is admitted.
+
+### 15. Provider-Account Catalog Access Is A Separate Exact Operation
+
+ADR-131 replaces the old blanket deferral only for one provider-account model
+catalog operation. The host may create a dedicated
+`ProviderAccountCatalogContext` after trusted command admission and exact
+active-provider/resolver selection. It is bound to the selected provider
+plugin and that provider authority's exact declared connection type, and it
+may resolve declared secrets only by requirement name for the lifetime of that
+one content-free metadata request.
+
+This does not widen `ModelProviderOptionsContext`, discovery, activation,
+preset inspection, or a generic inbound read. The catalog context provides no
+arbitrary connection selector, ref reader, vault, provider override, or model
+invocation callback. It is invalidated when the resolver completes, and the
+closed result is checked for revealed-secret leakage before it leaves the app
+service. All remaining pre-authority secret access stays unadmitted.
 
 ## Consequences
 

@@ -13,7 +13,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
-    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
@@ -28,6 +28,9 @@ from branespace.kernel.domain.agents.sequential_requirements import (
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
+)
+from branespace.kernel.domain.construction_flows.primitives import (
+    CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
@@ -70,12 +73,17 @@ from .dtos import (
     MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderAccountCatalogResolverReference,
     ModelProviderOptionsResolverReference,
     ProviderHandler,
     ProviderHandlerReference,
     require_non_empty,
 )
 from .lifecycle import AppLifecycleHookHandler, AppLifecycleHookHandlerReference
+from .provider_registration_views import (
+    build_construction_operator_registration,
+    rematerialize_provider_handler_reference,
+)
 
 _MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST = "sha256:" + "0" * 64
 _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
@@ -114,6 +122,9 @@ class RuntimeRegistrationContext:
         default_factory=list,
         init=False,
     )
+    _model_provider_account_catalog_resolvers: list[
+        ModelProviderAccountCatalogResolverReference
+    ] = field(default_factory=list, init=False)
     _memory_active_generation_pin_resolvers: list[MemoryActiveGenerationPinResolverReference] = (
         field(
             default_factory=list,
@@ -183,6 +194,12 @@ class RuntimeRegistrationContext:
         return tuple(self._model_provider_option_resolvers)
 
     @property
+    def model_provider_account_catalog_resolvers(
+        self,
+    ) -> tuple[ModelProviderAccountCatalogResolverReference, ...]:
+        return tuple(self._model_provider_account_catalog_resolvers)
+
+    @property
     def memory_active_generation_pin_resolvers(
         self,
     ) -> tuple[MemoryActiveGenerationPinResolverReference, ...]:
@@ -238,6 +255,10 @@ class RuntimeRegistrationContext:
             capability_name=capability_name,
             risk_class=risk_class,
         )
+        if descriptor.capability_name == CONSTRUCTION_TRANSFORM_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "construction.transform must be registered with provide_construction_operator."
+            )
         handler_ref = None
         if handler is not None:
             if descriptor.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME:
@@ -254,6 +275,30 @@ class RuntimeRegistrationContext:
         self._provider_descriptors.append(descriptor)
         if handler_ref is not None:
             self._provider_handlers.append(handler_ref)
+
+    def provide_construction_operator(
+        self,
+        *,
+        provider_id: str,
+        steward_plugin_id: str,
+        contract_id: str,
+        contract_digest: str,
+        handler: ProviderHandler,
+    ) -> None:
+        descriptor, handler_ref, claim = build_construction_operator_registration(
+            plugin_id=self.plugin_id,
+            provider_id=provider_id,
+            steward_plugin_id=steward_plugin_id,
+            contract_id=contract_id,
+            contract_digest=contract_digest,
+            handler=handler,
+            provider_descriptors=self._provider_descriptors,
+            provider_handlers=self._provider_handlers,
+            provider_contract_claims=self._provider_contract_claims,
+        )
+        self._provider_descriptors.append(descriptor)
+        self._provider_handlers.append(handler_ref)
+        self._provider_contract_claims.append(claim)
 
     def declare_computer_resource_resolver(
         self,
@@ -455,6 +500,50 @@ class RuntimeRegistrationContext:
             raise CapabilityRegistrationError(str(exc)) from exc
         self._model_provider_option_resolvers.append(reference)
 
+    def declare_model_provider_account_catalog(
+        self,
+        *,
+        provider_id: str,
+        resolver: Callable[[Any, Any], Any],
+    ) -> None:
+        try:
+            normalized_provider_id = require_non_empty("provider_id", provider_id)
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "model provider account catalog provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name not in {
+            MODEL_INFER_CAPABILITY_NAME,
+            MODEL_EMBED_CAPABILITY_NAME,
+        }:
+            raise CapabilityRegistrationError(
+                "model provider account catalog must belong to model.infer or model.embed."
+            )
+        if any(
+            reference.provider_id == normalized_provider_id
+            for reference in self._model_provider_account_catalog_resolvers
+        ):
+            raise CapabilityRegistrationError("model provider account catalog is already declared.")
+        try:
+            reference = ModelProviderAccountCatalogResolverReference(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                capability_name=provider.capability_name,
+                resolver=resolver,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._model_provider_account_catalog_resolvers.append(reference)
+
     def declare_memory_active_generation_pin_resolver(
         self,
         *,
@@ -549,6 +638,11 @@ class RuntimeRegistrationContext:
             raise ProviderContractSidecarValidationError(
                 "provider contract claim provider is not registered exactly once."
             )
+        if matching_providers[0].capability_name == CONSTRUCTION_TRANSFORM_CAPABILITY_NAME:
+            raise ProviderContractSidecarValidationError(
+                "construction operator contract claim is registered atomically by "
+                "provide_construction_operator."
+            )
         identity = provider_contract_identity(claim)
         if any(
             provider_contract_identity(existing) == identity
@@ -623,7 +717,7 @@ class RuntimeRegistrationContext:
             normalized_provider_id = require_non_empty("provider_id", provider_id)
         except ValueError as exc:
             raise CapabilityRegistrationError(str(exc)) from exc
-        if execution_profile != AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE:
+        if execution_profile not in AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES:
             raise CapabilityRegistrationError("agent run execution profile is not supported.")
         matching_providers = tuple(
             descriptor
@@ -669,6 +763,7 @@ class RuntimeRegistrationContext:
             )
         if any(
             requirement.provider_id == normalized_provider_id
+            and requirement.execution_profile == execution_profile
             for requirement in self._agent_run_model_requirements
         ):
             raise CapabilityRegistrationError("agent run model requirement is already declared.")
@@ -885,107 +980,3 @@ class RuntimeRegistrationContext:
         self._app_lifecycle_hook_descriptors.append(descriptor)
         if handler_ref is not None:
             self._app_lifecycle_hook_handlers.append(handler_ref)
-
-
-def rematerialize_provider_handler_reference(
-    handler: ProviderHandlerReference,
-) -> ProviderHandlerReference:
-    return ProviderHandlerReference(
-        provider_id=object.__getattribute__(handler, "provider_id"),
-        provider_plugin_id=object.__getattribute__(handler, "provider_plugin_id"),
-        capability_name=object.__getattribute__(handler, "capability_name"),
-        handler=object.__getattribute__(handler, "handler"),
-    )
-
-
-def typed_provider_descriptors_from_context(
-    context: RuntimeRegistrationContext,
-) -> tuple[tuple[ActiveCapabilityProviderDescriptor, ...], str | None]:
-    try:
-        staged_providers = context.provider_descriptors
-    except Exception:
-        return (), "provider descriptor declarations could not be read"
-    providers: list[ActiveCapabilityProviderDescriptor] = []
-    for index, provider in enumerate(staged_providers):
-        if type(provider) is not ActiveCapabilityProviderDescriptor:
-            return (), malformed_provider_descriptor_detail(index, provider)
-        try:
-            providers.append(
-                ActiveCapabilityProviderDescriptor(
-                    provider_id=object.__getattribute__(provider, "provider_id"),
-                    provider_plugin_id=object.__getattribute__(provider, "provider_plugin_id"),
-                    capability_name=object.__getattribute__(provider, "capability_name"),
-                    risk_class=object.__getattribute__(provider, "risk_class"),
-                )
-            )
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), f"invalid provider descriptor at index {index}: {exc}"
-    return tuple(providers), None
-
-
-def typed_provider_handlers_from_context(
-    context: RuntimeRegistrationContext,
-) -> tuple[tuple[ProviderHandlerReference, ...], str | None]:
-    try:
-        staged_handlers = context.provider_handlers
-    except Exception:
-        return (), "provider handler declarations could not be read"
-    handlers: list[ProviderHandlerReference] = []
-    for index, handler in enumerate(staged_handlers):
-        if type(handler) is not ProviderHandlerReference:
-            return (), malformed_provider_handler_detail(index, handler)
-        try:
-            exact_handler = rematerialize_provider_handler_reference(handler)
-            if exact_handler.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME:
-                validate_computer_execution_handler(exact_handler.handler)
-            handlers.append(exact_handler)
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), f"invalid provider handler at index {index}: {exc}"
-    return tuple(handlers), None
-
-
-def typed_provider_contract_claims_from_context(
-    context: RuntimeRegistrationContext,
-) -> tuple[tuple[ProviderContractClaim, ...], str | None]:
-    try:
-        staged_claims = context.provider_contract_claims
-    except Exception:
-        return (), "provider contract claim declarations could not be read"
-    claims: list[ProviderContractClaim] = []
-    for index, claim in enumerate(staged_claims):
-        if type(claim) is not ProviderContractClaim:
-            return (), malformed_provider_contract_claim_detail(index, claim)
-        try:
-            claims.append(
-                ProviderContractClaim(
-                    provider_id=object.__getattribute__(claim, "provider_id"),
-                    steward_plugin_id=object.__getattribute__(claim, "steward_plugin_id"),
-                    contract_id=object.__getattribute__(claim, "contract_id"),
-                    contract_digest=object.__getattribute__(claim, "contract_digest"),
-                )
-            )
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), f"invalid provider contract claim at index {index}: {exc}"
-    return tuple(claims), None
-
-
-def malformed_provider_descriptor_detail(index: int, provider: Any) -> str:
-    return (
-        "malformed provider descriptor at index "
-        f"{index}: expected ActiveCapabilityProviderDescriptor, "
-        f"got {type(provider).__name__}"
-    )
-
-
-def malformed_provider_handler_detail(index: int, handler: Any) -> str:
-    return (
-        "malformed provider handler at index "
-        f"{index}: expected ProviderHandlerReference, got {type(handler).__name__}"
-    )
-
-
-def malformed_provider_contract_claim_detail(index: int, claim: Any) -> str:
-    return (
-        "malformed provider contract claim at index "
-        f"{index}: expected ProviderContractClaim, got {type(claim).__name__}"
-    )

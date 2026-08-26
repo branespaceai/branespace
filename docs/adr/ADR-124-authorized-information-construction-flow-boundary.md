@@ -12,36 +12,35 @@ Amends: ADR-004, ADR-034, ADR-123
 
 Builds on ADR-010, ADR-023, ADR-028, ADR-064, ADR-065, ADR-097, ADR-117, and ADR-118.
 
-Acceptance admits only the shared construction-flow boundary below. It does
-not make any concrete source port, operator, disclosure surface, or material
-sink production-eligible. Each operation-specific adapter still requires its
-exact contract, authority, custody, and conformance evidence.
+Acceptance admits only the shared construction-flow boundary below. It does not make any concrete
+source port, operator, disclosure surface, or material sink production-eligible. Each operation-specific
+adapter still requires its exact contract, authority, custody, and conformance evidence.
+
+Amended by ADR-141 on 2026-08-25 to admit one reserved, typed-only `construction.transform` provider
+role, plugin-stewarded endomorphic ADR-117 subject packages, and one atomic host-owned
+canonical-envelope-to-local-return operation. Automatic producer adaptation, ambient participation,
+arbitrary sinks, and durable event fan-out remain unadmitted.
 
 ## Context
 
-Users may legitimately want one selected policy to transform candidate
-information across independent producers: for example, removing links from
-agent responses or checking staged artifacts before publication. The producer
-may be a plugin, user message, imported document, device, or host service.
+Users may legitimately want one selected policy to transform candidate information across independent
+producers: for example, removing links from agent responses or checking staged artifacts before
+publication. The producer may be a plugin, user message, imported document, device, or host service.
 
-Duplicating every producer behind a filtering wrapper would multiply
-providers and couple behavior to implementations. Letting enabled plugins
-intercept arbitrary results would be worse: participation, order, content
-reveal, authority, failure, and final release would become ambient and
-uninspectable.
+Duplicating every producer behind a filtering wrapper would multiply providers and couple behavior
+to implementations. Letting enabled plugins intercept arbitrary results would be worse: participation,
+order, content reveal, authority, failure, and final release would become ambient and uninspectable.
 
-ADR-097 already admits deterministic ordered middleware and exact operation
-plans. It does not define the source-to-release custody needed here: immutable
-candidate generations, producer eligibility, an exact source commitment, a
-mandatory final admission gate, or a destination-bound sink. Those rules are
-shared by public-response and staged-artifact cases even though their subject
-and materialization contracts remain different.
+ADR-097 already admits deterministic ordered middleware and exact operation plans. It does not define
+the source-to-release custody needed here: immutable candidate generations, producer eligibility, an
+exact source commitment, a mandatory final admission gate, or a destination-bound sink. Those rules
+are shared by public-response and staged-artifact cases even though their subject and materialization
+contracts remain different.
 
-The ADR admission gate is met. Two distinct operation shapes create concrete
-pressure, and the choice changes kernel ownership, disclosure authority,
-public identity separation, and a cross-boundary contract. Materially different
-alternatives exist; this decision is producer-independent and has exact
-ownership and precedence.
+The ADR admission gate is met. Two distinct operation shapes create concrete pressure, and the choice
+changes kernel ownership, disclosure authority, public identity separation, and a cross-boundary
+contract. Materially different alternatives exist; this decision is producer-independent and has
+exact ownership and precedence.
 
 ## Decision
 

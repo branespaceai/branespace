@@ -47,10 +47,8 @@ from .dtos import (
     ProviderHandlerReference,
     require_non_empty,
 )
-from .registration import (
-    RuntimeRegistrationContext,
-    rematerialize_provider_handler_reference,
-)
+from .provider_registration_views import rematerialize_provider_handler_reference
+from .registration import RuntimeRegistrationContext
 
 
 class AgentRunSequentialWorkerFacetValidationError(ValueError):
@@ -403,7 +401,7 @@ def typed_agent_run_model_requirements_from_context(
     for handler in handlers:
         handlers_by_id.setdefault(handler.provider_id, []).append(handler)
 
-    seen_provider_ids: set[str] = set()
+    seen_requirement_keys: set[tuple[str, str]] = set()
     for index, staged_requirement in enumerate(context.agent_run_model_requirements):
         if not isinstance(staged_requirement, AgentRunModelRequirementDescriptor):
             return (), malformed_agent_run_model_requirement_detail(
@@ -472,11 +470,13 @@ def typed_agent_run_model_requirements_from_context(
                 "agent run model requirement provider handler must accept context: "
                 f"{requirement.provider_id}."
             )
-        if requirement.provider_id in seen_provider_ids:
+        requirement_key = (requirement.provider_id, requirement.execution_profile)
+        if requirement_key in seen_requirement_keys:
             return (), (
-                f"agent run model requirement is already declared: {requirement.provider_id}."
+                "agent run model requirement is already declared for execution profile: "
+                f"{requirement.provider_id} / {requirement.execution_profile}."
             )
-        seen_provider_ids.add(requirement.provider_id)
+        seen_requirement_keys.add(requirement_key)
         requirements.append(requirement)
     return tuple(requirements), None
 

@@ -149,6 +149,12 @@ class MountedPluginRuntime:
         repr=False,
         compare=False,
     )
+    _generation_lock: RLock = field(
+        default_factory=RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
     _stop_token: object = field(default_factory=object, init=False, repr=False, compare=False)
     _stop_evidence: _PluginRuntimeStopEvidence | None = field(
         default=None,
@@ -178,8 +184,10 @@ class MountedPluginRuntime:
 
     @property
     def runtime_inspection(self) -> PluginRuntimeInspectionResult:
+        with self._generation_lock:
+            inspection = self._runtime_inspection
         return replace(
-            self._runtime_inspection,
+            inspection,
             started=self.started,
             app_lifecycle_ready_delivery=lifecycle_signal_delivery_inspection_result(
                 self._app_lifecycle_ready_delivery,
@@ -188,7 +196,8 @@ class MountedPluginRuntime:
 
     @property
     def loading_result(self) -> PluginRuntimeLoadingResult:
-        return self._loading_result
+        with self._generation_lock:
+            return self._loading_result
 
     @property
     def computer_resources(self) -> MountedComputerResourceCatalog:
@@ -206,7 +215,43 @@ class MountedPluginRuntime:
             source_roots=source_roots,
         ):
             return None
-        return self._loading_result
+        with self._generation_lock:
+            return self._loading_result
+
+    def _publish_bounded_onboarding_expansion(
+        self,
+        *,
+        expected_loading_result: PluginRuntimeLoadingResult,
+        candidate_loading_result: PluginRuntimeLoadingResult,
+    ) -> bool:
+        """Publish one already-validated monotonic onboarding generation."""
+
+        if (
+            type(expected_loading_result) is not PluginRuntimeLoadingResult
+            or type(candidate_loading_result) is not PluginRuntimeLoadingResult
+        ):
+            raise RuntimeError("bounded onboarding runtime expansion is unavailable.")
+        scope = self.open_operation_scope()
+        try:
+
+            def publish() -> bool:
+                with self._generation_lock:
+                    if self._loading_result is not expected_loading_result:
+                        return False
+                    candidate_inspection = runtime_inspection_from_loading_result(
+                        candidate_loading_result,
+                        source_roots=self._runtime_inspection.source_roots,
+                    )
+                    self._runtime_inspection = candidate_inspection
+                    self._loading_result = candidate_loading_result
+                    return True
+
+            published = scope._run_while_active(publish)
+            if type(published) is not bool:
+                raise RuntimeError("bounded onboarding runtime expansion is unavailable.")
+            return published
+        finally:
+            scope.revoke()
 
     @property
     def started(self) -> bool:
@@ -236,8 +281,10 @@ class MountedPluginRuntime:
             return self._app_lifecycle_ready_delivery
         async with self._start_lock:
             if self._app_lifecycle_ready_delivery is None:
+                with self._generation_lock:
+                    loading_result = self._loading_result
                 self._app_lifecycle_ready_delivery = await deliver_app_lifecycle_ready(
-                    self._loading_result,
+                    loading_result,
                     observation_recorder=self._observation_recorder,
                 )
             return self._app_lifecycle_ready_delivery
@@ -469,6 +516,18 @@ def load_and_mount_plugin_runtime(
         source_roots=source_roots,
         observation_recorder=observation_recorder,
     )
+
+
+def current_runtime_loading_result(
+    source: PluginRuntimeLoadingResult | MountedPluginRuntime,
+) -> PluginRuntimeLoadingResult:
+    """Capture one immutable runtime snapshot from a static or mounted source."""
+
+    if type(source) is PluginRuntimeLoadingResult:
+        return source
+    if type(source) is MountedPluginRuntime:
+        return source.loading_result
+    raise TypeError("plugin runtime snapshot is unavailable.")
 
 
 def _snapshot_source_roots(source_roots: Iterable[Path]) -> tuple[Path, ...]:

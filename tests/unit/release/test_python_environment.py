@@ -582,6 +582,18 @@ class DependencyInstallerTests(unittest.TestCase):
                 python=Path("/private/tmp/unsafe prefix/bin/python"),
             )
 
+    def test_core_launcher_disables_bytecode_before_importing_core(self) -> None:
+        launcher = install_environment.core_launcher_bytes(
+            _core_wheel_bytes(),
+            python=Path("/private/tmp/release-venv/bin/python"),
+        )
+
+        self.assertIn(
+            b"import sys\nsys.dont_write_bytecode = True\n"
+            b"from branespace.app.cli.main import main\n",
+            launcher,
+        )
+
     def test_smoke_context_preserves_primary_failure(self) -> None:
         plan = mock.Mock(
             environment=mock.sentinel.environment,

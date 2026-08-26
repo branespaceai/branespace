@@ -6,6 +6,10 @@ Date: 2026-07-07
 
 Accepted
 
+Amended by ADR-134 on 2026-08-22 to admit the first explicit conversation-turn
+brane, grouping relations, and closed lifecycle state machine. Authorship,
+provider role, and UI labels remain separate and are not inferred.
+
 ## Context
 
 ADR-088 makes messages durable communication-unit branes with authorless

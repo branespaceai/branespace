@@ -132,6 +132,78 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         self.assertEqual(harness.gate.payloads, [snapshot("raw").payload])
         self.assertEqual(harness.sink.payloads, [snapshot("raw").payload])
 
+    def test_source_custody_runtime_failure_is_uncertain(self) -> None:
+        def fail_source_custody(_snapshot: object) -> None:
+            raise MemoryError(CANARY)
+
+        harness = prepare_harness(
+            plan=make_plan(stage_count=0),
+            codec=SnapshotCodec(on_validate=fail_source_custody),
+            value=snapshot("candidate"),
+        )
+
+        outcome = harness.prepared.evaluate()
+
+        self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
+        self.assertIs(
+            outcome.withhold_reason,
+            ConstructionWithholdReason.SOURCE_UNCERTAIN,
+        )
+        self.assertEqual((harness.source.calls, harness.gate.calls, harness.sink.calls), (1, 0, 0))
+        self.assertNotIn(CANARY, repr(outcome))
+
+    def test_stage_custody_runtime_failure_is_uncertain_before_provider(self) -> None:
+        runtime = RuntimeFixture()
+        validation_calls = 0
+
+        def fail_stage_custody(_snapshot: object) -> None:
+            nonlocal validation_calls
+
+            validation_calls += 1
+            if validation_calls == 2:
+                raise MemoryError(CANARY)
+
+        try:
+            plan = make_plan(stage_count=1)
+            codec = SnapshotCodec(on_validate=fail_stage_custody)
+            operator = coordinator_operator(
+                plan=plan,
+                stage=plan.stages[0],
+                codec=codec,
+                runtime_fence=runtime.fence,
+            )
+            with (
+                patch.object(
+                    coordinator_module,
+                    "_revalidate_construction_operator_binding",
+                    return_value=ConstructionAdmissionReason.CURRENT,
+                ),
+                patch.object(
+                    coordinator_module,
+                    "_invoke_bound_construction_operator",
+                ) as invoke,
+            ):
+                harness = prepare_harness(
+                    plan=plan,
+                    codec=codec,
+                    value=snapshot("candidate"),
+                    operators=(operator,),
+                    runtime_fence=runtime.fence,
+                )
+                outcome = harness.prepared.evaluate()
+
+            self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
+            self.assertIs(
+                outcome.withhold_reason,
+                ConstructionWithholdReason.OPERATOR_UNCERTAIN,
+            )
+            self.assertEqual(validation_calls, 2)
+            invoke.assert_not_called()
+            self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
+            self.assertNotIn(CANARY, repr(outcome))
+        finally:
+            runtime.close()
+
     def test_invalid_configuration_and_adapter_identity_fail_before_x0(self) -> None:
         plan = make_plan(stage_count=1)
         source, _gate, _sink = make_adapters(plan=plan, value=snapshot(CANARY))
@@ -595,6 +667,33 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual((len(outcomes), len(rejected)), (1, 1))
         self.assertEqual(sum(harness.sink.calls for harness in pair), 1)
+
+    def test_preclaim_sink_custody_runtime_failure_is_unavailable(self) -> None:
+        validation_calls = 0
+
+        def fail_before_sink(_snapshot: object) -> None:
+            nonlocal validation_calls
+
+            validation_calls += 1
+            if validation_calls == 3:
+                raise MemoryError(CANARY)
+
+        harness = prepare_harness(
+            plan=make_plan(stage_count=0),
+            codec=SnapshotCodec(on_validate=fail_before_sink),
+            value=snapshot("candidate"),
+        )
+
+        outcome = harness.prepared.evaluate()
+
+        self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
+        self.assertIs(
+            outcome.withhold_reason,
+            ConstructionWithholdReason.SINK_UNAVAILABLE,
+        )
+        self.assertEqual(validation_calls, 3)
+        self.assertEqual((harness.gate.calls, harness.sink.calls), (1, 0))
+        self.assertNotIn(CANARY, repr(outcome))
 
     def test_sink_base_exception_is_unknown_canary_safe_and_never_retried(self) -> None:
         class FatalSinkFailure(BaseException):

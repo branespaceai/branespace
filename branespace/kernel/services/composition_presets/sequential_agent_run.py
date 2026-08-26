@@ -1,0 +1,390 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from branespace.kernel.domain.agents.composition_presets import (
+    AgentRunCompositionPresetDefault,
+    AgentRunCompositionPresetStatus,
+    new_preset_revision,
+    validate_command_origin,
+    validate_preset_id,
+    validate_preset_revision,
+    validate_timestamp,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+    SequentialAgentRunCompositionPresetDocument,
+    SequentialAgentRunCompositionPresetRecord,
+    sequential_preset_default_cleared_payload,
+    sequential_preset_default_set_payload,
+    sequential_preset_deleted_payload,
+    sequential_preset_snapshot_payload,
+)
+from branespace.kernel.ports.events import EventAppender
+from branespace.kernel.ports.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetStore,
+)
+from branespace.kernel.ports.transactions import TransactionManager
+
+
+class SequentialAgentRunCompositionPresetError(RuntimeError):
+    """Base error for one sequential trusted-host preset command."""
+
+
+class SequentialAgentRunCompositionPresetNotFound(SequentialAgentRunCompositionPresetError):
+    pass
+
+
+class SequentialAgentRunCompositionPresetRevisionConflict(SequentialAgentRunCompositionPresetError):
+    pass
+
+
+class SequentialAgentRunCompositionPresetDeleted(SequentialAgentRunCompositionPresetError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetMutationResult:
+    record: SequentialAgentRunCompositionPresetRecord
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDefaultMutationResult:
+    default: AgentRunCompositionPresetDefault | None
+    changed: bool
+
+
+class SequentialAgentRunCompositionPresetService:
+    def __init__(
+        self,
+        *,
+        presets: SequentialAgentRunCompositionPresetStore,
+        events: EventAppender,
+        transactions: TransactionManager,
+        revision_factory: Callable[[], str] = new_preset_revision,
+    ) -> None:
+        self._presets = presets
+        self._events = events
+        self._transactions = transactions
+        self._revision_factory = revision_factory
+
+    def create(
+        self,
+        *,
+        preset_id: str,
+        document: SequentialAgentRunCompositionPresetDocument,
+        timestamp: str,
+        command_origin: str,
+        actor_id: str | None,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        preset_id = validate_preset_id(preset_id)
+        timestamp = validate_timestamp(timestamp)
+        command_origin = validate_command_origin(command_origin)
+        with self._transactions.transaction():
+            existing = self._presets.get(preset_id)
+            if existing is not None:
+                if (
+                    existing.status is AgentRunCompositionPresetStatus.ACTIVE
+                    and existing.document == document
+                ):
+                    return SequentialAgentRunCompositionPresetMutationResult(
+                        record=existing,
+                        changed=False,
+                    )
+                if existing.status is AgentRunCompositionPresetStatus.DELETED:
+                    raise SequentialAgentRunCompositionPresetDeleted(
+                        "preset id was deleted and cannot be reused."
+                    )
+                raise SequentialAgentRunCompositionPresetRevisionConflict(
+                    "preset id already exists."
+                )
+            revision = validate_preset_revision(self._revision_factory())
+            prospective = SequentialAgentRunCompositionPresetRecord(
+                preset_id=preset_id,
+                document=document,
+                revision=revision,
+                status=AgentRunCompositionPresetStatus.ACTIVE,
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+            self._events.append(
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                payload=sequential_preset_snapshot_payload(
+                    prospective,
+                    command_origin=command_origin,
+                ),
+            )
+            record = self._presets.create(
+                preset_id=preset_id,
+                document=document,
+                revision=revision,
+                timestamp=timestamp,
+            )
+            self._require_projection(record, prospective)
+            return SequentialAgentRunCompositionPresetMutationResult(
+                record=record,
+                changed=True,
+            )
+
+    def replace(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        document: SequentialAgentRunCompositionPresetDocument,
+        timestamp: str,
+        command_origin: str,
+        actor_id: str | None,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        preset_id = validate_preset_id(preset_id)
+        expected_revision = validate_preset_revision(expected_revision)
+        timestamp = validate_timestamp(timestamp)
+        command_origin = validate_command_origin(command_origin)
+        with self._transactions.transaction():
+            existing = self._required_active(preset_id)
+            self._require_revision(existing, expected_revision)
+            if existing.document == document:
+                return SequentialAgentRunCompositionPresetMutationResult(
+                    record=existing,
+                    changed=False,
+                )
+            revision = validate_preset_revision(self._revision_factory())
+            prospective = SequentialAgentRunCompositionPresetRecord(
+                preset_id=preset_id,
+                document=document,
+                revision=revision,
+                status=AgentRunCompositionPresetStatus.ACTIVE,
+                created_at=existing.created_at,
+                updated_at=timestamp,
+            )
+            self._events.append(
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                payload=sequential_preset_snapshot_payload(
+                    prospective,
+                    command_origin=command_origin,
+                ),
+            )
+            record = self._presets.replace(
+                preset_id=preset_id,
+                document=document,
+                revision=revision,
+                timestamp=timestamp,
+            )
+            self._require_projection(record, prospective)
+            return SequentialAgentRunCompositionPresetMutationResult(
+                record=record,
+                changed=True,
+            )
+
+    def delete(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        timestamp: str,
+        command_origin: str,
+        actor_id: str | None,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        preset_id = validate_preset_id(preset_id)
+        expected_revision = validate_preset_revision(expected_revision)
+        timestamp = validate_timestamp(timestamp)
+        command_origin = validate_command_origin(command_origin)
+        with self._transactions.transaction():
+            existing = self._presets.get(preset_id)
+            if existing is None:
+                raise SequentialAgentRunCompositionPresetNotFound(
+                    "composition preset was not found."
+                )
+            self._require_revision(existing, expected_revision)
+            if existing.status is AgentRunCompositionPresetStatus.DELETED:
+                return SequentialAgentRunCompositionPresetMutationResult(
+                    record=existing,
+                    changed=False,
+                )
+            current_default = self._presets.get_default()
+            if current_default is not None and current_default.preset_id == preset_id:
+                self._events.append(
+                    event_type=(SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE),
+                    actor_id=actor_id,
+                    source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                    payload=sequential_preset_default_cleared_payload(
+                        current_default,
+                        cleared_at=timestamp,
+                        command_origin=command_origin,
+                    ),
+                )
+                self._presets.clear_default()
+            revision = validate_preset_revision(self._revision_factory())
+            prospective = SequentialAgentRunCompositionPresetRecord(
+                preset_id=preset_id,
+                document=existing.document,
+                revision=revision,
+                status=AgentRunCompositionPresetStatus.DELETED,
+                created_at=existing.created_at,
+                updated_at=timestamp,
+                deleted_at=timestamp,
+            )
+            self._events.append(
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                payload=sequential_preset_deleted_payload(
+                    prospective,
+                    previous_revision=existing.revision,
+                    command_origin=command_origin,
+                ),
+            )
+            record = self._presets.mark_deleted(
+                preset_id=preset_id,
+                revision=revision,
+                timestamp=timestamp,
+            )
+            self._require_projection(record, prospective)
+            return SequentialAgentRunCompositionPresetMutationResult(
+                record=record,
+                changed=True,
+            )
+
+    def set_default(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        timestamp: str,
+        command_origin: str,
+        actor_id: str | None,
+    ) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
+        preset_id = validate_preset_id(preset_id)
+        expected_revision = validate_preset_revision(expected_revision)
+        timestamp = validate_timestamp(timestamp)
+        command_origin = validate_command_origin(command_origin)
+        with self._transactions.transaction():
+            preset = self._required_active(preset_id)
+            self._require_revision(preset, expected_revision)
+            existing = self._presets.get_default()
+            if existing is not None and existing.preset_id == preset_id:
+                return SequentialAgentRunCompositionPresetDefaultMutationResult(
+                    default=existing,
+                    changed=False,
+                )
+            prospective = AgentRunCompositionPresetDefault(
+                preset_id=preset_id,
+                preset_revision=preset.revision,
+                set_at=timestamp,
+            )
+            self._events.append(
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
+                actor_id=actor_id,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                payload=sequential_preset_default_set_payload(
+                    prospective,
+                    command_origin=command_origin,
+                ),
+            )
+            default = self._presets.set_default(
+                preset_id=preset_id,
+                preset_revision=preset.revision,
+                timestamp=timestamp,
+            )
+            if default != prospective:
+                raise SequentialAgentRunCompositionPresetError(
+                    "default projection diverged from its event."
+                )
+            return SequentialAgentRunCompositionPresetDefaultMutationResult(
+                default=default,
+                changed=True,
+            )
+
+    def clear_default(
+        self,
+        *,
+        expected_preset_id: str | None,
+        expected_preset_revision: str | None,
+        timestamp: str,
+        command_origin: str,
+        actor_id: str | None,
+    ) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
+        if (expected_preset_id is None) != (expected_preset_revision is None):
+            raise SequentialAgentRunCompositionPresetRevisionConflict(
+                "default identity must be supplied together."
+            )
+        if expected_preset_id is not None:
+            expected_preset_id = validate_preset_id(expected_preset_id)
+            expected_preset_revision = validate_preset_revision(expected_preset_revision)
+        timestamp = validate_timestamp(timestamp)
+        command_origin = validate_command_origin(command_origin)
+        with self._transactions.transaction():
+            existing = self._presets.get_default()
+            if existing is None:
+                if expected_preset_id is not None:
+                    raise SequentialAgentRunCompositionPresetRevisionConflict(
+                        "composition preset default changed."
+                    )
+                return SequentialAgentRunCompositionPresetDefaultMutationResult(
+                    default=None,
+                    changed=False,
+                )
+            if (
+                existing.preset_id != expected_preset_id
+                or existing.preset_revision != expected_preset_revision
+            ):
+                raise SequentialAgentRunCompositionPresetRevisionConflict(
+                    "composition preset default changed."
+                )
+            self._events.append(
+                event_type=(SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE),
+                actor_id=actor_id,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                payload=sequential_preset_default_cleared_payload(
+                    existing,
+                    cleared_at=timestamp,
+                    command_origin=command_origin,
+                ),
+            )
+            self._presets.clear_default()
+            return SequentialAgentRunCompositionPresetDefaultMutationResult(
+                default=None,
+                changed=True,
+            )
+
+    def _required_active(
+        self,
+        preset_id: str,
+    ) -> SequentialAgentRunCompositionPresetRecord:
+        record = self._presets.get(preset_id)
+        if record is None:
+            raise SequentialAgentRunCompositionPresetNotFound("composition preset was not found.")
+        if record.status is AgentRunCompositionPresetStatus.DELETED:
+            raise SequentialAgentRunCompositionPresetDeleted("composition preset was deleted.")
+        return record
+
+    @staticmethod
+    def _require_revision(
+        record: SequentialAgentRunCompositionPresetRecord,
+        expected_revision: str,
+    ) -> None:
+        if record.revision != expected_revision:
+            raise SequentialAgentRunCompositionPresetRevisionConflict(
+                "composition preset revision changed."
+            )
+
+    @staticmethod
+    def _require_projection(
+        record: SequentialAgentRunCompositionPresetRecord,
+        prospective: SequentialAgentRunCompositionPresetRecord,
+    ) -> None:
+        if record != prospective:
+            raise SequentialAgentRunCompositionPresetError(
+                "preset projection diverged from its event."
+            )

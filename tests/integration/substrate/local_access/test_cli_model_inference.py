@@ -597,7 +597,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 text_outputs=("scoped: trace failed",),
             )
 
-            with patch("branespace.app.cli.agents.invoke_local_model_inference") as invoke:
+            with patch("branespace.app.cli.commands.agents.invoke_local_model_inference") as invoke:
                 invoke.return_value = result
                 code, stdout, stderr = self.run_cli(
                     [

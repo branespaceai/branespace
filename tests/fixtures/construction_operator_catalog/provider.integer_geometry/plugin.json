@@ -1,0 +1,128 @@
+{
+  "id": "org.example.geometry",
+  "name": "Integer Geometry Example Operator",
+  "version": "0.1.0",
+  "type": "provider",
+  "entrypoints": {
+    "python": "integer_geometry_operator:register"
+  },
+  "runtime_artifacts": [
+    "integer_geometry_operator.py"
+  ],
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "construction.transform.mesh_vertices.v1",
+        "capability_name": "construction.transform",
+        "semantic_profile": {
+          "profile_id": "construction.transform.semantics.mesh_vertices.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# Integer geometry transform\n\n- Subject: one bounded integer vertex collection and its declared unit, owned by this plugin.\n- Transform: synchronously replace the collection with another value of the exact same contract.\n- Example behavior: convert millimeter coordinates to micrometers without dereferencing external geometry.\n- Authority: receipt and replacement of the current payload only; no source, destination, persistence, event, network, filesystem, secret, callback, registry, or nested capability authority.\n- Failure: malformed input, arithmetic overflow, or uncertainty produces no replacement and never authorizes release."
+        },
+        "request_schema": {
+          "schema_id": "construction.transform.request.mesh_vertices.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "um"
+                ]
+              },
+              "vertices": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": -1000000000,
+                    "maximum": 1000000000
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "minItems": 1,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "unit",
+              "vertices"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "construction.transform.response.mesh_vertices.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "um"
+                ]
+              },
+              "vertices": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": -1000000000,
+                    "maximum": 1000000000
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "minItems": 1,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "unit",
+              "vertices"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [
+      {
+        "name": "construction.transform",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "org.example.geometry",
+            "contract_id": "construction.transform.mesh_vertices.v1",
+            "contract_digest": "sha256:efbfed2052bae400805a27693b97ed2ab9ace2e8ef499c9cdb7d04caa72038e3"
+          }
+        ]
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

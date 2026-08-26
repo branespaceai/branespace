@@ -17,15 +17,9 @@ from branespace.kernel.domain.substrate.events import validate_payload
 AGENT_RUN_COMPOSITION_PRESET_FAMILY = "agent.run.composition_preset.model_only.v1"
 AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE = "agent.run.single_move.model_only.v1"
 AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE = "kernel.agent_run.composition_presets"
-AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE = (
-    "kernel.agent_run.composition_preset.created"
-)
-AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE = (
-    "kernel.agent_run.composition_preset.replaced"
-)
-AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE = (
-    "kernel.agent_run.composition_preset.deleted"
-)
+AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE = "kernel.agent_run.composition_preset.created"
+AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE = "kernel.agent_run.composition_preset.replaced"
+AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE = "kernel.agent_run.composition_preset.deleted"
 AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE = (
     "kernel.agent_run.composition_preset.default_set"
 )
@@ -40,9 +34,7 @@ TIMESTAMP_PATTERN = re.compile(
 )
 MAX_DISPLAY_NAME_BYTES = 128
 MAX_SELECTION_BYTES = 255
-ALLOWED_COMMAND_ORIGINS = frozenset(
-    {LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN}
-)
+ALLOWED_COMMAND_ORIGINS = frozenset({LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN})
 
 
 class AgentRunCompositionPresetStatus(StrEnum):
@@ -191,9 +183,7 @@ def preset_snapshot_payload(
     command_origin: str,
 ) -> Mapping[str, Any]:
     if record.status is not AgentRunCompositionPresetStatus.ACTIVE:
-        raise AgentRunCompositionPresetValidationError(
-            "snapshot event requires an active preset."
-        )
+        raise AgentRunCompositionPresetValidationError("snapshot event requires an active preset.")
     document = record.document
     return _event_payload(
         {
@@ -223,9 +213,7 @@ def preset_deleted_payload(
     command_origin: str,
 ) -> Mapping[str, Any]:
     if record.status is not AgentRunCompositionPresetStatus.DELETED:
-        raise AgentRunCompositionPresetValidationError(
-            "deleted event requires a deleted preset."
-        )
+        raise AgentRunCompositionPresetValidationError("deleted event requires a deleted preset.")
     return _event_payload(
         {
             "family": AGENT_RUN_COMPOSITION_PRESET_FAMILY,

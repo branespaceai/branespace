@@ -60,6 +60,12 @@ class _MemoryWakeLifecycle(Protocol):
     async def stop(self) -> object: ...
 
 
+class _AgentSessionLifecycle(Protocol):
+    async def start(self) -> object: ...
+
+    async def stop(self) -> object: ...
+
+
 class _ComputerExecutionShutdown(Protocol):
     def begin_shutdown(self) -> None: ...
 
@@ -89,6 +95,8 @@ class AppServerLifespan:
         mounted_runtime: _MountedRuntimeLifecycle,
         computer_executions: _ComputerExecutionShutdown,
         memory_wake_worker: _MemoryWakeLifecycle | None,
+        agent_session_worker: _AgentSessionLifecycle | None = None,
+        web_shell_reattachment_registry: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
         sequential_http_challenge_custody: (_SequentialHttpChallengeCustodyShutdown | None) = None,
         sequential_http_execution_lanes: SequentialHttpServerExecutionLanes | None = None,
@@ -114,6 +122,8 @@ class AppServerLifespan:
             thread_name_prefix="branespace-computer-shutdown",
         )
         self._memory_wake_worker = memory_wake_worker
+        self._agent_session_worker = agent_session_worker
+        self._web_shell_reattachment_registry = web_shell_reattachment_registry
         self._web_shell_presenter_registry = web_shell_presenter_registry
         self._sequential_http_challenge_custody = sequential_http_challenge_custody
         self._sequential_http_execution_lanes = sequential_http_execution_lanes
@@ -122,10 +132,12 @@ class AppServerLifespan:
         self._shutdown_started = False
         self._shutdown_completed = False
         self._sequential_admission_fenced = sequential_http_challenge_custody is None
+        self._reattachment_registry_closed = web_shell_reattachment_registry is None
         self._presenter_registry_closed = web_shell_presenter_registry is None
         self._sequential_custody_settled = sequential_http_challenge_custody is None
         self._sequential_execution_lanes_closed = sequential_http_execution_lanes is None
         self._memory_wake_stopped = memory_wake_worker is None
+        self._agent_session_worker_stopped = agent_session_worker is None
         self._computer_admission_fenced = False
         self._computer_custody_settled = False
         self._computer_shutdown_executor_closed = False
@@ -135,10 +147,11 @@ class AppServerLifespan:
         if self._shutdown_started:
             raise RuntimeError("mounted server generation is already stopped.")
         await self._mounted_runtime.start()
-        if self._memory_wake_worker is None:
-            return
         try:
-            await self._memory_wake_worker.start()
+            if self._agent_session_worker is not None:
+                await self._agent_session_worker.start()
+            if self._memory_wake_worker is not None:
+                await self._memory_wake_worker.start()
         except BaseException:
             await self._rollback_start()
             raise
@@ -182,6 +195,16 @@ class AppServerLifespan:
         if admission_fence_error is not None:
             _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
 
+        if not self._reattachment_registry_closed:
+            try:
+                registry = self._web_shell_reattachment_registry
+                if registry is None:
+                    raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                registry.close()
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._reattachment_registry_closed = True
+
         if not self._presenter_registry_closed:
             try:
                 registry = self._web_shell_presenter_registry
@@ -221,6 +244,20 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._sequential_execution_lanes_closed = True
+
+        if not self._agent_session_worker_stopped:
+            try:
+                worker = self._agent_session_worker
+                if worker is None:
+                    raise RuntimeError("agent session worker shutdown is unavailable.")
+                _, step_cancellation = await _run_async_to_settlement(
+                    worker.stop,
+                    task_name=f"agent-session-worker-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._agent_session_worker_stopped = True
 
         if not self._memory_wake_stopped:
             try:

@@ -107,7 +107,7 @@ from tests.support.agents.sequential_runtime import (
     _binding,
     sequential_runtime_fixture,
 )
-from tests.support.models.openai_runtime import RecordingReadWriteVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _SOURCE = (

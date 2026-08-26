@@ -8,11 +8,28 @@ class OnboardingReaderUnavailable(RuntimeError):
     pass
 
 
+class OnboardingCommandRejected(RuntimeError):
+    def __init__(
+        self,
+        *,
+        failure_code: str = "onboarding_rejected",
+        completed_steps: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(failure_code)
+        self.failure_code = failure_code
+        self.completed_steps = completed_steps
+
+
+class OnboardingCommandOutcomeUnknown(OnboardingCommandRejected):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class OnboardingPluginProjection:
     plugin_id: str
     label: str
     required: bool
+    readiness_requirement: str
     source_discovered: bool
     installed: bool | None
     enabled: bool | None
@@ -26,11 +43,30 @@ class OnboardingProviderProjection(OnboardingPluginProjection):
     kind: str
     support_state: str
     model_provider_id: str | None
+    embedding_provider_id: str | None
     connection_type_id: str
     required_secret_names: tuple[str, ...]
     suggested_model_ids: tuple[str, ...]
+    suggested_embedding_model_ids: tuple[str, ...]
+    suggested_base_url: str | None
     connection_configured: bool
     default_connection_available: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OnboardingDefaultSelectionProjection:
+    preset_id: str
+    provider_key: str | None
+    provider_id: str
+    provider_plugin_id: str
+    model_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class OnboardingReadinessBlockerProjection:
+    plugin_id: str
+    phase: str
+    code: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +75,11 @@ class OnboardingProjection:
     contribution_id: str
     state: str
     has_default_preset: bool
+    has_default_embedding_preset: bool
+    default_inference: OnboardingDefaultSelectionProjection | None
+    default_embedding: OnboardingDefaultSelectionProjection | None
+    readiness_state: str
+    readiness_blockers: tuple[OnboardingReadinessBlockerProjection, ...]
     restart_required: bool
     agent_plugin_id: str
     agent_provider_id: str
@@ -50,3 +91,45 @@ class OnboardingProjection:
 
 class OnboardingReader(Protocol):
     def inspect(self) -> OnboardingProjection: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OnboardingApplyProjection:
+    schema_version: int
+    state: str
+    completed_steps: tuple[str, ...]
+    inference_preset_id: str
+    embedding_preset_id: str
+    restart_required: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OnboardingProviderPreparationProjection:
+    schema_version: int
+    state: str
+    provider_key: str
+    completed_steps: tuple[str, ...]
+    restart_required: bool
+
+
+class OnboardingCommand(Protocol):
+    def prepare_provider(
+        self,
+        *,
+        provider_key: str,
+        settings: dict[str, object],
+        secret_values: dict[str, str],
+    ) -> OnboardingProviderPreparationProjection: ...
+
+    def apply(
+        self,
+        *,
+        inference_provider_key: str,
+        inference_model_id: str,
+        inference_settings: dict[str, object],
+        inference_secret_values: dict[str, str],
+        embedding_provider_key: str,
+        embedding_model_id: str,
+        embedding_settings: dict[str, object],
+        embedding_secret_values: dict[str, str],
+    ) -> OnboardingApplyProjection: ...

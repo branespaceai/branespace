@@ -1,0 +1,345 @@
+"""Exact installed-Core wheel custody for the production Web Shell launcher."""
+
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import importlib.metadata
+import io
+import json
+import os
+import re
+import stat
+import zipfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+MAX_RELEASE_INPUT_BYTES = 128 * 1024 * 1024
+
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+_WHEEL_HASH = re.compile(r"sha256=([A-Za-z0-9_-]{43})\Z")
+
+
+class WebShellReleaseError(RuntimeError):
+    """The selected Core/Shell release inputs are unsafe or incompatible."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CapturedReleaseFile:
+    role: str
+    path: Path
+    device: int
+    inode: int
+    mode: int
+    links: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+    contents: bytes
+
+    @property
+    def sha256(self) -> str:
+        return sha256(self.contents)
+
+    def __repr__(self) -> str:
+        return f"CapturedReleaseFile(role={self.role!r}, path={self.path!r}, contents=<redacted>)"
+
+
+def capture_release_file(path: Path, *, role: str) -> CapturedReleaseFile:
+    return _capture_regular_file(path, role=role, allow_empty=False)
+
+
+def _capture_regular_file(
+    path: Path,
+    *,
+    role: str,
+    allow_empty: bool,
+) -> CapturedReleaseFile:
+    if not isinstance(path, Path) or not path.is_absolute() or path != Path(os.path.normpath(path)):
+        raise WebShellReleaseError(f"{role} path must be absolute and canonical.")
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise WebShellReleaseError(f"{role} is unavailable.") from exc
+    if resolved != path:
+        raise WebShellReleaseError(f"{role} path must be exact and fully resolved.")
+    try:
+        named = path.lstat()
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise WebShellReleaseError(f"{role} is unavailable.") from exc
+    try:
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_nlink != 1
+            or _stable_state(named) != _stable_state(opened)
+            or not 0 <= opened.st_size <= MAX_RELEASE_INPUT_BYTES
+            or (opened.st_size == 0 and not allow_empty)
+        ):
+            raise WebShellReleaseError(f"{role} is not one bounded regular file.")
+        chunks: list[bytes] = []
+        remaining = opened.st_size
+        while remaining:
+            chunk = os.read(descriptor, min(64 * 1024, remaining))
+            if not chunk:
+                raise WebShellReleaseError(f"{role} ended early.")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        if os.read(descriptor, 1) or _stable_state(os.fstat(descriptor)) != _stable_state(opened):
+            raise WebShellReleaseError(f"{role} changed during capture.")
+        if _stable_state(path.lstat()) != _stable_state(opened):
+            raise WebShellReleaseError(f"{role} binding changed during capture.")
+        return CapturedReleaseFile(
+            role=role,
+            path=path,
+            device=opened.st_dev,
+            inode=opened.st_ino,
+            mode=opened.st_mode,
+            links=opened.st_nlink,
+            size=opened.st_size,
+            modified_ns=opened.st_mtime_ns,
+            changed_ns=opened.st_ctime_ns,
+            contents=b"".join(chunks),
+        )
+    finally:
+        os.close(descriptor)
+
+
+def require_distinct_roles(captured: Mapping[str, CapturedReleaseFile]) -> None:
+    identities = {(value.device, value.inode) for value in captured.values()}
+    if len(identities) != len(captured):
+        raise WebShellReleaseError("Web Shell release input roles overlap.")
+
+
+def strict_canonical_object(contents: bytes, *, label: str) -> dict[str, object]:
+    try:
+        value = json.loads(
+            contents.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_number,
+            parse_float=_reject_number,
+        )
+    except (RecursionError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        raise WebShellReleaseError(f"{label} is not strict JSON.") from exc
+    if type(value) is not dict or contents != canonical_json_bytes(value):
+        raise WebShellReleaseError(f"{label} is not canonical JSON.")
+    return value
+
+
+def canonical_json_bytes(value: object) -> bytes:
+    try:
+        return json.dumps(
+            value,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except (RecursionError, TypeError, UnicodeError, ValueError) as exc:
+        raise WebShellReleaseError("Web Shell release value is not encodable.") from exc
+
+
+def mapping(value: object, *, label: str) -> dict[str, object]:
+    if type(value) is not dict:
+        raise WebShellReleaseError(f"{label} is invalid.")
+    return value
+
+
+def require_digest(value: object, *, label: str) -> str:
+    if type(value) is not str or _DIGEST.fullmatch(value) is None:
+        raise WebShellReleaseError(f"{label} is invalid.")
+    return value
+
+
+def sha256(contents: bytes) -> str:
+    return f"sha256:{hashlib.sha256(contents).hexdigest()}"
+
+
+def require_installed_core_matches_wheel(
+    wheel: bytes,
+    *,
+    expected_wheel_sha256: str,
+    distribution_name: str,
+) -> str:
+    if sha256(wheel) != require_digest(expected_wheel_sha256, label="Core wheel digest"):
+        raise WebShellReleaseError("Core wheel digest differs.")
+    try:
+        distribution = importlib.metadata.distribution(distribution_name)
+    except importlib.metadata.PackageNotFoundError as exc:
+        raise WebShellReleaseError("installed Core distribution is unavailable.") from exc
+    _require_executing_launcher_from_distribution(distribution)
+    direct_url = distribution.read_text("direct_url.json")
+    if direct_url is not None:
+        try:
+            direct = json.loads(direct_url)
+        except json.JSONDecodeError as exc:
+            raise WebShellReleaseError("installed Core direct-url metadata is invalid.") from exc
+        if (
+            isinstance(direct, dict)
+            and isinstance(direct.get("dir_info"), dict)
+            and direct["dir_info"].get("editable") is True
+        ):
+            raise WebShellReleaseError("editable Core installations are not production-launchable.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(wheel))
+    except zipfile.BadZipFile as exc:
+        raise WebShellReleaseError("Core wheel is invalid.") from exc
+    with archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)) or any(_unsafe_wheel_path(name) for name in names):
+            raise WebShellReleaseError("Core wheel inventory is unsafe.")
+        record_names = [name for name in names if name.endswith(".dist-info/RECORD")]
+        if len(record_names) != 1:
+            raise WebShellReleaseError("Core wheel RECORD is unavailable.")
+        rows = _wheel_record_rows(archive.read(record_names[0]))
+        package_rows = {
+            path: coordinate for path, coordinate in rows.items() if path.startswith("branespace/")
+        }
+        if not package_rows:
+            raise WebShellReleaseError("Core wheel contains no Branespace package.")
+        installed_record = distribution.read_text("RECORD")
+        if installed_record is None:
+            raise WebShellReleaseError("installed Core RECORD is unavailable.")
+        if _installed_package_record_rows(installed_record) != package_rows:
+            raise WebShellReleaseError("installed Core RECORD differs from its exact wheel.")
+        for path, (expected_hash, expected_size) in package_rows.items():
+            payload = archive.read(path)
+            if len(payload) != expected_size or _wheel_payload_hash(payload) != expected_hash:
+                raise WebShellReleaseError("Core wheel RECORD does not match its payload.")
+            installed = Path(distribution.locate_file(path))
+            captured = _capture_regular_file(
+                installed.absolute(),
+                role="installed Core file",
+                allow_empty=True,
+            )
+            if (
+                captured.size != expected_size
+                or _wheel_payload_hash(captured.contents) != expected_hash
+            ):
+                raise WebShellReleaseError("installed Core differs from its exact wheel.")
+        package_root = Path(distribution.locate_file("branespace")).absolute()
+        try:
+            package_status = package_root.lstat()
+        except OSError as exc:
+            raise WebShellReleaseError("installed Core package is unavailable.") from exc
+        if not stat.S_ISDIR(package_status.st_mode) or package_root.is_symlink():
+            raise WebShellReleaseError("installed Core package root is unsafe.")
+        observed: set[str] = set()
+        for path in package_root.rglob("*"):
+            named = path.lstat()
+            if (
+                "__pycache__" in path.parts
+                or path.name.endswith(".pyc")
+                or stat.S_ISLNK(named.st_mode)
+                or not (stat.S_ISDIR(named.st_mode) or stat.S_ISREG(named.st_mode))
+            ):
+                raise WebShellReleaseError("installed Core package inventory is unsafe.")
+            if stat.S_ISREG(named.st_mode):
+                observed.add(path.relative_to(package_root).as_posix())
+        expected = {path.removeprefix("branespace/") for path in package_rows}
+        if observed != expected:
+            raise WebShellReleaseError("installed Core package inventory differs from its wheel.")
+    return distribution.version
+
+
+def _require_executing_launcher_from_distribution(distribution: Any) -> None:
+    expected = Path(
+        distribution.locate_file("branespace/app/runtime/web_shell_installed_core.py")
+    ).absolute()
+    executing = Path(__file__).absolute()
+    try:
+        expected_status = expected.lstat()
+        executing_status = executing.lstat()
+    except OSError as exc:
+        raise WebShellReleaseError("executing Core launcher origin is unavailable.") from exc
+    if (
+        executing != expected
+        or _stable_state(executing_status) != _stable_state(expected_status)
+        or not stat.S_ISREG(executing_status.st_mode)
+        or executing_status.st_nlink != 1
+    ):
+        raise WebShellReleaseError(
+            "executing Core launcher does not originate from its installed distribution."
+        )
+
+
+def _wheel_record_rows(contents: bytes) -> dict[str, tuple[str, int]]:
+    try:
+        rows = list(csv.reader(io.StringIO(contents.decode("utf-8", errors="strict"))))
+    except (csv.Error, UnicodeDecodeError) as exc:
+        raise WebShellReleaseError("Core wheel RECORD is invalid.") from exc
+    result: dict[str, tuple[str, int]] = {}
+    for row in rows:
+        if len(row) != 3 or not row[0] or row[0] in result:
+            raise WebShellReleaseError("Core wheel RECORD is invalid.")
+        if row[1] == "" and row[2] == "" and row[0].endswith(".dist-info/RECORD"):
+            continue
+        match = _WHEEL_HASH.fullmatch(row[1])
+        if match is None or not row[2].isdigit():
+            raise WebShellReleaseError("Core wheel RECORD coordinate is invalid.")
+        result[row[0]] = (match.group(1), int(row[2]))
+    return result
+
+
+def _installed_package_record_rows(contents: str) -> dict[str, tuple[str, int]]:
+    try:
+        rows = csv.reader(io.StringIO(contents, newline=""), strict=True)
+        result: dict[str, tuple[str, int]] = {}
+        for row in rows:
+            if len(row) != 3 or not row[0]:
+                raise WebShellReleaseError("installed Core RECORD is invalid.")
+            if not row[0].startswith("branespace/"):
+                continue
+            if row[0] in result or _unsafe_wheel_path(row[0]):
+                raise WebShellReleaseError("installed Core RECORD is invalid.")
+            match = _WHEEL_HASH.fullmatch(row[1])
+            if match is None or not row[2].isdigit():
+                raise WebShellReleaseError("installed Core RECORD coordinate is invalid.")
+            result[row[0]] = (match.group(1), int(row[2]))
+    except (csv.Error, UnicodeError) as exc:
+        raise WebShellReleaseError("installed Core RECORD is invalid.") from exc
+    return result
+
+
+def _wheel_payload_hash(contents: bytes) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(contents).digest()).rstrip(b"=").decode("ascii")
+
+
+def _unsafe_wheel_path(value: str) -> bool:
+    path = PurePosixPath(value)
+    return (
+        not value
+        or "\\" in value
+        or path.is_absolute()
+        or path.as_posix() != value
+        or any(part in {"", ".", ".."} for part in path.parts)
+    )
+
+
+def _stable_state(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _reject_number(value: str) -> Any:
+    raise ValueError(f"unsupported JSON number: {value}")

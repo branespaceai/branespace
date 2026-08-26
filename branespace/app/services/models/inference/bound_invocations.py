@@ -50,6 +50,9 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    provider_failure_code_or_default,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -355,31 +358,42 @@ def _invoke_presealed_model_inference(
         result_state, response, generic_trace_state = _validated_provider_response(
             result=provider_result,
         )
+        provider_failure_code = (
+            provider_failure_code_or_default(provider_result.provider_error_reason)
+            if result_state in {"provider_failed", "outcome_unknown"}
+            else None
+        )
     if result_state == "unavailable":
         return _bound_result("unavailable")
     try:
         model_invocation_events.record_model_invocation_terminal_event(
             app_home=resolved_home,
             context=event_context,
-            **_terminal_metadata(result_state),
+            **_terminal_metadata(
+                result_state,
+                provider_failure_code=provider_failure_code,
+            ),
         )
     except TransactionOutcomeUnknownError:
         return _bound_result_with_trace(
             prepared=prepared,
             state="outcome_unknown",
             trace_state=generic_trace_state,
+            provider_failure_code=provider_failure_code,
         )
     except Exception:
         return _bound_result_with_trace(
             prepared=prepared,
             state="unavailable",
             trace_state=generic_trace_state,
+            provider_failure_code=provider_failure_code,
         )
     return _bound_result_with_trace(
         prepared=prepared,
         state=result_state,
         response=response,
         trace_state=generic_trace_state,
+        provider_failure_code=provider_failure_code,
     )
 
 
@@ -448,16 +462,12 @@ def _inspect_current_inference_child(
         sidecars = tuple(
             sidecar
             for sidecar in runtime.provider_contract_sidecars
-            if (
-                sidecar.provider_id,
-                sidecar.provider_plugin_id,
-                sidecar.capability_name,
-            )
-            == (
-                child.provider.provider_id,
-                child.provider.provider_plugin_id,
-                MODEL_INFER_CAPABILITY_NAME,
-            )
+            if sidecar.provider_id == child.provider.provider_id
+            and sidecar.provider_plugin_id == child.provider.provider_plugin_id
+            and sidecar.capability_name == MODEL_INFER_CAPABILITY_NAME
+            and sidecar.steward_plugin_id == MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
+            and sidecar.contract_id == MODEL_INFER_CONTRACT_ID
+            and sidecar.contract_digest == MODEL_INFER_CONTRACT_DIGEST
         )
         loaded_results = tuple(
             result
@@ -706,6 +716,7 @@ def _event_context(
         selected_provider_id=child.provider.provider_id,
         selected_provider_plugin_id=child.provider.provider_plugin_id,
         selected_model_id=scope["model"]["model_id"],
+        request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
         provider_class=scope["provider"]["provider_class"],
         data_egress_class=scope["data_egress"]["class"],
         connection_type_id=scope["connection"]["connection_type_id"],
@@ -754,7 +765,11 @@ def _validated_provider_response(
     return "succeeded", response, "succeeded"
 
 
-def _terminal_metadata(result_state: str) -> dict[str, str | None]:
+def _terminal_metadata(
+    result_state: str,
+    *,
+    provider_failure_code: str | None,
+) -> dict[str, str | None]:
     if result_state == "succeeded":
         return {
             "terminal_state": "completed",
@@ -768,7 +783,7 @@ def _terminal_metadata(result_state: str) -> dict[str, str | None]:
             "terminal_state": "failed",
             "terminal_reason": MODEL_PROVIDER_FAILED_REASON,
             "provider_error_type": MODEL_PROVIDER_ERROR_TYPE,
-            "provider_error_reason": MODEL_PROVIDER_FAILED_REASON,
+            "provider_error_reason": provider_failure_code_or_default(provider_failure_code),
             "response_error": None,
         }
     if result_state == "response_invalid":
@@ -892,10 +907,12 @@ def _bound_result_with_trace(
     state: str,
     response: ModelInferenceResponse | None = None,
     trace_state: str | None = None,
+    provider_failure_code: str | None = None,
 ) -> _BoundModelInferenceInvocationResult:
     _attempt_generic_trace(
         prepared=prepared,
         state=state if trace_state is None else trace_state,
+        provider_failure_code=provider_failure_code,
     )
     return _bound_result(state, response=response)
 
@@ -904,10 +921,14 @@ def _attempt_generic_trace(
     *,
     prepared: PreparedCapabilityProviderInvocation,
     state: str,
+    provider_failure_code: str | None,
 ) -> None:
     try:
         trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
-            _generic_trace_metadata(state)
+            _generic_trace_metadata(
+                state,
+                provider_failure_code=provider_failure_code,
+            )
         )
         preparation = prepared.preparation
         result = CapabilityProviderInvocationResult(
@@ -935,6 +956,8 @@ def _attempt_generic_trace(
 
 def _generic_trace_metadata(
     state: str,
+    *,
+    provider_failure_code: str | None,
 ) -> tuple[str, str, str | None, str | None, str | None]:
     if state == "succeeded":
         return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
@@ -943,7 +966,7 @@ def _generic_trace_metadata(
             "provider_failed",
             CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
             CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            provider_failure_code_or_default(provider_failure_code),
             None,
         )
     if state == "response_invalid":

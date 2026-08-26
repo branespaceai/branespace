@@ -14,6 +14,9 @@ from branespace.app.services.agent_runs.core.commands import (
     _invoke_agent_run_from_local_http_with_id,
     _prepare_agent_run_from_local_http,
 )
+from branespace.app.services.agent_runs.core.context import (
+    AgentRunConversationHistorySourceReader,
+)
 from branespace.app.services.agent_runs.core.invocation import _AgentRunAdmissionPreview
 from branespace.app.services.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
@@ -25,6 +28,7 @@ from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_INVOKE_COMMAND,
     AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
     AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
@@ -64,6 +68,9 @@ def invoke_agent_run_from_local_http(
     vault: SecretVault | None = None,
     clock: Callable[[], datetime] = utc_now,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
 ) -> LocalHttpAgentRunResult:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     host_preparation = _prepare_agent_run_from_local_http(
@@ -75,6 +82,7 @@ def invoke_agent_run_from_local_http(
         plugin_source_roots=source_roots,
         vault=vault,
         runtime_loading_result=runtime_loading_result,
+        execution_profile=execution_profile,
     )
     if isinstance(host_preparation, AgentRunInvocationResult):
         return result_from_invocation(host_preparation)
@@ -128,6 +136,9 @@ def invoke_agent_run_from_local_http(
             vault=vault,
             agent_run_invocation_id=agent_run_invocation_id,
             runtime_loading_result=runtime_generation,
+            activity_sink=activity_sink,
+            execution_profile=preparation.execution_profile,
+            conversation_history_source=conversation_history_source,
         )
     except Exception:
         return close_unexpected_host_failure(
@@ -179,6 +190,7 @@ def idempotency_payload(preparation: _AgentRunAdmissionPreview) -> Mapping[str, 
         "agent_provider_id": preparation.requested_agent_provider_id,
         "model_provider_id": preparation.requested_model_provider_id,
         "model_id": preparation.selected_model_id,
+        "execution_profile": preparation.execution_profile,
         "request": preparation.request.payload,
     }
 
@@ -295,6 +307,8 @@ def result_from_invocation(
         run_id=invocation.run_id,
         move_id=invocation.move_id,
         child_model_invocation_id=invocation.child_model_invocation_id,
+        model_invocation_terminal_event_id=invocation.model_invocation_terminal_event_id,
+        model_input_message_ids=invocation.model_input_message_ids,
         response_payload=response_payload,
         trace_event_id=invocation.trace_event_id,
         trace_event_sequence=invocation.trace_event_sequence,
@@ -330,6 +344,8 @@ def result_without_invocation(
         run_id=None,
         move_id=None,
         child_model_invocation_id=None,
+        model_invocation_terminal_event_id=None,
+        model_input_message_ids=(),
         response_payload=None,
         trace_event_id=None,
         trace_event_sequence=None,

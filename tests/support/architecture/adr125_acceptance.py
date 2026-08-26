@@ -333,4 +333,4 @@ def assert_adr125_acceptance(test: unittest.TestCase) -> None:
     register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
     test.assertIn("ADR-124\n        -> ADR-125", register)
     proposed_section = markdown_section(register, "Proposed Decisions").strip()
-    test.assertEqual(proposed_section.splitlines()[0], "None.")
+    test.assertNotIn("- ADR-125:", proposed_section)

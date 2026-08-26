@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import unittest
+from dataclasses import dataclass
+from types import SimpleNamespace
+
+from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi, LiveActivityUi
+
+ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
+LIVE_OUTPUT = f"{ACTIVE} .agentic-session-live-output"
+CORE_STATUS = f'{ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
+HISTORY_CONTROLS = f"{ACTIVE} .agentic-history-card button"
+
+
+@dataclass(frozen=True, slots=True)
+class _Element:
+    name: str
+
+
+class _Driver:
+    def __init__(self) -> None:
+        self.elements: dict[str, tuple[_Element, ...]] = {}
+        self.text: dict[_Element, str] = {}
+        self.disabled: dict[_Element, list[bool]] = {}
+
+    def find_css(self, selector: str) -> _Element:
+        return self.elements[selector][0]
+
+    def find_css_all(self, selector: str) -> tuple[_Element, ...]:
+        return self.elements.get(selector, ())
+
+    def element_text(self, element: _Element) -> str:
+        return self.text[element]
+
+    def element_property(self, element: _Element, name: str) -> object:
+        if name != "disabled":
+            raise AssertionError("unexpected property")
+        values = self.disabled[element]
+        return values.pop(0) if len(values) > 1 else values[0]
+
+    def click(self, element: _Element) -> None:
+        if element not in self.disabled:
+            raise AssertionError("unexpected click")
+
+
+def _ui(driver: _Driver) -> LiveActivityUi:
+    browser = SimpleNamespace(driver=driver)
+    return LiveActivityUi(AgenticUi(browser))  # type: ignore[arg-type]
+
+
+class LiveActivityUiTests(unittest.TestCase):
+    def test_observes_core_status_exact_provisional_and_buffer_eviction(self) -> None:
+        driver = _Driver()
+        root = _Element("root")
+        output = _Element("output")
+        core = _Element("core")
+        refresh = _Element("refresh")
+        driver.elements = {
+            ACTIVE: (root,),
+            LIVE_OUTPUT: (output,),
+            CORE_STATUS: (core,),
+            HISTORY_CONTROLS: (refresh,),
+        }
+        driver.text = {
+            root: "Core private-stream-marker",
+            output: "private-stream-marker",
+            core: "Core",
+            refresh: "Refresh",
+        }
+        driver.disabled[refresh] = [False, True, False]
+        ui = _ui(driver)
+
+        ui.wait_core_status()
+        ui.wait_provisional_exact("private-stream-marker")
+        ui.reconnect_current_stream()
+        driver.text[output] = "x" * 512
+        self.assertEqual(ui.wait_evicted_unit_output(unit="x", original_count=520), 512)
+        self.assertNotIn("private-stream-marker", repr(ui))
+
+    def test_requires_terminal_reconciliation_and_rejects_surviving_private_content(self) -> None:
+        driver = _Driver()
+        root = _Element("root")
+        driver.elements = {ACTIVE: (root,)}
+        driver.text[root] = "State failed Safe closed diagnosis"
+        ui = _ui(driver)
+
+        ui.wait_no_provisional_output()
+        ui.require_private_fragments_absent(("provider-private-body", "provisional only"))
+
+        driver.text[root] = "State failed provider-private-body"
+        with self.assertRaisesRegex(
+            WebShellAcceptanceError,
+            "transient provider material survived",
+        ):
+            ui.require_private_fragments_absent(("provider-private-body",))
+
+
+if __name__ == "__main__":
+    unittest.main()

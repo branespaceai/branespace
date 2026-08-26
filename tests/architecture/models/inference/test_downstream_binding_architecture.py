@@ -317,6 +317,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertEqual(context_class.keywords, [])
 
         expected_slots = (
+            "_activity_emitter",
             "_bound_model_inference_invoker",
             "_operation_binding_context",
             "_require_default_connection_by_type",
@@ -343,8 +344,10 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             (
                 "__init__",
                 "operation_binding_context",
+                "activity_available",
                 "require_default_connection",
                 "invoke_bound_model_inference",
+                "emit_activity",
             ),
         )
 
@@ -398,6 +401,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "bound_model_inference_invoker",
                 "enforce_bound_connection_type",
                 "bound_connection_type_id",
+                "activity_sink",
             ),
         )
         self.assertEqual(
@@ -413,6 +417,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 None,
                 None,
                 False,
+                None,
                 None,
             ),
         )

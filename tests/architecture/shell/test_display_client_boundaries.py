@@ -23,13 +23,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "contracts/permissionDecision.ts",
             "host/PermissionDecisionPanel.tsx",
             "host/ShellRoot.tsx",
-            "styles/layout.css",
+            "styles/diagnostics.css",
         )
         decision_guarded_files = (
             "bridge/permissionDecisionClient.ts",
             "contracts/permissionDecision.ts",
             "host/PermissionDecisionPanel.tsx",
-            "styles/layout.css",
+            "styles/diagnostics.css",
         )
         decision_route_files = shell_web_files_containing(
             sources,
@@ -59,11 +59,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(phrase_offenders, ())
 
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        product_shell_source, developer_console_source = shell_root_source.split(
+            "function DeveloperConsole", maxsplit=1
+        )
+        developer_console_source = developer_console_source.split(
+            "export function shellApplicationForPath", maxsplit=1
+        )[0]
         self.assertIn(
             'import { PermissionDecisionPanel } from "./PermissionDecisionPanel";',
             shell_root_source,
         )
-        self.assertIn("<PermissionDecisionPanel />", shell_root_source)
+        self.assertIn("<PermissionDecisionPanel />", developer_console_source)
+        self.assertNotIn("<PermissionDecisionPanel", product_shell_source)
         decision_identifiers = frozenset(
             identifier
             for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", shell_root_source)
@@ -169,13 +176,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "contracts/permissionGrantAudit.ts",
             "host/PermissionGrantAuditPanel.tsx",
             "host/ShellRoot.tsx",
-            "styles/layout.css",
+            "styles/diagnostics.css",
         )
         audit_guarded_files = (
             "bridge/permissionGrantAuditClient.ts",
             "contracts/permissionGrantAudit.ts",
             "host/PermissionGrantAuditPanel.tsx",
-            "styles/layout.css",
+            "styles/diagnostics.css",
         )
         audit_route_files = shell_web_files_containing(
             sources,
@@ -206,14 +213,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(route_offenders, ())
         self.assertEqual(phrase_offenders, ())
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        product_shell_source, developer_console_source = shell_root_source.split(
+            "function DeveloperConsole", maxsplit=1
+        )
+        developer_console_source = developer_console_source.split(
+            "export function shellApplicationForPath", maxsplit=1
+        )[0]
         self.assertIn(
             'import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";',
             shell_root_source,
         )
         self.assertIn(
             "<PermissionGrantAuditPanel />",
-            shell_root_source,
+            developer_console_source,
         )
+        self.assertNotIn("<PermissionGrantAuditPanel", product_shell_source)
         permission_audit_identifiers = frozenset(
             identifier
             for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", shell_root_source)
@@ -551,7 +565,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "host/PermissionGrantAuditPanel.tsx",
         )
-        style_source = shell_web_required_source(sources, "styles/layout.css")
+        style_source = shell_web_required_source(sources, "styles/diagnostics.css")
         audit_sources = (
             shell_web_required_source(sources, "bridge/permissionGrantAuditClient.ts")
             + shell_web_required_source(sources, "contracts/permissionGrantAudit.ts")
@@ -608,7 +622,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "host/PermissionDecisionPanel.tsx",
         )
-        style_source = shell_web_required_source(sources, "styles/layout.css")
+        style_source = shell_web_required_source(sources, "styles/diagnostics.css")
         decision_sources = (
             shell_web_required_source(sources, "bridge/permissionDecisionClient.ts")
             + shell_web_required_source(sources, "contracts/permissionDecision.ts")

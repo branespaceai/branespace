@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli.rendering_values import print_json_map
+from branespace.app.cli.presenters.rendering_values import print_json_map
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     RecordingSecretVault,

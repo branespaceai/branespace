@@ -3,14 +3,20 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.services.models.provider_account_catalog import (
+    ModelProviderAccountCatalogResult,
+    list_model_provider_account_catalog_from_mounted_runtime,
+)
 from branespace.app.services.models.provider_options import (
     ModelProviderOptionsResult,
     list_model_provider_options_from_mounted_runtime,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.surfaces.http.features.models.contracts import (
+    ModelProviderAccountCatalogProjection,
     ModelProviderOptionProjection,
     ModelProviderOptionsProjection,
+    ProviderAccountModelProjection,
 )
 
 
@@ -68,5 +74,59 @@ def model_provider_options_projection_from_result(
                 ),
             )
             for option in result.options
+        ),
+    )
+
+
+class AppModelProviderAccountCatalogReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+        mounted_runtime: MountedPluginRuntime,
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._mounted_runtime = mounted_runtime
+
+    def list_account_models(
+        self,
+        *,
+        provider_id: str,
+        max_models: int,
+    ) -> ModelProviderAccountCatalogProjection:
+        result = list_model_provider_account_catalog_from_mounted_runtime(
+            home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            provider_id=provider_id,
+            max_models=max_models,
+        )
+        return model_provider_account_catalog_projection_from_result(result)
+
+
+def model_provider_account_catalog_projection_from_result(
+    result: ModelProviderAccountCatalogResult,
+) -> ModelProviderAccountCatalogProjection:
+    return ModelProviderAccountCatalogProjection(
+        state=result.state,
+        reason=result.reason,
+        requested_provider_id=result.requested_provider_id,
+        provider_id=result.provider_id,
+        provider_plugin_id=result.provider_plugin_id,
+        capability_name=result.capability_name,
+        provider_class=result.provider_class,
+        data_egress_class=result.data_egress_class,
+        connection_type_id=result.connection_type_id,
+        provider_artifact_digest=result.provider_artifact_digest,
+        models=tuple(
+            ProviderAccountModelProjection(
+                model_id=model.model_id,
+                classification=model.classification,
+                owned_by=model.owned_by,
+                created_at=model.created_at,
+            )
+            for model in result.models
         ),
     )

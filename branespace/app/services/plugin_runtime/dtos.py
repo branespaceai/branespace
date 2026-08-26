@@ -78,6 +78,11 @@ class ProviderHandlerReference:
     capability_name: str
     handler: ProviderHandler
     accepts_context: bool = False
+    _runtime_artifact_snapshot: object | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -249,6 +254,38 @@ class ModelProviderOptionsResolverReference:
         return self.resolver(query, context)
 
 
+ModelProviderAccountCatalogResolver = Callable[[Any, Any], Any]
+
+
+@dataclass(frozen=True)
+class ModelProviderAccountCatalogResolverReference:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    resolver: ModelProviderAccountCatalogResolver = field(repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "provider_id",
+            require_non_empty("provider_id", self.provider_id),
+        )
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty("capability_name", self.capability_name),
+        )
+        validate_model_provider_account_catalog_resolver(self.resolver)
+
+    def resolve(self, query: Any, context: Any) -> Any:
+        return self.resolver(query, context)
+
+
 MemoryActiveGenerationPinResolver = Callable[[Any, Any], Any]
 
 
@@ -364,11 +401,22 @@ class PluginRuntimeLoadResult:
         repr=False,
         compare=False,
     )
+    _model_provider_account_catalog_resolvers: tuple[
+        ModelProviderAccountCatalogResolverReference, ...
+    ] = field(default=(), repr=False, compare=False)
 
     @property
     def agent_run_sequential_worker_facets(self) -> tuple[Any, ...]:
         """Private process-local facets; inspection projections always clear them."""
         return self._agent_run_sequential_worker_facets
+
+    @property
+    def model_provider_account_catalog_resolvers(
+        self,
+    ) -> tuple[ModelProviderAccountCatalogResolverReference, ...]:
+        """Private process-local catalog callbacks; inspection projections clear them."""
+
+        return self._model_provider_account_catalog_resolvers
 
 
 @dataclass(frozen=True)
@@ -470,6 +518,34 @@ def validate_model_provider_options_resolver(
         for parameter in parameters
     ):
         raise TypeError("model provider options resolver must accept exactly query and context.")
+
+
+def validate_model_provider_account_catalog_resolver(
+    resolver: ModelProviderAccountCatalogResolver,
+) -> None:
+    if not callable(resolver):
+        raise TypeError("model provider account catalog resolver must be callable.")
+    if inspect.iscoroutinefunction(resolver):
+        raise TypeError("model provider account catalog resolver must be synchronous.")
+    try:
+        signature = inspect.signature(resolver)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            "model provider account catalog resolver signature must be inspectable."
+        ) from exc
+    parameters = tuple(signature.parameters.values())
+    if len(parameters) != 2 or any(
+        parameter.kind
+        not in {
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        }
+        or parameter.default is not inspect.Parameter.empty
+        for parameter in parameters
+    ):
+        raise TypeError(
+            "model provider account catalog resolver must accept exactly query and context."
+        )
 
 
 def validate_memory_active_generation_pin_resolver(

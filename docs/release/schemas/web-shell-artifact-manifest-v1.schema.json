@@ -1,0 +1,380 @@
+{
+  "$comment": "The outer tar.gz digest is intentionally external and belongs to the compatibility record.",
+  "$defs": {
+    "browser": {
+      "additionalProperties": false,
+      "properties": {
+        "build": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "bundle_identifier": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "name": {"const": "safari"},
+        "safari_executable_sha256": {"$ref": "#/$defs/digest"},
+        "safari_info_plist_sha256": {"$ref": "#/$defs/digest"},
+        "safaridriver_binary_sha256": {"$ref": "#/$defs/digest"},
+        "safaridriver_version": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "safaridriver_version_output_sha256": {"$ref": "#/$defs/digest"},
+        "version": {"maxLength": 256, "minLength": 1, "type": "string"}
+      },
+      "required": [
+        "build",
+        "bundle_identifier",
+        "name",
+        "safari_executable_sha256",
+        "safari_info_plist_sha256",
+        "safaridriver_binary_sha256",
+        "safaridriver_version",
+        "safaridriver_version_output_sha256",
+        "version"
+      ],
+      "type": "object"
+    },
+    "digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "file_record": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "maxLength": 240,
+          "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+$",
+          "type": "string"
+        },
+        "sha256": {"$ref": "#/$defs/digest"},
+        "size": {"maximum": 33554432, "minimum": 0, "type": "integer"}
+      },
+      "required": ["path", "sha256", "size"],
+      "type": "object"
+    },
+    "legal_file": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/digest"},
+        "size": {"maximum": 33554432, "minimum": 0, "type": "integer"}
+      },
+      "required": ["path", "sha256", "size"],
+      "type": "object"
+    },
+    "npm_coordinate": {
+      "additionalProperties": false,
+      "properties": {
+        "implementation": {"const": "npm"},
+        "version": {"maxLength": 256, "minLength": 1, "type": "string"}
+      },
+      "required": ["implementation", "version"],
+      "type": "object"
+    },
+    "operating_system": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "name": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "version": {"maxLength": 256, "minLength": 1, "type": "string"}
+      },
+      "required": ["architecture", "name", "version"],
+      "type": "object"
+    },
+    "platform_runtime_coordinate": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "implementation": {"type": "string"},
+        "platform": {"maxLength": 256, "minLength": 1, "type": "string"},
+        "version": {"maxLength": 256, "minLength": 1, "type": "string"}
+      },
+      "required": ["architecture", "implementation", "platform", "version"],
+      "type": "object"
+    }
+  },
+  "$id": "https://branespace.ai/schemas/web-shell-artifact-manifest-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "version": {"maxLength": 256, "minLength": 1, "type": "string"}
+      },
+      "required": ["version"],
+      "type": "object"
+    },
+    "assets": {
+      "additionalProperties": false,
+      "properties": {
+        "file_count": {"maximum": 4096, "minimum": 1, "type": "integer"},
+        "files": {
+          "items": {"$ref": "#/$defs/file_record"},
+          "maxItems": 4096,
+          "minItems": 1,
+          "type": "array"
+        },
+        "total_bytes": {"maximum": 268435456, "minimum": 0, "type": "integer"},
+        "tree_sha256": {"$ref": "#/$defs/digest"}
+      },
+      "required": ["file_count", "files", "total_bytes", "tree_sha256"],
+      "type": "object"
+    },
+    "build": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "items": {"maxLength": 1024, "minLength": 1, "type": "string"},
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "dependency_sbom": {
+          "additionalProperties": false,
+          "properties": {
+            "format": {"const": "spdx-json-2.3"},
+            "path": {"const": "provenance/dependencies.spdx.json"},
+            "sha256": {"$ref": "#/$defs/digest"}
+          },
+          "required": ["format", "path", "sha256"],
+          "type": "object"
+        },
+        "node": {
+          "allOf": [
+            {"$ref": "#/$defs/platform_runtime_coordinate"},
+            {"properties": {"implementation": {"const": "node"}}}
+          ]
+        },
+        "npm": {"$ref": "#/$defs/npm_coordinate"},
+        "package_json_path": {"const": "provenance/package.json"},
+        "package_json_sha256": {"$ref": "#/$defs/digest"},
+        "package_lock_path": {"const": "provenance/package-lock.json"},
+        "package_lock_sha256": {"$ref": "#/$defs/digest"},
+        "qualified_build_receipt": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {
+                  "properties": {
+                    "path": {"const": "provenance/qualified-build-receipt.json"}
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "dependency_sbom",
+        "node",
+        "npm",
+        "package_json_path",
+        "package_json_sha256",
+        "package_lock_path",
+        "package_lock_sha256",
+        "qualified_build_receipt"
+      ],
+      "type": "object"
+    },
+    "integration_contract": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle_path": {"const": "docs/release/0.1.0rc1-web-shell-integration-v2.md"},
+        "id": {"const": "branespace.web_shell.integration.v2"},
+        "sha256": {"$ref": "#/$defs/digest"},
+        "version": {"const": 2}
+      },
+      "required": ["bundle_path", "id", "sha256", "version"],
+      "type": "object"
+    },
+    "legal": {
+      "additionalProperties": false,
+      "properties": {
+        "dependency_bundle_manifest": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {
+                  "properties": {
+                    "path": {
+                      "const": "provenance/dependency-legal-bundle-manifest.json"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "license": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {"properties": {"path": {"const": "legal/LICENSE"}}}
+              ]
+            }
+          ]
+        },
+        "copyright": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {"properties": {"path": {"const": "legal/COPYRIGHT"}}}
+              ]
+            }
+          ]
+        },
+        "licensing": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {"properties": {"path": {"const": "legal/LICENSING.md"}}}
+              ]
+            }
+          ]
+        },
+        "license_texts": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "additionalProperties": false,
+              "properties": {
+                "file_count": {"maximum": 4096, "minimum": 1, "type": "integer"},
+                "files": {
+                  "items": {"$ref": "#/$defs/file_record"},
+                  "maxItems": 4096,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "root": {"const": "legal/licenses"},
+                "tree_sha256": {"$ref": "#/$defs/digest"}
+              },
+              "required": ["file_count", "files", "root", "tree_sha256"],
+              "type": "object"
+            }
+          ]
+        },
+        "notice": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {"properties": {"path": {"const": "legal/NOTICE"}}}
+              ]
+            }
+          ]
+        },
+        "third_party_notices": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "allOf": [
+                {"$ref": "#/$defs/legal_file"},
+                {"properties": {"path": {"const": "legal/THIRD_PARTY_NOTICES"}}}
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "dependency_bundle_manifest",
+        "license",
+        "copyright",
+        "licensing",
+        "license_texts",
+        "notice",
+        "third_party_notices"
+      ],
+      "type": "object"
+    },
+    "schema_id": {"const": "branespace.web_shell_artifact_manifest.v1"},
+    "schema_version": {"const": 1},
+    "server": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "allOf": [
+                {"$ref": "#/$defs/file_record"},
+                {"properties": {"path": {"const": "_web_shell_artifact.py"}}}
+              ]
+            },
+            {
+              "allOf": [
+                {"$ref": "#/$defs/file_record"},
+                {"properties": {"path": {"const": "_web_shell_http.py"}}}
+              ]
+            },
+            {
+              "allOf": [
+                {"$ref": "#/$defs/file_record"},
+                {"properties": {"path": {"const": "server.py"}}}
+              ]
+            }
+          ],
+          "type": "array"
+        },
+        "path": {"const": "server.py"},
+        "runtime": {
+          "allOf": [
+            {"$ref": "#/$defs/platform_runtime_coordinate"},
+            {"properties": {"implementation": {"const": "cpython"}}}
+          ]
+        },
+        "source_sha256": {"$ref": "#/$defs/digest"},
+        "tree_sha256": {"$ref": "#/$defs/digest"}
+      },
+      "required": ["files", "path", "runtime", "source_sha256", "tree_sha256"],
+      "type": "object"
+    },
+    "source": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {"pattern": "^[0-9a-f]{40}$", "type": "string"}
+      },
+      "required": ["commit"],
+      "type": "object"
+    },
+    "support": {
+      "additionalProperties": false,
+      "properties": {
+        "browsers": {
+          "items": {"$ref": "#/$defs/browser"},
+          "maxItems": 1,
+          "minItems": 1,
+          "type": "array"
+        },
+        "operating_systems": {
+          "items": {"$ref": "#/$defs/operating_system"},
+          "maxItems": 1,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": ["browsers", "operating_systems"],
+      "type": "object"
+    }
+  },
+  "required": [
+    "artifact",
+    "assets",
+    "build",
+    "integration_contract",
+    "legal",
+    "schema_id",
+    "schema_version",
+    "server",
+    "source",
+    "support"
+  ],
+  "title": "Branespace Web Shell Artifact Manifest v1",
+  "type": "object"
+}

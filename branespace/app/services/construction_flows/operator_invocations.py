@@ -20,6 +20,7 @@ from branespace.kernel.domain.capabilities.contract_instances import (
 )
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionAdmissionReason,
+    ConstructionHandlerShape,
     ConstructionStageResultState,
     Sha256Digest,
 )
@@ -29,7 +30,10 @@ from .contracts import (
     _ConstructionSubjectSnapshot,
     _verify_subject_snapshot,
 )
-from .json_custody import _freeze_bounded_json_object
+from .json_custody import (
+    _ConstructionCustodyUnavailable,
+    _freeze_bounded_json_object,
+)
 from .operator_bindings import (
     _BoundConstructionOperator,
     _revalidate_construction_operator_binding,
@@ -91,15 +95,19 @@ def _invoke_bound_construction_operator(
 ) -> _ConstructionOperatorInvocationResult:
     """Invoke the exact sealed contextless handler once, with no fallback."""
 
-    if (
-        type(binding) is not _BoundConstructionOperator
-        or type(snapshot) is not _ConstructionSubjectSnapshot
-        or type(expected_subject_commitment) is not Sha256Digest
-        or type(runtime_scope) is not _ConstructionRuntimeScope
-        or snapshot.commitment != expected_subject_commitment
-        or not _snapshot_current(binding=binding, snapshot=snapshot)
-        or snapshot.commitment != expected_subject_commitment
-    ):
+    try:
+        invalid_invocation = (
+            type(binding) is not _BoundConstructionOperator
+            or type(snapshot) is not _ConstructionSubjectSnapshot
+            or type(expected_subject_commitment) is not Sha256Digest
+            or type(runtime_scope) is not _ConstructionRuntimeScope
+            or snapshot.commitment != expected_subject_commitment
+            or not _snapshot_current(binding=binding, snapshot=snapshot)
+            or snapshot.commitment != expected_subject_commitment
+        )
+    except BaseException:
+        return _result(ConstructionStageResultState.UNCERTAIN)
+    if invalid_invocation:
         return _result(ConstructionStageResultState.UNCERTAIN)
     codec = binding.codec
     try:
@@ -118,7 +126,13 @@ def _invoke_bound_construction_operator(
             encoded,
             budget=binding.validation_budget,
         )
-        request = _ConstructionOperatorRequestEnvelope(payload=encoded)
+        handler_shape = binding.stage.selection.operator.handler_shape
+        if handler_shape is ConstructionHandlerShape.IMMUTABLE_SUBJECT_TRANSFORM_V1:
+            request: object = _ConstructionOperatorRequestEnvelope(payload=encoded)
+        elif handler_shape is ConstructionHandlerShape.FROZEN_MAPPING_TRANSFORM_V1:
+            request = encoded
+        else:
+            raise ValueError
         # Complete every codec/canonicalization callback before entering the
         # scope. The exact reveal revalidation below is then the last callback
         # before the contextless provider handler.
@@ -126,7 +140,7 @@ def _invoke_bound_construction_operator(
             raise ValueError
         if snapshot.commitment != expected_subject_commitment:
             raise ValueError
-    except Exception:
+    except ValueError:
         return _result(ConstructionStageResultState.INVALID)
     except BaseException:
         return _result(ConstructionStageResultState.UNCERTAIN)
@@ -143,6 +157,8 @@ def _invoke_bound_construction_operator(
             return _ProviderCallResult(state=ConstructionStageResultState.UNCERTAIN)
         try:
             provider_return = binding._handler_callable(request)
+        except MemoryError:
+            return _ProviderCallResult(state=ConstructionStageResultState.UNCERTAIN)
         except Exception:
             return _ProviderCallResult(state=ConstructionStageResultState.FAILED)
         except BaseException:
@@ -166,7 +182,7 @@ def _invoke_bound_construction_operator(
                 response,
                 budget=binding.validation_budget,
             )
-        except Exception:
+        except ValueError:
             return _ProviderCallResult(state=ConstructionStageResultState.INVALID)
         except BaseException:
             return _ProviderCallResult(state=ConstructionStageResultState.UNCERTAIN)
@@ -187,7 +203,7 @@ def _invoke_bound_construction_operator(
         replacement = codec.decode_response(call.response)
         if not _snapshot_current(binding=binding, snapshot=replacement):
             raise ValueError
-    except Exception:
+    except ValueError:
         return _result(ConstructionStageResultState.INVALID)
     except BaseException:
         return _result(ConstructionStageResultState.UNCERTAIN)
@@ -208,6 +224,8 @@ def _snapshot_current(
             subject_contract=binding.plan.subject_contract,
             codec=binding.codec,
         )
+    except _ConstructionCustodyUnavailable:
+        raise
     except BaseException:
         return False
 

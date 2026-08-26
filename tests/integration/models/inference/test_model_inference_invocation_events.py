@@ -19,6 +19,9 @@ from branespace.app.services.models.inference.invocation_events import (
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_events_by_type
+from branespace.kernel.domain.agents.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -148,7 +151,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             payload = events[0].payload
             self.assertEqual(payload["terminal_reason"], MODEL_PROVIDER_FAILED_REASON)
             self.assertEqual(payload["provider_error_type"], MODEL_PROVIDER_ERROR_TYPE)
-            self.assertEqual(payload["provider_error_reason"], MODEL_PROVIDER_FAILED_REASON)
+            self.assertEqual(payload["provider_error_reason"], "provider_failed")
             self.assertIsNone(payload["response_error"])
             self.assertNotIn("raw_provider_response", str(payload))
             self.assertNotIn("RawProviderError", str(payload))
@@ -258,6 +261,41 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_model_event_types(
                 app_home,
                 [MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_FAILED_EVENT_TYPE],
+            )
+
+    def test_closed_provider_failure_code_agrees_in_generic_and_model_facts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(
+                Path(tmpdir),
+                provider_failure_code="authentication_failed",
+            )
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
+            self.assertEqual(
+                result.invocation_result.provider_error_reason,
+                "authentication_failed",
+            )
+            trace_events = read_events_by_type(
+                database_path(app_home),
+                event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
+            )
+            model_events = self.read_model_events(app_home)
+            self.assertEqual(len(trace_events), 1)
+            self.assertEqual(
+                trace_events[0].payload["provider_error_reason"],
+                "authentication_failed",
+            )
+            self.assertEqual(model_events[-1].payload["terminal_state"], "failed")
+            self.assertEqual(
+                model_events[-1].payload["terminal_reason"],
+                MODEL_PROVIDER_FAILED_REASON,
+            )
+            self.assertEqual(
+                model_events[-1].payload["provider_error_reason"],
+                "authentication_failed",
             )
 
     def test_scoped_model_response_invalid_records_started_and_response_invalid(self) -> None:

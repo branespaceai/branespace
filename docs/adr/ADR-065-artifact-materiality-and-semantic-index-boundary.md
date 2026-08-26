@@ -6,6 +6,12 @@ Date: 2026-06-29
 
 Accepted
 
+Amended by ADR-132 on 2026-08-21 to admit one bounded trusted-local import
+operation that creates the existing stable artifact, version, and exact-content
+relations using generic brane and relation events. Filename/media-type
+operation metadata remains non-canonical, and Agent attachment remains a
+separate profile contract.
+
 ## Context
 
 Artifacts are the material side of the brane space, not merely files attached

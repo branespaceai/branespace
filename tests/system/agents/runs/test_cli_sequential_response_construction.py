@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.cli.main import main, parse_args
-from branespace.app.cli.sequential_agent_runs import (
+from branespace.app.cli.sequential.sequential_agent_runs import (
     sequential_agent_run_prepare_request_from_args,
     sequential_agent_run_response_construction_selection_from_args,
 )
@@ -36,9 +36,9 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 from branespace.app.cli.main import main
-import branespace.app.cli.sequential_agent_runs as cli
+import branespace.app.cli.sequential.sequential_agent_runs as cli
 module = 'branespace.kernel.domain.agents.sequential_response_construction'
-runtime = 'branespace.app.cli.sequential_response_construction_runtime'
+runtime = 'branespace.app.cli.sequential.sequential_response_construction_runtime'
 sys.modules.pop(module, None)
 sys.modules.pop(runtime, None)
 stdout = io.StringIO()

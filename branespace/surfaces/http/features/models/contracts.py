@@ -36,3 +36,36 @@ class ModelProviderOptionsReader(Protocol):
         max_options: int,
     ) -> ModelProviderOptionsProjection:
         raise NotImplementedError
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderAccountModelProjection:
+    model_id: str
+    classification: str
+    owned_by: str | None
+    created_at: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelProviderAccountCatalogProjection:
+    state: str
+    reason: str | None
+    requested_provider_id: str
+    provider_id: str | None
+    provider_plugin_id: str | None
+    capability_name: str | None
+    provider_class: str | None
+    data_egress_class: str | None
+    connection_type_id: str | None
+    provider_artifact_digest: str | None
+    models: tuple[ProviderAccountModelProjection, ...]
+
+
+class ModelProviderAccountCatalogReader(Protocol):
+    def list_account_models(
+        self,
+        *,
+        provider_id: str,
+        max_models: int,
+    ) -> ModelProviderAccountCatalogProjection:
+        raise NotImplementedError

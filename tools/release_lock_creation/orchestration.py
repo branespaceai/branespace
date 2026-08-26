@@ -19,10 +19,12 @@ from tools.compatibility_lock import (
 )
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
+from tools.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.process import run_captured_process_text
 from tools.release_foundation.trusted_tools import sanitized_release_environment
 from tools.release_lock_creation.git_capture import (
+    CatalogCapture,
     ExactRepository,
     capture_catalogs,
     exact_clean_repository,
@@ -69,12 +71,20 @@ def create_compatibility_lock(
     output: Path,
     *,
     runtime_pin: str,
+    ollama_provider_repository: Path,
+    ollama_provider_pin: str,
+    openai_provider_repository: Path,
+    openai_provider_pin: str,
+    public_text_link_filter_repository: Path,
+    public_text_link_filter_pin: str,
     agentic_engine_repository: Path,
     agentic_engine_pin: str,
     memory_repository: Path,
     memory_pin: str,
     macos_computer_repository: Path,
     macos_computer_pin: str,
+    spatial_local_lexical_repository: Path,
+    spatial_local_lexical_pin: str,
     artifact_directory: Path,
     ollama_base_url: str,
     inference_model_id: str,
@@ -85,12 +95,20 @@ def create_compatibility_lock(
 
     capture_arguments = {
         "runtime_pin": runtime_pin,
+        "ollama_provider_repository": ollama_provider_repository,
+        "ollama_provider_pin": ollama_provider_pin,
+        "openai_provider_repository": openai_provider_repository,
+        "openai_provider_pin": openai_provider_pin,
+        "public_text_link_filter_repository": public_text_link_filter_repository,
+        "public_text_link_filter_pin": public_text_link_filter_pin,
         "agentic_engine_repository": agentic_engine_repository,
         "agentic_engine_pin": agentic_engine_pin,
         "memory_repository": memory_repository,
         "memory_pin": memory_pin,
         "macos_computer_repository": macos_computer_repository,
         "macos_computer_pin": macos_computer_pin,
+        "spatial_local_lexical_repository": spatial_local_lexical_repository,
+        "spatial_local_lexical_pin": spatial_local_lexical_pin,
         "artifact_directory": artifact_directory,
         "ollama_base_url": ollama_base_url,
         "inference_model_id": inference_model_id,
@@ -128,12 +146,20 @@ def create_compatibility_lock(
 def _capture_lock_snapshot(
     *,
     runtime_pin: str,
+    ollama_provider_repository: Path,
+    ollama_provider_pin: str,
+    openai_provider_repository: Path,
+    openai_provider_pin: str,
+    public_text_link_filter_repository: Path,
+    public_text_link_filter_pin: str,
     agentic_engine_repository: Path,
     agentic_engine_pin: str,
     memory_repository: Path,
     memory_pin: str,
     macos_computer_repository: Path,
     macos_computer_pin: str,
+    spatial_local_lexical_repository: Path,
+    spatial_local_lexical_pin: str,
     artifact_directory: Path,
     ollama_base_url: str,
     inference_model_id: str,
@@ -142,12 +168,20 @@ def _capture_lock_snapshot(
 ) -> LockSnapshot:
     repositories = _capture_repositories(
         runtime_pin=runtime_pin,
+        ollama_provider_repository=ollama_provider_repository,
+        ollama_provider_pin=ollama_provider_pin,
+        openai_provider_repository=openai_provider_repository,
+        openai_provider_pin=openai_provider_pin,
+        public_text_link_filter_repository=public_text_link_filter_repository,
+        public_text_link_filter_pin=public_text_link_filter_pin,
         agentic_engine_repository=agentic_engine_repository,
         agentic_engine_pin=agentic_engine_pin,
         memory_repository=memory_repository,
         memory_pin=memory_pin,
         macos_computer_repository=macos_computer_repository,
         macos_computer_pin=macos_computer_pin,
+        spatial_local_lexical_repository=spatial_local_lexical_repository,
+        spatial_local_lexical_pin=spatial_local_lexical_pin,
     )
     validate_release_inputs(runtime_pin=runtime_pin)
     source_roots = tuple(repository.root for repository in repositories.values())
@@ -159,6 +193,7 @@ def _capture_lock_snapshot(
         workspace = Path(temporary).resolve(strict=True)
         os.chmod(workspace, 0o700)
         catalogs = capture_catalogs(repositories, workspace=workspace)
+    _verify_provider_snapshot_coordinates(repositories, catalogs=catalogs)
     artifact_records, artifact_currentness = _capture_artifacts(
         artifacts_root,
         runtime_pin=runtime_pin,
@@ -229,15 +264,41 @@ def _capture_lock_snapshot(
 def _capture_repositories(
     *,
     runtime_pin: str,
+    ollama_provider_repository: Path,
+    ollama_provider_pin: str,
+    openai_provider_repository: Path,
+    openai_provider_pin: str,
+    public_text_link_filter_repository: Path,
+    public_text_link_filter_pin: str,
     agentic_engine_repository: Path,
     agentic_engine_pin: str,
     memory_repository: Path,
     memory_pin: str,
     macos_computer_repository: Path,
     macos_computer_pin: str,
+    spatial_local_lexical_repository: Path,
+    spatial_local_lexical_pin: str,
 ) -> dict[str, ExactRepository]:
     values = (
         ("core", "branespace", REPOSITORY_ROOT, runtime_pin),
+        (
+            "ollama_provider",
+            "provider.ollama",
+            ollama_provider_repository,
+            ollama_provider_pin,
+        ),
+        (
+            "openai_provider",
+            "provider.openai",
+            openai_provider_repository,
+            openai_provider_pin,
+        ),
+        (
+            "public_text_link_filter",
+            "provider.public_text_link_filter",
+            public_text_link_filter_repository,
+            public_text_link_filter_pin,
+        ),
         ("agentic_engine", "agentic_engine", agentic_engine_repository, agentic_engine_pin),
         ("memory", "memory", memory_repository, memory_pin),
         (
@@ -245,6 +306,12 @@ def _capture_repositories(
             "agentic_computer_resource_local",
             macos_computer_repository,
             macos_computer_pin,
+        ),
+        (
+            "spatial_local_lexical",
+            "spatial.local_lexical",
+            spatial_local_lexical_repository,
+            spatial_local_lexical_pin,
         ),
     )
     repositories = {
@@ -260,6 +327,33 @@ def _capture_repositories(
     if len(set(roots)) != len(roots) or _paths_overlap(roots):
         raise ReleaseValidationError("release source repositories must be distinct and disjoint")
     return repositories
+
+
+def _verify_provider_snapshot_coordinates(
+    repositories: dict[str, ExactRepository],
+    *,
+    catalogs: CatalogCapture,
+) -> None:
+    core = repositories["core"]
+    for snapshot, repository_role, plugin_role in (
+        ("provider.ollama", "ollama_provider", "ollama"),
+        ("provider.openai", "openai_provider", "openai"),
+    ):
+        provider = repositories[repository_role]
+        coordinates = verify_provider_snapshot_provenance(
+            runtime_repository=core.root,
+            runtime_pin=core.commit,
+            snapshot=snapshot,
+            provider_repository=provider.root,
+            provider_pin=provider.commit,
+        ).public_mapping()
+        plugin = catalogs.plugins.get(plugin_role)
+        if type(plugin) is not dict or any(
+            plugin.get(name) != value for name, value in coordinates.items()
+        ):
+            raise ReleaseValidationError(
+                "provider snapshot provenance differs from its release catalog coordinate"
+            )
 
 
 def _capture_dependency_locks(core: ExactRepository) -> dict[str, object]:

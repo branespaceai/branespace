@@ -120,6 +120,71 @@ def read_latest_event_sequence(path: Path) -> int:
     return int(row["latest_sequence"])
 
 
+def read_latest_event_sequence_by_types(
+    path: Path,
+    *,
+    event_types: tuple[str, ...],
+) -> int:
+    """Read only the latest cursor for a closed event-type vocabulary."""
+
+    if not event_types:
+        return 0
+    normalized_event_types = tuple(
+        require_non_empty("event_type", event_type) for event_type in event_types
+    )
+    placeholders = ", ".join("?" for _ in normalized_event_types)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            row = connection.execute(
+                f"""
+                SELECT COALESCE(MAX(sequence), 0) AS latest_sequence
+                FROM events
+                WHERE event_type IN ({placeholders})
+                """,
+                normalized_event_types,
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
+    return int(row["latest_sequence"])
+
+
+def read_latest_plugin_event_sequence_by_types(
+    path: Path,
+    *,
+    event_types: tuple[str, ...],
+    plugin_id: str,
+) -> int:
+    """Read only the latest cursor for one plugin's closed event vocabulary."""
+
+    if not event_types:
+        return 0
+    normalized_event_types = tuple(
+        require_non_empty("event_type", event_type) for event_type in event_types
+    )
+    normalized_plugin_id = require_non_empty("plugin_id", plugin_id)
+    placeholders = ", ".join("?" for _ in normalized_event_types)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            row = connection.execute(
+                f"""
+                SELECT COALESCE(MAX(sequence), 0) AS latest_sequence
+                FROM events
+                WHERE event_type IN ({placeholders})
+                  AND json_extract(payload_json, '$.plugin_id') = ?
+                """,
+                (*normalized_event_types, normalized_plugin_id),
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
+    return int(row["latest_sequence"])
+
+
 def read_events_after(
     path: Path,
     *,

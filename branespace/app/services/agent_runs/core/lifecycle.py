@@ -24,6 +24,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_JOB_TYPE,
     AGENT_RUN_MOVE_TYPE,
+    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
@@ -86,6 +87,7 @@ def initialize_agent_run_lifecycle(
     agent_authority_scope_digest: str,
     model_authority_scope_digest: str,
     initiator: AgentRunInitiator | None = None,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
 ) -> AgentRunInitializationResult:
     resolved_initiator = _resolve_initiator(
         initiator=initiator,
@@ -99,6 +101,7 @@ def initialize_agent_run_lifecycle(
             agent_provider_plugin_id=agent_provider_plugin_id,
             binding_digest=binding_digest,
             agent_authority_scope_digest=agent_authority_scope_digest,
+            execution_profile=execution_profile,
         )
         move_payload = agent_run_move_metadata_payload(
             agent_run_invocation_id=agent_run_invocation_id,
@@ -109,6 +112,7 @@ def initialize_agent_run_lifecycle(
             selected_model_id=selected_model_id,
             binding_digest=binding_digest,
             model_authority_scope_digest=model_authority_scope_digest,
+            execution_profile=execution_profile,
         )
     except Exception:
         return AgentRunInitializationResult(
@@ -251,7 +255,7 @@ def _validate_agent_run_lifecycle_payload_pair(
     if not isinstance(job_payload, Mapping):
         raise ValueError("agent Job payload is invalid.")
     execution_profile = job_payload.get("execution_profile")
-    if execution_profile == AGENT_RUN_EXECUTION_PROFILE:
+    if execution_profile in AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES:
         parsed_job = parse_agent_run_job_metadata_payload(job_payload)
         parsed_move = parse_agent_run_move_metadata_payload(move_payload)
     elif execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:

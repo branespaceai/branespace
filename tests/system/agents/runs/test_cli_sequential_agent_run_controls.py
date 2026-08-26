@@ -19,8 +19,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.cli import sequential_agent_run_runtime as runtime_module
-from branespace.app.cli import sequential_agent_runs as cli_module
+from branespace.app.cli.sequential import sequential_agent_run_runtime as runtime_module
+from branespace.app.cli.sequential import sequential_agent_runs as cli_module
 from branespace.app.services.agent_runs.sequential.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
 )

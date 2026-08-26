@@ -19,6 +19,9 @@ from branespace.kernel.domain.models.model_inference import (
     validate_model_infer_request_payload,
     validate_model_infer_response_payload,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+)
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
@@ -40,9 +43,7 @@ from tests.support.models.inference_contract_vectors import (
     _root_json_type_matrix,
     _text_block,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
-
-PLUGIN_ROOT = PROJECT_ROOT / "plugins"
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 
 CORE_MODELS_PLUGIN_ID = "ai.branespace.core.models"
 
@@ -62,13 +63,43 @@ MODEL_RESPONSE_SCHEMA_DIGEST = (
 class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.discovery = discover_source_plugins([PLUGIN_ROOT])
+        cls.discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         cls.catalog = DeclaredCapabilityContractCatalog.from_source_records(cls.discovery.records)
         cls.package = next(
             package
             for package in cls.catalog.packages()
             if package.declared_steward_plugin_id == CORE_MODELS_PLUGIN_ID
             and package.contract_id == "model.infer.v1"
+        )
+        cls.contextual_package = next(
+            package
+            for package in cls.catalog.packages()
+            if package.declared_steward_plugin_id == CORE_MODELS_PLUGIN_ID
+            and package.contract_id == "model.infer.contextual.v1"
+        )
+
+    def test_contextual_package_is_additive_and_both_provider_fixtures_reference_it(
+        self,
+    ) -> None:
+        self.assertEqual(
+            self.contextual_package.contract_digest,
+            MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+        )
+        references = tuple(
+            reference
+            for reference in self.catalog.references()
+            if reference.contract_id == "model.infer.contextual.v1"
+        )
+        self.assertEqual(
+            [reference.declaring_plugin_id for reference in references],
+            ["ai.branespace.provider.ollama", "ai.branespace.provider.openai"],
+        )
+        self.assertTrue(all(reference.reference_resolved for reference in references))
+        self.assertTrue(
+            all(
+                reference.declared_contract_digest == MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST
+                for reference in references
+            )
         )
 
     def test_repository_package_and_provider_references_use_literal_digests(self) -> None:
@@ -95,16 +126,8 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
             )
         )
         manifests_by_id = {record.manifest.id: record.manifest for record in self.discovery.records}
-        self.assertEqual(manifests_by_id["ai.branespace.provider.ollama"].version, "0.1.9")
-        self.assertEqual(manifests_by_id["ai.branespace.provider.openai"].version, "0.1.6")
-        self.assertEqual(
-            manifests_by_id["ai.branespace.provider.ollama"].runtime_artifacts,
-            ("branespace_ollama_http_transport.py", "ollama_provider.py"),
-        )
-        self.assertEqual(
-            manifests_by_id["ai.branespace.provider.openai"].runtime_artifacts,
-            ("branespace_openai_http_transport.py", "openai_provider.py"),
-        )
+        self.assertEqual(manifests_by_id["ai.branespace.provider.ollama"].version, "0.1.11")
+        self.assertEqual(manifests_by_id["ai.branespace.provider.openai"].version, "0.1.12")
 
     def test_core_models_is_a_steward_and_not_a_source_provider(self) -> None:
         core_models = next(
@@ -113,7 +136,7 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
             if record.manifest.id == CORE_MODELS_PLUGIN_ID
         )
         capability_catalog = CapabilityCatalog.from_manifests([core_models])
-        self.assertEqual(core_models.version, "0.1.2")
+        self.assertEqual(core_models.version, "0.1.3")
         self.assertEqual(core_models.entrypoints, {})
         self.assertEqual(core_models.capabilities.provides, ())
         self.assertEqual(capability_catalog.providers_for("model.infer"), ())

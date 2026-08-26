@@ -9,7 +9,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -56,7 +56,15 @@ from tools.release_support.identity import DEV_LOCK_SHA256, DEV_LOCKED_VERSIONS
 from tools.repository_paths import REPOSITORY_ROOT
 
 PIN = "a" * 40
-OTHER_PINS = ("b" * 40, "c" * 40, "d" * 40)
+OTHER_PINS = (
+    "b" * 40,
+    "c" * 40,
+    "d" * 40,
+    "e" * 40,
+    "f" * 40,
+    "1" * 40,
+    "2" * 40,
+)
 GATE_ID = "adr_corpus"
 ARTIFACT_GATE_ID = "artifact_install_smoke"
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
@@ -134,7 +142,7 @@ class DirectGateRunnerTests(unittest.TestCase):
                     run_direct_acceptance_gate(**fixture.arguments)
                 self.assertEqual(list(fixture.evidence.iterdir()), [])
 
-    def test_external_gate_environment_binds_only_the_exact_core_runtime(self) -> None:
+    def test_repository_owned_verifier_gate_environment_suppresses_core_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RunnerFixture(
                 Path(temporary),
@@ -164,9 +172,8 @@ class DirectGateRunnerTests(unittest.TestCase):
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
 
-            expected = str(REPOSITORY_ROOT.resolve(strict=True))
-            self.assertEqual(observed["BRANESPACE_CORE_ROOT"], expected)
-            self.assertEqual(observed["BRANESPACE_REPO"], expected)
+            self.assertNotIn("BRANESPACE_CORE_ROOT", observed)
+            self.assertNotIn("BRANESPACE_REPO", observed)
             self.assertEqual(
                 observed["BRANESPACE_AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER"],
                 "5",
@@ -189,6 +196,191 @@ class DirectGateRunnerTests(unittest.TestCase):
                 )
             self.assertEqual(quiet_environment, {})
             self.assertEqual(quiet_warning.getvalue(), "")
+
+            roles = RolePaths(
+                core_runtime=REPOSITORY_ROOT.resolve(strict=True),
+                ollama_provider=Path("/locked/ollama"),
+                openai_provider=Path("/locked/openai"),
+                public_text_link_filter=Path("/locked/public-text"),
+                spatial_local_lexical=Path("/locked/spatial"),
+                agentic_engine=Path("/locked/agentic"),
+                memory=Path("/locked/memory"),
+                macos_computer=Path("/locked/computer"),
+            )
+            self.assertEqual(
+                roles.pinned_roles(
+                    gate_id="agentic_engine_test_suite",
+                    working_role="agentic_engine",
+                    final_gate=False,
+                ),
+                (
+                    "core_runtime",
+                    "agentic_engine",
+                    "openai_provider",
+                    "ollama_provider",
+                ),
+            )
+            ambient = {
+                "PATH": "/usr/bin:/bin",
+                "BRANESPACE_CORE_COMMIT": "ambient",
+                "BRANESPACE_CORE_ROOT": "/ambient/core",
+                "BRANESPACE_REPO": "/ambient/repository",
+                "PYTHONHOME": "/ambient/python-home",
+                "PYTHONPATH": "/ambient/python-path",
+            }
+            for gate_id, working_role in (
+                ("agentic_engine_test_suite", "agentic_engine"),
+                ("macos_computer_test_suite", "macos_computer"),
+                ("memory_test_suite", "memory"),
+            ):
+                with self.subTest(gate_id=gate_id):
+                    child = release_gates._gate_process_environment(
+                        ambient,
+                        gate_id=gate_id,
+                        roles=roles,
+                        working_role=working_role,
+                    )
+                    self.assertEqual(child, {"PATH": "/usr/bin:/bin"})
+            ordinary = release_gates._gate_process_environment(
+                ambient,
+                gate_id="ordinary_external_suite",
+                roles=roles,
+                working_role="memory",
+            )
+            exact_core = str(roles.core_runtime)
+            self.assertEqual(ordinary["BRANESPACE_CORE_ROOT"], exact_core)
+            self.assertEqual(ordinary["BRANESPACE_REPO"], exact_core)
+
+    def test_repository_owned_verifier_gates_use_installed_core_and_keep_pins_current(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "ollama_provider_test_suite",
+                "ollama_provider",
+                "ollama_provider_repository",
+                OTHER_PINS[0],
+            ),
+            (
+                "openai_provider_test_suite",
+                "openai_provider",
+                "openai_provider_repository",
+                OTHER_PINS[1],
+            ),
+            (
+                "memory_test_suite",
+                "memory",
+                "memory_repository",
+                OTHER_PINS[4],
+            ),
+        )
+        for gate_id, role, repository_argument, expected_pin in cases:
+            with self.subTest(gate_id=gate_id), tempfile.TemporaryDirectory() as temporary:
+                fixture = _RunnerFixture(
+                    Path(temporary),
+                    gate_id=gate_id,
+                    working_role=role,
+                )
+                artifacts = fixture.root / "artifacts"
+                artifacts.mkdir()
+                fixture.arguments["artifact_directory"] = artifacts
+                base_home = fixture.root / "base-home"
+                base_environment = {
+                    "HOME": str(base_home),
+                    "PATH": "/usr/bin:/bin",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "BRANESPACE_CORE_ROOT": "/ambient/core",
+                    "BRANESPACE_REPO": "/ambient/repository",
+                }
+                installed_python = fixture.root / "artifact-python"
+                qualified = Mock(python=Path(sys.executable).absolute())
+                installed = Mock(python=installed_python)
+                materialized = fixture.root / f"materialized-{role}"
+                materialize = Mock(return_value=materialized)
+                repository_current = Mock()
+                checkout_current = Mock()
+                artifact_snapshot = Mock()
+                run = Mock()
+
+                with (
+                    _patched_runner(fixture.snapshot, run_process=run),
+                    patch(
+                        "tools.release_support.gates.sanitized_environment",
+                        return_value=base_environment,
+                    ),
+                    patch(
+                        "tools.release_support.gates.require_repositories_current",
+                        repository_current,
+                    ),
+                    patch(
+                        "tools.release_gate_runner.source_custody.require_repository_pin",
+                        checkout_current,
+                    ),
+                    patch(
+                        "tools.release_support.gates.materialize_pinned_checkout",
+                        materialize,
+                    ),
+                    patch(
+                        "tools.release_support.gates.inspect_core_artifacts",
+                        return_value=artifact_snapshot,
+                    ),
+                    patch("tools.release_support.gates.validate_core_artifacts_current"),
+                    patch(
+                        "tools.release_support.gates.qualified_dev_environment",
+                        return_value=nullcontext(qualified),
+                    ) as dev_environment,
+                    patch(
+                        "tools.release_support.gates.qualified_artifact_dev_environment",
+                        return_value=nullcontext(installed),
+                    ) as artifact_environment,
+                ):
+                    run_direct_acceptance_gate(**fixture.arguments)
+
+                run.assert_called_once()
+                process_call = run.call_args
+                self.assertEqual(
+                    process_call.args[0],
+                    (
+                        str(installed_python),
+                        "-I",
+                        "-B",
+                        "scripts/verify.py",
+                        "--installed-core",
+                    ),
+                )
+                self.assertEqual(process_call.kwargs["cwd"], materialized)
+                process_environment = process_call.kwargs["environment"]
+                self.assertNotIn("BRANESPACE_CORE_ROOT", process_environment)
+                self.assertNotIn("BRANESPACE_REPO", process_environment)
+                self.assertEqual(process_environment["HOME"], str(base_home))
+                materialize.assert_called_once_with(
+                    fixture.arguments[repository_argument],
+                    expected_commit=expected_pin,
+                    role=role,
+                    workspace=base_home,
+                    environment=base_environment,
+                )
+                self.assertGreaterEqual(repository_current.call_count, 2)
+                for current_call in repository_current.call_args_list:
+                    self.assertEqual(
+                        current_call.kwargs["role_names"],
+                        ("core_runtime", role),
+                    )
+                    self.assertEqual(current_call.kwargs["runtime_pin"], PIN)
+                self.assertGreaterEqual(checkout_current.call_count, 1)
+                for current_call in checkout_current.call_args_list:
+                    self.assertEqual(current_call.args, (materialized,))
+                    self.assertEqual(current_call.kwargs["expected"], expected_pin)
+                    self.assertEqual(current_call.kwargs["environment"], base_environment)
+                dev_environment.assert_called_once_with(fixture.wheelhouse)
+                artifact_environment.assert_called_once_with(
+                    runtime_pin=PIN,
+                    dependency_wheelhouse=fixture.wheelhouse,
+                    artifact_directory=artifacts,
+                    root=base_home,
+                    qualified=qualified,
+                )
+                installed.require_current.assert_called()
 
     def test_foreign_target_collision_is_never_deleted_or_executed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -567,6 +759,10 @@ class DirectGateExecutionTests(unittest.TestCase):
                 release_gates._require_distinct_input_roots(
                     roles=RolePaths(
                         root / "core",
+                        root / "ollama",
+                        root / "openai",
+                        root / "public-text-link-filter",
+                        root / "spatial-local-lexical",
                         root / "agentic",
                         root / "memory",
                         root / "computer",
@@ -610,11 +806,13 @@ class DirectGateExecutionTests(unittest.TestCase):
             patch.object(foundation_process.subprocess, "Popen", side_effect=stalled),
             patch.object(
                 foundation_process,
-                "_terminate_process_group",
+                "_abort_retained_process",
                 side_effect=lambda *args, **kwargs: cleaned.set(),
             ),
         ):
-            with self.assertRaisesRegex(ReleaseValidationError, "timed out"):
+            with self.assertRaisesRegex(
+                ReleaseValidationError, "process acquisition outcome is unknown"
+            ):
                 run_captured_process_bytes(
                     ("/qualified/git",),
                     cwd=Path("/tmp"),
@@ -739,8 +937,8 @@ class DirectGatePublicationTests(unittest.TestCase):
                 os.close(descriptor)
             self.assertEqual(list(root.iterdir()), [])
 
-    def test_exact_45_inventory_and_future_interval_are_enforced(self) -> None:
-        names = tuple(f"gate_{index:02d}" for index in range(45))
+    def test_exact_47_other_evidence_inventory_and_future_interval_are_enforced(self) -> None:
+        names = tuple(f"gate_{index:02d}" for index in range(47))
         all_names = (*names, FINAL_GATE_ID)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve() / "evidence"
@@ -764,7 +962,7 @@ class DirectGatePublicationTests(unittest.TestCase):
                         lock={},
                         procedures={},
                     )
-                self.assertEqual(len(inventory.records), 45)
+                self.assertEqual(len(inventory.records), 47)
             finally:
                 os.close(descriptor)
 
@@ -799,7 +997,18 @@ class _RunnerFixture:
         self.wheelhouse.mkdir(mode=0o700)
         self.lock = self.root / "compatibility-lock.json"
         self.lock.write_bytes(b"{}\n")
-        repositories = [self.root / name for name in ("agentic", "memory", "computer")]
+        repositories = [
+            self.root / name
+            for name in (
+                "ollama",
+                "openai",
+                "public-text-link-filter",
+                "agentic",
+                "memory",
+                "computer",
+                "spatial-local-lexical",
+            )
+        ]
         for repository in repositories:
             repository.mkdir()
         self.snapshot = _snapshot(gate_id, working_role=working_role)
@@ -812,9 +1021,13 @@ class _RunnerFixture:
             "runtime_pin": PIN,
             "runtime_python": Path(sys.executable),
             "external_python": Path(sys.executable),
-            "agentic_engine_repository": repositories[0],
-            "memory_repository": repositories[1],
-            "macos_computer_repository": repositories[2],
+            "ollama_provider_repository": repositories[0],
+            "openai_provider_repository": repositories[1],
+            "public_text_link_filter_repository": repositories[2],
+            "agentic_engine_repository": repositories[3],
+            "memory_repository": repositories[4],
+            "macos_computer_repository": repositories[5],
+            "spatial_local_lexical_repository": repositories[6],
         }
 
 
@@ -850,7 +1063,7 @@ def _patched_runner(
         )
     )
     stack.enter_context(patch("tools.release_support.gates.require_repositories_current"))
-    stack.enter_context(patch("tools.release_support.gates.require_repository_pin"))
+    stack.enter_context(patch("tools.release_gate_runner.source_custody.require_repository_pin"))
     stack.enter_context(
         patch(
             "tools.release_support.gates.materialize_pinned_checkout",
@@ -883,9 +1096,13 @@ def _lock_fixture() -> dict[str, object]:
         },
         "source_pins": {
             "core": {"commit": PIN},
-            "agentic_engine": {"commit": OTHER_PINS[0]},
-            "memory": {"commit": OTHER_PINS[1]},
-            "macos_computer_resource": {"commit": OTHER_PINS[2]},
+            "ollama_provider": {"commit": OTHER_PINS[0]},
+            "openai_provider": {"commit": OTHER_PINS[1]},
+            "public_text_link_filter": {"commit": OTHER_PINS[2]},
+            "agentic_engine": {"commit": OTHER_PINS[3]},
+            "memory": {"commit": OTHER_PINS[4]},
+            "macos_computer_resource": {"commit": OTHER_PINS[5]},
+            "spatial_local_lexical": {"commit": OTHER_PINS[6]},
         },
         "operator_documents": {
             "acceptance_procedure_registry": {
@@ -912,9 +1129,13 @@ def _procedures_fixture(
         command = (
             "{runtime_python} -I -S -B tools/release.py verify-clean-pins "
             "--runtime-pin {runtime_pin} --compatibility-lock {compatibility_lock} "
+            "--ollama-provider-repository {ollama_provider_repository} "
+            "--openai-provider-repository {openai_provider_repository} "
+            "--public-text-link-filter-repository {public_text_link_filter_repository} "
             "--agentic-engine-repository {agentic_engine_repository} "
             "--memory-repository {memory_repository} "
             "--macos-computer-repository {macos_computer_repository}"
+            " --spatial-local-lexical-repository {spatial_local_lexical_repository}"
         )
     elif gate_id == ARTIFACT_GATE_ID:
         command = (
@@ -922,6 +1143,12 @@ def _procedures_fixture(
             "--runtime-pin {runtime_pin} "
             "--dependency-wheelhouse {dependency_wheelhouse} {artifact_directory}"
         )
+    elif gate_id in {
+        "memory_test_suite",
+        "ollama_provider_test_suite",
+        "openai_provider_test_suite",
+    }:
+        command = "{installed_python} -I -B scripts/verify.py --installed-core"
     return {
         "procedures": {
             gate_id: {

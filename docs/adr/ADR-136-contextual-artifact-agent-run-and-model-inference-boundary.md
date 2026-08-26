@@ -1,0 +1,225 @@
+# ADR-136: Contextual Artifact Agent Run And Model Inference Boundary
+
+Date: 2026-08-23
+
+## Status
+
+Accepted
+
+Accepted on 2026-08-23 after the owner required imported files and images to
+be usable by durable Agentic session turns rather than remaining display-only
+local artifacts.
+
+Amends: ADR-004, ADR-071, ADR-079, ADR-081, ADR-116, ADR-132, ADR-134
+
+Builds on ADR-042, ADR-065, ADR-088, ADR-103, ADR-105, ADR-126, and ADR-127.
+
+Amended by ADR-138 on 2026-08-24 to admit the distinct
+`agent.run.single_move.conversation_history.contextual.v1` profile. It combines
+agent-owned earlier completed text turns with only the current turn's unchanged
+attachment selection and egress rules, while requiring ADR-138's separate
+history-egress grant. The existing contextual profile remains unchanged, and
+no prior attachment is admitted.
+
+Facade alignment recorded on 2026-08-25: external providers use only the exact
+closed `branespace.plugin_api.contracts.models.infer_contextual_v1` aliases
+admitted by ADR-004. That import surface grants no artifact access,
+materialization, egress authority, routing, compatibility, or native encoding
+correctness.
+
+## Context
+
+ADR-132 admits bounded local artifact import but deliberately keeps the two
+existing Agent Run profiles text-only. ADR-134 then admits durable background
+session turns only for `agent.run.single_move.model_only.v1`. The product Shell
+can therefore import and preview a selected file but must reject the turn,
+because no accepted contract defines which exact artifact version may leave
+local storage, how Core verifies and materializes it, or how a provider receives
+it.
+
+Changing `agent.run.request.v1` or `model.infer.request.v1` in place would make
+existing provider, authority, and conformance claims false. Passing a browser
+blob, host path, or unverified object id directly to a provider would bypass
+artifact truth and model-egress policy.
+
+The architecture admission gate is met. Durable Web Shell and CLI sessions are
+concrete consumers; exact-version selection, materialization custody, provider
+compatibility, egress confirmation, and recovery are long-lived cross-boundary
+choices; widening v1, a new exact profile, provider-specific uploads, and
+continued deferral are materially different alternatives; and the governing
+artifact, model, Agent Run, session, provider, and authority owners are known.
+
+## Decision
+
+Branespace admits one additive attachment-aware Agent Run profile:
+
+```text
+agent.run.single_move.contextual.v1
+```
+
+It retains the one Job, one Run, one Move, and at most one bound leaf-model
+attempt of ADR-116. It changes only the accepted input and bound model contract.
+The existing `agent.run.single_move.model_only.v1`, its request bytes, bindings,
+authority digests, provider requirements, and behavior remain unchanged.
+
+The new profile accepts `agent.run.contextual.request.v1`, containing non-empty
+text goal blocks and an ordered, bounded tuple of artifact-version selectors.
+Selectors contain identities and bounded display metadata, never material
+bytes, a host path, a secret, or a provider upload handle.
+
+The profile binds one provider that explicitly declares the contextual Agent
+Run requirement and one terminal model provider that explicitly claims the
+new contract:
+
+```text
+model.infer.contextual.v1
+```
+
+That contract uses `model.infer.request.contextual.v1` and the unchanged public
+`model.infer.response.v1`. Its request contains text plus host-materialized
+artifact blocks. Reusing the response schema does not make either request
+contract interchangeable.
+
+### Durable Turn Attachment Selection
+
+One accepted contextual turn creates one relation per selected artifact:
+
+```text
+core.conversation.turn.input_artifact_version
+  turn     -> core.conversation.turn brane
+  artifact -> core.artifact brane
+  version  -> core.artifact.version brane
+  content  -> exact content object
+```
+
+The positions are the submitted order. Core proves the existing
+`core.artifact.has_version` and `core.artifact.has_content_object` graph before
+turn acceptance. The accepted event and rebuildable turn projection retain the
+exact four identities, position, content size, normalized display name, and
+declared media type. They retain no bytes or path.
+
+The first contract accepts at most eight attachments and at most 16 MiB of
+exact material in aggregate. Every selected content object must still match
+its SHA-256 identity and claimed size. Duplicate positions or repeated exact
+version identities are rejected.
+
+Direct and compatibility submissions continue to select the existing
+text-only or contextual profile explicitly. Ordinary ADR-134 session turns
+select ADR-138's history model-only profile without attachments and its history
+contextual profile with one or more current attachment selectors. The latter
+reuses this decision's exact current-turn selection, confirmation,
+materialization, compatibility, and egress contract. Neither profile admits a
+prior-turn attachment. Core does not silently discard attachments or fall back
+to another execution profile.
+
+### Explicit Recipient And Egress Confirmation
+
+The local presenter shows the selected profile, exact model provider, model,
+and attachment chips before submission. A contextual turn command must carry a
+positive attachment-egress confirmation bound into its idempotency digest and
+accepted event. The confirmation means only that this turn may disclose the
+selected exact material to the selected exact model provider under its current
+authority and connection. It is not a reusable grant and does not authorize a
+different provider, model, version, turn, tool, computer resource, or retry.
+
+Local providers use the same explicit submission semantics even when their
+registered data-egress class is local. A cloud provider still requires the
+existing exact model authority; the turn confirmation never replaces it.
+
+For ADR-138's combined history contextual profile, current-turn attachment
+confirmation also never replaces
+`agent.run.conversation_history_egress_authority_scope.v1`. Core requires the
+unchanged leaf-model grant, the distinct history grant, and the exact
+current-turn attachment confirmation before materializing their respective
+inputs. Revocation or mismatch fails closed; Core does not omit one input class
+or switch to either older profile.
+
+### Core-Owned Verification And Materialization
+
+The Shell sends selectors, never content bytes, with the turn submission. Core
+revalidates the artifact/version/content graph, object digest, size, current
+provider binding, contextual contract claim, exact model authority, and turn
+confirmation after dispatch claim and immediately before provider custody.
+
+Only then may Core read the bounded object and construct the transient
+`model.infer.request.contextual.v1`. Each material block contains the sealed
+identities, normalized media type and display name, and base64 of the exact
+bytes. Material blocks exist only in operation-scoped memory. They are excluded
+from event payloads, traces, logs, settings, errors, and durable projections.
+The provider receives no object-store path or ambient read capability.
+
+An implementation may avoid base64 copying behind the same exact contract only
+after proving identical custody and bounds; it may not replace the selector
+with a provider-owned upload id as canonical truth.
+
+### Provider Encoding And Compatibility
+
+Provider plugins translate the closed contextual request into their native
+multimodal API. Compatibility is explicit and content-type-specific:
+
+- an OpenAI-compatible implementation may encode supported images as image
+  input and supported documents as file input;
+- an Ollama-compatible implementation may encode only image media types that
+  its selected model and API accept; and
+- an enterprise provider may implement its own encoding while claiming the
+  same exact contract and preserving the sealed identities.
+
+Unsupported media, model incompatibility, malformed provider output, or a
+changed contract claim fails the turn before claiming success. No provider may
+silently replace an attachment with its filename, omit it, or describe it as
+consumed when it was not transmitted.
+
+External provider artifacts import contextual contract objects only through
+`branespace.plugin_api.contracts.models.infer_contextual_v1`. The leaf exposes
+exact aliases and closed material bounds, not an artifact reader, object-store
+handle, materializer, connection, secret, authority, route, or generic
+invocation surface. Import success alone proves no compatibility, disclosure
+admission, native encoding correctness, or successful materialization.
+
+### Lifecycle And Recovery
+
+Queued contextual turns are reload-safe because their selectors and local
+objects are durable. A restarted worker revalidates and rematerializes them
+before a first dispatch. Once provider custody may have begun, ADR-134's
+`running -> outcome_unknown` crash rule remains unchanged; Core does not replay
+the external call automatically.
+
+Cancellation fences output publication but does not retract bytes already
+sent. Operation-scoped material buffers and provider request bodies are
+released when the attempt settles. The original contextual profile creates no
+history context. ADR-138's separate combined profile adds only bounded earlier
+text through its restricted source; it does not add prior attachments. Neither
+profile creates a provider file-retention claim, remote deletion guarantee,
+resumable upload, automatic retry, or computer-resource materialization.
+
+## Alternatives Rejected
+
+### Widen The Existing Text-Only Schemas
+
+Existing exact contracts and authority scopes would acquire new egress meaning
+without a new identity.
+
+### Send Browser Blobs Or Paths Directly
+
+That bypasses durable artifact selection, Core verification, reload recovery,
+and provider authority.
+
+### Treat Clicking Send As Ambient Future Consent
+
+Consent must be bound to the exact turn, recipient, model selection, and
+artifact versions, not retained as a browser-global flag.
+
+### Let Every Provider Guess How To Handle Every File
+
+Provider and model compatibility is real. Silent omission would produce a
+successful-looking answer to a different request.
+
+## Consequences
+
+Durable Agentic session turns can consume exact imported images and files while
+preserving local artifact truth, provider compatibility, explicit egress, and
+the existing crash semantics. Text-only providers and profiles remain valid
+and unchanged. ADR-138's combined history contextual profile reuses these
+current-turn rules without admitting historical material. Provider
+implementations must explicitly claim and correctly encode the contextual
+contract before the Shell enables attachment submission for their profiles.

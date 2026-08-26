@@ -68,6 +68,7 @@ from .dtos import (
     MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderAccountCatalogResolverReference,
     ModelProviderOptionsResolverReference,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
@@ -75,6 +76,9 @@ from .dtos import (
     ProviderHandlerReference,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
+from .provider_registration_views import (
+    construction_operator_publication_validation_error,
+)
 from .registration import (
     _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES as _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES,
 )
@@ -115,6 +119,9 @@ class RuntimeContribution:
     agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
     model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
+    model_provider_account_catalog_resolvers: tuple[
+        ModelProviderAccountCatalogResolverReference, ...
+    ] = ()
     memory_active_generation_pin_resolvers: tuple[
         MemoryActiveGenerationPinResolverReference, ...
     ] = ()
@@ -156,6 +163,18 @@ def publish_runtime_contributions(
         provider_validation_failures.setdefault(plugin_id, detail)
     for plugin_id, detail in sequential_worker_facet_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
+    for contribution in contributions:
+        construction_operator_error = construction_operator_publication_validation_error(
+            plugin_id=contribution.plugin_result.plugin_id,
+            providers=contribution.provider_descriptors,
+            handlers=contribution.provider_handlers,
+            sidecars=contribution.provider_contract_sidecars,
+        )
+        if construction_operator_error is not None:
+            provider_validation_failures.setdefault(
+                contribution.plugin_result.plugin_id,
+                construction_operator_error,
+            )
 
     computer_facet_contributions = tuple(
         contribution

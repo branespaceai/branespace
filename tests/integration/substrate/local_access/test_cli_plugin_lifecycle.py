@@ -98,8 +98,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 plugin_id=plugin_id,
                 name="Fixture Provider",
                 state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
+                source_root=str(plugin_source_root.resolve()),
+                manifest_path=str(manifest_path.resolve()),
             )
             self.run_cli(
                 [
@@ -244,8 +244,8 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(records[0].plugin_id, "ai.branespace.fixture.provider")
             self.assertEqual(records[0].name, "Fixture Provider")
             self.assertEqual(records[0].state, PluginLifecycleState.INSTALLED)
-            self.assertEqual(records[0].source_root, str(plugin_source_root))
-            self.assertEqual(records[0].manifest_path, str(manifest_path))
+            self.assertEqual(records[0].source_root, str(plugin_source_root.resolve()))
+            self.assertEqual(records[0].manifest_path, str(manifest_path.resolve()))
             self.assertEqual(event_types, ("kernel.plugin.installed",))
 
     def test_plugins_install_is_idempotent_without_duplicate_event(self) -> None:

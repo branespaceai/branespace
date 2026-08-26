@@ -1,0 +1,360 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .contracts import (
+    AgentSessionActivityProjection,
+    AgentSessionAttachmentProjection,
+    AgentSessionCorpusRevisionProjection,
+    AgentSessionCreateProjection,
+    AgentSessionMutationProjection,
+    AgentSessionProjection,
+    AgentSessionSelectionProjection,
+    AgentSessionSummaryProjection,
+    AgentSessionTurnCancellationProjection,
+    AgentSessionTurnProjection,
+    AgentSessionTurnSubmissionProjection,
+)
+
+AgentSessionTurnState = Literal[
+    "queued",
+    "running",
+    "cancellation_requested",
+    "cancelled",
+    "completed",
+    "failed",
+    "outcome_unknown",
+]
+ProviderFailureCode = Literal[
+    "authentication_failed",
+    "access_denied",
+    "request_rejected",
+    "resource_unavailable",
+    "rate_or_quota_limited",
+    "provider_unavailable",
+    "timeout",
+    "transport_failed",
+    "provider_failed",
+]
+
+
+class AgentSessionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class AgentSessionRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    title: str = Field(min_length=1, max_length=160)
+
+
+class AgentSessionTextBlockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["text"]
+    text: str = Field(min_length=1)
+
+
+class AgentSessionAttachmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    position: int = Field(ge=1, le=8)
+    artifact_id: str = Field(min_length=36, max_length=36)
+    artifact_version_id: str = Field(min_length=36, max_length=36)
+    content_object_id: str = Field(min_length=64, max_length=64)
+    display_name: str = Field(min_length=1, max_length=255)
+    media_type: str = Field(min_length=1, max_length=127)
+    size_bytes: int = Field(ge=0, le=16 * 1024 * 1024)
+
+
+class AgentSessionTurnSubmitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    preset_id: str = Field(min_length=1, max_length=64)
+    preset_revision: str = Field(min_length=1, max_length=64)
+    model_id: str | None = Field(default=None, min_length=1, max_length=255)
+    goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
+    attachments: list[AgentSessionAttachmentRequest] = Field(default_factory=list, max_length=8)
+    attachment_egress_confirmed: bool = False
+
+
+class AgentSessionAttachmentResponse(BaseModel):
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionAttachmentProjection,
+    ) -> AgentSessionAttachmentResponse:
+        return cls(
+            position=value.position,
+            artifact_id=value.artifact_id,
+            artifact_version_id=value.artifact_version_id,
+            content_object_id=value.content_object_id,
+            display_name=value.display_name,
+            media_type=value.media_type,
+            size_bytes=value.size_bytes,
+        )
+
+
+class AgentSessionSelectionResponse(BaseModel):
+    preset_id: str
+    preset_revision: str
+    preset_display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionSelectionProjection,
+    ) -> AgentSessionSelectionResponse:
+        return cls(
+            preset_id=value.preset_id,
+            preset_revision=value.preset_revision,
+            preset_display_name=value.preset_display_name,
+            agent_provider_id=value.agent_provider_id,
+            agent_provider_plugin_id=value.agent_provider_plugin_id,
+            model_provider_id=value.model_provider_id,
+            model_provider_plugin_id=value.model_provider_plugin_id,
+            model_id=value.model_id,
+        )
+
+
+class AgentSessionSummaryResponse(BaseModel):
+    session_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    turn_count: int
+    latest_turn_id: str | None
+    latest_turn_state: AgentSessionTurnState | None
+    active_turn_id: str | None
+    active_turn_state: AgentSessionTurnState | None
+    archived: bool
+    revision: int
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionSummaryProjection,
+    ) -> AgentSessionSummaryResponse:
+        return cls(
+            session_id=value.session_id,
+            title=value.title,
+            created_at=value.created_at,
+            updated_at=value.updated_at,
+            turn_count=value.turn_count,
+            latest_turn_id=value.latest_turn_id,
+            latest_turn_state=value.latest_turn_state,
+            active_turn_id=value.active_turn_id,
+            active_turn_state=value.active_turn_state,
+            archived=value.archived,
+            revision=value.revision,
+        )
+
+
+class AgentSessionTurnResponse(BaseModel):
+    turn_id: str
+    session_id: str
+    state: AgentSessionTurnState
+    revision: int
+    selection: AgentSessionSelectionResponse
+    submitted_message_id: str
+    submitted_text_blocks: list[str]
+    submitted_content_error: str | None
+    attachments: list[AgentSessionAttachmentResponse]
+    attachment_egress_confirmed: bool
+    output_message_id: str | None
+    output_text_blocks: list[str]
+    output_content_error: str | None
+    agent_run_invocation_id: str | None
+    job_id: str | None
+    run_id: str | None
+    move_id: str | None
+    reason_code: str
+    reason: str
+    provider_failure_code: ProviderFailureCode | None
+    accepted_event_sequence: int
+    latest_event_sequence: int
+    created_at: str
+    updated_at: str
+    started_at: str | None
+    terminal_at: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionTurnProjection,
+    ) -> AgentSessionTurnResponse:
+        return cls(
+            turn_id=value.turn_id,
+            session_id=value.session_id,
+            state=value.state,
+            revision=value.revision,
+            selection=AgentSessionSelectionResponse.from_projection(value.selection),
+            submitted_message_id=value.submitted_message_id,
+            submitted_text_blocks=list(value.submitted_text_blocks),
+            submitted_content_error=value.submitted_content_error,
+            attachments=[
+                AgentSessionAttachmentResponse.from_projection(item) for item in value.attachments
+            ],
+            attachment_egress_confirmed=value.attachment_egress_confirmed,
+            output_message_id=value.output_message_id,
+            output_text_blocks=list(value.output_text_blocks),
+            output_content_error=value.output_content_error,
+            agent_run_invocation_id=value.agent_run_invocation_id,
+            job_id=value.job_id,
+            run_id=value.run_id,
+            move_id=value.move_id,
+            reason_code=value.reason_code,
+            reason=value.reason,
+            provider_failure_code=value.provider_failure_code,
+            accepted_event_sequence=value.accepted_event_sequence,
+            latest_event_sequence=value.latest_event_sequence,
+            created_at=value.created_at,
+            updated_at=value.updated_at,
+            started_at=value.started_at,
+            terminal_at=value.terminal_at,
+        )
+
+
+class AgentSessionListResponse(BaseModel):
+    sessions: list[AgentSessionSummaryResponse]
+
+
+class AgentSessionCorpusRevisionResponse(BaseModel):
+    revision: int = Field(ge=0)
+    changed: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionCorpusRevisionProjection,
+        *,
+        after_revision: int,
+    ) -> AgentSessionCorpusRevisionResponse:
+        return cls(
+            revision=value.revision,
+            changed=value.revision > after_revision,
+        )
+
+
+class AgentSessionResponse(BaseModel):
+    session: AgentSessionSummaryResponse
+    turns: list[AgentSessionTurnResponse]
+    has_more: bool
+    next_cursor: int | None
+
+    @classmethod
+    def from_projection(cls, value: AgentSessionProjection) -> AgentSessionResponse:
+        return cls(
+            session=AgentSessionSummaryResponse.from_projection(value.summary),
+            turns=[AgentSessionTurnResponse.from_projection(turn) for turn in value.turns],
+            has_more=value.has_more,
+            next_cursor=value.next_cursor,
+        )
+
+
+class AgentSessionCreateResponse(BaseModel):
+    session: AgentSessionSummaryResponse
+    duplicate: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionCreateProjection,
+    ) -> AgentSessionCreateResponse:
+        return cls(
+            session=AgentSessionSummaryResponse.from_projection(value.session),
+            duplicate=value.duplicate,
+        )
+
+
+class AgentSessionTurnSubmissionResponse(BaseModel):
+    turn: AgentSessionTurnResponse
+    duplicate: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionTurnSubmissionProjection,
+    ) -> AgentSessionTurnSubmissionResponse:
+        return cls(
+            turn=AgentSessionTurnResponse.from_projection(value.turn),
+            duplicate=value.duplicate,
+        )
+
+
+class AgentSessionMutationResponse(BaseModel):
+    session: AgentSessionSummaryResponse
+    duplicate: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionMutationProjection,
+    ) -> AgentSessionMutationResponse:
+        return cls(
+            session=AgentSessionSummaryResponse.from_projection(value.session),
+            duplicate=value.duplicate,
+        )
+
+
+class AgentSessionTurnCancellationResponse(BaseModel):
+    turn: AgentSessionTurnResponse
+    duplicate: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionTurnCancellationProjection,
+    ) -> AgentSessionTurnCancellationResponse:
+        return cls(
+            turn=AgentSessionTurnResponse.from_projection(value.turn),
+            duplicate=value.duplicate,
+        )
+
+
+class AgentSessionActivityResponse(BaseModel):
+    session_id: str
+    turn_id: str
+    sequence: int
+    timestamp: str
+    kind: Literal[
+        "status",
+        "output_text_delta",
+        "reasoning_summary",
+        "tool_started",
+        "tool_progress",
+        "tool_completed",
+        "tool_failed",
+    ]
+    source_class: Literal["core", "agent", "model", "tool"]
+    payload: dict[str, Any]
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionActivityProjection,
+    ) -> AgentSessionActivityResponse:
+        return cls(
+            session_id=value.session_id,
+            turn_id=value.turn_id,
+            sequence=value.sequence,
+            timestamp=value.timestamp,
+            kind=value.kind,
+            source_class=value.source_class,
+            payload=dict(value.payload),
+        )

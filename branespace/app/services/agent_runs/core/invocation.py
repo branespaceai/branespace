@@ -15,14 +15,19 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grant_snapshot,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunContextualRequest,
+    AgentRunRequest,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_INVOKE_COMMAND,
     AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
     AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
     AGENT_RUN_PLUGIN_INITIATOR_KIND,
     AgentRunContractValidationError,
+    agent_run_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -90,7 +95,8 @@ INITIALIZATION_UNAVAILABLE_REASON = "agent run lifecycle initialization failed."
 class _AgentRunAdmissionPreview:
     app_home: Path
     decision: CommandDecision
-    request: AgentRunRequest = field(repr=False)
+    request: AgentRunRequest | AgentRunContextualRequest = field(repr=False)
+    execution_profile: str
     requested_agent_provider_id: str
     requested_model_provider_id: str
     selected_agent_provider_id: str
@@ -101,7 +107,7 @@ class _AgentRunAdmissionPreview:
 class _PreparedAgentRunInvocation:
     app_home: Path
     decision: CommandDecision
-    request: AgentRunRequest = field(repr=False)
+    request: AgentRunRequest | AgentRunContextualRequest = field(repr=False)
     binding: PreparedAgentRunBinding = field(repr=False)
     source_roots: tuple[Path, ...]
     vault: SecretVault | None = field(repr=False, compare=False)
@@ -109,6 +115,7 @@ class _PreparedAgentRunInvocation:
     requested_agent_provider_id: str
     requested_model_provider_id: str
     selected_model_id: str
+    execution_profile: str
 
 
 class AgentRunAuthorityUnavailable(RuntimeError):
@@ -129,6 +136,7 @@ def _prepare_agent_run_invocation(
     plugin_source_roots: Iterable[Path],
     vault: SecretVault | None,
     runtime_loading_result: PluginRuntimeLoadingResult | None,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
 ) -> _PreparedAgentRunInvocation | AgentRunInvocationResult:
     command_policy = (
         AGENT_RUN_DIRECT_COMMAND_POLICY
@@ -165,7 +173,11 @@ def _prepare_agent_run_invocation(
         )
 
     try:
-        request = AgentRunRequest.from_payload(request_payload)
+        request = (
+            AgentRunContextualRequest.from_payload(request_payload)
+            if agent_run_execution_profile_is_contextual(execution_profile)
+            else AgentRunRequest.from_payload(request_payload)
+        )
     except AgentRunContractValidationError:
         return invocation_result(
             app_home=None,
@@ -204,6 +216,7 @@ def _prepare_agent_run_invocation(
                 agent_provider_id=agent_provider_id,
                 model_provider_id=model_provider_id,
                 model_id=model_id,
+                execution_profile=execution_profile,
             )
         else:
             assert caller_plugin_id is not None
@@ -213,6 +226,7 @@ def _prepare_agent_run_invocation(
                 agent_provider_id=agent_provider_id,
                 model_provider_id=model_provider_id,
                 model_id=model_id,
+                execution_profile=execution_profile,
             )
     except AgentRunHandlerMissingError:
         return invocation_result(
@@ -262,6 +276,7 @@ def _prepare_agent_run_invocation(
         requested_agent_provider_id=agent_provider_id,
         requested_model_provider_id=model_provider_id,
         selected_model_id=model_id,
+        execution_profile=execution_profile,
     )
 
 
@@ -367,6 +382,8 @@ def invocation_result(
     agent_run_invocation_id: str | None = None,
     lifecycle: AgentRunLifecycle | None = None,
     child_model_invocation_id: str | None = None,
+    model_invocation_terminal_event_id: str | None = None,
+    model_input_message_ids: tuple[str, ...] = (),
     response_envelope: Any | None = None,
     trace_event: Event | None = None,
 ) -> AgentRunInvocationResult:
@@ -397,6 +414,8 @@ def invocation_result(
         run_id=None if lifecycle is None else lifecycle.run_id,
         move_id=None if lifecycle is None else lifecycle.move_id,
         child_model_invocation_id=child_model_invocation_id,
+        model_invocation_terminal_event_id=model_invocation_terminal_event_id,
+        model_input_message_ids=model_input_message_ids,
         response_envelope=response_envelope,
         trace_event_id=None if trace_event is None else trace_event.id,
         trace_event_sequence=None if trace_event is None else trace_event.sequence,

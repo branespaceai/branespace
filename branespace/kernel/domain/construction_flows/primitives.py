@@ -13,7 +13,10 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     MAX_VERSION_COMPONENT,
     VERSIONED_IDENTIFIER_PATTERN,
 )
+from branespace.kernel.domain.governance.permissions import RiskClass
 
+CONSTRUCTION_TRANSFORM_CAPABILITY_NAME = "construction.transform"
+CONSTRUCTION_TRANSFORM_REQUIRED_RISK_CLASS = RiskClass.HIGH
 MAX_CONSTRUCTION_OPERATION_ID_BYTES = 255
 MAX_CONSTRUCTION_SOURCE_PORTS = 64
 MAX_CONSTRUCTION_STAGES = 32
@@ -145,6 +148,7 @@ class ConstructionWithholdReason(StrEnum):
 
 class ConstructionHandlerShape(StrEnum):
     IMMUTABLE_SUBJECT_TRANSFORM_V1 = "immutable_subject_transform.v1"
+    FROZEN_MAPPING_TRANSFORM_V1 = "frozen_mapping_transform.v1"
 
 
 class ConstructionInitiatorKind(StrEnum):

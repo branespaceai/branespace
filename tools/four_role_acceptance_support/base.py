@@ -76,8 +76,6 @@ CORE_PLUGIN_DIRECTORIES: Final = (
     "core.agent_runtime",
     "core.memory",
     "core.computer_resources",
-    "provider.ollama",
-    "provider.public_text_link_filter",
 )
 SEED_MOVE_TYPES: Final = (
     "agent.run.memory_recall.v1",
@@ -105,6 +103,8 @@ class RepositoryPin:
 @dataclass(frozen=True, slots=True)
 class AcceptanceConfig:
     core: RepositoryPin
+    ollama_provider: RepositoryPin
+    public_text_link_filter: RepositoryPin
     agentic_engine: RepositoryPin
     memory: RepositoryPin
     computer: RepositoryPin

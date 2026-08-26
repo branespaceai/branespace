@@ -1,0 +1,502 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+import unittest
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell_acceptance_phases import spatial_semantics as phase
+from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
+    SpatialTargetInventory,
+    identity_inventory,
+    inventory_from_observer,
+    is_ordered_identity_subset,
+)
+from tools.web_shell_acceptance_phases.spatial_semantics_probe import (
+    SPATIAL_BROWSER_SCRIPTS,
+)
+from tools.web_shell_accessibility_review import ValidatedAccessibilityReview
+
+_DIGEST_A = "sha256:" + ("a" * 64)
+_DIGEST_B = "sha256:" + ("b" * 64)
+_DIGEST_C = "sha256:" + ("c" * 64)
+_DIGEST_D = "sha256:" + ("d" * 64)
+_DIGEST_E = "sha256:" + ("e" * 64)
+_DIGEST_F = "sha256:" + ("f" * 64)
+_REDUCED_CHECKS = (
+    "motion_preference_observed",
+    "primary_transcript_operable",
+    "related_target_identity_order",
+    "related_targets_operable",
+    "spatial_entry_blocked",
+    "acceleration_unavailable_linear_operation",
+    "target_navigation",
+)
+
+
+def _identities(count: int = 7) -> tuple[tuple[str, str, str], ...]:
+    return tuple((f"brane-{index}", f"session-{index}", f"turn-{index}") for index in range(count))
+
+
+def _observer_snapshot(
+    identities: tuple[tuple[str, str, str], ...] | None = None,
+) -> dict[str, object]:
+    retained = identities if identities is not None else _identities()
+    return {
+        "count": 1,
+        "pending": False,
+        "failure": None,
+        "last": {
+            "kind": "projection",
+            "state": "ready",
+            "providerId": "ai.branespace.spatial.local_lexical.default",
+            "providerPluginId": "ai.branespace.spatial.local_lexical",
+            "capabilityName": "spatial.semantic_neighborhood.rank",
+            "cacheNoStore": True,
+            "nodeCount": len(retained) + 1,
+            "edgeCount": len(retained),
+            "identities": [list(identity) for identity in retained],
+        },
+    }
+
+
+def _session(identifier: str, *, reduced_motion: bool) -> dict[str, object]:
+    return {
+        "session_id_sha256": identifier,
+        "fresh_w3c_session": True,
+        "origin_storage_preflight_empty": True,
+        "origin_cache_storage_preflight_empty": True,
+        "origin_storage_postcondition_empty": True,
+        "origin_cache_storage_postcondition_empty": True,
+        "reduced_motion": reduced_motion,
+    }
+
+
+def _review() -> ValidatedAccessibilityReview:
+    transcript = {
+        name: {"outcome": "pass", "observation_sha256": _DIGEST_F} for name in _REDUCED_CHECKS
+    }
+    return ValidatedAccessibilityReview(
+        value={
+            "probe_runs": {
+                "reduced_motion": {
+                    "evidence_sha256": _DIGEST_D,
+                    "transcript_sha256": _DIGEST_E,
+                    "transcript": transcript,
+                }
+            }
+        },
+        signed_review_sessions=(
+            _session(_DIGEST_A, reduced_motion=False),
+            _session(_DIGEST_B, reduced_motion=True),
+        ),
+        probe_evidence_sha256=(_DIGEST_C, _DIGEST_D),
+        signature_sha256=_DIGEST_C,
+        reviewer_key_fingerprint=_DIGEST_A,
+    )
+
+
+class SpatialBrowserScriptTests(unittest.TestCase):
+    def test_every_embedded_script_parses_as_a_function_body(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is unavailable")
+
+        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 8)
+        for index, script in enumerate(SPATIAL_BROWSER_SCRIPTS):
+            checked = subprocess.run(
+                [node, "--check"],
+                input=f"function spatialAcceptanceProbe() {{\n{script}\n}}\n",
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                checked.returncode,
+                0,
+                msg=f"embedded Spatial script {index} failed: {checked.stderr}",
+            )
+
+
+class SpatialInventoryTests(unittest.TestCase):
+    def test_observer_inventory_preserves_exact_order(self) -> None:
+        expected = _identities()
+
+        observed = inventory_from_observer(
+            _observer_snapshot(expected),
+            expected_state="ready",
+        )
+
+        self.assertIsInstance(observed, SpatialTargetInventory)
+        assert observed is not None
+        self.assertEqual(observed.identities, expected)
+        self.assertTrue(observed.sha256.startswith("sha256:"))
+        self.assertNotIn("brane-0", repr(observed))
+
+    def test_observer_inventory_rejects_contract_drift(self) -> None:
+        mutations = (
+            ("request count", lambda value: value.__setitem__("count", 2)),
+            ("pending type", lambda value: value.__setitem__("pending", 0)),
+            ("observer failure", lambda value: value.__setitem__("failure", "closed")),
+            (
+                "provider identity",
+                lambda value: value["last"].__setitem__("providerId", "other"),
+            ),
+            (
+                "plugin identity",
+                lambda value: value["last"].__setitem__("providerPluginId", "other"),
+            ),
+            (
+                "capability identity",
+                lambda value: value["last"].__setitem__("capabilityName", "other"),
+            ),
+            (
+                "cache policy",
+                lambda value: value["last"].__setitem__("cacheNoStore", False),
+            ),
+            (
+                "node count type",
+                lambda value: value["last"].__setitem__("nodeCount", True),
+            ),
+            (
+                "projection state",
+                lambda value: value["last"].__setitem__("state", "empty"),
+            ),
+        )
+        for label, mutate in mutations:
+            with self.subTest(label=label):
+                snapshot = _observer_snapshot()
+                mutate(snapshot)
+                with self.assertRaisesRegex(
+                    WebShellAcceptanceError,
+                    "validated provider response changed|empty response contained targets",
+                ):
+                    inventory_from_observer(snapshot, expected_state="ready")
+
+    def test_empty_observer_projection_is_the_only_empty_inventory(self) -> None:
+        snapshot = _observer_snapshot(())
+        last = snapshot["last"]
+        assert isinstance(last, dict)
+        last["state"] = "empty"
+
+        self.assertIsNone(inventory_from_observer(snapshot, expected_state="empty"))
+        last["identities"] = [["brane", "session", "turn"]]
+        with self.assertRaisesRegex(WebShellAcceptanceError, "contained targets"):
+            inventory_from_observer(snapshot, expected_state="empty")
+
+    def test_identity_inventory_is_strict_and_duplicate_brane_ids_are_rejected(self) -> None:
+        values = [["brane-a", "session-a", "turn-a"]]
+        self.assertEqual(
+            identity_inventory(values),
+            (("brane-a", "session-a", "turn-a"),),
+        )
+        for invalid in (
+            None,
+            (("brane-a", "session-a", "turn-a"),),
+            [["brane-a", "session-a"]],
+            [["brane-a", "session-a", 1]],
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(WebShellAcceptanceError, "inventory is invalid"),
+            ):
+                identity_inventory(invalid)
+
+        with self.assertRaisesRegex(WebShellAcceptanceError, "inventory is invalid"):
+            SpatialTargetInventory(
+                (
+                    ("brane-a", "session-a", "turn-a"),
+                    ("brane-a", "session-b", "turn-b"),
+                )
+            )
+
+    def test_reader_decorations_must_be_a_unique_ordered_subset(self) -> None:
+        complete = _identities(4)
+
+        self.assertTrue(is_ordered_identity_subset((complete[0], complete[2]), complete))
+        self.assertTrue(is_ordered_identity_subset((), complete))
+        self.assertFalse(is_ordered_identity_subset((complete[2], complete[0]), complete))
+        self.assertFalse(is_ordered_identity_subset((complete[0], complete[0]), complete))
+        self.assertFalse(
+            is_ordered_identity_subset(
+                (("unknown", "unknown-session", "unknown-turn"),),
+                complete,
+            )
+        )
+
+
+class SpatialSignedReviewBindingTests(unittest.TestCase):
+    def test_binds_only_signed_reduced_review_digests(self) -> None:
+        observations = phase._reduced_review_observations(_review())
+
+        self.assertEqual(
+            set(observations),
+            {
+                "signed_reduced_motion_probe_sha256",
+                "signed_reduced_motion_session_sha256",
+                "signed_reduced_motion_transcript_sha256",
+                "signed_review_signature_sha256",
+                "signed_reviewer_key_fingerprint",
+                *(f"signed_reduced_{name}_sha256" for name in _REDUCED_CHECKS),
+            },
+        )
+        self.assertTrue(all(value.startswith("sha256:") for value in observations.values()))
+        self.assertNotIn("signed_review_sessions", observations)
+        self.assertNotIn("transcript", observations)
+
+    def test_rejects_missing_reduced_session_or_required_check(self) -> None:
+        review = _review()
+        missing_session = ValidatedAccessibilityReview(
+            value=review.value,
+            signed_review_sessions=(review.signed_review_sessions[0],),
+            probe_evidence_sha256=review.probe_evidence_sha256,
+            signature_sha256=review.signature_sha256,
+            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        )
+        with self.assertRaisesRegex(WebShellAcceptanceError, "review is incomplete"):
+            phase._reduced_review_observations(missing_session)
+
+        reduced = review.value["probe_runs"]["reduced_motion"]
+        value = {
+            "probe_runs": {
+                "reduced_motion": {
+                    **reduced,
+                    "transcript": {
+                        name: {"outcome": "pass", "observation_sha256": _DIGEST_F}
+                        for name in _REDUCED_CHECKS[:-1]
+                    },
+                }
+            }
+        }
+        missing_check = ValidatedAccessibilityReview(
+            value=value,
+            signed_review_sessions=review.signed_review_sessions,
+            probe_evidence_sha256=review.probe_evidence_sha256,
+            signature_sha256=review.signature_sha256,
+            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        )
+        with self.assertRaisesRegex(WebShellAcceptanceError, "review is incomplete"):
+            phase._reduced_review_observations(missing_check)
+
+    def test_rejects_probe_binding_drift_and_malformed_check_digest(self) -> None:
+        review = _review()
+        drifted = ValidatedAccessibilityReview(
+            value=review.value,
+            signed_review_sessions=review.signed_review_sessions,
+            probe_evidence_sha256=(review.probe_evidence_sha256[0], _DIGEST_E),
+            signature_sha256=review.signature_sha256,
+            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        )
+        with self.assertRaisesRegex(WebShellAcceptanceError, "binding changed"):
+            phase._reduced_review_observations(drifted)
+
+        reduced = review.value["probe_runs"]["reduced_motion"]
+        transcript = dict(reduced["transcript"])
+        transcript[_REDUCED_CHECKS[0]] = {
+            "outcome": "pass",
+            "observation_sha256": "sha256:" + ("0" * 64),
+        }
+        malformed = ValidatedAccessibilityReview(
+            value={"probe_runs": {"reduced_motion": {**reduced, "transcript": transcript}}},
+            signed_review_sessions=review.signed_review_sessions,
+            probe_evidence_sha256=review.probe_evidence_sha256,
+            signature_sha256=review.signature_sha256,
+            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        )
+        with self.assertRaisesRegex(WebShellAcceptanceError, "check changed"):
+            phase._reduced_review_observations(malformed)
+
+
+class SpatialPhaseCompositionTests(unittest.TestCase):
+    def _run_fixture(
+        self,
+        *,
+        reduced_motion: bool = False,
+        exercise_failure: BaseException | None = None,
+    ) -> tuple[object, dict[str, object]]:
+        events: list[str] = []
+        review = _review()
+        coordinates = {"coordinate": _DIGEST_A}
+        context = SimpleNamespace(
+            captures={
+                "accessibility_review": SimpleNamespace(contents=b"review"),
+                "accessibility_review_signature": SimpleNamespace(
+                    contents=b"signature",
+                    sha256=review.signature_sha256,
+                ),
+            }
+        )
+        browser = SimpleNamespace(reduced_motion=reduced_motion)
+        peer = Mock(base_url="http://127.0.0.1:1")
+        peer.observation.return_value = SimpleNamespace(completed_scenario_count=8)
+        workspace = Mock()
+        workspace.prepare_ollama_agentic_profile.return_value = SimpleNamespace(
+            model_id="locked-model",
+            endpoint_kind="scripted_loopback",
+        )
+        cleanup = SimpleNamespace(orphan_child_count=0, orphan_listener_count=0)
+        workspace.require_quiescent.side_effect = (cleanup, cleanup)
+        products = (
+            SimpleNamespace(launch=object()),
+            SimpleNamespace(launch=object()),
+        )
+        workspace.launch.side_effect = (
+            nullcontext(products[0]),
+            nullcontext(products[1]),
+        )
+        direct_session = _session(_DIGEST_E, reduced_motion=False)
+        product_uis = (Mock(), Mock())
+        product_uis[0].finish_session.return_value = direct_session
+        product_uis[1].finish_session.return_value = direct_session
+        provider_probe = Mock()
+        provider_probe.provider_unavailable_after_restart.return_value = (_DIGEST_F, 0)
+        second_ui = Mock()
+
+        def validate_review(*args: object, **kwargs: object) -> ValidatedAccessibilityReview:
+            events.append("review")
+            self.assertEqual(args, (b"review", b"signature"))
+            self.assertEqual(kwargs, {"expected_coordinates": coordinates})
+            return review
+
+        def safari(_context: object) -> object:
+            events.append("safari")
+            return nullcontext(browser)
+
+        exercise = Mock()
+        if exercise_failure is None:
+            exercise.return_value = {"direct_spatial_sha256": _DIGEST_A}
+        else:
+            exercise.side_effect = exercise_failure
+
+        with (
+            patch.object(
+                phase,
+                "accessibility_review_coordinates",
+                return_value=coordinates,
+            ) as coordinates_mock,
+            patch.object(
+                phase,
+                "validate_signed_accessibility_owner_review_bytes",
+                side_effect=validate_review,
+            ) as review_mock,
+            patch.object(
+                phase,
+                "_locked_inference_coordinate",
+                return_value=("locked-model", "1" * 64),
+            ),
+            patch.object(phase, "scripted_ollama", return_value=nullcontext(peer)),
+            patch.object(
+                phase,
+                "installed_web_shell_workspace",
+                return_value=nullcontext(workspace),
+            ),
+            patch.object(phase, "safari_phase", side_effect=safari) as safari_mock,
+            patch.object(phase, "happy_scenario", side_effect=lambda **kwargs: kwargs),
+            patch.object(phase, "ProductUi", side_effect=product_uis),
+            patch.object(phase, "AgenticUi", return_value=second_ui),
+            patch.object(phase, "SpatialSemanticsProbe", return_value=provider_probe),
+            patch.object(phase, "_exercise_current_spatial_product", exercise),
+            patch.object(phase, "_disable_spatial_provider"),
+        ):
+            try:
+                result: object = phase.run(context)
+            except BaseException as exc:
+                result = exc
+
+        return result, {
+            "coordinates_mock": coordinates_mock,
+            "direct_session": direct_session,
+            "events": events,
+            "peer": peer,
+            "product_uis": product_uis,
+            "review_mock": review_mock,
+            "safari_mock": safari_mock,
+            "second_ui": second_ui,
+            "workspace": workspace,
+        }
+
+    def test_composes_one_ordinary_direct_session_and_digest_only_reduced_binding(self) -> None:
+        result, fixture = self._run_fixture()
+
+        self.assertIsInstance(result, dict)
+        assert isinstance(result, dict)
+        self.assertEqual(result["phase_id"], "spatial_semantics")
+        self.assertEqual(result["webdriver_sessions"], [fixture["direct_session"]])
+        self.assertEqual(result["signed_review_sessions"], [])
+        observation_ids = {
+            item["observation_id"] for item in result["observations"] if isinstance(item, dict)
+        }
+        self.assertIn(
+            "spatial_semantics.signed_reduced_motion_probe_sha256",
+            observation_ids,
+        )
+        self.assertNotIn("spatial_semantics.signed_review_sessions", observation_ids)
+        self.assertEqual(fixture["events"], ["review", "safari"])
+        fixture["review_mock"].assert_called_once()
+        fixture["safari_mock"].assert_called_once()
+        fixture["workspace"].launch.assert_has_calls([call(), call()])
+        self.assertEqual(fixture["workspace"].launch.call_count, 2)
+        self.assertEqual(fixture["workspace"].require_quiescent.call_count, 2)
+        self.assertEqual(fixture["peer"].enqueue.call_count, 8)
+        for product_ui in fixture["product_uis"]:
+            product_ui.finish_session.assert_called_once_with()
+
+    def test_rejects_reduced_direct_safari_before_any_installed_launch(self) -> None:
+        result, fixture = self._run_fixture(reduced_motion=True)
+
+        self.assertIsInstance(result, WebShellAcceptanceError)
+        self.assertIn("genuine ordinary motion", str(result))
+        fixture["workspace"].launch.assert_not_called()
+        for product_ui in fixture["product_uis"]:
+            product_ui.open.assert_not_called()
+            product_ui.finish_session.assert_not_called()
+
+    def test_finishes_first_browser_session_when_direct_exercise_fails(self) -> None:
+        result, fixture = self._run_fixture(
+            exercise_failure=WebShellAcceptanceError("probe failed")
+        )
+
+        self.assertIsInstance(result, WebShellAcceptanceError)
+        self.assertEqual(str(result), "probe failed")
+        fixture["product_uis"][0].finish_session.assert_called_once_with()
+        fixture["product_uis"][1].finish_session.assert_not_called()
+        self.assertEqual(fixture["workspace"].launch.call_count, 1)
+
+    def test_review_failure_prevents_safari_and_workspace_entry(self) -> None:
+        context = SimpleNamespace(
+            captures={
+                "accessibility_review": SimpleNamespace(contents=b"review"),
+                "accessibility_review_signature": SimpleNamespace(
+                    contents=b"signature",
+                    sha256=_DIGEST_A,
+                ),
+            }
+        )
+        safari = Mock()
+        workspace = Mock()
+        with (
+            patch.object(
+                phase,
+                "accessibility_review_coordinates",
+                return_value={"coordinate": _DIGEST_A},
+            ),
+            patch.object(
+                phase,
+                "validate_signed_accessibility_owner_review_bytes",
+                side_effect=WebShellAcceptanceError("invalid signed review"),
+            ),
+            patch.object(phase, "safari_phase", safari),
+            patch.object(phase, "installed_web_shell_workspace", workspace),
+            self.assertRaisesRegex(WebShellAcceptanceError, "invalid signed review"),
+        ):
+            phase.run(context)
+
+        safari.assert_not_called()
+        workspace.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

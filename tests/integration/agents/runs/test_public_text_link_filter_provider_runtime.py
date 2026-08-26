@@ -44,9 +44,12 @@ from branespace.kernel.services.plugins.activation import manifest_contract_dige
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import (
+    CONFORMANCE_PLUGIN_SOURCE_ROOT,
+    PLUGIN_SOURCE_ROOTS,
+)
 
-PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
+PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_DIRECTORY = PLUGIN_ROOT / "provider.public_text_link_filter"
 RUNTIME_PATH = PLUGIN_DIRECTORY / "public_text_link_filter_provider.py"
 PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
@@ -75,7 +78,7 @@ class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
         install_plugin(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,
-            plugin_source_roots=(PLUGIN_ROOT,),
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id="test-user",
         )
@@ -88,7 +91,7 @@ class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
         activation = activate_plugin(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,
-            plugin_source_roots=(PLUGIN_ROOT,),
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id="test-user",
         )
@@ -98,7 +101,7 @@ class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
             )
         cls.runtime = load_plugin_runtime_providers(
             home=cls.app_home,
-            plugin_source_roots=(PLUGIN_ROOT,),
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         )
         cls.provider = _only(
             cls.runtime.active_capabilities.descriptors(),
@@ -119,7 +122,7 @@ class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
             cls.runtime.activated_manifest_digests,
             lambda value: value.plugin_id == PLUGIN_ID,
         )
-        discovery = discover_source_plugins((PLUGIN_ROOT,))
+        discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         cls.source_record = _only(
             discovery.records,
             lambda value: value.manifest.id == PLUGIN_ID,

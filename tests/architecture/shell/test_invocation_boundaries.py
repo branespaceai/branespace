@@ -15,7 +15,6 @@ from tests.support.architecture.web_shell import (
     shell_web_files_containing,
     shell_web_files_containing_case_insensitive,
     shell_web_files_containing_header_key,
-    shell_web_function_option_names,
     shell_web_required_source,
     shell_web_source_map,
 )
@@ -56,6 +55,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "bridge/trustedShellSession.ts",
         )
+        reattachment_source = shell_web_required_source(
+            sources,
+            "bootstrap/trustedShellReattachment.ts",
+        )
         source = launch_source + bootstrap_source + bridge_source + session_source
         forbidden_symbols = (
             "localStorage",
@@ -88,8 +91,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             bridge_source.index("requireNoStore(response);"),
             bridge_source.index("payload = await response.json();"),
         )
-        self.assertIn('false,\n        ["sign"]', bootstrap_source)
+        self.assertIn("assertNonExtractablePresenterKey", bootstrap_source)
         self.assertIn("key.extractable", bootstrap_source)
+        self.assertIn("indexedDB", reattachment_source)
+        self.assertIn("requireNonExtractableHmacKey", reattachment_source)
+        self.assertIn("key.extractable", reattachment_source)
+        self.assertNotIn("localStorage", reattachment_source)
+        self.assertNotIn("sessionStorage", reattachment_source)
+        self.assertNotIn("document.cookie", reattachment_source)
+        self.assertNotIn("authorityToken", reattachment_source)
+        self.assertNotIn("presenterSessionKey", reattachment_source)
         self.assertNotIn("export function authorized", session_source)
 
     def test_web_shell_capability_invocation_authorization_is_narrow(self) -> None:
@@ -110,9 +121,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             '"/api/v1/agent-runs"',
         )
+        artifact_import_route_files = shell_web_files_containing(
+            sources,
+            '"/api/v1/artifact-imports"',
+        )
+        agent_session_route_files = shell_web_files_containing(
+            sources,
+            '"/api/v1/agent-sessions"',
+        )
 
         self.assertEqual(invocation_route_files, ("bridge/capabilityInvocationClient.ts",))
         self.assertEqual(agent_run_route_files, ("bridge/agenticClient.ts",))
+        self.assertEqual(
+            artifact_import_route_files,
+            ("bridge/artifactImportClient.ts",),
+        )
+        self.assertEqual(
+            agent_session_route_files,
+            ("bridge/agentSessionClient.ts",),
+        )
         self.assertEqual(
             authorization_files,
             (
@@ -123,8 +150,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             idempotency_files,
             (
+                "bridge/agentSessionClient.ts",
                 "bridge/agenticClient.ts",
+                "bridge/artifactImportClient.ts",
                 "bridge/capabilityInvocationClient.ts",
+                "bridge/onboardingClient.ts",
             ),
         )
         capability_client_source = shell_web_required_source(

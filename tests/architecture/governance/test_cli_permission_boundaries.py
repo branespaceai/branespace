@@ -19,7 +19,7 @@ from tests.support.architecture.python_ast import (
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_cli_does_not_compose_permission_grant_dependencies(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "capabilities.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py"
         forbidden_symbols = (
             "PermissionGrantReadError",
             "PermissionGrantRecord",
@@ -40,7 +40,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_permission_promptability_cli_is_fixed_subject_read_only(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "capabilities.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py"
         source = cli_path.read_text(encoding="utf-8")
         inspect_command_start = source.index(
             "permission_prompts_inspect_parser = permission_prompt_subcommands.add_parser("
@@ -86,7 +86,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
     def test_permission_recovery_cli_is_fixed_subject_without_generic_controls(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "capabilities.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py"
         source = cli_path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         build_parser = find_function_definition(tree, "register_permission_and_capability_parsers")

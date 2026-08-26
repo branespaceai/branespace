@@ -57,9 +57,13 @@ def verify_release_bundle(
     *,
     runtime_pin: str,
     closeout: BundleRepository,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
+    spatial_local_lexical_repository: Path,
 ) -> None:
     """Prove one bundle against clean R/K and every exact source object."""
     validate_release_inputs(runtime_pin=runtime_pin)
@@ -67,9 +71,13 @@ def verify_release_bundle(
         root,
         runtime_pin=runtime_pin,
         closeout=closeout,
+        ollama_provider_root=ollama_provider_repository,
+        openai_provider_root=openai_provider_repository,
+        public_text_link_filter_root=public_text_link_filter_repository,
         agentic_engine_root=agentic_engine_repository,
         memory_root=memory_repository,
         macos_computer_root=macos_computer_repository,
+        spatial_local_lexical_root=spatial_local_lexical_repository,
     )
     _require_four_role_coordinates(root / LOCK_FILENAME, lock)
     _require_core_runtime_pin(lock, runtime_pin=runtime_pin)

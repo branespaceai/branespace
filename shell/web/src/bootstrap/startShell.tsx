@@ -5,6 +5,7 @@ import { bootstrapShellSession } from "./trustedShellBootstrap";
 import { App } from "../host/App";
 import "../styles/tokens.css";
 import "../styles/layout.css";
+import "../styles/registry.css";
 
 export async function startShell(launch: CapturedLaunchFragment): Promise<void> {
   const root = document.getElementById("root");

@@ -187,10 +187,15 @@ class ConstructionFlowAdversarialTests(unittest.TestCase):
                 )
             self._assert_fixed_error(preparation.exception)
 
+            registry = object.__getattribute__(
+                runtime.mounted_runtime,
+                "_operation_scope_registry",
+            )
             with (
                 patch.object(
-                    runtime.mounted_runtime,
-                    "open_operation_scope",
+                    type(registry),
+                    "open_scope",
+                    autospec=True,
                     side_effect=RuntimeError(CANARY),
                 ),
                 self.assertRaises(ValueError) as fence,

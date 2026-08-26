@@ -23,11 +23,15 @@ def verify_clean_source_pins(
     *,
     runtime_pin: str,
     compatibility_lock: Path,
+    ollama_provider_repository: Path,
+    openai_provider_repository: Path,
+    public_text_link_filter_repository: Path,
+    spatial_local_lexical_repository: Path,
     agentic_engine_repository: Path,
     memory_repository: Path,
     macos_computer_repository: Path,
 ) -> None:
-    """Require R/E/M/C at exact locked commits with no tracked, untracked, or ignored bytes."""
+    """Require Core and every plugin source at exact clean locked commits."""
 
     lock_bytes = read_regular_input(compatibility_lock, label="compatibility lock")
     lock = _load_exact_lock(compatibility_lock)
@@ -36,6 +40,20 @@ def verify_clean_source_pins(
     source_pins = _mapping(lock["source_pins"], label="source_pins")
     repositories = (
         ("Core runtime", REPOSITORY_ROOT, runtime_pin, "core"),
+        ("Ollama provider", ollama_provider_repository, None, "ollama_provider"),
+        ("OpenAI provider", openai_provider_repository, None, "openai_provider"),
+        (
+            "public-text link filter",
+            public_text_link_filter_repository,
+            None,
+            "public_text_link_filter",
+        ),
+        (
+            "spatial local-lexical provider",
+            spatial_local_lexical_repository,
+            None,
+            "spatial_local_lexical",
+        ),
         ("Agentic Engine", agentic_engine_repository, None, "agentic_engine"),
         ("Memory", memory_repository, None, "memory"),
         (

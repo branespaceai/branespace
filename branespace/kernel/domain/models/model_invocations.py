@@ -4,10 +4,17 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from branespace.kernel.domain.capabilities.provider_failures import (
+    normalize_legacy_model_provider_failure_code,
+    provider_failure_code_or_none,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.events import (
     EventValidationError,
@@ -35,6 +42,12 @@ MODEL_RESPONSE_ERROR_TYPE = "response_error"
 _AUTHORITY_SCOPE_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _TERMINAL_CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:[._-][a-z0-9_]+)*$")
 _SECRET_REF_NAMESPACES = frozenset(("os", "env", "dotenv", "local"))
+_SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS = frozenset(
+    (
+        MODEL_INFER_REQUEST_SCHEMA_ID,
+        MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    )
+)
 
 MODEL_INVOCATION_STARTED_PAYLOAD_FIELDS = frozenset(
     {
@@ -211,7 +224,7 @@ def model_invocation_terminal_payload(
             "provider_error_type",
             provider_error_type,
         ),
-        "provider_error_reason": _optional_terminal_code(
+        "provider_error_reason": _optional_provider_failure_code(
             "provider_error_reason",
             provider_error_reason,
         ),
@@ -275,7 +288,7 @@ def parse_model_invocation_terminal_payload(payload: Mapping[str, Any]) -> Mappi
         terminal_state=payload["terminal_state"],
         terminal_reason=payload["terminal_reason"],
         provider_error_type=payload["provider_error_type"],
-        provider_error_reason=payload["provider_error_reason"],
+        provider_error_reason=_parsed_provider_failure_code(payload["provider_error_reason"]),
         response_error=payload["response_error"],
         usage_summary=payload["usage_summary"],
         provider_trace_summary=payload["provider_trace_summary"],
@@ -324,6 +337,26 @@ def _optional_terminal_code(field_name: str, value: Any) -> str | None:
     return _required_terminal_code(field_name, value)
 
 
+def _optional_provider_failure_code(field_name: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    code = provider_failure_code_or_none(value)
+    if code is None:
+        raise ModelInvocationValidationError(
+            f"{field_name} must be a capability.provider_failure.v1 code or None."
+        )
+    return code
+
+
+def _parsed_provider_failure_code(value: Any) -> str | None:
+    normalized = normalize_legacy_model_provider_failure_code(value)
+    if value is not None and normalized is None:
+        raise ModelInvocationValidationError(
+            "provider_error_reason is not a recognized provider-failure code."
+        )
+    return normalized
+
+
 def _require_not_persisted(field_name: str, value: Any) -> None:
     if value is not False:
         raise ModelInvocationValidationError(f"{field_name} must be false.")
@@ -337,7 +370,7 @@ def _require_empty_summary(field_name: str, value: Any) -> None:
 def _validate_model_contract_fields(payload: Mapping[str, Any]) -> None:
     if payload["capability_name"] != MODEL_INFER_CAPABILITY_NAME:
         raise ModelInvocationValidationError("capability_name must be model.infer.")
-    if payload["request_schema_id"] != MODEL_INFER_REQUEST_SCHEMA_ID:
+    if payload["request_schema_id"] not in _SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS:
         raise ModelInvocationValidationError("request_schema_id is unsupported.")
     if payload["response_schema_id"] != MODEL_INFER_RESPONSE_SCHEMA_ID:
         raise ModelInvocationValidationError("response_schema_id is unsupported.")

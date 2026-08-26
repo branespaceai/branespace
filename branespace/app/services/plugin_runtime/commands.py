@@ -61,6 +61,7 @@ from .dtos import (
     MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderAccountCatalogResolverReference,
     ModelProviderOptionsResolverReference,
     PluginRuntimeObservationResult,
     ProviderHandlerReference,
@@ -188,6 +189,25 @@ def retained_model_provider_options_resolver_with_runtime_import_scope(
     return resolve
 
 
+def retained_model_provider_account_catalog_resolver_with_runtime_import_scope(
+    resolver: Callable[[Any, Any], Any],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Callable[[Any, Any], Any]:
+    @wraps(resolver)
+    def resolve(query: Any, context: Any) -> Any:
+        with runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+        ):
+            return resolver(query, context)
+
+    return resolve
+
+
 def retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
     resolver: Callable[[Any, Any], Any],
     *,
@@ -287,6 +307,9 @@ def runtime_handler_origin_error(
     provider_handlers: Iterable[ProviderHandlerReference],
     lifecycle_handlers: Iterable[AppLifecycleHookHandlerReference],
     model_provider_option_resolvers: Iterable[ModelProviderOptionsResolverReference] = (),
+    model_provider_account_catalog_resolvers: Iterable[
+        ModelProviderAccountCatalogResolverReference
+    ] = (),
     memory_active_generation_pin_resolvers: Iterable[
         MemoryActiveGenerationPinResolverReference
     ] = (),
@@ -311,6 +334,12 @@ def runtime_handler_origin_error(
                 resolver_ref.resolver,
                 provenance=provenance,
                 handler_kind="model provider options resolver",
+            )
+        for resolver_ref in model_provider_account_catalog_resolvers:
+            _require_handler_origin(
+                resolver_ref.resolver,
+                provenance=provenance,
+                handler_kind="model provider account catalog resolver",
             )
         for resolver_ref in memory_active_generation_pin_resolvers:
             _require_handler_origin(
@@ -615,6 +644,66 @@ def typed_model_embedding_contributions_from_context(
             ),
         )
     return tuple(authorities), tuple(option_resolvers), None
+
+
+def typed_model_provider_account_catalog_resolvers_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+) -> tuple[tuple[ModelProviderAccountCatalogResolverReference, ...], str | None]:
+    try:
+        staged_resolvers = context.model_provider_account_catalog_resolvers
+    except Exception:
+        return (), "model provider account catalog declarations could not be read"
+
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        if provider.provider_plugin_id == context.plugin_id and provider.capability_name in {
+            MODEL_INFER_CAPABILITY_NAME,
+            MODEL_EMBED_CAPABILITY_NAME,
+        }:
+            providers_by_id.setdefault(provider.provider_id, []).append(provider)
+
+    resolvers: list[ModelProviderAccountCatalogResolverReference] = []
+    seen_provider_ids: set[str] = set()
+    for index, staged_resolver in enumerate(staged_resolvers):
+        if type(staged_resolver) is not ModelProviderAccountCatalogResolverReference:
+            return (), (
+                "malformed model provider account catalog resolver at index "
+                f"{index}: expected ModelProviderAccountCatalogResolverReference, "
+                f"got {type(staged_resolver).__name__}"
+            )
+        try:
+            resolver = ModelProviderAccountCatalogResolverReference(
+                provider_id=object.__getattribute__(staged_resolver, "provider_id"),
+                provider_plugin_id=object.__getattribute__(
+                    staged_resolver,
+                    "provider_plugin_id",
+                ),
+                capability_name=object.__getattribute__(staged_resolver, "capability_name"),
+                resolver=object.__getattribute__(staged_resolver, "resolver"),
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (f"invalid model provider account catalog resolver at index {index}: {exc}")
+        if resolver != staged_resolver or resolver.resolver is not object.__getattribute__(
+            staged_resolver, "resolver"
+        ):
+            return (), f"invalid model provider account catalog resolver at index {index}."
+        if resolver.provider_plugin_id != context.plugin_id:
+            return (), "model provider account catalog plugin id does not match loaded plugin"
+        matching = providers_by_id.get(resolver.provider_id, ())
+        if len(matching) != 1 or resolver.capability_name != matching[0].capability_name:
+            return (), (
+                "model provider account catalog has no exact matching model provider: "
+                f"{resolver.provider_id}."
+            )
+        if resolver.provider_id in seen_provider_ids:
+            return (), (
+                f"model provider account catalog is already declared: {resolver.provider_id}."
+            )
+        seen_provider_ids.add(resolver.provider_id)
+        resolvers.append(resolver)
+    return tuple(resolvers), None
 
 
 def validate_model_inference_composite_authority_contract(

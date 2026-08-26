@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
@@ -8,8 +9,13 @@ from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck,
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.onboarding.contracts import (
+    OnboardingApplyProjection,
+    OnboardingCommandOutcomeUnknown,
+    OnboardingCommandRejected,
+    OnboardingDefaultSelectionProjection,
     OnboardingPluginProjection,
     OnboardingProjection,
+    OnboardingProviderPreparationProjection,
     OnboardingProviderProjection,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
@@ -31,8 +37,147 @@ class HttpOnboardingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertEqual(response.json()["state"], "needs_setup")
+        self.assertEqual(response.json()["schema_version"], 6)
+        self.assertEqual(response.json()["readiness_state"], "indeterminate")
+        self.assertEqual(response.json()["readiness_blockers"], [])
+        self.assertIsNone(response.json()["providers"][0]["suggested_base_url"])
         self.assertNotIn("secret_value", response.text)
         self.assertNotIn("manifest_path", response.text)
+
+    def test_projection_restores_exact_durable_default_model_ids(self) -> None:
+        response = TestClient(_app(_ConfiguredReader())).get(
+            "/api/v1/onboarding",
+            headers={"Authorization": "Bearer test"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()["default_inference"],
+            {
+                "preset_id": "preset_" + "1" * 32,
+                "provider_key": "openai",
+                "provider_id": "ai.branespace.provider.openai.default",
+                "provider_plugin_id": "ai.branespace.provider.openai",
+                "model_id": "gpt-5.5",
+            },
+        )
+        self.assertEqual(
+            response.json()["default_embedding"],
+            {
+                "preset_id": "embed_preset_" + "2" * 32,
+                "provider_key": "ollama",
+                "provider_id": "ai.branespace.provider.ollama.embedding",
+                "provider_plugin_id": "ai.branespace.provider.ollama",
+                "model_id": "pplx-embed-context-v1-4B",
+            },
+        )
+
+    def test_apply_is_authorized_bounded_and_projects_no_secret_values(self) -> None:
+        command = _Command()
+        client = TestClient(_app(_Reader(), command=command))
+
+        denied = client.post("/api/v1/onboarding/apply", content=b"not-json")
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(command.calls, [])
+
+        response = client.post(
+            "/api/v1/onboarding/apply",
+            headers={"Authorization": "Bearer test"},
+            json=_apply_body(),
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json()["state"], "configured")
+        self.assertEqual(len(command.calls), 1)
+        self.assertEqual(
+            command.calls[0]["inference_secret_values"],
+            {"api_key": "test-only-secret"},
+        )
+        self.assertNotIn("test-only-secret", response.text)
+        self.assertNotIn("secret_values", response.text)
+
+    def test_prepare_provider_is_authorized_and_returns_explicit_restart_state(self) -> None:
+        command = _Command()
+        client = TestClient(_app(_Reader(), command=command))
+
+        denied = client.post("/api/v1/onboarding/prepare-provider", content=b"not-json")
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(command.prepare_calls, [])
+
+        response = client.post(
+            "/api/v1/onboarding/prepare-provider",
+            headers={"Authorization": "Bearer test"},
+            json={
+                "provider_key": "openai",
+                "settings": {},
+                "secret_values": {"api_key": "test-only-secret"},
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json()["state"], "prepared")
+        self.assertTrue(response.json()["restart_required"])
+        self.assertEqual(len(command.prepare_calls), 1)
+        self.assertEqual(
+            command.prepare_calls[0]["secret_values"],
+            {"api_key": "test-only-secret"},
+        )
+        self.assertNotIn("test-only-secret", response.text)
+        self.assertNotIn("secret_values", response.text)
+
+    def test_apply_rejects_duplicate_keys_before_the_command(self) -> None:
+        command = _Command()
+        client = TestClient(_app(_Reader(), command=command))
+
+        response = client.post(
+            "/api/v1/onboarding/apply",
+            headers={"Authorization": "Bearer test"},
+            content=b'{"inference":{},"inference":{},"embedding":{}}',
+        )
+
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(command.calls, [])
+
+    def test_apply_reports_unknown_outcome_without_replaying(self) -> None:
+        command = _Command(outcome_unknown=True)
+        client = TestClient(_app(_Reader(), command=command))
+
+        response = client.post(
+            "/api/v1/onboarding/apply",
+            headers={"Authorization": "Bearer test"},
+            json=_apply_body(),
+        )
+
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertIn("do not retry", response.text)
+        self.assertEqual(len(command.calls), 1)
+
+    def test_apply_returns_bounded_activation_failure_and_completed_steps(self) -> None:
+        command = _Command(rejected=True)
+        client = TestClient(_app(_Reader(), command=command))
+
+        response = client.post(
+            "/api/v1/onboarding/apply",
+            headers={"Authorization": "Bearer test"},
+            json=_apply_body(),
+        )
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(
+            response.json(),
+            {
+                "schema_version": 1,
+                "state": "rejected",
+                "failure_code": "activation_runtime_artifact_drift",
+                "completed_steps": ["plugin:ai.branespace.core.agentic_engine:enabled"],
+            },
+        )
+        self.assertNotIn("test-only-secret", response.text)
+        self.assertEqual(len(command.calls), 1)
 
 
 class _Reader:
@@ -41,6 +186,7 @@ class _Reader:
             plugin_id="ai.branespace.core.models",
             label="Core model contracts",
             required=True,
+            readiness_requirement="source",
             source_discovered=True,
             installed=True,
             enabled=True,
@@ -51,6 +197,7 @@ class _Reader:
             plugin_id="ai.branespace.provider.openai",
             label="OpenAI",
             required=True,
+            readiness_requirement="runtime",
             source_discovered=True,
             installed=False,
             enabled=False,
@@ -60,17 +207,25 @@ class _Reader:
             kind="cloud",
             support_state="supported",
             model_provider_id="ai.branespace.provider.openai.default",
+            embedding_provider_id="ai.branespace.provider.openai.embedding",
             connection_type_id="ai.branespace.provider.openai.connection.account",
             required_secret_names=("api_key",),
             suggested_model_ids=("gpt-5.5",),
+            suggested_embedding_model_ids=("text-embedding-3-small",),
+            suggested_base_url=None,
             connection_configured=False,
             default_connection_available=False,
         )
         return OnboardingProjection(
-            schema_version=1,
+            schema_version=6,
             contribution_id="ai.branespace.shell.onboarding",
             state="needs_setup",
             has_default_preset=False,
+            has_default_embedding_preset=False,
+            default_inference=None,
+            default_embedding=None,
+            readiness_state="indeterminate",
+            readiness_blockers=(),
             restart_required=False,
             agent_plugin_id="ai.branespace.core.agentic_engine",
             agent_provider_id="ai.branespace.core.agentic_engine.agent_run",
@@ -81,7 +236,89 @@ class _Reader:
         )
 
 
-def _app(reader: object) -> object:
+class _ConfiguredReader:
+    def inspect(self) -> OnboardingProjection:
+        return replace(
+            _Reader().inspect(),
+            state="configured",
+            has_default_preset=True,
+            has_default_embedding_preset=True,
+            default_inference=OnboardingDefaultSelectionProjection(
+                preset_id="preset_" + "1" * 32,
+                provider_key="openai",
+                provider_id="ai.branespace.provider.openai.default",
+                provider_plugin_id="ai.branespace.provider.openai",
+                model_id="gpt-5.5",
+            ),
+            default_embedding=OnboardingDefaultSelectionProjection(
+                preset_id="embed_preset_" + "2" * 32,
+                provider_key="ollama",
+                provider_id="ai.branespace.provider.ollama.embedding",
+                provider_plugin_id="ai.branespace.provider.ollama",
+                model_id="pplx-embed-context-v1-4B",
+            ),
+        )
+
+
+class _Command:
+    def __init__(
+        self,
+        *,
+        outcome_unknown: bool = False,
+        rejected: bool = False,
+    ) -> None:
+        self.outcome_unknown = outcome_unknown
+        self.rejected = rejected
+        self.calls: list[dict[str, object]] = []
+        self.prepare_calls: list[dict[str, object]] = []
+
+    def prepare_provider(self, **kwargs: object) -> OnboardingProviderPreparationProjection:
+        self.prepare_calls.append(dict(kwargs))
+        return OnboardingProviderPreparationProjection(
+            schema_version=1,
+            state="prepared",
+            provider_key=str(kwargs["provider_key"]),
+            completed_steps=("plugin:ai.branespace.provider.ollama:activated",),
+            restart_required=True,
+        )
+
+    def apply(self, **kwargs: object) -> OnboardingApplyProjection:
+        self.calls.append(dict(kwargs))
+        if self.outcome_unknown:
+            raise OnboardingCommandOutcomeUnknown
+        if self.rejected:
+            raise OnboardingCommandRejected(
+                failure_code="activation_runtime_artifact_drift",
+                completed_steps=("plugin:ai.branespace.core.agentic_engine:enabled",),
+            )
+        return OnboardingApplyProjection(
+            schema_version=1,
+            state="configured",
+            completed_steps=("plugin:ai.branespace.provider.openai",),
+            inference_preset_id="preset_" + "1" * 32,
+            embedding_preset_id="embed_preset_" + "2" * 32,
+            restart_required=False,
+        )
+
+
+def _apply_body() -> dict[str, object]:
+    return {
+        "inference": {
+            "provider_key": "openai",
+            "model_id": "gpt-5.5",
+            "settings": {"organization_id": "org_test"},
+            "secret_values": {"api_key": "test-only-secret"},
+        },
+        "embedding": {
+            "provider_key": "ollama",
+            "model_id": "pplx-embed-context-v1-4B",
+            "settings": {"base_url": "http://127.0.0.1:11434"},
+            "secret_values": {},
+        },
+    }
+
+
+def _app(reader: object, *, command: object | None = None) -> object:
     status = KernelStatus(
         checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
     )
@@ -90,6 +327,7 @@ def _app(reader: object) -> object:
             status_service=StaticStatusService(status),
             local_http_command_authority_verifier=FakeAuthorityVerifier(),
             onboarding_reader=reader,
+            onboarding_command=command,
         )
     )
 

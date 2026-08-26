@@ -139,9 +139,7 @@ class AgentRunCompositionPresetDefaultMutationResponse(BaseModel):
             default=(
                 None
                 if projection.default is None
-                else AgentRunCompositionPresetDefaultResponse.from_projection(
-                    projection.default
-                )
+                else AgentRunCompositionPresetDefaultResponse.from_projection(projection.default)
             ),
             changed=projection.changed,
         )
@@ -170,9 +168,7 @@ class AgentRunCompositionPresetListResponse(BaseModel):
             default=(
                 None
                 if projection.default is None
-                else AgentRunCompositionPresetDefaultResponse.from_projection(
-                    projection.default
-                )
+                else AgentRunCompositionPresetDefaultResponse.from_projection(projection.default)
             ),
             presets=[
                 AgentRunCompositionPresetResponse.from_projection(preset)

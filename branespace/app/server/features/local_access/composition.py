@@ -3,6 +3,14 @@ from __future__ import annotations
 from branespace.app.services.local_access.shell_authority_handoff import (
     ShellAuthorityHandoffResult,
 )
+from branespace.app.services.local_access.shell_session_reattachment import (
+    InMemoryShellSessionReattachmentRegistry,
+    ShellSessionReattachmentMaterial,
+    ShellSessionReattachmentProof,
+    ShellSessionReattachmentResult,
+    ShellSessionReattachmentUnavailableError,
+    ShellSessionReattachmentValidationError,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -12,6 +20,8 @@ from branespace.app.services.local_access.web_shell_presenter import (
 )
 from branespace.surfaces.http.features.local_access.contracts import (
     ShellAuthorityHandoffProjection,
+    ShellSessionReattachmentMaterialProjection,
+    ShellSessionReattachmentResultProjection,
     WebShellPresenterSessionProjection,
 )
 
@@ -81,6 +91,65 @@ class AppWebShellPresenterBootstrapCommand:
         return "<App Web Shell presenter bootstrap command material=redacted>"
 
 
+class AppShellSessionReattachmentCommand:
+    """Expose only registration and one-use proof rotation to the HTTP surface."""
+
+    __slots__ = ("_registry", "_shell_origin")
+
+    def __init__(
+        self,
+        *,
+        registry: InMemoryShellSessionReattachmentRegistry,
+        shell_origin: str,
+    ) -> None:
+        if type(registry) is not InMemoryShellSessionReattachmentRegistry:
+            raise TypeError("Shell reattachment registry is invalid.")
+        self._registry = registry
+        self._shell_origin = shell_origin
+
+    def accepts_shell_origin(self, *, shell_origin: str) -> bool:
+        return type(shell_origin) is str and shell_origin == self._shell_origin
+
+    def register(
+        self,
+        *,
+        authority_scope: str,
+        shell_origin: str,
+        presenter_session_id: str,
+    ) -> ShellSessionReattachmentMaterialProjection | None:
+        try:
+            material = self._registry.register(
+                presenter_session_id=presenter_session_id,
+                shell_origin=shell_origin,
+                authority_scope=authority_scope,
+            )
+        except (
+            ShellSessionReattachmentUnavailableError,
+            ShellSessionReattachmentValidationError,
+        ):
+            return None
+        return shell_session_reattachment_material_projection(material)
+
+    def reattach(
+        self,
+        *,
+        shell_origin: str,
+        proof_payload: dict[str, object],
+    ) -> ShellSessionReattachmentResultProjection | None:
+        try:
+            proof = ShellSessionReattachmentProof.from_payload(proof_payload)
+            result = self._registry.reattach(proof=proof, shell_origin=shell_origin)
+        except (
+            ShellSessionReattachmentUnavailableError,
+            ShellSessionReattachmentValidationError,
+        ):
+            return None
+        return shell_session_reattachment_result_projection(result)
+
+    def __repr__(self) -> str:
+        return "<App trusted Shell reattachment command material=redacted>"
+
+
 def shell_authority_handoff_projection_from_result(
     result: ShellAuthorityHandoffResult,
 ) -> ShellAuthorityHandoffProjection:
@@ -105,4 +174,33 @@ def web_shell_presenter_session_projection_from_result(
         authority_scope=result.authority_scope,
         issued_at=result.issued_at,
         expires_at=result.expires_at,
+    )
+
+
+def shell_session_reattachment_material_projection(
+    result: ShellSessionReattachmentMaterial,
+) -> ShellSessionReattachmentMaterialProjection:
+    return ShellSessionReattachmentMaterialProjection(
+        schema_id=result.schema_id,
+        schema_version=result.schema_version,
+        reattachment_id=result.reattachment_id,
+        reattachment_key=result.reattachment_key,
+        shell_origin=result.shell_origin,
+        issued_at=result.issued_at,
+        expires_at=result.expires_at,
+    )
+
+
+def shell_session_reattachment_result_projection(
+    result: ShellSessionReattachmentResult,
+) -> ShellSessionReattachmentResultProjection:
+    return ShellSessionReattachmentResultProjection(
+        schema_id=result.schema_id,
+        schema_version=result.schema_version,
+        authorization_scheme=result.authorization_scheme,
+        authority_token=result.authority_token,
+        presenter_session=web_shell_presenter_session_projection_from_result(
+            result.presenter_session
+        ),
+        reattachment=shell_session_reattachment_material_projection(result.reattachment),
     )

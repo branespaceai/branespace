@@ -8,7 +8,7 @@ import importlib.util
 import inspect
 import sys
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Container, Iterable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +22,7 @@ from branespace.app.runtime.plugin_runtime_artifacts import (
 __all__: tuple[str, ...] = ()
 
 _PLUGIN_RUNTIME_IMPORT_LOCK = threading.RLock()
+_MISSING_MODULE = object()
 
 
 class RuntimeEntrypointTargetImportError(RuntimeError):
@@ -209,41 +210,135 @@ def isolated_runtime_modules(
 ) -> Iterator[None]:
     plugin_dir = Path(manifest_path).parent.resolve()
     module_names = {module_name, *owned_module_names}
-    module_prefixes = {
+    module_prefixes = frozenset(
         ".".join(module_parts[:index])
         for owned_module_name in module_names
         for module_parts in (owned_module_name.split("."),)
         for index in range(1, len(module_parts) + 1)
-    }
-    module_prefix_dots = tuple(f"{prefix}." for prefix in module_prefixes)
-    previous_modules = {
-        name: module
-        for name, module in sys.modules.items()
-        if name in module_prefixes or name.startswith(module_prefix_dots)
-    }
-    for name in previous_modules:
-        sys.modules.pop(name, None)
+    )
+    module_registry = sys.modules
+    # The identity snapshot makes unchanged host modules a cheap comparison.
+    # Only modules introduced by this scope need filesystem-origin resolution.
+    module_snapshot = tuple(module_registry.items())
+    exact_snapshot = {name: module for name, module in module_snapshot if type(name) is str}
+    for name, module in module_snapshot:
+        if module_name_is_owned(
+            name,
+            module_prefixes=module_prefixes,
+        ):
+            remove_module_entry_if_unchanged(module_registry, name, module)
     try:
         yield
     finally:
-        for name in tuple(sys.modules):
-            module = sys.modules[name]
-            if (
-                name in module_prefixes
-                or name.startswith(module_prefix_dots)
-                or module_originates_from(module, plugin_dir)
+        if getattr(sys, "modules", None) is not module_registry:
+            sys.modules = module_registry
+        for name, module in tuple(module_registry.items()):
+            if module_name_is_owned(
+                name,
+                module_prefixes=module_prefixes,
             ):
-                sys.modules.pop(name, None)
-        sys.modules.update(previous_modules)
+                remove_module_entry_if_unchanged(module_registry, name, module)
+                continue
+            if type(name) is not str:
+                previous = module_value_for_key_identity(module_snapshot, name)
+                if previous is _MISSING_MODULE or module is not previous:
+                    remove_module_entry_if_unchanged(module_registry, name, module)
+                continue
+            previous = exact_snapshot.get(name, _MISSING_MODULE)
+            if previous is not _MISSING_MODULE:
+                continue
+            if invalid_new_module_entry(module) or module_originates_from(
+                module,
+                plugin_dir,
+            ):
+                remove_module_entry_if_unchanged(module_registry, name, module)
+        restore_module_snapshot(module_registry, module_snapshot)
 
 
-def module_originates_from(module: ModuleType, plugin_dir: Path) -> bool:
-    module_file = getattr(module, "__file__", None)
-    if module_file is None:
+def module_name_is_owned(
+    name: object,
+    *,
+    module_prefixes: frozenset[str],
+) -> bool:
+    if type(name) is str:
+        return exact_module_name_is_owned(name, module_prefixes)
+    if not isinstance(name, str):
+        return False
+    return exact_module_name_is_owned(str.__str__(name), module_prefixes)
+
+
+def exact_module_name_is_owned(
+    name: str,
+    module_prefixes: Container[str],
+) -> bool:
+    candidate = name
+    while candidate:
+        if candidate in module_prefixes:
+            return True
+        candidate, separator, _ = candidate.rpartition(".")
+        if not separator:
+            return False
+    return False
+
+
+def module_value_for_key_identity(
+    entries: tuple[tuple[str, ModuleType], ...],
+    name: object,
+) -> object:
+    for candidate_name, module in entries:
+        if candidate_name is name:
+            return module
+    return _MISSING_MODULE
+
+
+def remove_module_entry_if_unchanged(
+    module_registry: dict[str, ModuleType],
+    name: object,
+    module: object,
+) -> None:
+    if type(name) is str:
+        if module_registry.get(name, _MISSING_MODULE) is module:
+            module_registry.pop(name, None)
+        return
+    for candidate_name, candidate_module in tuple(module_registry.items()):
+        if candidate_name is name and candidate_module is module:
+            module_registry.pop(candidate_name, None)
+            return
+
+
+def restore_module_snapshot(
+    module_registry: dict[str, ModuleType],
+    module_snapshot: tuple[tuple[str, ModuleType], ...],
+) -> None:
+    for name, module in module_snapshot:
+        if type(name) is str:
+            if module_registry.get(name, _MISSING_MODULE) is not module:
+                module_registry[name] = module
+            continue
+        current = module_value_for_key_identity(tuple(module_registry.items()), name)
+        if current is module:
+            continue
+        if current is not _MISSING_MODULE:
+            remove_module_entry_if_unchanged(module_registry, name, current)
+        module_registry[name] = module
+
+
+def invalid_new_module_entry(module: object) -> bool:
+    if not isinstance(module, ModuleType):
+        return True
+    module_file = ModuleType.__getattribute__(module, "__dict__").get("__file__")
+    return module_file is not None and type(module_file) is not str
+
+
+def module_originates_from(module: object, plugin_dir: Path) -> bool:
+    if not isinstance(module, ModuleType):
+        return False
+    module_file = ModuleType.__getattribute__(module, "__dict__").get("__file__")
+    if type(module_file) is not str:
         return False
     try:
         Path(module_file).resolve().relative_to(plugin_dir)
-    except ValueError:
+    except OSError, RuntimeError, ValueError:
         return False
     return True
 
