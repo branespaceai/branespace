@@ -28,6 +28,12 @@ import type {
   ModelOnlyRunAuthority,
   ModelOptionCatalog,
 } from "../../contracts/agentic";
+import type { SequentialCompositionPresetList } from "../../contracts/onboarding";
+const pdfPreviewMocks = vi.hoisted(() => ({
+  openLocalPdfPreview: vi.fn(),
+}));
+vi.mock("./pdfPreview", () => pdfPreviewMocks);
+
 import {
   AGENTIC_FRONTEND_MODULE_ID,
   AGENTIC_WORKSPACE_CONTRIBUTION_ID,
@@ -37,13 +43,18 @@ import {
   type AgenticModuleBindings,
 } from "./module";
 import { ApiClientError } from "../../bridge/apiClient";
+import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
 
 const AGENT_PROVIDER = "ai.branespace.core.agentic_engine.agent_run";
+const SEQUENTIAL_AGENT_PROVIDER =
+  "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host";
 const AGENT_PLUGIN = "ai.branespace.core.agentic_engine";
 const MODEL_PROVIDER = "ai.branespace.provider.openai.default";
 const MODEL_PLUGIN = "ai.branespace.provider.openai";
 const MODEL_ID = "gpt-5.6";
 const PRESET_ID = `preset_${"a".repeat(32)}`;
+const SEQUENTIAL_PRESET_ID = `preset_${"d".repeat(32)}`;
+const SEQUENTIAL_PRESET_REVISION = `rev_${"e".repeat(32)}`;
 const SESSION_ID = "3aaaaaaa-0000-4000-8000-000000000003";
 const disposers: Disposable[] = [];
 
@@ -52,7 +63,163 @@ describe("Agentic workspace interaction boundary", () => {
     for (const disposable of disposers.splice(0).reverse()) {
       await disposable.dispose();
     }
+    pdfPreviewMocks.openLocalPdfPreview.mockReset();
     document.body.replaceChildren();
+  });
+
+  test("shows shared loading indicators until the initial conversation and complete profile chain settle", async () => {
+    const sessionQuery = deferred<AgentSessionView>();
+    const presetQuery = deferred<ModelOnlyCompositionPresetCatalog>();
+    const authorityQuery = deferred<ModelOnlyRunAuthority>();
+    const getAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSession"]>
+    >(() => sessionQuery.promise);
+    const listModelOnlyCompositionPresets = vi.fn<
+      AgenticViewOperations["listModelOnlyCompositionPresets"]
+    >(() => presetQuery.promise);
+    const inspectModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["inspectModelOnlyRunAuthority"]
+    >(() => authorityQuery.promise);
+    const { host } = await renderAgentic({
+      awaitReady: false,
+      getAgentSession,
+      listModelOnlyCompositionPresets,
+      inspectModelOnlyRunAuthority,
+    });
+
+    const sessionLoading = await waitForElement<HTMLElement>(
+      host,
+      ".agentic-session-loading",
+    );
+    const profileLoading = await waitForElement<HTMLElement>(
+      host,
+      ".agentic-profile-loading",
+    );
+    for (const indicator of [sessionLoading, profileLoading]) {
+      expect(indicator.hidden).toBe(false);
+      expect(indicator.classList.contains("ui-loading-indicator--circular")).toBe(
+        true,
+      );
+      expect(indicator.getAttribute("role")).toBe("status");
+      expect(indicator.getAttribute("aria-live")).toBe("polite");
+      expect(indicator.getAttribute("aria-atomic")).toBe("true");
+      expect(
+        indicator
+          .querySelector(".ui-loading-indicator__graphic")
+          ?.getAttribute("aria-hidden"),
+      ).toBe("true");
+    }
+    expect(sessionLoading.textContent).toBe("Loading conversation…");
+    expect(profileLoading.textContent).toBe("Loading profiles…");
+    expect(host.querySelector(".agentic-reader")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect(host.querySelector(".agentic-form")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect(
+      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLSelectElement>(".agentic-field--model select")
+        ?.disabled,
+    ).toBe(true);
+
+    sessionQuery.resolve(emptySession());
+    await waitFor(() => sessionLoading.hidden === true);
+    expect(
+      host.querySelector<HTMLElement>(".agentic-session-status")?.hidden,
+    ).toBe(false);
+    expect(host.querySelector(".agentic-reader")?.hasAttribute("aria-busy")).toBe(
+      false,
+    );
+
+    presetQuery.resolve(defaultCatalog());
+    await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 1);
+    expect(profileLoading.hidden).toBe(false);
+    expect(profileLoading.textContent).toContain("authorization");
+    authorityQuery.resolve(authority("inspect", "active"));
+    await waitFor(() => profileLoading.hidden === true);
+    expect(host.querySelector(".agentic-form")?.hasAttribute("aria-busy")).toBe(
+      false,
+    );
+    expect(
+      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+        ?.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLSelectElement>(".agentic-field--model select")
+        ?.disabled,
+    ).toBe(false);
+  });
+
+  test("does not let an older profile refresh hide the current loading indicator", async () => {
+    let invalidate: ((preferredPresetId?: string) => void) | undefined;
+    const subscribeCoreConfigurationInvalidation = vi.fn<
+      NonNullable<AgenticModuleBindings["subscribeCoreConfigurationInvalidation"]>
+    >((listener) => {
+      invalidate = listener;
+      return { dispose: vi.fn() };
+    });
+    const olderRefresh = deferred<ModelOnlyCompositionPresetCatalog>();
+    const currentRefresh = deferred<ModelOnlyCompositionPresetCatalog>();
+    const listModelOnlyCompositionPresets = vi
+      .fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>()
+      .mockResolvedValueOnce(defaultCatalog())
+      .mockImplementationOnce(() => olderRefresh.promise)
+      .mockImplementationOnce(() => currentRefresh.promise);
+    const { host } = await renderAgentic({
+      listModelOnlyCompositionPresets,
+      subscribeCoreConfigurationInvalidation,
+    });
+    const profileLoading = await waitForElement<HTMLElement>(
+      host,
+      ".agentic-profile-loading",
+    );
+    expect(profileLoading.hidden).toBe(true);
+
+    invalidate?.();
+    await waitFor(() => listModelOnlyCompositionPresets.mock.calls.length === 2);
+    invalidate?.();
+    await waitFor(() => listModelOnlyCompositionPresets.mock.calls.length === 3);
+    expect(profileLoading.hidden).toBe(false);
+
+    olderRefresh.resolve(defaultCatalog());
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(profileLoading.hidden).toBe(false);
+    expect(
+      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+        ?.disabled,
+    ).toBe(true);
+
+    currentRefresh.resolve(defaultCatalog());
+    await waitFor(() => profileLoading.hidden === true);
+  });
+
+  test("does not let an older conversation query hide a newer conversation loader", async () => {
+    const olderQuery = deferred<AgentSessionView>();
+    const currentQuery = deferred<AgentSessionView>();
+    const getAgentSession = vi
+      .fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockImplementationOnce(() => olderQuery.promise)
+      .mockImplementationOnce(() => currentQuery.promise);
+    const { host, controller } = await renderAgentic({ getAgentSession });
+    const sessionLoading = await waitForElement<HTMLElement>(
+      host,
+      ".agentic-session-loading",
+    );
+    expect(sessionLoading.hidden).toBe(false);
+
+    await controller.deactivate?.();
+    await controller.activate?.();
+    await waitFor(() => getAgentSession.mock.calls.length === 2);
+    olderQuery.resolve(emptySession());
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(sessionLoading.hidden).toBe(false);
+
+    currentQuery.resolve(emptySession());
+    await waitFor(() => sessionLoading.hidden === true);
   });
 
   test("selects the profile compiled by onboarding after Core configuration changes", async () => {
@@ -179,6 +346,1668 @@ describe("Agentic workspace interaction boundary", () => {
       } else {
         Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
       }
+    }
+  });
+
+  test("presents one model-planned computer command in the reader and approves it once", async () => {
+    const runningTurn: AgentSessionTurn = {
+      ...completedSessionTurn(["Print the finished summary."], completedSubmission()),
+      state: "running",
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    const runningSession = sessionWithTurn(emptySession(), runningTurn);
+    const getApproval = vi
+      .fn<
+        NonNullable<
+          AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+        >
+      >()
+      .mockResolvedValueOnce({
+        state: "pending",
+        operation: {
+          approvalId: "7aaaaaaa-0000-4000-8000-000000000007",
+          executable: "/usr/bin/env",
+          arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+          cwd: "/tmp/branespace-work/outputs",
+          resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+          principalClass: "current_user",
+          fingerprint: "aaaaaaaaaaaaaaaa",
+          expiresAt: "2026-08-27T10:05:00Z",
+        },
+      })
+      .mockResolvedValue({ state: "none", operation: null });
+    const decide = vi.fn<
+      NonNullable<AgenticViewOperations["decideAgentSessionComputerOperation"]>
+    >(async ({ approvalId }) => ({ approvalId, state: "approved" }));
+    const { host } = await renderAgentic({
+      durableSession: runningSession,
+      getAgentSessionComputerOperationApproval: getApproval,
+      decideAgentSessionComputerOperation: decide,
+    });
+
+    const panel = await waitForElement<HTMLElement>(
+      host,
+      ".agentic-operation-approval-dock > .agentic-operation-approval:not([hidden])",
+    );
+    expect(panel.closest(".agentic-reader")).toBeNull();
+    expect(panel.parentElement?.classList).toContain(
+      "agentic-operation-approval-dock",
+    );
+    expect(panel.closest("form")).toBeNull();
+    expect(panel.getAttribute("role")).toBe("alertdialog");
+    expect(panel.getAttribute("aria-live")).toBe("assertive");
+    expect(panel.getAttribute("aria-atomic")).toBe("true");
+    expect(panel.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(panel.getAttribute("aria-describedby")).toBeTruthy();
+    expect(panel.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(panel);
+    expect(panel.textContent).toContain("Allow this computer operation?");
+    expect(panel.textContent).toContain(
+      '"/usr/bin/env" "lp" "-d" "HP30138B534DD6" "summary.pdf"',
+    );
+    expect(panel.textContent).toContain("approval applies once");
+    const facts = panel.querySelector<HTMLElement>(
+      ".agentic-operation-approval__facts",
+    );
+    expect(facts?.tabIndex).toBe(0);
+    expect(facts?.getAttribute("aria-label")).toBe(
+      "Exact computer operation details",
+    );
+
+    const approve = queryButton(panel, "Approve once");
+    expect(approve).not.toBe(document.activeElement);
+    expect(approve?.classList.contains("ui-action--primary")).toBe(true);
+    expect(queryButton(panel, "Deny")?.classList.contains("ui-action")).toBe(true);
+    approve?.click();
+    await waitFor(() => decide.mock.calls.length === 1);
+    expect(decide).toHaveBeenCalledWith({
+      sessionId: SESSION_ID,
+      turnId: runningTurn.turnId,
+      approvalId: "7aaaaaaa-0000-4000-8000-000000000007",
+      decision: "approve",
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => panel.hidden === true);
+    expect(document.activeElement).toBe(
+      host.querySelector(".agentic-history"),
+    );
+    expect(host.textContent).toContain("Approved once. The agent is continuing");
+  });
+
+  test("keeps an arriving approval above full spatial mode without adding it to spatial content", async () => {
+    const runningTurn: AgentSessionTurn = {
+      ...completedSessionTurn(["Use the computer."], completedSubmission()),
+      state: "running",
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    const approval = deferred<
+      Awaited<
+        ReturnType<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >
+      >
+    >();
+    const { host, getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), runningTurn),
+      getAgentSessionComputerOperationApproval: vi.fn(() => approval.promise),
+    });
+    const surface = getSpatialSurface();
+    const spatialRoot = document.createElement("div");
+    spatialRoot.className = "spatial-enhancement spatial-enhancement--full";
+    host.querySelector(".agentic-spatial-outlet")?.append(spatialRoot);
+    surface.readerRoot.hidden = true;
+    surface.readerRoot.inert = true;
+    surface.readerRoot.setAttribute("aria-hidden", "true");
+    surface.composerRoot.hidden = true;
+    surface.composerRoot.inert = true;
+    surface.composerRoot.setAttribute("aria-hidden", "true");
+
+    approval.resolve(pendingComputerOperationApproval());
+
+    const panel = await waitForElement<HTMLElement>(
+      host,
+      ".agentic-operation-approval-dock > .agentic-operation-approval:not([hidden])",
+    );
+    expect(spatialRoot.classList).toContain("spatial-enhancement--full");
+    expect(surface.readerRoot.hidden).toBe(true);
+    expect(surface.readerRoot.inert).toBe(true);
+    expect(surface.composerRoot.hidden).toBe(true);
+    expect(surface.composerRoot.inert).toBe(true);
+    expect(panel.closest(".agentic-reader, .agentic-composer")).toBeNull();
+    expect(surface.getItems().every((item) => item.element !== panel)).toBe(true);
+    expect(panel.hidden).toBe(false);
+    expect(document.activeElement).toBe(panel);
+  });
+
+  test("keeps discovering approval while inactive and focuses the exact panel only on activation", async () => {
+    const runningTurn: AgentSessionTurn = {
+      ...completedSessionTurn(["Use the computer."], completedSubmission()),
+      state: "running",
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    const approval = deferred<
+      Awaited<
+        ReturnType<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >
+      >
+    >();
+    const attention = vi.fn<
+      NonNullable<
+        AgenticModuleBindings["onComputerOperationApprovalAttentionChange"]
+      >
+    >();
+    const getApproval = vi.fn(() => approval.promise);
+    let publishSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+    let streamSignal: AbortSignal | undefined;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onSnapshot, signal }) => {
+      publishSnapshot = onSnapshot;
+      streamSignal = signal;
+      await waitForAbort(signal);
+    });
+    const { host, controller } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), runningTurn),
+      getAgentSessionComputerOperationApproval: getApproval,
+      streamAgentSession,
+      onComputerOperationApprovalAttentionChange: attention,
+    });
+    await waitFor(() => getApproval.mock.calls.length === 1);
+    await waitFor(() => publishSnapshot !== undefined);
+    await controller.deactivate?.();
+    expect(streamSignal?.aborted).toBe(false);
+
+    approval.resolve(pendingComputerOperationApproval());
+    await waitFor(() => attention.mock.calls.some(([, pending]) => pending));
+
+    const panel = host.querySelector<HTMLElement>(
+      ".agentic-operation-approval:not([hidden])",
+    );
+    expect(host.querySelector(".agentic-workspace")?.getAttribute("aria-hidden"))
+      .toBe("true");
+    expect(panel).not.toBeNull();
+    expect(document.activeElement).not.toBe(panel);
+    expect(attention).toHaveBeenCalledWith(
+      "2aaaaaaa-0000-0000-8000-000000000002",
+      true,
+    );
+
+    await controller.activate?.();
+    await waitFor(() => document.activeElement === panel);
+    expect(panel?.textContent).toContain("Allow this computer operation?");
+
+    await controller.deactivate?.();
+    const terminalTurn = completedSessionTurn(
+      ["Use the computer."],
+      completedSubmission(),
+    );
+    publishSnapshot?.(sessionWithTurn(emptySession(), terminalTurn));
+    await waitFor(() =>
+      attention.mock.calls.some(([, pending]) => pending === false),
+    );
+    expect(panel?.hidden).toBe(true);
+    const approvalPollCount = getApproval.mock.calls.length;
+    await new Promise((resolve) => window.setTimeout(resolve, 550));
+    expect(getApproval).toHaveBeenCalledTimes(approvalPollCount);
+  });
+
+  test("does not mutate or reannounce an unchanged pending approval on every poll", async () => {
+    vi.useFakeTimers();
+    try {
+      const runningTurn: AgentSessionTurn = {
+        ...completedSessionTurn(["Use the computer."], completedSubmission()),
+        state: "running",
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "dispatch_started",
+        reason: "Core started durable turn execution.",
+        terminalAt: null,
+      };
+      const operation = pendingComputerOperationApproval();
+      let approvalResult: Awaited<
+        ReturnType<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >
+      > = operation;
+      const getApproval = vi.fn(async () => approvalResult);
+      const { host } = await renderAgentic({
+        awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), runningTurn),
+        getAgentSessionComputerOperationApproval: getApproval,
+      });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+      const panel = host.querySelector<HTMLElement>(
+        ".agentic-operation-approval:not([hidden])",
+      );
+      expect(panel).not.toBeNull();
+      expect(getApproval).toHaveBeenCalledTimes(1);
+      const mutations: MutationRecord[] = [];
+      const observer = new MutationObserver((records) => mutations.push(...records));
+      observer.observe(panel!, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
+
+      await vi.advanceTimersByTimeAsync(500);
+      await flushMicrotasks();
+
+      expect(getApproval).toHaveBeenCalledTimes(2);
+      expect(mutations).toHaveLength(0);
+      expect(document.activeElement).toBe(panel);
+
+      approvalResult = { state: "outcome_unknown", operation: null };
+      await vi.advanceTimersByTimeAsync(500);
+      await flushMicrotasks();
+      expect(panel?.textContent).toContain(
+        "Core cannot currently prove the approval state",
+      );
+      expect(mutations.length).toBeGreaterThan(0);
+      mutations.length = 0;
+
+      await vi.advanceTimersByTimeAsync(500);
+      await flushMicrotasks();
+      expect(mutations).toHaveLength(0);
+      observer.disconnect();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("surfaces an unavailable approval channel and recovers the exact operation", async () => {
+    vi.useFakeTimers();
+    try {
+      const runningTurn: AgentSessionTurn = {
+        ...completedSessionTurn(["Use the computer."], completedSubmission()),
+        state: "running",
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "dispatch_started",
+        reason: "Core started durable turn execution.",
+        terminalAt: null,
+      };
+      let approvalResult: Awaited<
+        ReturnType<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >
+      > = { state: "unavailable", operation: null };
+      const getApproval = vi.fn(async () => approvalResult);
+      const decide = vi.fn<
+        NonNullable<AgenticViewOperations["decideAgentSessionComputerOperation"]>
+      >();
+      const attention = vi.fn<
+        NonNullable<
+          AgenticModuleBindings["onComputerOperationApprovalAttentionChange"]
+        >
+      >();
+      const { host } = await renderAgentic({
+        awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), runningTurn),
+        getAgentSessionComputerOperationApproval: getApproval,
+        decideAgentSessionComputerOperation: decide,
+        onComputerOperationApprovalAttentionChange: attention,
+      });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+
+      const panel = host.querySelector<HTMLElement>(
+        ".agentic-operation-approval:not([hidden])",
+      );
+      expect(panel).not.toBeNull();
+      expect(panel?.textContent).toContain(
+        "Computer-operation approval unavailable",
+      );
+      expect(panel?.textContent).toContain("No decision was submitted");
+      expect(panel?.querySelector<HTMLElement>(
+        ".agentic-operation-approval__facts",
+      )?.hidden)
+        .toBe(true);
+      expect(panel?.querySelector<HTMLElement>(
+        ".agentic-operation-approval__actions",
+      )?.hidden)
+        .toBe(true);
+      expect(queryButton(panel!, "Approve once")?.disabled).toBe(true);
+      expect(queryButton(panel!, "Deny")?.disabled).toBe(true);
+      expect(document.activeElement).toBe(panel);
+      expect(attention.mock.calls.at(-1)).toEqual([
+        "2aaaaaaa-0000-0000-8000-000000000002",
+        true,
+      ]);
+      expect(decide).not.toHaveBeenCalled();
+
+      approvalResult = pendingComputerOperationApproval();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushMicrotasks();
+
+      expect(getApproval).toHaveBeenCalledTimes(2);
+      expect(panel?.textContent).toContain("Allow this computer operation?");
+      expect(panel?.textContent).toContain('"/usr/bin/env"');
+      expect(panel?.querySelector<HTMLElement>(
+        ".agentic-operation-approval__facts",
+      )?.hidden)
+        .toBe(false);
+      expect(panel?.querySelector<HTMLElement>(
+        ".agentic-operation-approval__actions",
+      )?.hidden)
+        .toBe(false);
+      expect(queryButton(panel!, "Approve once")?.disabled).toBe(false);
+      expect(queryButton(panel!, "Deny")?.disabled).toBe(false);
+      expect(attention.mock.calls.filter(([, pending]) => pending)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("surfaces an initial approval query failure without leaking it and clears on none", async () => {
+    vi.useFakeTimers();
+    try {
+      const runningTurn: AgentSessionTurn = {
+        ...completedSessionTurn(["Use the computer."], completedSubmission()),
+        state: "running",
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "dispatch_started",
+        reason: "Core started durable turn execution.",
+        terminalAt: null,
+      };
+      const getApproval = vi
+        .fn<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >()
+        .mockRejectedValueOnce(
+          new TypeError("approval transport req_private_detail failed"),
+        )
+        .mockResolvedValue({ state: "none", operation: null });
+      const attention = vi.fn<
+        NonNullable<
+          AgenticModuleBindings["onComputerOperationApprovalAttentionChange"]
+        >
+      >();
+      const { host } = await renderAgentic({
+        awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), runningTurn),
+        getAgentSessionComputerOperationApproval: getApproval,
+        onComputerOperationApprovalAttentionChange: attention,
+      });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+
+      const panel = host.querySelector<HTMLElement>(
+        ".agentic-operation-approval:not([hidden])",
+      );
+      expect(panel?.textContent).toContain(
+        "Computer-operation approval unavailable",
+      );
+      expect(panel?.textContent).not.toContain("req_private_detail");
+      expect(attention.mock.calls.at(-1)?.[1]).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(500);
+      await flushMicrotasks();
+
+      expect(getApproval).toHaveBeenCalledTimes(2);
+      expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden)
+        .toBe(true);
+      expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("retries a failed inactive session fence and stops approval polling at terminal truth", async () => {
+    vi.useFakeTimers();
+    try {
+      const runningTurn: AgentSessionTurn = {
+        ...completedSessionTurn(["Use the computer."], completedSubmission()),
+        state: "running",
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "dispatch_started",
+        reason: "Core started durable turn execution.",
+        terminalAt: null,
+      };
+      const runningSession = sessionWithTurn(emptySession(), runningTurn);
+      const terminalSession = sessionWithTurn(
+        emptySession(),
+        completedSessionTurn(["Use the computer."], completedSubmission()),
+      );
+      const getAgentSession = vi
+        .fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+        .mockResolvedValueOnce(runningSession)
+        .mockRejectedValueOnce(new TypeError("session fence unavailable"))
+        .mockResolvedValue(terminalSession);
+      const getApproval = vi.fn(async () => pendingComputerOperationApproval());
+      const attention = vi.fn<
+        NonNullable<
+          AgenticModuleBindings["onComputerOperationApprovalAttentionChange"]
+        >
+      >();
+      const { host, controller } = await renderAgentic({
+        awaitReady: false,
+        durableSession: runningSession,
+        getAgentSession,
+        getAgentSessionComputerOperationApproval: getApproval,
+        onComputerOperationApprovalAttentionChange: attention,
+      });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+      expect(getAgentSession).toHaveBeenCalledTimes(1);
+      expect(getApproval).toHaveBeenCalledTimes(1);
+      expect(host.querySelector<HTMLElement>(
+        ".agentic-operation-approval:not([hidden])",
+      )).not.toBeNull();
+
+      await controller.deactivate?.();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushMicrotasks();
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushMicrotasks();
+      expect(getAgentSession).toHaveBeenCalledTimes(3);
+      expect(attention.mock.calls.at(-1)).toEqual([
+        "2aaaaaaa-0000-0000-8000-000000000002",
+        false,
+      ]);
+      expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden)
+        .toBe(true);
+      const approvalPollCount = getApproval.mock.calls.length;
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await flushMicrotasks();
+      expect(getApproval).toHaveBeenCalledTimes(approvalPollCount);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("terminal turn truth fences a stale active summary and late approval query", async () => {
+    vi.useFakeTimers();
+    try {
+      const runningTurn: AgentSessionTurn = {
+        ...completedSessionTurn(
+          ["Use the conversation context."],
+          completedSubmission(),
+        ),
+        state: "running",
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "dispatch_started",
+        reason: "Core started durable turn execution.",
+        terminalAt: null,
+      };
+      const runningSession = sessionWithTurn(emptySession(), runningTurn);
+      const failedTurn: AgentSessionTurn = {
+        ...runningTurn,
+        state: "failed",
+        revision: 5,
+        agentRunInvocationId: null,
+        jobId: null,
+        runId: null,
+        moveId: null,
+        reasonCode: "conversation_context_unavailable",
+        reason: "The bounded conversation context is unavailable.",
+        latestEventSequence: 43,
+        updatedAt: "2026-08-22T10:01:03.000Z",
+        startedAt: null,
+        terminalAt: "2026-08-22T10:01:03.000Z",
+      };
+      const terminalTurnWithStaleSummary: AgentSessionView = {
+        ...runningSession,
+        summary: runningSession.summary,
+        turns: [failedTurn],
+      };
+      const lateApproval = deferred<
+        Awaited<
+          ReturnType<
+            NonNullable<
+              AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+            >
+          >
+        >
+      >();
+      const getApproval = vi
+        .fn<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >()
+        .mockResolvedValueOnce({ state: "unavailable", operation: null })
+        .mockImplementationOnce(() => lateApproval.promise);
+      const attention = vi.fn<
+        NonNullable<
+          AgenticModuleBindings["onComputerOperationApprovalAttentionChange"]
+        >
+      >();
+      let publishSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+      const streamAgentSession = vi.fn<
+        NonNullable<AgenticViewOperations["streamAgentSession"]>
+      >(async ({ onSnapshot, signal }) => {
+        publishSnapshot = onSnapshot;
+        await waitForAbort(signal);
+      });
+      const { host } = await renderAgentic({
+        awaitReady: false,
+        durableSession: runningSession,
+        getAgentSessionComputerOperationApproval: getApproval,
+        streamAgentSession,
+        onComputerOperationApprovalAttentionChange: attention,
+      });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+
+      const panel = host.querySelector<HTMLElement>(
+        ".agentic-operation-approval:not([hidden])",
+      );
+      expect(panel?.textContent).toContain(
+        "Computer-operation approval unavailable",
+      );
+      expect(attention.mock.calls.at(-1)?.[1]).toBe(true);
+      expect(publishSnapshot).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(500);
+      await flushMicrotasks();
+      expect(getApproval).toHaveBeenCalledTimes(2);
+
+      publishSnapshot?.(terminalTurnWithStaleSummary);
+      await flushMicrotasks();
+
+      expect(host.textContent).toContain(
+        "The bounded conversation context is unavailable.",
+      );
+      expect(panel?.hidden).toBe(true);
+      expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
+
+      lateApproval.reject(new TypeError("late approval query failed"));
+      await flushMicrotasks();
+      expect(panel?.hidden).toBe(true);
+      expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await flushMicrotasks();
+      expect(getApproval).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("reopens, prints through trusted browser chrome, and explicitly reuses a durable generated PDF", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create a one-page PDF about John von Neumann."],
+      completedSubmission(),
+    );
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"6".repeat(32)}`,
+      versionId: `brane_${"7".repeat(32)}`,
+      contentObjectId: "b".repeat(64),
+      displayName: "john-von-neumann.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 4,
+    } as const;
+    const artifactSelector: ImportedLocalArtifact = {
+      artifactId: artifact.artifactId,
+      versionId: artifact.versionId,
+      contentObjectId: artifact.contentObjectId,
+      displayName: artifact.displayName,
+      mediaType: artifact.mediaType,
+      contentSizeBytes: artifact.contentSizeBytes,
+    };
+    const turn: AgentSessionTurn = {
+      ...baseTurn,
+      outputArtifacts: [artifact],
+    };
+    const content = new Blob(["%PDF-1.7"], { type: "application/pdf" });
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async () => content);
+    const replace = vi.fn();
+    const close = vi.fn();
+    const focus = vi.fn();
+    const print = vi.fn();
+    let loadListener: (() => void) | undefined;
+    const previewWindow = {
+      opener: window,
+      close,
+      focus,
+      print,
+      addEventListener: vi.fn((event: string, listener: () => void) => {
+        if (event === "load") loadListener = listener;
+      }),
+      location: { replace },
+    } as unknown as Window;
+    const open = vi.spyOn(window, "open").mockReturnValue(previewWindow);
+    const createObjectURL = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:generated-pdf");
+    const renderPdfPage = vi.fn(async (_options: unknown) => ({
+      cssWidth: 612,
+      cssHeight: 792,
+      pixelWidth: 612,
+      pixelHeight: 792,
+    }));
+    const destroyPdf = vi.fn(async () => undefined);
+    pdfPreviewMocks.openLocalPdfPreview.mockResolvedValue({
+      pageCount: 2,
+      renderPage: renderPdfPage,
+      destroy: destroyPdf,
+    });
+
+    try {
+      const { host, operations } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionArtifactContent: getContent,
+      });
+
+      expect(host.textContent).toContain("Files created");
+      expect(host.textContent).toContain("john-von-neumann.pdf");
+      expect(host.textContent).toContain("application/pdf");
+
+      queryButton(host, "Preview")?.click();
+      await waitFor(() => getContent.mock.calls.length === 1);
+      const dialog = host.querySelector<HTMLDialogElement>(
+        ".agentic-artifact-dialog",
+      );
+      await waitFor(() => dialog?.open === true);
+      expect(open).not.toHaveBeenCalled();
+      expect(getContent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+          turnId: turn.turnId,
+          artifact,
+        }),
+      );
+      expect(createObjectURL).toHaveBeenCalledWith(content);
+      const pdf = dialog?.querySelector<HTMLElement>(
+        ".agentic-artifact-dialog__pdf",
+      );
+      await waitFor(() => pdf?.hidden === false);
+      expect(pdf?.hidden).toBe(false);
+      expect(pdf?.tagName).toBe("SECTION");
+      expect(pdf?.querySelector("iframe, object, embed")).toBeNull();
+      expect(pdfPreviewMocks.openLocalPdfPreview).toHaveBeenCalledWith(
+        content,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(renderPdfPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pageNumber: 1,
+          canvas: expect.any(HTMLCanvasElement),
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      expect(pdf?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
+        .toBe("Page 1 / 2");
+      const previous = queryButton(pdf!, "Previous");
+      const next = queryButton(pdf!, "Next");
+      expect(previous?.disabled).toBe(true);
+      expect(next?.disabled).toBe(false);
+      next?.click();
+      await waitFor(() => renderPdfPage.mock.calls.length === 2);
+      expect(renderPdfPage.mock.calls[1]?.[0]).toEqual(
+        expect.objectContaining({ pageNumber: 2 }),
+      );
+      expect(pdf?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
+        .toBe("Page 2 / 2");
+      const canvas = pdf?.querySelector<HTMLCanvasElement>(
+        ".agentic-artifact-dialog__pdf-canvas",
+      );
+      expect(canvas?.getAttribute("role")).toBe("img");
+      expect(canvas?.getAttribute("aria-label")).toBe(
+        "Rendered PDF page 2 of 2 from john-von-neumann.pdf",
+      );
+      expect(queryButton(dialog!, "Download")?.disabled).toBe(false);
+      expect(replace).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+
+      queryButton(host, "Print…")?.click();
+      await waitFor(() => getContent.mock.calls.length === 2);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith("", "_blank");
+      expect(previewWindow.opener).toBeNull();
+      expect(queryButton(host, "Print…")?.dataset.uiTooltip).toContain(
+        "Printing occurs only after you confirm it",
+      );
+      expect(print).not.toHaveBeenCalled();
+      loadListener?.();
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(print).toHaveBeenCalledTimes(1);
+
+      expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+      const exclude = queryArtifactContextButton(
+        host,
+        "Don’t use in next prompt",
+      );
+      expect(exclude?.dataset.uiTooltip).toContain(
+        "remains stored in this conversation",
+      );
+      expect(exclude?.textContent).toBe("");
+      expect(exclude?.querySelector("svg")?.getAttribute("stroke")).toBe(
+        "currentColor",
+      );
+      expect(exclude?.getAttribute("aria-pressed")).toBe("true");
+      expect(
+        vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.at(-1)?.[0]
+          .selection.executionProfile,
+      ).toBe("agent.run.single_move.conversation_history.contextual.v1");
+
+      exclude?.focus();
+      exclude?.click();
+      await waitFor(
+        () => queryArtifactContextButton(host, "Use in next prompt") !== null,
+      );
+      expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+      const attachmentStatus = host.querySelector<HTMLElement>(
+        ".agentic-attachment-status",
+      );
+      expect(attachmentStatus?.dataset.visible).toBe("false");
+      expect(attachmentStatus?.textContent).toBe(
+        "File excluded from the next prompt.",
+      );
+      expect(document.activeElement).toBe(
+        queryArtifactContextButton(host, "Use in next prompt"),
+      );
+      await waitFor(
+        () =>
+          vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.at(-1)?.[0]
+            .selection.executionProfile ===
+          "agent.run.single_move.conversation_history.model_only.v1",
+      );
+      queryArtifactContextButton(host, "Use in next prompt")?.click();
+      await waitFor(
+        () =>
+          queryArtifactContextButton(host, "Don’t use in next prompt") !==
+          null,
+      );
+      expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+      const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+      goal.value = "Make the background black and the text white.";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      await waitFor(() => queryButton(host, "Send")?.disabled === false);
+      queryButton(host, "Send")?.click();
+      await waitFor(
+        () => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1,
+      );
+      expect(operations.submitAgentSessionTurn).toHaveBeenCalledWith({
+        sessionId: SESSION_ID,
+        presetId: PRESET_ID,
+        presetRevision: `rev_${"b".repeat(32)}`,
+        sequentialPresetId: SEQUENTIAL_PRESET_ID,
+        sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
+        modelId: MODEL_ID,
+        goalTextBlocks: ["Make the background black and the text white."],
+        attachments: [artifactSelector],
+        attachmentEgressConfirmed: true,
+        signal: expect.any(AbortSignal),
+      });
+    } finally {
+      open.mockRestore();
+      createObjectURL.mockRestore();
+    }
+  });
+
+  test("shows durable raster thumbnails and opens an exact image in a downloadable dialog", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Inspect these images."],
+      completedSubmission(),
+    );
+    const input = {
+      position: 1,
+      artifactId: `brane_${"1".repeat(32)}`,
+      versionId: `brane_${"2".repeat(32)}`,
+      contentObjectId: "1".repeat(64),
+      displayName: "reference.png",
+      mediaType: "image/png",
+      contentSizeBytes: 5,
+    } as const;
+    const output = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"3".repeat(32)}`,
+      versionId: `brane_${"4".repeat(32)}`,
+      contentObjectId: "2".repeat(64),
+      displayName: "result.webp",
+      mediaType: "image/webp",
+      contentSizeBytes: 6,
+    } as const;
+    const turn: AgentSessionTurn = {
+      ...baseTurn,
+      attachments: [input],
+      attachmentEgressConfirmed: true,
+      outputArtifacts: [output],
+    };
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async ({ artifact }) =>
+      new Blob(
+        [artifact.versionId === input.versionId ? "input" : "output"],
+        { type: artifact.mediaType },
+      ),
+    );
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+    const linkClick = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionArtifactContent: getContent,
+      });
+
+      await waitFor(() => getContent.mock.calls.length === 2);
+      expect(getContent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+          turnId: turn.turnId,
+          artifact: input,
+        }),
+      );
+      expect(getContent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+          turnId: turn.turnId,
+          artifact: output,
+        }),
+      );
+      expect(
+        host.querySelectorAll<HTMLImageElement>(
+          ".agentic-artifact-preview__image:not([hidden])",
+        ),
+      ).toHaveLength(2);
+
+      const inputPreview = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Preview file: reference.png"]',
+      );
+      inputPreview?.focus();
+      inputPreview?.click();
+      const dialog = host.querySelector<HTMLDialogElement>(
+        ".agentic-artifact-dialog",
+      );
+      await waitFor(() => dialog?.open === true);
+      expect(dialog?.querySelector("h3")?.textContent).toBe("reference.png");
+      expect(
+        dialog?.querySelector<HTMLImageElement>(".agentic-artifact-dialog__image")
+          ?.alt,
+      ).toBe("reference.png");
+      expect(dialog?.textContent).toContain("image/png");
+
+      const download = queryButton(dialog!, "Download");
+      download?.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+      expect(
+        dialog?.querySelector<HTMLElement>('.ui-tooltip[aria-hidden="false"]')
+          ?.textContent,
+      ).toBe("Download this exact file");
+      download?.click();
+      expect(linkClick).toHaveBeenCalledTimes(1);
+      queryButton(host, "Refresh")?.click();
+      await waitFor(() => {
+        const candidate = host.querySelector<HTMLButtonElement>(
+          'button[aria-label="Preview file: reference.png"]',
+        );
+        return candidate !== null && candidate !== inputPreview;
+      });
+      const replacementPreview = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Preview file: reference.png"]',
+      );
+      expect(inputPreview?.isConnected).toBe(false);
+      queryButton(dialog!, "Close")?.click();
+      expect(dialog?.open).toBe(false);
+      expect(document.activeElement).toBe(replacementPreview);
+      expect(getContent).toHaveBeenCalledTimes(2);
+    } finally {
+      linkClick.mockRestore();
+    }
+  });
+
+  test("gives every conversation action a shared keyboard-accessible tooltip", async () => {
+    const baseTurn = completedSessionTurn(["Create a PDF."], completedSubmission());
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"5".repeat(32)}`,
+      versionId: `brane_${"6".repeat(32)}`,
+      contentObjectId: "3".repeat(64),
+      displayName: "result.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 4,
+    } as const;
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), {
+        ...baseTurn,
+        outputArtifacts: [artifact],
+      }),
+    });
+    const actions = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        ".agentic-history button",
+      ),
+    );
+    expect(actions.length).toBeGreaterThanOrEqual(5);
+    for (const action of actions) {
+      const label = action.dataset.uiTooltip;
+      expect(label).toBeTruthy();
+      expect(action.title).toBe("");
+      action.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+      expect(action.getAttribute("aria-describedby")).toBeTruthy();
+      const tooltip = document.body.querySelector<HTMLElement>(
+        '.ui-tooltip[aria-hidden="false"]',
+      );
+      expect(tooltip?.textContent).toBe(label);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    }
+  });
+
+  test("ignores a stale image decode failure after switching to a newer preview", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create two artifacts."],
+      completedSubmission(),
+    );
+    const imageArtifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"d".repeat(32)}`,
+      versionId: `brane_${"e".repeat(32)}`,
+      contentObjectId: "7".repeat(64),
+      displayName: "preview.png",
+      mediaType: "image/png",
+      contentSizeBytes: 5,
+    } as const;
+    const textArtifact = {
+      position: 2,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"f".repeat(32)}`,
+      versionId: `brane_${"0".repeat(32)}`,
+      contentObjectId: "8".repeat(64),
+      displayName: "preview.html",
+      mediaType: "text/html",
+      contentSizeBytes: 11,
+    } as const;
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), {
+        ...baseTurn,
+        outputArtifacts: [imageArtifact, textArtifact],
+      }),
+      getAgentSessionArtifactContent: vi.fn(async ({ artifact }) =>
+        new Blob(
+          [artifact.versionId === imageArtifact.versionId ? "image" : "<b>safe</b>"],
+          { type: artifact.mediaType },
+        ),
+      ),
+    });
+
+    host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview file: preview.png"]',
+    )?.click();
+    const dialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".agentic-artifact-dialog[open]",
+    );
+    const image = dialog.querySelector<HTMLImageElement>(
+      ".agentic-artifact-dialog__image",
+    );
+    await waitFor(() => image?.hidden === false);
+    const staleError = image?.onerror;
+
+    host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview file: preview.html"]',
+    )?.click();
+    await waitFor(
+      () =>
+        dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__text")
+          ?.textContent === "<b>safe</b>",
+    );
+    staleError?.call(image!, new Event("error"));
+
+    expect(
+      dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__text-frame")
+        ?.hidden,
+    ).toBe(false);
+    expect(
+      dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__fallback")
+        ?.hidden,
+    ).toBe(true);
+  });
+
+  test("renders active generated formats only as inert source text", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create an HTML artifact."],
+      completedSubmission(),
+    );
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"7".repeat(32)}`,
+      versionId: `brane_${"8".repeat(32)}`,
+      contentObjectId: "4".repeat(64),
+      displayName: "interactive.html",
+      mediaType: "text/html",
+      contentSizeBytes: 32,
+    } as const;
+    const source = "<script>window.hacked = true</script>\n<img src=x onerror=alert(1)>";
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async () => new Blob([source], { type: "text/html" }));
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), {
+        ...baseTurn,
+        outputArtifacts: [artifact],
+      }),
+      getAgentSessionArtifactContent: getContent,
+    });
+
+    const card = host.querySelector<HTMLElement>(".agentic-output-artifact");
+    expect(card?.querySelector(".agentic-artifact-preview")?.textContent).toBe(
+      "HTML",
+    );
+    expect(queryButton(card!, "Download")).toBeDefined();
+    queryButton(card!, "Preview")?.click();
+    await waitFor(() => getContent.mock.calls.length === 1);
+    const dialog = host.querySelector<HTMLDialogElement>(
+      ".agentic-artifact-dialog",
+    );
+    await waitFor(
+      () =>
+        dialog?.querySelector<HTMLElement>(
+          ".agentic-artifact-dialog__text",
+        )?.textContent === source,
+    );
+    expect(dialog?.querySelector("script")).toBeNull();
+    expect(
+      dialog?.querySelector("img:not(.agentic-artifact-dialog__image)"),
+    ).toBeNull();
+    expect(
+      dialog?.querySelector<HTMLImageElement>(".agentic-artifact-dialog__image")
+        ?.hidden,
+    ).toBe(true);
+    expect(
+      dialog?.querySelector<HTMLElement>(".agentic-artifact-dialog__text-frame")
+        ?.hidden,
+    ).toBe(false);
+    const textViewport = dialog?.querySelector<HTMLElement>(
+      ".agentic-artifact-dialog__text-viewport",
+    );
+    expect(textViewport?.tabIndex).toBe(0);
+    expect(textViewport?.getAttribute("aria-label")).toContain("Scroll");
+  });
+
+  test("highlights and copies source while browsing unique conversation files", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create a small source bundle."],
+      completedSubmission(),
+    );
+    const sourceArtifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"1".repeat(32)}`,
+      versionId: `brane_${"2".repeat(32)}`,
+      contentObjectId: "1".repeat(64),
+      displayName: "HELLO.CPP",
+      mediaType: "text/x-c",
+      contentSizeBytes: 31,
+    } as const;
+    const notesArtifact = {
+      position: 2,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"3".repeat(32)}`,
+      versionId: `brane_${"4".repeat(32)}`,
+      contentObjectId: "2".repeat(64),
+      displayName: "README.TXT",
+      mediaType: "text/plain",
+      contentSizeBytes: 18,
+    } as const;
+    const pdfArtifact = {
+      position: 3,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"5".repeat(32)}`,
+      versionId: `brane_${"6".repeat(32)}`,
+      contentObjectId: "3".repeat(64),
+      displayName: "manual.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 8,
+    } as const;
+    const source = "#include <iostream>\nint main() { return 0; }";
+    const notes = "Build with BCC 5.02";
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async ({ artifact }) => {
+      if (artifact.versionId === sourceArtifact.versionId) {
+        return new Blob([source], { type: artifact.mediaType });
+      }
+      if (artifact.versionId === notesArtifact.versionId) {
+        return new Blob([notes], { type: artifact.mediaType });
+      }
+      return new Blob(["%PDF-1.7"], { type: artifact.mediaType });
+    });
+    const renderPdfPage = vi.fn(async () => ({
+      cssWidth: 612,
+      cssHeight: 792,
+      pixelWidth: 612,
+      pixelHeight: 792,
+    }));
+    pdfPreviewMocks.openLocalPdfPreview.mockResolvedValue({
+      pageCount: 2,
+      renderPage: renderPdfPage,
+      destroy: vi.fn(async () => undefined),
+    });
+    const clipboardWrite = vi.fn(async (_text: string) => undefined);
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: clipboardWrite },
+    });
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), {
+          ...baseTurn,
+          outputArtifacts: [sourceArtifact, notesArtifact, pdfArtifact],
+        }),
+        getAgentSessionArtifactContent: getContent,
+      });
+
+      const opener = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Preview file: HELLO.CPP"]',
+      );
+      opener?.focus();
+      opener?.click();
+      const dialog = await waitForElement<HTMLDialogElement>(
+        host,
+        ".agentic-artifact-dialog[open]",
+      );
+      await waitFor(
+        () =>
+          dialog.querySelector<HTMLElement>(
+            ".agentic-artifact-dialog__text",
+          )?.textContent === source,
+      );
+      const sourceCode = dialog.querySelector<HTMLElement>(
+        ".agentic-artifact-dialog__text",
+      );
+      expect(sourceCode?.classList.contains("hljs")).toBe(true);
+      expect(sourceCode?.classList.contains("language-cpp")).toBe(true);
+      expect(sourceCode?.querySelector(".hljs-keyword")).not.toBeNull();
+      expect(dialog.textContent).toContain("C++");
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__file-position")
+          ?.textContent,
+      ).toBe("File 1 / 3");
+      const previousFile = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label="Previous file"]',
+      );
+      const nextFile = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label="Next file"]',
+      );
+      expect(previousFile?.disabled).toBe(true);
+      expect(nextFile?.disabled).toBe(false);
+
+      const copy = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label="Copy text preview from HELLO.CPP"]',
+      );
+      const textFrame = sourceCode?.closest(
+        ".agentic-artifact-dialog__text-frame",
+      );
+      const textViewport = sourceCode?.closest(
+        ".agentic-artifact-dialog__text-viewport",
+      );
+      expect(copy?.hidden).toBe(false);
+      expect(textViewport?.parentElement).toBe(textFrame);
+      expect(sourceCode?.parentElement).toBe(textViewport);
+      expect(copy?.parentElement).toBe(textFrame);
+      expect(
+        copy?.closest(".agentic-artifact-dialog__text-viewport"),
+      ).toBeNull();
+      expect(copy?.classList.contains("ui-action")).toBe(true);
+      expect(copy?.dataset.uiTooltip).toBe(
+        "Copy text preview from HELLO.CPP",
+      );
+      expect(copy?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+        "true",
+      );
+      copy?.click();
+      await waitFor(() => copy?.dataset.state === "done");
+      expect(clipboardWrite).toHaveBeenCalledWith(source);
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__copy-status")
+          ?.textContent,
+      ).toBe("Copied the file preview text.");
+
+      nextFile?.focus();
+      nextFile?.click();
+      await waitFor(() => dialog.querySelector("h3")?.textContent === "README.TXT");
+      await waitFor(
+        () =>
+          dialog.querySelector<HTMLElement>(
+            ".agentic-artifact-dialog__text",
+          )?.textContent === notes,
+      );
+      expect(
+        dialog
+          .querySelector(".agentic-artifact-dialog__text")
+          ?.classList.contains("hljs"),
+      ).toBe(false);
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__file-position")
+          ?.textContent,
+      ).toBe("File 2 / 3");
+
+      nextFile?.focus();
+      nextFile?.click();
+      await waitFor(() => dialog.querySelector("h3")?.textContent === "manual.pdf");
+      await waitFor(
+        () =>
+          dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__pdf")
+            ?.hidden === false,
+      );
+      expect(
+        dialog.querySelector<HTMLButtonElement>(
+          ".agentic-artifact-dialog__copy",
+        )?.hidden,
+      ).toBe(true);
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__file-position")
+          ?.textContent,
+      ).toBe("File 3 / 3");
+      expect(nextFile?.disabled).toBe(true);
+      expect(previousFile?.disabled).toBe(false);
+      expect(document.activeElement).toBe(previousFile);
+      expect(
+        dialog.querySelector<HTMLButtonElement>(
+          ".agentic-artifact-dialog__pdf-navigation",
+        )?.getAttribute("aria-label"),
+      ).not.toBe("Previous file");
+      expect(renderPdfPage).toHaveBeenCalledWith(
+        expect.objectContaining({ pageNumber: 1 }),
+      );
+
+      queryButton(dialog, "Close")?.click();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      restoreProperty(navigator, "clipboard", clipboardDescriptor);
+    }
+  });
+
+  test("does not apply stale clipboard feedback after file navigation", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create text and binary files."],
+      completedSubmission(),
+    );
+    const textArtifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"7".repeat(32)}`,
+      versionId: `brane_${"8".repeat(32)}`,
+      contentObjectId: "4".repeat(64),
+      displayName: "notes.md",
+      mediaType: "text/markdown",
+      contentSizeBytes: 7,
+    } as const;
+    const binaryArtifact = {
+      position: 2,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"9".repeat(32)}`,
+      versionId: `brane_${"a".repeat(32)}`,
+      contentObjectId: "5".repeat(64),
+      displayName: "payload.bin",
+      mediaType: "application/octet-stream",
+      contentSizeBytes: 3,
+    } as const;
+    const clipboard = deferred<void>();
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn(() => clipboard.promise) },
+    });
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), {
+          ...baseTurn,
+          outputArtifacts: [textArtifact, binaryArtifact],
+        }),
+        getAgentSessionArtifactContent: vi.fn(async ({ artifact }) =>
+          artifact.versionId === textArtifact.versionId
+            ? new Blob(["# Notes"], { type: artifact.mediaType })
+            : new Blob([new Uint8Array([0, 1, 2])], {
+                type: artifact.mediaType,
+              }),
+        ),
+      });
+      host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Preview file: notes.md"]',
+      )?.click();
+      const dialog = await waitForElement<HTMLDialogElement>(
+        host,
+        ".agentic-artifact-dialog[open]",
+      );
+      const copy = await waitForElement<HTMLButtonElement>(
+        dialog,
+        'button[aria-label="Copy text preview from notes.md"]',
+      );
+      copy.click();
+      await waitFor(() => copy.dataset.state === "working");
+      dialog
+        .querySelector<HTMLButtonElement>('button[aria-label="Next file"]')
+        ?.click();
+      await waitFor(() => dialog.querySelector("h3")?.textContent === "payload.bin");
+      clipboard.resolve();
+      await clipboard.promise;
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+
+      expect(copy.hidden).toBe(true);
+      expect(copy.dataset.state).toBeUndefined();
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__copy-status")
+          ?.textContent,
+      ).toBe("");
+      expect(dialog.textContent).toContain(
+        "No inline preview is available for this format.",
+      );
+    } finally {
+      restoreProperty(navigator, "clipboard", clipboardDescriptor);
+    }
+  });
+
+  test("keeps legacy text copying inside the modal and restores focus", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create a text file."],
+      completedSubmission(),
+    );
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"b".repeat(32)}`,
+      versionId: `brane_${"c".repeat(32)}`,
+      contentObjectId: "6".repeat(64),
+      displayName: "legacy.txt",
+      mediaType: "text/plain",
+      contentSizeBytes: 6,
+    } as const;
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+    const execCommandDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "execCommand",
+    );
+    Reflect.deleteProperty(navigator, "clipboard");
+    let dialog: HTMLDialogElement | undefined;
+    const execCommand = vi.fn(() => {
+      const field = dialog?.querySelector<HTMLTextAreaElement>("textarea");
+      return field?.value === "legacy";
+    });
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: execCommand,
+    });
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+
+    try {
+      const rendered = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), {
+          ...baseTurn,
+          outputArtifacts: [artifact],
+        }),
+        getAgentSessionArtifactContent: vi.fn(async () =>
+          new Blob(["legacy"], { type: artifact.mediaType }),
+        ),
+      });
+      rendered.host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Preview file: legacy.txt"]',
+      )?.click();
+      dialog = await waitForElement<HTMLDialogElement>(
+        rendered.host,
+        ".agentic-artifact-dialog[open]",
+      );
+      const copy = await waitForElement<HTMLButtonElement>(
+        dialog,
+        'button[aria-label="Copy text preview from legacy.txt"]',
+      );
+      await waitFor(() => copy.disabled === false);
+      copy.focus();
+      copy.click();
+      await waitFor(() => copy.dataset.state === "done");
+
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(document.activeElement).toBe(copy);
+      expect(dialog.querySelector("textarea")).toBeNull();
+    } finally {
+      restoreProperty(navigator, "clipboard", clipboardDescriptor);
+      restoreProperty(document, "execCommand", execCommandDescriptor);
+    }
+  });
+
+  test("copies only the honestly labeled bounded text when a preview is truncated", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create a long log."],
+      completedSubmission(),
+    );
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"d".repeat(32)}`,
+      versionId: `brane_${"e".repeat(32)}`,
+      contentObjectId: "7".repeat(64),
+      displayName: "long.log",
+      mediaType: "text/plain",
+      contentSizeBytes: 40_000,
+    } as const;
+    const lines = Array.from({ length: 4_002 }, (_, index) => `line ${index + 1}`);
+    const source = lines.join("\n");
+    const visiblePreview = lines.slice(0, 4_000).join("\n");
+    const clipboardWrite = vi.fn(async (_text: string) => undefined);
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: clipboardWrite },
+    });
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), {
+          ...baseTurn,
+          outputArtifacts: [artifact],
+        }),
+        getAgentSessionArtifactContent: vi.fn(async () =>
+          new Blob([source], { type: artifact.mediaType }),
+        ),
+      });
+      host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Preview file: long.log"]',
+      )?.click();
+      const dialog = await waitForElement<HTMLDialogElement>(
+        host,
+        ".agentic-artifact-dialog[open]",
+      );
+      const copy = await waitForElement<HTMLButtonElement>(
+        dialog,
+        'button[aria-label="Copy visible preview text from long.log"]',
+      );
+      await waitFor(() => copy.disabled === false);
+      expect(copy.dataset.uiTooltip).toContain(
+        "the full file is not loaded in this preview",
+      );
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__text")?.textContent,
+      ).toBe(visiblePreview);
+      copy.click();
+      await waitFor(() => copy.dataset.state === "done");
+
+      expect(clipboardWrite).toHaveBeenCalledWith(visiblePreview);
+      expect(
+        dialog.querySelector(".agentic-artifact-dialog__copy-status")
+          ?.textContent,
+      ).toContain("visible preview text");
+    } finally {
+      restoreProperty(navigator, "clipboard", clipboardDescriptor);
+    }
+  });
+
+  test("keeps exact download available when a claimed PDF fails its mismatch gate", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create a PDF."],
+      completedSubmission(),
+    );
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"b".repeat(32)}`,
+      versionId: `brane_${"c".repeat(32)}`,
+      contentObjectId: "6".repeat(64),
+      displayName: "mismatched.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 20,
+    } as const;
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), {
+        ...baseTurn,
+        outputArtifacts: [artifact],
+      }),
+      getAgentSessionArtifactContent: vi.fn(async () =>
+        new Blob(["<html>not PDF</html>"], { type: "application/pdf" }),
+      ),
+    });
+
+    queryButton(host, "Preview")?.click();
+    const dialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".agentic-artifact-dialog[open]",
+    );
+    await waitFor(() =>
+      dialog.textContent?.includes("does not contain a recognizable PDF"),
+    );
+    expect(pdfPreviewMocks.openLocalPdfPreview).not.toHaveBeenCalled();
+    expect(queryButton(dialog, "Download")?.disabled).toBe(false);
+    expect(dialog.querySelector("iframe, object, embed")).toBeNull();
+  });
+
+  test("offers exact download from the preview panel for an unsupported binary", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create a binary artifact."],
+      completedSubmission(),
+    );
+    const artifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: baseTurn.turnId,
+      artifactId: `brane_${"9".repeat(32)}`,
+      versionId: `brane_${"a".repeat(32)}`,
+      contentObjectId: "5".repeat(64),
+      displayName: "payload.bin",
+      mediaType: "application/octet-stream",
+      contentSizeBytes: 3,
+    } as const;
+    const content = new Blob([new Uint8Array([0, 1, 2])], {
+      type: artifact.mediaType,
+    });
+    const objectUrls = mockObjectUrls();
+    disposers.push(objectUrls.disposable);
+    const linkClick = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), {
+          ...baseTurn,
+          outputArtifacts: [artifact],
+        }),
+        getAgentSessionArtifactContent: vi.fn(async () => content),
+      });
+
+      queryButton(host, "Preview")?.click();
+      const dialog = await waitForElement<HTMLDialogElement>(
+        host,
+        ".agentic-artifact-dialog[open]",
+      );
+      await waitFor(() => queryButton(dialog, "Download")?.disabled === false);
+      expect(dialog.textContent).toContain(
+        "No inline preview is available for this format.",
+      );
+      expect(
+        dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__fallback")
+          ?.hidden,
+      ).toBe(false);
+      expect(
+        dialog.querySelector<HTMLIFrameElement>(".agentic-artifact-dialog__pdf")
+          ?.hidden,
+      ).toBe(true);
+      expect(
+        dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__text-frame")
+          ?.hidden,
+      ).toBe(true);
+      queryButton(dialog, "Download")?.click();
+      expect(linkClick).toHaveBeenCalledTimes(1);
+    } finally {
+      linkClick.mockRestore();
     }
   });
 
@@ -436,9 +2265,43 @@ describe("Agentic workspace interaction boundary", () => {
     expect(getSessionA).toHaveBeenCalledTimes(1);
     expect(querySessionA.mock.calls[1]?.[0]).toMatchObject({
       focusSessionId: SESSION_ID,
-      focusTurnId: sessionA.turns[0]?.turnId,
       maxNeighbors: 12,
     });
+    expect(querySessionA.mock.calls[1]?.[0]).not.toHaveProperty("focusTurnId");
+  });
+
+  test("defers the initial semantic neighborhood until required profile loading settles", async () => {
+    const catalog = deferred<ModelOnlyCompositionPresetCatalog>();
+    const durableSession = sessionWithTurn(
+      emptySession(),
+      completedSessionTurn(["Find related work."], completedSubmission()),
+    );
+    const query = vi.fn<
+      NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
+    >(async () => semanticNeighborhood(SESSION_ID, 1));
+
+    const { host } = await renderAgentic({
+      awaitReady: false,
+      durableSession,
+      listModelOnlyCompositionPresets: () => catalog.promise,
+      querySpatialSemanticNeighborhood: query,
+    });
+
+    await waitFor(
+      () =>
+        host.querySelector<HTMLElement>(".agentic-session-loading")?.hidden ===
+        true,
+    );
+    expect(host.textContent).toContain("Find related work.");
+    expect(query).not.toHaveBeenCalled();
+
+    catalog.resolve(defaultCatalog());
+    await waitFor(() => query.mock.calls.length === 1);
+    expect(query.mock.calls[0]?.[0]).toMatchObject({
+      focusSessionId: SESSION_ID,
+      maxNeighbors: 12,
+    });
+    expect(query.mock.calls[0]?.[0]).not.toHaveProperty("focusTurnId");
   });
 
   test("refetches active semantics from the bounded host corpus while a background view stays inactive", async () => {
@@ -814,6 +2677,70 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("job-1");
   });
 
+  test("submits with plain Enter while preserving modified Enter and the centered send icon", async () => {
+    const pending = deferred<ModelOnlyAgentRunSubmission>();
+    const submitModelOnlyRun = vi
+      .fn<AgenticViewOperations["submitModelOnlyRun"]>()
+      .mockReturnValue(pending.promise);
+    const { host } = await renderAgentic({ submitModelOnlyRun });
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Submit from the keyboard.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+
+    const send = queryButton(host, "Send");
+    const sendIcon = send?.querySelector(".agentic-run-action__icon");
+    expect(send?.getAttribute("aria-label")).toBe("Send message");
+    expect(sendIcon).not.toBeNull();
+
+    for (const variant of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { isComposing: true },
+    ] satisfies readonly KeyboardEventInit[]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        ...variant,
+      });
+      expect(goal.dispatchEvent(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(submitModelOnlyRun).not.toHaveBeenCalled();
+
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(goal.dispatchEvent(enter)).toBe(false);
+    expect(enter.defaultPrevented).toBe(true);
+    await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
+    expect(queryButton(host, "Sending…")?.getAttribute("aria-label")).toBe(
+      "Sending…",
+    );
+    expect(send?.querySelector(".agentic-run-action__icon")).toBe(sendIcon);
+
+    goal.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(submitModelOnlyRun).toHaveBeenCalledTimes(1);
+
+    pending.resolve(completedSubmission());
+    await waitFor(() => host.textContent?.includes("real model output"));
+    expect(queryButton(host, "Send")?.getAttribute("aria-label")).toBe(
+      "Send message",
+    );
+    expect(send?.querySelector(".agentic-run-action__icon")).toBe(sendIcon);
+  });
+
   test("reconstructs a running session after mount and its completed output after reopening", async () => {
     const completed = completedSessionTurn(
       ["Finish this while the browser is closed."],
@@ -956,7 +2883,13 @@ describe("Agentic workspace interaction boundary", () => {
       timestamp: "2026-08-23T10:00:00.100Z",
       kind: "tool_started",
       sourceClass: "tool",
-      payload: { tool_name: "Search", summary: "Searching approved context." },
+      payload: {
+        tool_name: "Search",
+        summary: "Searching approved context.",
+        arguments: ["private tool argument"],
+        result: "private tool result",
+        prompt: "private model prompt",
+      },
     });
     emitActivity?.({
       sessionId: SESSION_ID,
@@ -1010,8 +2943,101 @@ describe("Agentic workspace interaction boundary", () => {
     const progress = rendered.host.querySelectorAll(
       '[data-activity-kind="tool_progress"]',
     );
-    expect(progress).toHaveLength(1);
-    expect(progress[0]?.textContent).toContain("Search · WorkingRead 2 results.");
+    expect(progress).toHaveLength(2);
+    expect(progress[0]?.textContent).toContain("Search · WorkingRead 1 result.");
+    expect(progress[1]?.textContent).toContain("Search · WorkingRead 2 results.");
+    expect(rendered.host.textContent).not.toContain("private tool argument");
+    expect(rendered.host.textContent).not.toContain("private tool result");
+    expect(rendered.host.textContent).not.toContain("private model prompt");
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 6,
+      timestamp: "2026-08-23T10:00:00.500Z",
+      kind: "output_text_delta",
+      sourceClass: "model",
+      payload: { text: " Another streamed fragment." },
+    });
+    const activeProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    );
+    expect(activeProgress?.open).toBe(true);
+    expect(
+      activeProgress?.querySelector(".agentic-session-turn-state__value")
+        ?.textContent,
+    ).toBe("running");
+    expect(activeProgress?.querySelector("summary")?.textContent).toContain(
+      "4 updates",
+    );
+    expect(
+      activeProgress
+        ?.querySelector(".agentic-session-activity")
+        ?.hasAttribute("aria-live"),
+    ).toBe(false);
+    expect(
+      rendered.host
+        .querySelector(".agentic-session-live-output")
+        ?.hasAttribute("aria-live"),
+    ).toBe(false);
+    const activityAnnouncer = rendered.host.querySelector<HTMLElement>(
+      ".agentic-session-status",
+    )!;
+    const outputAnnouncer = rendered.host.querySelector<HTMLElement>(
+      ".agentic-live-output-announcer",
+    )!;
+    expect(activityAnnouncer.textContent).toBe("Read 2 results.");
+    expect(activityAnnouncer.getAttribute("role")).toBe("status");
+    expect(outputAnnouncer.textContent).toBe(" Another streamed fragment.");
+
+    activeProgress!.open = false;
+    activeProgress!.dispatchEvent(new Event("toggle"));
+    const focusedSummary = activeProgress!.querySelector<HTMLElement>("summary")!;
+    focusedSummary.focus();
+    expect(document.activeElement).toBe(focusedSummary);
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 7,
+      timestamp: "2026-08-23T10:00:00.600Z",
+      kind: "status",
+      sourceClass: "agent",
+      payload: { message: "Continuing bounded work." },
+    });
+    const replacedProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    const replacedSummary = replacedProgress.querySelector<HTMLElement>("summary")!;
+    expect(replacedProgress.open).toBe(false);
+    expect(replacedSummary).not.toBe(focusedSummary);
+    expect(document.activeElement).toBe(replacedSummary);
+    expect(activityAnnouncer.textContent).toBe("Continuing bounded work.");
+    expect(activityAnnouncer.textContent).not.toContain("Read 2 results.");
+    expect(outputAnnouncer.textContent).toBe(" Another streamed fragment.");
+
+    const reopenedActiveProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    reopenedActiveProgress.open = true;
+    reopenedActiveProgress.dispatchEvent(new Event("toggle"));
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 8,
+      timestamp: "2026-08-23T10:00:00.700Z",
+      kind: "status",
+      sourceClass: "agent",
+      payload: { message: "Preparing the final response." },
+    });
+    expect(
+      rendered.host.querySelector<HTMLElement>(".agentic-session-status")
+        ?.textContent,
+    ).toBe("Preparing the final response.");
+    expect(activityAnnouncer.textContent).toBe("Preparing the final response.");
+    expect(
+      rendered.host.querySelector<HTMLDetailsElement>(
+        "details.agentic-live-activity",
+      )?.open,
+    ).toBe(true);
     expect(
       rendered.host.querySelector<HTMLElement>(
         ".agentic-session-message--assistant",
@@ -1039,6 +3065,14 @@ describe("Agentic workspace interaction boundary", () => {
     expect(
       rendered.host.querySelector(".agentic-live-activity--settled"),
     ).not.toBeNull();
+    const settledProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    expect(settledProgress.open).toBe(false);
+    expect(
+      settledProgress.querySelector(".agentic-session-turn-state__value")
+        ?.textContent,
+    ).toBe("completed");
     expect(rendered.host.textContent).not.toContain("A real streamed fragment.");
     expect(rendered.host.textContent).toContain(
       "Keep working while this projection reconnects.",
@@ -1049,27 +3083,429 @@ describe("Agentic workspace interaction boundary", () => {
       )?.dataset.spatialId,
     ).toBe(completed.outputMessageId);
 
+    const durableTerminalStatus = rendered.host.querySelector<HTMLElement>(
+      ".agentic-session-status",
+    )?.textContent;
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: completed.turnId,
+      sequence: 9,
+      timestamp: "2026-08-23T10:00:00.800Z",
+      kind: "status",
+      sourceClass: "agent",
+      payload: { message: "Retained terminal activity." },
+    });
+    expect(rendered.host.textContent).toContain("Retained terminal activity.");
+    expect(
+      rendered.host.querySelector<HTMLElement>(".agentic-session-status")
+        ?.textContent,
+    ).toBe(durableTerminalStatus);
+    expect(
+      rendered.host.querySelector<HTMLElement>(".agentic-session-status")
+        ?.textContent,
+    ).not.toBe("Retained terminal activity.");
+    expect(activityAnnouncer.textContent).toBe(durableTerminalStatus);
+    expect(outputAnnouncer.textContent).toBe("");
+
+    const retainedProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    retainedProgress.open = true;
+    retainedProgress.dispatchEvent(new Event("toggle"));
+    emitSnapshot?.(
+      sessionWithTurn(emptySession(), {
+        ...completed,
+        revision: completed.revision + 1,
+      }),
+    );
+    expect(
+      rendered.host.querySelector<HTMLDetailsElement>(
+        "details.agentic-live-activity",
+      )?.open,
+    ).toBe(true);
+
     await rendered.controller.deactivate?.();
     expect(streamSignal?.aborted).toBe(true);
     expect(cancelAgentSessionTurn).not.toHaveBeenCalled();
   });
 
-  test("keeps an idle durable session quiescent without polling or opening an SSE stream", async () => {
-    const getAgentSession = vi.fn(async () => emptySession());
+  test("follows live conversation growth until the reader deliberately scrolls away", async () => {
+    const completed = completedSessionTurn(
+      ["Keep the newest work visible."],
+      completedSubmission(),
+    );
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    let emitSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
     const streamAgentSession = vi.fn<
       NonNullable<AgenticViewOperations["streamAgentSession"]>
-    >(async ({ signal }) => waitForAbort(signal));
+    >(async ({ onSnapshot, onActivity, signal }) => {
+      emitSnapshot = onSnapshot;
+      emitActivity = onActivity;
+      await waitForAbort(signal);
+    });
+    const frames: FrameRequestCallback[] = [];
+    const requestAnimationFrame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+    const cancelAnimationFrame = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => undefined);
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), running),
+        streamAgentSession,
+      });
+      await waitFor(() => streamAgentSession.mock.calls.length === 1);
+      const reader = host.querySelector<HTMLElement>(".agentic-reader")!;
+      let scrollHeight = 1_000;
+      let clientHeight = 400;
+      let scrollTop = 600;
+      Object.defineProperties(reader, {
+        scrollHeight: { configurable: true, get: () => scrollHeight },
+        clientHeight: { configurable: true, get: () => clientHeight },
+        scrollTop: {
+          configurable: true,
+          get: () => scrollTop,
+          set: (value: number) => {
+            scrollTop = value;
+          },
+        },
+      });
+      reader.dispatchEvent(new Event("scroll"));
+      flushAnimationFrames(frames);
+
+      scrollHeight = 1_200;
+      emitActivity?.(sessionActivity(running.turnId, 1, "First live update."));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(1_200);
+
+      scrollTop = 200;
+      reader.dispatchEvent(new Event("scroll"));
+      scrollHeight = 1_400;
+      emitActivity?.(sessionActivity(running.turnId, 2, "Second live update."));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(200);
+
+      scrollTop = scrollHeight - clientHeight;
+      reader.dispatchEvent(new Event("scroll"));
+      scrollHeight = 1_600;
+      emitActivity?.(sessionActivity(running.turnId, 3, "Third live update."));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(1_600);
+
+      scrollHeight = 1_800;
+      emitSnapshot?.(sessionWithTurn(emptySession(), completed));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(1_800);
+    } finally {
+      requestAnimationFrame.mockRestore();
+      cancelAnimationFrame.mockRestore();
+    }
+  });
+
+  test("does not mistake a delayed programmatic scroll event for a deliberate scroll during rapid live growth", async () => {
+    const completed = completedSessionTurn(
+      ["Keep rapid progress visible."],
+      completedSubmission(),
+    );
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onActivity, signal }) => {
+      emitActivity = onActivity;
+      await waitForAbort(signal);
+    });
+    const frames: FrameRequestCallback[] = [];
+    const requestAnimationFrame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+    const cancelAnimationFrame = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => undefined);
+    try {
+      const { host } = await renderAgentic({
+        durableSession: sessionWithTurn(emptySession(), running),
+        streamAgentSession,
+      });
+      await waitFor(() => streamAgentSession.mock.calls.length === 1);
+      const reader = host.querySelector<HTMLElement>(".agentic-reader")!;
+      let scrollHeight = 1_000;
+      const clientHeight = 400;
+      let scrollTop = 600;
+      Object.defineProperties(reader, {
+        scrollHeight: { configurable: true, get: () => scrollHeight },
+        clientHeight: { configurable: true, get: () => clientHeight },
+        scrollTop: {
+          configurable: true,
+          get: () => scrollTop,
+          set: (value: number) => {
+            scrollTop = Math.min(value, scrollHeight - clientHeight);
+          },
+        },
+      });
+      reader.dispatchEvent(new Event("scroll"));
+      flushAnimationFrames(frames);
+
+      scrollHeight = 1_200;
+      emitActivity?.(sessionActivity(running.turnId, 1, "First rapid update."));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(800);
+
+      // The browser has not yet delivered the event caused by the preceding
+      // programmatic scroll. More streamed content arrives first.
+      scrollHeight = 1_600;
+      emitActivity?.(sessionActivity(running.turnId, 2, "Second rapid update."));
+      reader.dispatchEvent(new Event("scroll"));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(1_200);
+
+      // A genuinely different scroll position remains explicit user intent.
+      scrollTop = 300;
+      reader.dispatchEvent(new Event("scroll"));
+      scrollHeight = 1_800;
+      emitActivity?.(sessionActivity(running.turnId, 3, "Third rapid update."));
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(300);
+    } finally {
+      requestAnimationFrame.mockRestore();
+      cancelAnimationFrame.mockRestore();
+    }
+  });
+
+  test("a new send resumes following but never overrides a later deliberate scroll", async () => {
+    const submission = deferred<{
+      readonly turn: AgentSessionTurn;
+      readonly duplicate: boolean;
+    }>();
+    const submitAgentSessionTurn = vi.fn<
+      NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>
+    >(() => submission.promise);
+    const frames: FrameRequestCallback[] = [];
+    const requestAnimationFrame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+    const cancelAnimationFrame = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => undefined);
+    try {
+      const { host } = await renderAgentic({ submitAgentSessionTurn });
+      const reader = host.querySelector<HTMLElement>(".agentic-reader")!;
+      let scrollHeight = 1_000;
+      const clientHeight = 400;
+      let scrollTop = 100;
+      Object.defineProperties(reader, {
+        scrollHeight: { configurable: true, get: () => scrollHeight },
+        clientHeight: { configurable: true, get: () => clientHeight },
+        scrollTop: {
+          configurable: true,
+          get: () => scrollTop,
+          set: (value: number) => {
+            scrollTop = value;
+          },
+        },
+      });
+      reader.dispatchEvent(new Event("scroll"));
+      flushAnimationFrames(frames);
+      const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+      goal.value = "Start a new turn.";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      await waitFor(() => queryButton(host, "Send")?.disabled === false);
+      queryButton(host, "Send")?.click();
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(1_000);
+
+      scrollTop = 100;
+      reader.dispatchEvent(new Event("scroll"));
+      scrollHeight = 1_200;
+      const turn = completedSessionTurn(
+        ["Start a new turn."],
+        completedSubmission(),
+      );
+      submission.resolve({ turn, duplicate: false });
+      await flushMicrotasks();
+      flushAnimationFrames(frames);
+      expect(scrollTop).toBe(100);
+    } finally {
+      requestAnimationFrame.mockRestore();
+      cancelAnimationFrame.mockRestore();
+    }
+  });
+
+  test("retains the newest 512 distinct safe activity items without rendering private payload fields", async () => {
+    const completed = completedSessionTurn(
+      ["Exercise the bounded activity projection."],
+      completedSubmission(),
+    );
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onActivity, signal }) => {
+      emitActivity = onActivity;
+      await waitForAbort(signal);
+    });
+    const rendered = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running),
+      streamAgentSession,
+    });
+
+    await waitFor(() => streamAgentSession.mock.calls.length === 1);
+    for (let sequence = 1; sequence <= 512; sequence += 1) {
+      emitActivity?.({
+        sessionId: SESSION_ID,
+        turnId: running.turnId,
+        sequence,
+        timestamp: "2026-08-23T10:00:00.000Z",
+        kind: "status",
+        sourceClass: "agent",
+        payload: {
+          message: `Safe progress ${sequence.toString().padStart(4, "0")}.`,
+          prompt: "private prompt must stay hidden",
+          result: "private result must stay hidden",
+        },
+      });
+    }
+    for (const sequence of [513, 514]) {
+      emitActivity?.({
+        sessionId: SESSION_ID,
+        turnId: running.turnId,
+        sequence,
+        timestamp: "2026-08-23T10:00:00.000Z",
+        kind: "status",
+        sourceClass: "agent",
+        payload: { message: "Repeated but distinct safe update." },
+      });
+    }
+
+    const items = rendered.host.querySelectorAll(
+      ".agentic-session-activity__item",
+    );
+    expect(items).toHaveLength(512);
+    expect(rendered.host.textContent).not.toContain("Safe progress 0001.");
+    expect(rendered.host.textContent).not.toContain("Safe progress 0002.");
+    expect(rendered.host.textContent).toContain("Safe progress 0003.");
+    expect(
+      Array.from(items).filter((item) =>
+        item.textContent?.includes("Repeated but distinct safe update."),
+      ),
+    ).toHaveLength(2);
+    expect(rendered.host.textContent).not.toContain(
+      "private prompt must stay hidden",
+    );
+    expect(rendered.host.textContent).not.toContain(
+      "private result must stay hidden",
+    );
+
+    await rendered.controller.deactivate?.();
+  });
+
+  test("replays retained terminal activity once after load and explicit refresh without polling", async () => {
+    const completed = completedSessionTurn(
+      ["Reload retained process history."],
+      completedSubmission(),
+    );
+    const durable = sessionWithTurn(emptySession(), completed);
+    const getAgentSession = vi.fn(async () => durable);
+    let replaySequence = 0;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onSnapshot, onActivity }) => {
+      replaySequence += 1;
+      onSnapshot(durable);
+      onActivity?.({
+        sessionId: SESSION_ID,
+        turnId: completed.turnId,
+        sequence: replaySequence,
+        timestamp: "2026-08-23T10:00:00.000Z",
+        kind: "reasoning_summary",
+        sourceClass: "agent",
+        payload: { summary: `Retained process update ${replaySequence}.` },
+      });
+    });
     vi.useFakeTimers();
     try {
-      const rendered = renderAgentic({ getAgentSession, streamAgentSession });
+      const rendered = renderAgentic({
+        durableSession: durable,
+        getAgentSession,
+        streamAgentSession,
+      });
       await vi.advanceTimersByTimeAsync(250);
-      const { controller } = await rendered;
+      const { host, controller } = await rendered;
       expect(getAgentSession).toHaveBeenCalledTimes(1);
-      expect(streamAgentSession).not.toHaveBeenCalled();
+      expect(streamAgentSession).toHaveBeenCalledTimes(1);
+      expect(streamAgentSession.mock.calls[0]?.[0].activityAfterByTurn).toEqual(
+        {},
+      );
+      expect(host.textContent).toContain("Retained process update 1.");
+      const replayed = host.querySelector<HTMLDetailsElement>(
+        "details.agentic-live-activity",
+      );
+      expect(replayed?.classList.contains("agentic-live-activity--settled")).toBe(
+        true,
+      );
+      expect(replayed?.open).toBe(false);
+      expect(
+        host.querySelector(".agentic-live-output-announcer")?.textContent,
+      ).toBe("");
 
       await vi.advanceTimersByTimeAsync(30_000);
       expect(getAgentSession).toHaveBeenCalledTimes(1);
-      expect(streamAgentSession).not.toHaveBeenCalled();
+      expect(streamAgentSession).toHaveBeenCalledTimes(1);
+
+      queryButton(host, "Refresh")?.click();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+      expect(streamAgentSession).toHaveBeenCalledTimes(2);
+      expect(streamAgentSession.mock.calls[1]?.[0].activityAfterByTurn).toEqual({
+        [completed.turnId]: 1,
+      });
+      expect(host.textContent).toContain("Retained process update 2.");
+      expect(
+        host.querySelector<HTMLDetailsElement>("details.agentic-live-activity")
+          ?.open,
+      ).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+      expect(streamAgentSession).toHaveBeenCalledTimes(2);
 
       await controller.deactivate?.();
     } finally {
@@ -1190,6 +3626,66 @@ describe("Agentic workspace interaction boundary", () => {
     expect(getAgentSession).toHaveBeenCalledTimes(2);
   });
 
+  test("does not cold-load profiles for a restored background view before activation", async () => {
+    const listModelOnlyCompositionPresets = vi.fn(async () => defaultCatalog());
+    const listSequentialCompositionPresets = vi.fn(async () =>
+      defaultSequentialCatalog(),
+    );
+    const operations = testSessionOperations(emptySession(), {
+      listModelOnlyCompositionPresets,
+      listSequentialCompositionPresets,
+    });
+    const viewId = "2aaaaaaa-0000-0000-8000-000000000002";
+    const commands = testHostOperations(
+      [emptySession().summary],
+      new Map([[viewId, operations]]),
+    );
+    const runtime = await createAgenticModule({
+      runtime: { listProviders: vi.fn() },
+      commands,
+    }).activate(moduleContext());
+    disposers.push(runtime);
+    const context = viewContext(
+      { schemaVersion: 1, sessionId: SESSION_ID },
+      viewId,
+    );
+    const controller = await runtime.createView(
+      AGENTIC_WORKSPACE_CONTRIBUTION_ID,
+      context,
+    );
+    disposers.push(controller);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const mounted = await controller.mount(host, context);
+    if (mounted !== undefined) disposers.push(mounted);
+
+    await Promise.resolve();
+    expect(listModelOnlyCompositionPresets).not.toHaveBeenCalled();
+    expect(listSequentialCompositionPresets).not.toHaveBeenCalled();
+
+    await controller.activate?.();
+    await waitFor(() => listModelOnlyCompositionPresets.mock.calls.length === 1);
+    expect(listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
+  });
+
+  test("explains how to recover when Core returns a newer run-profile format", async () => {
+    const { host } = await renderAgentic({
+      awaitReady: false,
+      listSequentialCompositionPresets: vi.fn(async () => {
+        throw new SequentialPresetCompatibilityError();
+      }),
+    });
+
+    await waitFor(() =>
+      host.textContent?.includes(
+        "Core uses a newer run-profile format than this Shell supports",
+      ),
+    );
+    expect(host.textContent).toContain("Restart Branespace");
+    expect(host.textContent).toContain("open a fresh Shell URL");
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+  });
+
   test("rejects an Agentic browser view that is not bound to one exact Core session", async () => {
     const commands: AgenticHostOperations = {
       sessionWorkspace: {
@@ -1199,6 +3695,7 @@ describe("Agentic workspace interaction boundary", () => {
         renameAgentSession: vi.fn(),
         archiveAgentSession: vi.fn(),
         restoreAgentSession: vi.fn(),
+        deleteAgentSessionPermanently: vi.fn(),
       },
       bindAgenticView: vi.fn(() => ({} as AgenticViewOperations)),
     };
@@ -1252,7 +3749,15 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
     expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe("gpt-5.5");
     expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
-      selection: expect.objectContaining({ modelId: "gpt-5.5" }),
+      selection: {
+        agentProviderId: AGENT_PROVIDER,
+        expectedAgentProviderPluginId: AGENT_PLUGIN,
+        modelProviderId: MODEL_PROVIDER,
+        expectedModelProviderPluginId: MODEL_PLUGIN,
+        modelId: "gpt-5.5",
+        executionProfile:
+          "agent.run.single_move.conversation_history.model_only.v1",
+      },
       signal: expect.any(AbortSignal),
     });
     expect(defaultCatalog().presets[0]?.modelId).toBe("gpt-5.6");
@@ -1435,7 +3940,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
   });
 
-  test("requires an explicit durable authorization and never runs as a grant side effect", async () => {
+  test("requires explicit authorization and moves its durable active state out of the prompt", async () => {
     const submitModelOnlyRun = vi.fn<AgenticViewOperations["submitModelOnlyRun"]>();
     const grantModelOnlyRunAuthority = vi
       .fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>()
@@ -1459,6 +3964,14 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-run-details",
     );
+    const manageAuthority = await waitForElement<HTMLButtonElement>(
+      host,
+      ".agentic-authority-management-action",
+    );
+    const authorityDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".agentic-authority-dialog",
+    );
     expect(profile.closest(".agentic-session-bar")).toBeNull();
     expect(profile.closest(".agentic-composer")).not.toBeNull();
     const composerEnd = profile.closest(".agentic-composer-footer__end");
@@ -1469,17 +3982,20 @@ describe("Agentic workspace interaction boundary", () => {
       model,
     ]);
     expect(authorityPrompt.hidden).toBe(false);
+    expect(authorityPrompt.open).toBe(true);
+    expect(manageAuthority.hidden).toBe(true);
+    expect(authorityDialog.open).toBe(false);
     expect(authorityPrompt.querySelector("summary")?.textContent).toBe(
       "Authorization required",
     );
     expect(authorityPrompt.textContent).toContain(
-      "prior completed-turn text to be sent to the exact selected provider",
+      "bounded prior conversation text and selected files to be sent to the exact selected provider",
     );
     expect(authorityPrompt.textContent).toContain(
-      "Prior attachments are excluded from that history",
+      "Eligible completed conversation files are included by default",
     );
     expect(authorityPrompt.textContent).toContain(
-      "conversation-history grant persists until revoked",
+      "conversation-context grant persists until revoked",
     );
     expect(host.textContent).not.toContain("Profile & authorization");
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -1493,16 +4009,22 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Authorized for this exact profile");
-    expect(authorityPrompt.hidden).toBe(false);
-    expect(authorityPrompt.open).toBe(true);
-    expect(authorityPrompt.querySelector("summary")?.textContent).toBe(
-      "Conversation-history access active",
-    );
+    expect(authorityPrompt.hidden).toBe(true);
+    expect(authorityPrompt.open).toBe(false);
+    expect(manageAuthority.hidden).toBe(false);
+    expect(manageAuthority.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(authorityDialog.open).toBe(false);
+
+    manageAuthority.click();
+    expect(authorityDialog.open).toBe(true);
     expect(
-      queryButton(host, "Revoke conversation-history access")?.hidden,
+      queryButton(host, "Revoke conversation-context access")?.hidden,
     ).toBe(false);
     expect(host.textContent).toContain(
       "leaves the separate leaf-model authorization active",
+    );
+    expect(authorityDialog.textContent).toContain(
+      "exact profile and model currently selected in the composer",
     );
   });
 
@@ -1520,7 +4042,17 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-history-authority-revoke",
     );
+    const manageAuthority = await waitForElement<HTMLButtonElement>(
+      host,
+      ".agentic-authority-management-action",
+    );
+    const authorityDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".agentic-authority-dialog",
+    );
     await waitFor(() => revoke.hidden === false);
+    manageAuthority.click();
+    expect(authorityDialog.open).toBe(true);
     revoke.click();
 
     await waitFor(() => revokeModelOnlyRunAuthority.mock.calls.length === 1);
@@ -1531,13 +4063,275 @@ describe("Agentic workspace interaction boundary", () => {
       () => queryButton(host, "Authorize this profile")?.hidden === false,
     );
     expect(revoke.hidden).toBe(true);
+    expect(manageAuthority.hidden).toBe(true);
+    expect(authorityDialog.open).toBe(false);
+    expect(
+      host.querySelector<HTMLDetailsElement>(".agentic-run-details")?.open,
+    ).toBe(true);
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Authorization required");
-    expect(host.textContent).toContain("Leaf-model authorization: active");
+    expect(host.textContent).toContain("Leaf-model authorization is active");
     expect(host.textContent).toContain(
-      "Conversation-history authorization: revoked",
+      "Conversation-context authorization is revoked",
     );
+  });
+
+  test("selects the complete current native-tool authority from the sequential preset", async () => {
+    const inspectModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["inspectModelOnlyRunAuthority"]
+    >(async ({ selection }) =>
+      toolAuthority("inspect", selection.executionProfile, {
+        leaf_model: "active",
+        conversation_history: "active",
+        memory_retention: "active",
+        memory_embedding: "active",
+        image_generation: "active",
+        web_search: "active",
+      }),
+    );
+    const { host } = await renderAgentic({
+      sequentialCatalog: toolSequentialCatalog(),
+      inspectModelOnlyRunAuthority,
+    });
+
+    await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 1);
+    expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
+      selection: {
+        agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
+        expectedAgentProviderPluginId: AGENT_PLUGIN,
+        modelProviderId: MODEL_PROVIDER,
+        expectedModelProviderPluginId: MODEL_PLUGIN,
+        modelId: MODEL_ID,
+        executionProfile:
+          "agent.run.sequential.conversation_tools_trusted_host.v4",
+        conversationAuthorityAgentProviderId: AGENT_PROVIDER,
+        expectedConversationAuthorityAgentProviderPluginId: AGENT_PLUGIN,
+        memoryMode: "bound",
+        memoryPluginId: "ai.branespace.memory",
+        memoryRecallProviderId: "ai.branespace.memory.recall",
+        memoryObserveProviderId: "ai.branespace.memory.observe",
+        memoryScopeId: "default",
+        imageGenerationProviderId: "ai.branespace.provider.openai.image",
+        imageGenerationProviderPluginId: MODEL_PLUGIN,
+        imageGenerationModelId: "gpt-image-1",
+        webSearchProviderId: "ai.branespace.provider.openai.web_search",
+        webSearchProviderPluginId: MODEL_PLUGIN,
+        webSearchModelId: "gpt-5.6",
+      },
+      signal: expect.any(AbortSignal),
+    });
+    const attachments = await waitForElement<HTMLInputElement>(
+      host,
+      'input[type="file"]',
+    );
+    Object.defineProperty(attachments, "files", {
+      configurable: true,
+      value: [new File(["context"], "context.txt", { type: "text/plain" })],
+    });
+    attachments.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
+    expect(
+      inspectModelOnlyRunAuthority.mock.calls[1]?.[0].selection,
+    ).toMatchObject({
+      agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
+      executionProfile:
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+      conversationAuthorityAgentProviderId: AGENT_PROVIDER,
+      expectedConversationAuthorityAgentProviderPluginId: AGENT_PLUGIN,
+      memoryMode: "bound",
+      memoryPluginId: "ai.branespace.memory",
+      memoryRecallProviderId: "ai.branespace.memory.recall",
+      memoryObserveProviderId: "ai.branespace.memory.observe",
+      memoryScopeId: "default",
+      imageGenerationProviderId: "ai.branespace.provider.openai.image",
+      webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    });
+    const authorityPrompt = await waitForElement<HTMLDetailsElement>(
+      host,
+      ".agentic-run-details",
+    );
+    const manageAuthority = await waitForElement<HTMLButtonElement>(
+      host,
+      ".agentic-authority-management-action",
+    );
+    const authorityDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".agentic-authority-dialog",
+    );
+    expect(authorityPrompt.hidden).toBe(true);
+    expect(manageAuthority.hidden).toBe(false);
+    expect(host.textContent).toContain(
+      "image-generation requests and results",
+    );
+    expect(host.textContent).toContain("bounded Memory processing");
+    expect(host.textContent).toContain("Web-search queries and results");
+    manageAuthority.click();
+    expect(authorityDialog.open).toBe(true);
+    expect(
+      authorityDialog.querySelectorAll(".agentic-authority-grant-row"),
+    ).toHaveLength(6);
+    expect(
+      Array.from(
+        authorityDialog.querySelectorAll<HTMLButtonElement>(
+          "button[data-authority-grant-kind]",
+        ),
+      ).map((button) => button.dataset.authorityGrantKind),
+    ).toEqual([
+      "conversation_history",
+      "memory_retention",
+      "memory_embedding",
+      "image_generation",
+      "web_search",
+    ]);
+    expect(authorityDialog.textContent).toContain("Memory retention");
+    expect(authorityDialog.textContent).toContain("Memory embedding");
+    expect(
+      queryButton(host, "Revoke conversation-context access")?.hidden,
+    ).toBe(true);
+  });
+
+  test("keeps partial native-tool grants manageable while offering one full-profile grant", async () => {
+    const partial = {
+      leaf_model: "active",
+      conversation_history: "active",
+      memory_retention: "active",
+      memory_embedding: "active",
+      image_generation: "active",
+      web_search: "revoked",
+    } as const;
+    const inspectModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["inspectModelOnlyRunAuthority"]
+    >(async ({ selection }) =>
+      toolAuthority("inspect", selection.executionProfile, partial),
+    );
+    const grantModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["grantModelOnlyRunAuthority"]
+    >(async ({ selection }) =>
+      toolAuthority("grant", selection.executionProfile, {
+        leaf_model: "active",
+        conversation_history: "active",
+        memory_retention: "active",
+        memory_embedding: "active",
+        image_generation: "active",
+        web_search: "active",
+      }),
+    );
+    const revokeModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["revokeModelOnlyRunAuthority"]
+    >(async ({ selection }) =>
+      toolAuthority("revoke", selection.executionProfile, {
+        leaf_model: "active",
+        conversation_history: "active",
+        memory_retention: "active",
+        memory_embedding: "revoked",
+        image_generation: "active",
+        web_search: "active",
+      }),
+    );
+    const { host } = await renderAgentic({
+      sequentialCatalog: toolSequentialCatalog(),
+      inspectModelOnlyRunAuthority,
+      grantModelOnlyRunAuthority,
+      revokeModelOnlyRunAuthority,
+    });
+
+    const authorize = await waitForElement<HTMLButtonElement>(
+      host,
+      ".agentic-authority-actions button:first-child",
+    );
+    const manageAuthority = await waitForElement<HTMLButtonElement>(
+      host,
+      ".agentic-authority-management-action",
+    );
+    const authorityDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".agentic-authority-dialog",
+    );
+    await waitFor(() => authorize.hidden === false);
+    expect(manageAuthority.hidden).toBe(false);
+    expect(
+      host.querySelector(".agentic-composer .agentic-authority-grant-list"),
+    ).toBeNull();
+    expect(
+      authorityDialog.querySelector(".agentic-authority-grant-list"),
+    ).not.toBeNull();
+
+    authorize.click();
+    await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 1);
+    expect(grantModelOnlyRunAuthority.mock.calls[0]?.[0]).toEqual({
+      selection: expect.objectContaining({
+        executionProfile:
+          "agent.run.sequential.conversation_tools_trusted_host.v4",
+        imageGenerationProviderId: "ai.branespace.provider.openai.image",
+        webSearchProviderId: "ai.branespace.provider.openai.web_search",
+      }),
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => authorize.hidden === true);
+
+    manageAuthority.click();
+    const revokeMemoryEmbedding = await waitForElement<HTMLButtonElement>(
+      authorityDialog,
+      'button[data-authority-grant-kind="memory_embedding"]',
+    );
+    revokeMemoryEmbedding.click();
+    await waitFor(() => revokeModelOnlyRunAuthority.mock.calls.length === 1);
+    expect(revokeModelOnlyRunAuthority.mock.calls[0]?.[0]).toEqual({
+      selection: expect.objectContaining({
+        executionProfile:
+          "agent.run.sequential.conversation_tools_trusted_host.v4",
+      }),
+      grantKind: "memory_embedding",
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => authorize.hidden === false);
+    expect(manageAuthority.hidden).toBe(false);
+    expect(authorityDialog.open).toBe(false);
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+  });
+
+  test("does not retry an ambiguous authority grant when Core is unavailable during reconciliation", async () => {
+    const privateGrantFailure = "private-grant-transport-detail";
+    const privateInspectionFailure = "private-core-proxy-detail";
+    const submitModelOnlyRun = vi.fn<AgenticViewOperations["submitModelOnlyRun"]>();
+    const grantModelOnlyRunAuthority = vi
+      .fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>()
+      .mockRejectedValueOnce(new ApiClientError(privateGrantFailure, "network"));
+    const inspectModelOnlyRunAuthority = vi
+      .fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>()
+      .mockResolvedValueOnce(authority("inspect", "missing"))
+      .mockRejectedValueOnce(
+        new ApiClientError(privateInspectionFailure, "http", 502),
+      );
+    const { host } = await renderAgentic({
+      submitModelOnlyRun,
+      inspectModelOnlyRunAuthority,
+      grantModelOnlyRunAuthority,
+    });
+
+    const authorize = await waitForElement<HTMLButtonElement>(
+      host,
+      ".agentic-authority-actions button:first-child",
+    );
+    await waitFor(() => authorize.hidden === false);
+    authorize.click();
+
+    await waitFor(() =>
+      host.textContent?.includes("Core is unavailable or restarting"),
+    );
+    expect(grantModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
+    expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+    expect(submitModelOnlyRun).not.toHaveBeenCalled();
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(authorize.hidden).toBe(true);
+    expect(host.textContent).toContain("The command outcome remains unknown");
+    expect(host.textContent).toContain("The command was not retried");
+    expect(host.textContent).toContain(
+      "Start or restart Core, then open the fresh trusted Shell URL it prints",
+    );
+    expect(host.textContent).not.toContain(privateGrantFailure);
+    expect(host.textContent).not.toContain(privateInspectionFailure);
   });
 
   test("reconciles one ambiguous history revoke without exposing private failure text", async () => {
@@ -1630,10 +4424,12 @@ describe("Agentic workspace interaction boundary", () => {
     expect(inspectModelOnlyRunAuthority.mock.calls[0]?.[0].selection.executionProfile)
       .toBe("agent.run.single_move.conversation_history.model_only.v1");
     expect(host.textContent).toContain(
-      "prior completed-turn text to be sent to the exact selected provider",
+      "bounded prior conversation text and selected files to be sent to the exact selected provider",
     );
-    expect(host.textContent).toContain("Prior attachments are excluded from that history");
-    expect(host.textContent).toContain("conversation-history grant persists until revoked");
+    expect(host.textContent).toContain(
+      "Eligible completed conversation files are included by default",
+    );
+    expect(host.textContent).toContain("conversation-context grant persists until revoked");
     expect(queryButton(host, "Send")?.disabled).toBe(true);
 
     queryButton(host, "Authorize this profile")?.click();
@@ -1651,24 +4447,27 @@ describe("Agentic workspace interaction boundary", () => {
     attachments.dispatchEvent(new Event("change", { bubbles: true }));
 
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
-    expect(inspectModelOnlyRunAuthority.mock.calls[1]?.[0].selection.executionProfile)
-      .toBe("agent.run.single_move.conversation_history.contextual.v1");
+    expect(inspectModelOnlyRunAuthority.mock.calls[1]?.[0].selection).toEqual({
+      agentProviderId: AGENT_PROVIDER,
+      expectedAgentProviderPluginId: AGENT_PLUGIN,
+      modelProviderId: MODEL_PROVIDER,
+      expectedModelProviderPluginId: MODEL_PLUGIN,
+      modelId: MODEL_ID,
+      executionProfile:
+        "agent.run.single_move.conversation_history.contextual.v1",
+    });
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
     expect(host.textContent).toContain(
-      "prior completed-turn text to be sent to the exact selected provider",
+      "bounded prior conversation text and selected files to be sent to the exact selected provider",
     );
-    expect(host.textContent).toContain("Prior attachments are excluded from that history");
-    expect(host.textContent).toContain("conversation-history grant persists until revoked");
+    expect(host.textContent).toContain(
+      "Eligible completed conversation files are included by default",
+    );
+    expect(host.textContent).toContain("conversation-context grant persists until revoked");
 
     queryButton(host, "Authorize this profile")?.click();
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 2);
-    const consent = await waitForElement<HTMLInputElement>(
-      host,
-      ".agentic-attachment-consent__input",
-    );
-    consent.checked = true;
-    consent.dispatchEvent(new Event("change", { bubbles: true }));
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
 
     host.querySelector<HTMLButtonElement>(".agentic-attachment-remove")?.click();
@@ -1741,6 +4540,35 @@ describe("Agentic workspace interaction boundary", () => {
     expect(queryButton(host, "Authorize this profile")?.hidden).toBe(true);
   });
 
+  test("routes a rejected exact authority inspection to onboarding profile repair", async () => {
+    const privateFailureText = "private-profile-binding-detail-must-not-render";
+    const inspectModelOnlyRunAuthority = vi
+      .fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>()
+      .mockRejectedValue(
+        new ApiClientError(privateFailureText, "http", 422),
+      );
+    const { host } = await renderAgentic({ inspectModelOnlyRunAuthority });
+
+    await waitFor(() => host.textContent?.includes("Run profile needs repair"));
+
+    expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("System → Onboarding Wizard");
+    expect(host.textContent).toContain("apply the current setup");
+    expect(host.textContent).not.toContain(
+      "The Core projection is unavailable or invalid",
+    );
+    expect(host.textContent).not.toContain(
+      "Core could not inspect authorization",
+    );
+    expect(host.textContent).not.toContain(privateFailureText);
+    expect(queryButton(host, "Authorize this profile")?.hidden).toBe(true);
+    const send = queryButton(host, "Send");
+    expect(send?.disabled).toBe(true);
+    expect(send?.dataset.uiTooltip).toBe(
+      "Repair this run profile in System → Onboarding Wizard",
+    );
+  });
+
   test("keeps the saved model visible and revalidates a per-run override when the saved model is unavailable", async () => {
     const inspectModelOnlyRunAuthority = vi.fn(
       async ({ selection }: Parameters<AgenticViewOperations["inspectModelOnlyRunAuthority"]>[0]) =>
@@ -1784,7 +4612,49 @@ describe("Agentic workspace interaction boundary", () => {
     });
   });
 
-  test("imports selected files and submits exact durable selectors after per-turn confirmation", async () => {
+  test("shows the shared loading indicator for a pending local artifact import and hides it when settled", async () => {
+    const importedFile = new File(["local image bytes"], "workspace.png", {
+      type: "image/png",
+    });
+    const pendingImport = deferred<LocalArtifactImportOutcome>();
+    const importLocalArtifact = vi.fn<
+      AgenticViewOperations["importLocalArtifact"]
+    >(() => pendingImport.promise);
+    const { host } = await renderAgentic({ importLocalArtifact });
+    const indicator = host.querySelector<HTMLElement>(
+      ".agentic-attachment-loading",
+    );
+    expect(indicator?.hidden).toBe(true);
+
+    const attachments = await waitForElement<HTMLInputElement>(
+      host,
+      'input[type="file"]',
+    );
+    Object.defineProperty(attachments, "files", {
+      configurable: true,
+      value: [importedFile],
+    });
+    attachments.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await waitFor(() => importLocalArtifact.mock.calls.length === 1);
+    expect(indicator?.hidden).toBe(false);
+    expect(indicator?.getAttribute("role")).toBe("status");
+    expect(indicator?.classList.contains("ui-loading-indicator--circular")).toBe(
+      true,
+    );
+    expect(indicator?.textContent).toContain("Importing workspace.png");
+    expect(
+      indicator
+        ?.querySelector(".ui-loading-indicator__graphic")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+
+    pendingImport.resolve(completedArtifactImport(importedFile));
+    await waitFor(() => indicator?.hidden === true);
+    expect(host.textContent).toContain("1 file was stored locally");
+  });
+
+  test("imports selected files and submits exact durable selectors under persistent context authority", async () => {
     const submitModelOnlyRun = vi
       .fn<AgenticViewOperations["submitModelOnlyRun"]>()
       .mockResolvedValue(completedSubmission());
@@ -1832,17 +4702,13 @@ describe("Agentic workspace interaction boundary", () => {
       ".agentic-attachment-preview__image",
     );
     expect(preview?.getAttribute("src")).toBe("blob:workspace-preview");
-    expect(preview?.closest(".agentic-attachment-item")?.getAttribute("title"))
+    expect(
+      preview?.closest<HTMLElement>(".agentic-attachment-item")?.dataset
+        .uiTooltip,
+    )
       .toContain("image/png");
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
-    const consent = await waitForElement<HTMLInputElement>(
-      host,
-      ".agentic-attachment-consent__input",
-    );
-    expect(host.textContent).toContain("Send the selected file to OpenAI for this turn.");
-    consent.checked = true;
-    consent.dispatchEvent(new Event("change", { bubbles: true }));
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    expect(host.querySelector(".agentic-attachment-consent__input")).toBeNull();
     queryButton(host, "Send")?.click();
 
     await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
@@ -1850,6 +4716,8 @@ describe("Agentic workspace interaction boundary", () => {
       sessionId: SESSION_ID,
       presetId: PRESET_ID,
       presetRevision: `rev_${"b".repeat(32)}`,
+      sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
       modelId: MODEL_ID,
       goalTextBlocks: ["Inspect the selected image."],
       attachments: [completedArtifactImport(importedFile).artifact],
@@ -1859,8 +4727,503 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => host.querySelector(".agentic-attachment-item") === null);
     expect(objectUrls.revoke).toHaveBeenCalledWith("blob:workspace-preview");
     expect(host.textContent).toContain("workspace.png");
-    expect(host.querySelector(".agentic-turn-attachment")?.getAttribute("title"))
-      .toContain("image/png");
+    expect(
+      host.querySelector<HTMLElement>(".agentic-turn-attachment")?.dataset
+        .uiTooltip,
+    ).toBeUndefined();
+  });
+
+  test("reuses completed input attachments from transcript controls and resets a next-turn exclusion", async () => {
+    const importedFile = new File(["local image bytes"], "workspace.png", {
+      type: "image/png",
+    });
+    const imported = completedArtifactImport(importedFile).artifact;
+    if (imported === null) throw new TypeError("Expected imported artifact.");
+    const priorTurn: AgentSessionTurn = {
+      ...completedSessionTurn(["Inspect this image."], completedSubmission()),
+      attachments: [{ ...imported, position: 1 }],
+      attachmentEgressConfirmed: true,
+      outputArtifacts: [
+        {
+          ...imported,
+          position: 1,
+          sessionId: SESSION_ID,
+          turnId: "4aaaaaaa-0000-4000-8000-000000000004",
+        },
+      ],
+    };
+    const submitAgentSessionTurn = vi
+      .fn<NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>>()
+      .mockImplementation(async (submission) => {
+        const callNumber = submitAgentSessionTurn.mock.calls.length;
+        return {
+          turn: {
+            ...completedSessionTurn(
+              submission.goalTextBlocks,
+              completedSubmission(),
+            ),
+            turnId: `${callNumber}aaaaaaa-0000-4000-8000-000000000004`,
+            submittedMessageId: `${callNumber}aaaaaaa-0000-4000-8000-000000000005`,
+            outputMessageId: `${callNumber}aaaaaaa-0000-4000-8000-000000000006`,
+            attachments: (submission.attachments ?? []).map(
+              (attachment, index) => ({
+                ...attachment,
+                position: index + 1,
+              }),
+            ),
+            attachmentEgressConfirmed:
+              submission.attachmentEgressConfirmed ?? false,
+          },
+          duplicate: false,
+        };
+      });
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), priorTurn),
+      submitAgentSessionTurn,
+    });
+
+    expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+    expect(
+      host.querySelector<HTMLElement>(".agentic-attachment-status")?.dataset
+        .visible,
+    ).toBe("false");
+    expect(host.querySelector(".agentic-turn-attachment")?.textContent).toContain(
+      "workspace.png",
+    );
+    await waitFor(
+      () =>
+        queryArtifactContextButton(host, "Don’t use in next prompt") !==
+        undefined,
+    );
+    queryArtifactContextButton(host, "Don’t use in next prompt")?.click();
+    await waitFor(
+      () => queryArtifactContextButton(host, "Use in next prompt") !== undefined,
+    );
+
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Describe it without resending the file.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(() => submitAgentSessionTurn.mock.calls.length === 1);
+    expect(submitAgentSessionTurn.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        attachments: [],
+        attachmentEgressConfirmed: false,
+      }),
+    );
+
+    await waitFor(
+      () =>
+        queryArtifactContextButton(host, "Don’t use in next prompt") !==
+        undefined,
+    );
+    expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+    goal.value = "Now revise the original image.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(() => submitAgentSessionTurn.mock.calls.length === 2);
+    expect(submitAgentSessionTurn.mock.calls[1]?.[0]).toEqual(
+      expect.objectContaining({
+        attachments: [imported],
+        attachmentEgressConfirmed: true,
+      }),
+    );
+    await waitFor(
+      () => host.querySelectorAll(".agentic-turn-attachment").length === 1,
+    );
+  });
+
+  test("toggles context from a failed first appearance when a later completed turn makes the exact version eligible", async () => {
+    const imported = completedArtifactImport(
+      new File(["retry bytes"], "retry.txt", { type: "text/plain" }),
+    ).artifact;
+    if (imported === null) throw new TypeError("Expected imported artifact.");
+    const first: AgentSessionTurn = {
+      ...completedSessionTurn(["Try this file."], completedSubmission()),
+      turnId: "7aaaaaaa-0000-4000-8000-000000000007",
+      submittedMessageId: "7aaaaaaa-0000-4000-8000-000000000008",
+      state: "failed",
+      attachments: [{ ...imported, position: 1 }],
+      attachmentEgressConfirmed: true,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "bound_model_failed",
+      reason: "The first attempt failed.",
+    };
+    const completed: AgentSessionTurn = {
+      ...completedSessionTurn(
+        ["Try the same exact version again."],
+        completedSubmission(),
+      ),
+      turnId: "8aaaaaaa-0000-4000-8000-000000000008",
+      submittedMessageId: "8aaaaaaa-0000-4000-8000-000000000009",
+      outputMessageId: "8aaaaaaa-0000-4000-8000-000000000010",
+      attachments: [{ ...imported, position: 1 }],
+      attachmentEgressConfirmed: true,
+    };
+    const latest = sessionWithTurn(emptySession(), completed);
+    const durableSession: AgentSessionView = {
+      ...latest,
+      summary: { ...latest.summary, turnCount: 2 },
+      turns: [first, completed],
+    };
+    const { host, operations } = await renderAgentic({ durableSession });
+
+    const userMessages = host.querySelectorAll(
+      ".agentic-session-message--user",
+    );
+    expect(
+      userMessages[0]?.querySelectorAll(".agentic-turn-attachment"),
+    ).toHaveLength(1);
+    expect(
+      userMessages[1]?.querySelectorAll(".agentic-turn-attachment"),
+    ).toHaveLength(0);
+    await waitFor(
+      () =>
+        queryArtifactContextButton(host, "Don’t use in next prompt") !==
+        undefined,
+    );
+    queryArtifactContextButton(host, "Don’t use in next prompt")?.click();
+    await waitFor(
+      () =>
+        queryArtifactContextButton(host, "Use in next prompt") !== undefined,
+    );
+    expect(host.querySelectorAll(".agentic-turn-attachment")).toHaveLength(1);
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Continue without the retry file.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(
+      () => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1,
+    );
+    expect(operations.submitAgentSessionTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [],
+        attachmentEgressConfirmed: false,
+      }),
+    );
+  });
+
+  test("deduplicates exact completed versions and admits only the newest bounded file context", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create several files."],
+      completedSubmission(),
+    );
+    const artifacts = Array.from({ length: 10 }, (_, offset) => {
+      const index = offset + 1;
+      return {
+        position: index,
+        sessionId: SESSION_ID,
+        turnId: baseTurn.turnId,
+        artifactId: `brane_${String(index).padStart(32, "0")}`,
+        versionId: `brane_${String(index + 10).padStart(32, "0")}`,
+        contentObjectId: String(index % 10).repeat(64),
+        displayName: `file-${index}.bin`,
+        mediaType: "application/octet-stream",
+        contentSizeBytes: 2 * 1024 * 1024,
+      } as const;
+    });
+    const turn: AgentSessionTurn = {
+      ...baseTurn,
+      attachments: [{ ...artifacts[0]!, position: 1 }],
+      outputArtifacts: artifacts,
+    };
+    const { host, operations } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn),
+    });
+
+    expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+    expect(host.textContent).not.toContain("bounded next-turn context omitted");
+    expect(
+      queryArtifactContextButton(host, "Use in next prompt", "file-1.bin"),
+    ).toBeUndefined();
+    queryArtifactContextButton(
+      host,
+      "Don’t use in next prompt",
+      "file-10.bin",
+    )?.click();
+    await waitFor(
+      () =>
+        queryArtifactContextButton(
+          host,
+          "Use in next prompt",
+          "file-10.bin",
+        ) !== undefined,
+    );
+    expect(
+      host.querySelector<HTMLElement>(".agentic-attachment-status")?.dataset
+        .visible,
+    ).toBe("false");
+    expect(host.textContent).not.toContain("bounded next-turn context omitted");
+    expect(
+      queryArtifactContextButton(host, "Use in next prompt", "file-1.bin"),
+    ).toBeUndefined();
+    queryArtifactContextButton(
+      host,
+      "Use in next prompt",
+      "file-10.bin",
+    )?.click();
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Use the bounded files.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(
+      () => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1,
+    );
+    expect(
+      vi.mocked(operations.submitAgentSessionTurn!).mock.calls[0]?.[0].attachments?.map(
+        (artifact) => artifact.versionId,
+      ),
+    ).toEqual(artifacts.slice(2).map((artifact) => artifact.versionId));
+  });
+
+  test("keeps arbitrary pending files selectable and gives them priority over completed context bounds", async () => {
+    const baseTurn = completedSessionTurn(
+      ["Create bounded context."],
+      completedSubmission(),
+    );
+    const completedArtifacts = Array.from({ length: 8 }, (_, offset) => {
+      const index = offset + 1;
+      return {
+        position: index,
+        sessionId: SESSION_ID,
+        turnId: baseTurn.turnId,
+        artifactId: `brane_${String(index + 30).padStart(32, "0")}`,
+        versionId: `brane_${String(index + 40).padStart(32, "0")}`,
+        contentObjectId: String((index + 1) % 10).repeat(64),
+        displayName: `completed-${index}.bin`,
+        mediaType: "application/octet-stream",
+        contentSizeBytes: 2 * 1024 * 1024,
+      } as const;
+    });
+    const pendingArtifacts: readonly ImportedLocalArtifact[] = [
+      {
+        artifactId: `brane_${"a".repeat(32)}`,
+        versionId: `brane_${"b".repeat(32)}`,
+        contentObjectId: "d".repeat(64),
+        displayName: "pending-a.bin",
+        mediaType: "application/octet-stream",
+        contentSizeBytes: 2 * 1024 * 1024,
+      },
+      {
+        artifactId: `brane_${"c".repeat(32)}`,
+        versionId: `brane_${"d".repeat(32)}`,
+        contentObjectId: "e".repeat(64),
+        displayName: "pending-b.bin",
+        mediaType: "application/octet-stream",
+        contentSizeBytes: 2 * 1024 * 1024,
+      },
+    ];
+    const importLocalArtifact = vi.fn<
+      AgenticViewOperations["importLocalArtifact"]
+    >(async ({ input }) => {
+      const artifact = pendingArtifacts.find(
+        (candidate) => candidate.displayName === input.displayName,
+      );
+      if (artifact === undefined) throw new TypeError("Unexpected test file.");
+      return {
+        resultState: "completed",
+        resultReason: "stored",
+        artifactId: artifact.artifactId,
+        artifact,
+      };
+    });
+    const { host, operations } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), {
+        ...baseTurn,
+        outputArtifacts: completedArtifacts,
+      }),
+      importLocalArtifact,
+    });
+    const input = await waitForElement<HTMLInputElement>(
+      host,
+      'input[type="file"]',
+    );
+    expect(input.hasAttribute("accept")).toBe(false);
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [
+        new File(["a"], "pending-a.bin", {
+          type: "application/octet-stream",
+        }),
+        new File(["b"], "pending-b.bin", {
+          type: "application/octet-stream",
+        }),
+      ],
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => importLocalArtifact.mock.calls.length === 2);
+
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Use pending files first.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(
+      () => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1,
+    );
+    expect(
+      vi.mocked(operations.submitAgentSessionTurn!).mock.calls[0]?.[0].attachments?.map(
+        (artifact) => artifact.versionId,
+      ),
+    ).toEqual([
+      ...pendingArtifacts.map((artifact) => artifact.versionId),
+      ...completedArtifacts.slice(2).map((artifact) => artifact.versionId),
+    ]);
+  });
+
+  test("fails closed for automatic artifact context when a 2,001-turn session exceeds bounded pagination", async () => {
+    const summary = {
+      ...emptySession().summary,
+      turnCount: 2_001,
+    };
+    const template = completedSessionTurn([], completedSubmission());
+    const oldArtifact = {
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: "turn-1",
+      artifactId: `brane_${"8".repeat(32)}`,
+      versionId: `brane_${"9".repeat(32)}`,
+      contentObjectId: "c".repeat(64),
+      displayName: "old-prefix-file.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 1,
+    } as const;
+    const getAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSession"]>
+    >(async ({ afterSequence }) => {
+      const start = afterSequence ?? 0;
+      const turns = Array.from({ length: 100 }, (_, offset) => {
+        const sequence = start + offset + 1;
+        return {
+          ...template,
+          turnId: `turn-${sequence}`,
+          submittedMessageId: `submitted-${sequence}`,
+          outputMessageId: `output-${sequence}`,
+          submittedTextBlocks: [],
+          outputTextBlocks: [],
+          outputArtifacts: sequence === 1 ? [oldArtifact] : [],
+          acceptedEventSequence: sequence,
+          latestEventSequence: sequence,
+        } satisfies AgentSessionTurn;
+      });
+      return {
+        summary,
+        turns,
+        hasMore: true,
+        nextCursor: start + 100,
+      };
+    });
+    const pendingFile = new File(["pending"], "pending-only.png", {
+      type: "image/png",
+    });
+    const pendingArtifact = completedArtifactImport(pendingFile).artifact;
+    if (pendingArtifact === null) {
+      throw new TypeError("Expected pending artifact.");
+    }
+    const importLocalArtifact = vi.fn<
+      AgenticViewOperations["importLocalArtifact"]
+    >(async () => ({
+      resultState: "completed",
+      resultReason: "stored",
+      artifactId: pendingArtifact.artifactId,
+      artifact: pendingArtifact,
+    }));
+    const { host, operations } = await renderAgentic({
+      durableSession: { summary, turns: [], hasMore: true, nextCursor: null },
+      getAgentSession,
+      importLocalArtifact,
+    });
+
+    await waitFor(() => getAgentSession.mock.calls.length === 20);
+    expect(host.textContent).toContain(
+      "bounded session read could not prove the newest eligible versions",
+    );
+    expect(host.textContent).toContain(
+      "no prior conversation files will be sent",
+    );
+    expect(
+      queryArtifactContextButton(
+        host,
+        "Don’t use in next prompt",
+        oldArtifact.displayName,
+      ),
+    ).toBeUndefined();
+    expect(
+      queryArtifactContextButton(
+        host,
+        "Use in next prompt",
+        oldArtifact.displayName,
+      ),
+    ).toBeUndefined();
+
+    const input = await waitForElement<HTMLInputElement>(
+      host,
+      'input[type="file"]',
+    );
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [pendingFile],
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => importLocalArtifact.mock.calls.length === 1);
+
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Continue without unproved prior files.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(
+      () => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1,
+    );
+    expect(operations.submitAgentSessionTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [pendingArtifact],
+        attachmentEgressConfirmed: true,
+      }),
+    );
+  });
+
+  test("never selects completed artifacts from an archived session", async () => {
+    const imported = completedArtifactImport(
+      new File(["archived"], "archived.png", { type: "image/png" }),
+    ).artifact;
+    if (imported === null) throw new TypeError("Expected imported artifact.");
+    const turn: AgentSessionTurn = {
+      ...completedSessionTurn(["Archived input."], completedSubmission()),
+      attachments: [{ ...imported, position: 1 }],
+      attachmentEgressConfirmed: true,
+    };
+    const view = sessionWithTurn(emptySession(), turn);
+    const archivedView: AgentSessionView = {
+      ...view,
+      summary: { ...view.summary, archived: true },
+    };
+    const { host, operations } = await renderAgentic({
+      durableSession: archivedView,
+    });
+
+    expect(
+      host.querySelector("button[data-artifact-context-action]"),
+    ).toBeNull();
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Do not reuse archived material.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(
+      () => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1,
+    );
+    expect(operations.submitAgentSessionTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [],
+        attachmentEgressConfirmed: false,
+      }),
+    );
   });
 
   test("locks the view after an uncertain run outcome and never submits twice", async () => {
@@ -1887,6 +5250,86 @@ describe("Agentic workspace interaction boundary", () => {
     );
     await Promise.resolve();
     expect(submitModelOnlyRun).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps a trailing-space message editable after a local pre-dispatch failure", async () => {
+    const priorTurn = completedSessionTurn(
+      ["Thank you. You did an awesome job."],
+      completedSubmission(),
+    );
+    const submitAgentSessionTurn = vi
+      .fn<NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>>()
+      .mockRejectedValue(
+        new ApiClientError(
+          "Agent session goal block is invalid.",
+          "invalid_request",
+        ),
+      );
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), priorTurn),
+      submitAgentSessionTurn,
+    });
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    const message = "The C++ is one of the greatest programming languages. ";
+    goal.value = message;
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+
+    queryButton(host, "Send")?.click();
+
+    await waitFor(() =>
+      host.textContent?.includes(
+        "The message could not be prepared locally, so nothing was sent.",
+      ),
+    );
+    expect(goal.value).toBe(message);
+    expect(goal.disabled).toBe(false);
+    expect(queryButton(host, "Send")?.disabled).toBe(false);
+    expect(host.textContent).not.toContain("acceptance response was uncertain");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(
+      host.querySelector(".agentic-result-card .agentic-facts")?.textContent,
+    ).toBe("");
+    expect(submitAgentSessionTurn).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not present prior turn identifiers as facts for an uncertain message", async () => {
+    const priorTurn = completedSessionTurn(
+      ["Thank you. You did an awesome job."],
+      completedSubmission(),
+    );
+    const priorSession = sessionWithTurn(emptySession(), priorTurn);
+    const getAgentSession = vi
+      .fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValue(priorSession);
+    const submitAgentSessionTurn = vi
+      .fn<NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>>()
+      .mockRejectedValue(new ApiClientError("lost response", "network"));
+    const { host } = await renderAgentic({
+      durableSession: priorSession,
+      getAgentSession,
+      submitAgentSessionTurn,
+    });
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Reconcile this message.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+
+    queryButton(host, "Send")?.click();
+
+    await waitFor(() =>
+      host.textContent?.includes(
+        "acceptance response was uncertain and no new turn is yet visible",
+      ),
+    );
+    expect(
+      host.querySelector(".agentic-result-card .agentic-notice--warning"),
+    ).not.toBeNull();
+    expect(getAgentSession.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(
+      host.querySelector(".agentic-result-card .agentic-facts")?.textContent,
+    ).toBe("");
+    expect(submitAgentSessionTurn).toHaveBeenCalledTimes(1);
   });
 
   test("reconciles a confirmed acceptance without presenting it as uncertain", async () => {
@@ -2115,7 +5558,11 @@ describe("Agentic workspace interaction boundary", () => {
 });
 
 interface RenderOptions {
+  readonly awaitReady?: boolean;
   readonly catalog?: ModelOnlyCompositionPresetCatalog;
+  readonly sequentialCatalog?: SequentialCompositionPresetList;
+  readonly listModelOnlyCompositionPresets?: AgenticViewOperations["listModelOnlyCompositionPresets"];
+  readonly listSequentialCompositionPresets?: AgenticViewOperations["listSequentialCompositionPresets"];
   readonly durableSession?: AgentSessionView;
   readonly importLocalArtifact?: AgenticViewOperations["importLocalArtifact"];
   readonly submitModelOnlyRun?: AgenticViewOperations["submitModelOnlyRun"];
@@ -2128,13 +5575,17 @@ interface RenderOptions {
   readonly streamAgentSession?: AgenticViewOperations["streamAgentSession"];
   readonly getAgentSession?: AgenticViewOperations["getAgentSession"];
   readonly getAgentSessionTurn?: AgenticViewOperations["getAgentSessionTurn"];
+  readonly getAgentSessionArtifactContent?: AgenticViewOperations["getAgentSessionArtifactContent"];
   readonly submitAgentSessionTurn?: AgenticViewOperations["submitAgentSessionTurn"];
+  readonly getAgentSessionComputerOperationApproval?: AgenticViewOperations["getAgentSessionComputerOperationApproval"];
+  readonly decideAgentSessionComputerOperation?: AgenticViewOperations["decideAgentSessionComputerOperation"];
   readonly querySpatialSemanticNeighborhood?: AgenticViewOperations["querySpatialSemanticNeighborhood"];
   readonly onForkResponse?: AgenticModuleBindings["onForkResponse"];
   readonly subscribeAgentSessionSummary?: AgenticModuleBindings["subscribeAgentSessionSummary"];
   readonly subscribeCoreConfigurationInvalidation?: AgenticModuleBindings["subscribeCoreConfigurationInvalidation"];
   readonly subscribeSpatialCandidateCorpusInvalidation?: AgenticModuleBindings["subscribeSpatialCandidateCorpusInvalidation"];
   readonly subscribeSemanticNavigationTargets?: AgenticModuleBindings["subscribeSemanticNavigationTargets"];
+  readonly onComputerOperationApprovalAttentionChange?: AgenticModuleBindings["onComputerOperationApprovalAttentionChange"];
 }
 
 async function renderAgentic(options: RenderOptions = {}) {
@@ -2145,9 +5596,12 @@ async function renderAgentic(options: RenderOptions = {}) {
     importLocalArtifact:
       options.importLocalArtifact ??
       vi.fn(async ({ input }) => completedArtifactImport(input.content)),
-    listModelOnlyCompositionPresets: vi.fn(async () =>
-      options.catalog ?? defaultCatalog(),
-    ),
+    listModelOnlyCompositionPresets:
+      options.listModelOnlyCompositionPresets ??
+      vi.fn(async () => options.catalog ?? defaultCatalog()),
+    listSequentialCompositionPresets:
+      options.listSequentialCompositionPresets ??
+      vi.fn(async () => options.sequentialCatalog ?? defaultSequentialCatalog()),
     inspectModelOnlyRunAuthority:
       options.inspectModelOnlyRunAuthority ??
       vi.fn(async ({ selection }) =>
@@ -2203,6 +5657,8 @@ async function renderAgentic(options: RenderOptions = {}) {
     getAgentSession:
       options.getAgentSession ?? vi.fn(async () => durableSession),
     getAgentSessionTurn: options.getAgentSessionTurn,
+    getAgentSessionArtifactContent:
+      options.getAgentSessionArtifactContent,
     submitAgentSessionTurn: options.submitAgentSessionTurn ?? vi.fn(async (submission) => {
       const legacy = await submitLegacy({
         intent: {
@@ -2229,6 +5685,10 @@ async function renderAgentic(options: RenderOptions = {}) {
       durableSession = sessionWithTurn(durableSession, turn);
       return { turn, duplicate: false };
     }),
+    getAgentSessionComputerOperationApproval:
+      options.getAgentSessionComputerOperationApproval,
+    decideAgentSessionComputerOperation:
+      options.decideAgentSessionComputerOperation,
     cancelAgentSessionTurn: options.cancelAgentSessionTurn,
     streamAgentSession: options.streamAgentSession,
     querySpatialSemanticNeighborhood:
@@ -2257,6 +5717,12 @@ async function renderAgentic(options: RenderOptions = {}) {
         session: durableSession.summary,
         duplicate: false,
       }),
+      deleteAgentSessionPermanently: async ({ sessionId }) => ({
+        sessionId,
+        deleted: true,
+        duplicate: false,
+        contentCleanupPending: false,
+      }),
     },
     bindAgenticView: vi.fn(() => operations),
   };
@@ -2274,6 +5740,8 @@ async function renderAgentic(options: RenderOptions = {}) {
       options.subscribeSpatialCandidateCorpusInvalidation,
     subscribeSemanticNavigationTargets:
       options.subscribeSemanticNavigationTargets,
+    onComputerOperationApprovalAttentionChange:
+      options.onComputerOperationApprovalAttentionChange,
   });
   const moduleRuntime = await module.activate(moduleContext());
   disposers.push(moduleRuntime);
@@ -2293,7 +5761,14 @@ async function renderAgentic(options: RenderOptions = {}) {
   const mounted = await controller.mount(host, context);
   if (mounted !== undefined) disposers.push(mounted);
   await controller.activate?.();
-  await waitFor(() => host.textContent?.includes("OpenAI inference — gpt-5.6"));
+  if (options.awaitReady !== false) {
+    await waitFor(
+      () =>
+        host.textContent?.includes("OpenAI inference — gpt-5.6") === true &&
+        host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden ===
+          true,
+    );
+  }
   return {
     host,
     operations,
@@ -2327,11 +5802,74 @@ async function renderAgenticWithoutCommands() {
   document.body.append(host);
   const mounted = await controller.mount(host, viewContext());
   if (mounted !== undefined) disposers.push(mounted);
+  await controller.activate?.();
   return { host };
 }
 
 function defaultCatalog(): ModelOnlyCompositionPresetCatalog {
   return { defaultPresetId: PRESET_ID, presets: [preset()] };
+}
+
+function defaultSequentialCatalog(): SequentialCompositionPresetList {
+  const candidate = (
+    presetId: string,
+    revision: string,
+    modelId: string,
+  ) => ({
+    family: "agent.run.composition_preset.sequential_trusted_host.v1" as const,
+    executionProfile: "agent.run.sequential.trusted_host.v1" as const,
+    presetId,
+    displayName: `Standard agent — ${modelId}`,
+    agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
+    agentProviderPluginId: AGENT_PLUGIN,
+    modelProviderId: MODEL_PROVIDER,
+    modelProviderPluginId: MODEL_PLUGIN,
+    modelId,
+    memoryMode: "bound" as const,
+    memoryPluginId: "ai.branespace.memory",
+    memoryRecallProviderId: "ai.branespace.memory.recall",
+    memoryObserveProviderId: "ai.branespace.memory.observe",
+    memoryScopeId: "default",
+    computerResourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+    imageGenerationProviderId: null,
+    imageGenerationProviderPluginId: null,
+    imageGenerationModelId: null,
+    webSearchProviderId: null,
+    webSearchProviderPluginId: null,
+    webSearchModelId: null,
+    revision,
+    availability: "available" as const,
+    availabilityReason: null,
+  });
+  return {
+    defaultPresetId: SEQUENTIAL_PRESET_ID,
+    presets: [
+      candidate(SEQUENTIAL_PRESET_ID, SEQUENTIAL_PRESET_REVISION, MODEL_ID),
+      candidate(`preset_${"5".repeat(32)}`, `rev_${"5".repeat(32)}`, "gpt-5.5"),
+      candidate(`preset_${"4".repeat(32)}`, `rev_${"4".repeat(32)}`, "gpt-4.1"),
+    ],
+  };
+}
+
+function toolSequentialCatalog(): SequentialCompositionPresetList {
+  const legacy = defaultSequentialCatalog().presets[0]!;
+  return {
+    defaultPresetId: legacy.presetId,
+    presets: [
+      {
+        ...legacy,
+        family: "agent.run.composition_preset.sequential_trusted_host.v4",
+        executionProfile:
+          "agent.run.sequential.conversation_tools_trusted_host.v4",
+        imageGenerationProviderId: "ai.branespace.provider.openai.image",
+        imageGenerationProviderPluginId: MODEL_PLUGIN,
+        imageGenerationModelId: "gpt-image-1",
+        webSearchProviderId: "ai.branespace.provider.openai.web_search",
+        webSearchProviderPluginId: MODEL_PLUGIN,
+        webSearchModelId: "gpt-5.6",
+      },
+    ],
+  };
 }
 
 function preset(
@@ -2387,7 +5925,7 @@ function authority(
         kind: "conversation_history",
         state,
         authorityScopeSchemaId:
-          "agent.run.conversation_history_egress_authority_scope.v1",
+          "agent.run.conversation_context_egress_authority_scope.v2",
         authorityScopeDigest: `sha256:${"3".repeat(64)}`,
       },
     ],
@@ -2412,6 +5950,167 @@ function historyRevokedAuthority(
       { ...value.requiredGrants[1]!, state: "revoked" },
     ],
     conjunctionActive: false,
+  };
+}
+
+function toolAuthority(
+  operation: ModelOnlyRunAuthority["operation"],
+  executionProfile: AgentSessionExecutionProfile,
+  states: Readonly<
+    Record<
+      | "leaf_model"
+      | "conversation_history"
+      | "memory_retention"
+      | "memory_embedding"
+      | "image_generation"
+      | "web_search",
+      "active" | "missing" | "revoked"
+    >
+  >,
+): ModelOnlyRunAuthority {
+  const grant = (
+    kind:
+      | "leaf_model"
+      | "conversation_history"
+      | "memory_retention"
+      | "memory_embedding"
+      | "image_generation"
+      | "web_search",
+    callerPluginId: string,
+    capabilityName:
+      | "model.infer"
+      | "model.embed"
+      | "image.generate"
+      | "web.search",
+    authorityScopeSchemaId:
+      | "model.infer.authority_scope.v1"
+      | "model.embed.authority_scope.v1"
+      | "agent.run.conversation_context_egress_authority_scope.v2"
+      | "image.generate.authority_scope.v1"
+      | "image.generate.authority_scope.v2"
+      | "web.search.authority_scope.v1",
+    providerId: string,
+    providerPluginId: string,
+    modelId: string,
+    digestCharacter: string,
+  ) => ({
+    kind,
+    state: states[kind],
+    authorityScopeSchemaId,
+    authorityScopeDigest: `sha256:${digestCharacter.repeat(64)}`,
+    callerPluginId,
+    capabilityName,
+    riskClass: "high" as const,
+    providerId,
+    providerPluginId,
+    modelId,
+    providerClass: "cloud_api",
+    dataEgressClass: "external_provider",
+    connectionTypeId: "ai.branespace.provider.openai.connection.account",
+  });
+  const requiredGrants = [
+    grant(
+      "leaf_model",
+      AGENT_PLUGIN,
+      "model.infer",
+      "model.infer.authority_scope.v1",
+      MODEL_PROVIDER,
+      MODEL_PLUGIN,
+      MODEL_ID,
+      "2",
+    ),
+    grant(
+      "conversation_history",
+      AGENT_PLUGIN,
+      "model.infer",
+      "agent.run.conversation_context_egress_authority_scope.v2",
+      MODEL_PROVIDER,
+      MODEL_PLUGIN,
+      MODEL_ID,
+      "3",
+    ),
+    grant(
+      "memory_retention",
+      "ai.branespace.memory",
+      "model.infer",
+      "model.infer.authority_scope.v1",
+      "ai.branespace.provider.openai.memory-retention",
+      MODEL_PLUGIN,
+      MODEL_ID,
+      "6",
+    ),
+    grant(
+      "memory_embedding",
+      "ai.branespace.memory",
+      "model.embed",
+      "model.embed.authority_scope.v1",
+      "ai.branespace.provider.openai.embedding",
+      MODEL_PLUGIN,
+      "text-embedding-3-small",
+      "7",
+    ),
+    grant(
+      "image_generation",
+      AGENT_PLUGIN,
+      "image.generate",
+      executionProfile ===
+        "agent.run.sequential.conversation_tools_trusted_host.v3" ||
+      executionProfile ===
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v3" ||
+      executionProfile ===
+        "agent.run.sequential.conversation_tools_trusted_host.v4" ||
+      executionProfile ===
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v4" ||
+      executionProfile ===
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+        ? "image.generate.authority_scope.v2"
+        : "image.generate.authority_scope.v1",
+      "ai.branespace.provider.openai.image",
+      MODEL_PLUGIN,
+      "gpt-image-1",
+      "4",
+    ),
+    grant(
+      "web_search",
+      AGENT_PLUGIN,
+      "web.search",
+      "web.search.authority_scope.v1",
+      "ai.branespace.provider.openai.web_search",
+      MODEL_PLUGIN,
+      "gpt-5.6",
+      "5",
+    ),
+  ];
+  const conjunctionActive = requiredGrants.every(
+    (candidate) => candidate.state === "active",
+  );
+  return {
+    operation,
+    state: conjunctionActive
+      ? "active"
+      : requiredGrants.some((candidate) => candidate.state === "missing")
+        ? "missing"
+        : "revoked",
+    reason: "tool authority",
+    agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
+    agentProviderPluginId: AGENT_PLUGIN,
+    modelProviderId: MODEL_PROVIDER,
+    modelProviderPluginId: MODEL_PLUGIN,
+    modelId: MODEL_ID,
+    providerClass: "cloud_api",
+    dataEgressClass: "external_provider",
+    connectionTypeId: "ai.branespace.provider.openai.connection.account",
+    callerPluginId: AGENT_PLUGIN,
+    capabilityName: "model.infer",
+    riskClass: "high",
+    executionProfile,
+    bindingDigest: `sha256:${"1".repeat(64)}`,
+    requiredGrants,
+    conjunctionActive,
+    alreadyGranted: false,
+    reactivated: false,
+    grantFound: operation === "revoke",
+    alreadyRevoked: false,
   };
 }
 
@@ -2497,6 +6196,12 @@ function testHostOperations(
         },
         duplicate: false,
       }),
+      deleteAgentSessionPermanently: async ({ sessionId }) => ({
+        sessionId,
+        deleted: true,
+        duplicate: false,
+        contentCleanupPending: false,
+      }),
     },
     bindAgenticView({ viewId }) {
       const operations = operationsByViewId.get(viewId);
@@ -2517,6 +6222,9 @@ function testSessionOperations(
       completedArtifactImport(input.content),
     ),
     listModelOnlyCompositionPresets: vi.fn(async () => defaultCatalog()),
+    listSequentialCompositionPresets: vi.fn(async () =>
+      defaultSequentialCatalog(),
+    ),
     inspectModelOnlyRunAuthority: vi.fn(async ({ selection }) =>
       authority(
         "inspect",
@@ -2641,6 +6349,8 @@ function completedSessionTurn(
     outputMessageId: "6aaaaaaa-0000-4000-8000-000000000006",
     outputTextBlocks: result.output ?? [],
     outputContentError: null,
+    outputArtifacts: [],
+    outputArtifactsError: null,
     agentRunInvocationId: result.agentRunInvocationId,
     jobId: result.jobId,
     runId: result.runId,
@@ -2712,6 +6422,48 @@ function completedSubmission(): ModelOnlyAgentRunSubmission {
       output: ["real model output"],
     },
   };
+}
+
+function pendingComputerOperationApproval(): Awaited<
+  ReturnType<
+    NonNullable<
+      AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+    >
+  >
+> {
+  return {
+    state: "pending",
+    operation: {
+      approvalId: "7aaaaaaa-0000-4000-8000-000000000007",
+      executable: "/usr/bin/env",
+      arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+      cwd: "/tmp/branespace-work/outputs",
+      resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+      principalClass: "current_user",
+      fingerprint: "aaaaaaaaaaaaaaaa",
+      expiresAt: "2026-08-27T10:05:00Z",
+    },
+  };
+}
+
+function sessionActivity(
+  turnId: string,
+  sequence: number,
+  message: string,
+): AgentSessionActivity {
+  return {
+    sessionId: SESSION_ID,
+    turnId,
+    sequence,
+    timestamp: "2026-08-23T10:00:00.000Z",
+    kind: "status",
+    sourceClass: "agent",
+    payload: { message },
+  };
+}
+
+function flushAnimationFrames(frames: FrameRequestCallback[]): void {
+  for (const callback of frames.splice(0)) callback(0);
 }
 
 function completedArtifactImport(content: Blob): LocalArtifactImportOutcome {
@@ -2800,6 +6552,23 @@ function queryButton(root: ParentNode, label: string) {
   );
 }
 
+function queryArtifactContextButton(
+  root: ParentNode,
+  label: string,
+  displayName?: string,
+) {
+  return Array.from(
+    root.querySelectorAll<HTMLButtonElement>(
+      "button[data-artifact-context-action]",
+    ),
+  ).find((button) => {
+    const accessibleLabel = button.getAttribute("aria-label");
+    return displayName === undefined
+      ? accessibleLabel?.startsWith(`${label}: `)
+      : accessibleLabel === `${label}: ${displayName}`;
+  });
+}
+
 async function waitForElement<T extends Element>(
   root: ParentNode,
   selector: string,
@@ -2816,4 +6585,10 @@ async function waitFor(assertion: () => boolean | undefined): Promise<void> {
     await new Promise((resolve) => window.setTimeout(resolve, 2));
   }
   throw new Error("Timed out waiting for Agentic workspace state.");
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await Promise.resolve();
+  }
 }

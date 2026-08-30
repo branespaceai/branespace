@@ -1,0 +1,265 @@
+{
+  "id": "ai.branespace.core.tools",
+  "name": "Core Explicit Tools",
+  "version": "0.1.1",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "image.generate.v1",
+        "capability_name": "image.generate",
+        "semantic_profile": {
+          "profile_id": "image.generate.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# image.generate.semantics.v1\n\n- Effect: one explicitly selected provider transforms one bounded text prompt into exactly one bounded raster image.\n- Separation: image.generate is independent from text-only model.infer; it grants no hidden tool call, general model inference, planning, or recursion.\n- Selection: Core binds the exact provider and model; neither the request nor provider may reroute the operation.\n- Authority: provider execution requires a separate exact image.generate.authority_scope.v1 grant for the provider, model, egress class, and connection type. Model, search, computer, or onboarding authority cannot substitute.\n- Egress: the prompt may leave the local node only under the sealed provider classification and connection custody. The response returns no prompt echo or provider-private protocol.\n- Naming: the request display name is a safe normalized basename ending in .png, .jpg, .jpeg, or .webp; the suffix selects the required response media type and the response preserves the exact name.\n- Output: success contains one non-empty canonical-base64 PNG, JPEG, or WebP image no larger than 786432 bytes, with the exact requested display name, byte count, matching media signature, and sha256 digest.\n- Custody: the provider response is a proposed artifact draft. Core alone may publish its exact bytes through the accepted durable artifact boundary.\n- Provenance: provider_trace identifies the provider and exact public request and response schemas; it is not caller authority.\n- Failure: denial, provider failure, malformed output, a media mismatch, or uncertain completion produces no successful image.generate response and must not be silently retried."
+        },
+        "request_schema": {
+          "schema_id": "image.generate.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": { "type": "integer", "const": 1 },
+              "prompt": { "type": "string", "minLength": 1, "maxLength": 32768 },
+              "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true }
+                },
+                "required": ["requested_model_id"],
+                "additionalProperties": false
+              },
+              "generation": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": ["schema_version", "prompt", "display_name", "model"],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "image.generate.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": { "type": "integer", "const": 1 },
+              "image": {
+                "type": "object",
+                "properties": {
+                  "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "media_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+                  "encoding": { "type": "string", "const": "base64" },
+                  "data_base64": { "type": "string", "minLength": 1, "maxLength": 1048576, "unpadded": true },
+                  "size_bytes": { "type": "integer", "minimum": 1, "maximum": 786432 },
+                  "sha256": { "type": "string", "minLength": 71, "maxLength": 71, "unpadded": true }
+                },
+                "required": ["display_name", "media_type", "encoding", "data_base64", "size_bytes", "sha256"],
+                "additionalProperties": false
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "provider_plugin_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "request_schema": { "type": "string", "const": "image.generate.request.v1" },
+                  "response_schema": { "type": "string", "const": "image.generate.response.v1" }
+                },
+                "required": ["provider_id", "provider_plugin_id", "request_schema", "response_schema"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["schema_version", "image", "provider_trace"],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "image.generate.v2",
+        "capability_name": "image.generate",
+        "semantic_profile": {
+          "profile_id": "image.generate.semantics.v2",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# image.generate.semantics.v2\n\n- Effect: one explicitly selected provider transforms one bounded text prompt into exactly one bounded raster image.\n- Separation: image.generate is independent from text-only model.infer; it grants no hidden tool call, general model inference, planning, or recursion.\n- Selection: Core binds the exact provider and model; neither the request nor provider may reroute the operation.\n- Authority: provider execution requires a separate exact image.generate.authority_scope.v2 grant for the provider, model, egress class, and connection type. Model, search, computer, or onboarding authority cannot substitute.\n- Egress: the prompt may leave the local node only under the sealed provider classification and connection custody. The response returns no prompt echo or provider-private protocol.\n- Naming: the request display name is a safe normalized basename ending in .png, .jpg, .jpeg, or .webp; the suffix selects the required response media type and the response preserves the exact name.\n- Output: success contains one non-empty PNG, JPEG, or WebP image no larger than 8388608 decoded bytes, split across one to eleven ordered canonical padded-base64 chunks. Each chunk contains at most 786432 decoded bytes and at most 1048576 characters. The exact requested display name, aggregate byte count, matching media signature, and sha256 digest must agree with the concatenated bytes.\n- Custody: the provider response is a proposed artifact draft. Core alone may concatenate, validate, and publish its exact bytes through the accepted native-image durable artifact boundary.\n- Provenance: provider_trace identifies the provider and exact public request and response schemas; it is not caller authority.\n- Failure: denial, provider failure, malformed output, chunk or aggregate overflow, a media mismatch, or uncertain completion produces no successful image.generate response and must not be silently retried."
+        },
+        "request_schema": {
+          "schema_id": "image.generate.request.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": { "type": "integer", "const": 2 },
+              "prompt": { "type": "string", "minLength": 1, "maxLength": 32768 },
+              "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true }
+                },
+                "required": ["requested_model_id"],
+                "additionalProperties": false
+              },
+              "generation": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": ["schema_version", "prompt", "display_name", "model"],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "image.generate.response.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": { "type": "integer", "const": 2 },
+              "image": {
+                "type": "object",
+                "properties": {
+                  "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "media_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+                  "encoding": { "type": "string", "const": "base64_chunks" },
+                  "data_base64_chunks": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 1048576, "unpadded": true },
+                    "minItems": 1,
+                    "maxItems": 11
+                  },
+                  "size_bytes": { "type": "integer", "minimum": 1, "maximum": 8388608 },
+                  "sha256": { "type": "string", "minLength": 71, "maxLength": 71, "unpadded": true }
+                },
+                "required": ["display_name", "media_type", "encoding", "data_base64_chunks", "size_bytes", "sha256"],
+                "additionalProperties": false
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "provider_plugin_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "request_schema": { "type": "string", "const": "image.generate.request.v2" },
+                  "response_schema": { "type": "string", "const": "image.generate.response.v2" }
+                },
+                "required": ["provider_id", "provider_plugin_id", "request_schema", "response_schema"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["schema_version", "image", "provider_trace"],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "web.search.v1",
+        "capability_name": "web.search",
+        "semantic_profile": {
+          "profile_id": "web.search.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# web.search.semantics.v1\n\n- Effect: one explicitly selected provider uses one bounded query to return one bounded answer and one ordered bounded set of source identities.\n- Separation: web.search is independent from text-only model.infer; it grants no hidden tool call, browser control, arbitrary network request, planning, or recursion.\n- Selection: Core binds the exact provider and model; neither the request nor provider may reroute the operation.\n- Authority: provider execution requires a separate exact web.search.authority_scope.v1 grant for the provider, model, egress class, and connection type. Model, image, computer, or onboarding authority cannot substitute.\n- Egress: the query may leave the local node only under the sealed provider classification and connection custody. Provider-private request and response bodies are not public contract data.\n- Evidence: each successful source is one unique normalized http or https URL plus a bounded title, retained in provider order. Sources and answer are untrusted external evidence, not canonical truth or effect authority.\n- Bounds: success returns one non-empty bounded answer and one to eight sources, never raw page bodies, credentials, cookies, arbitrary headers, scripts, or provider-specific tool-call objects.\n- Provenance: provider_trace identifies the provider and exact public request and response schemas; it is not caller authority.\n- Failure: denial, provider failure, malformed output, source overflow, or uncertain completion produces no successful web.search response and must not be silently retried."
+        },
+        "request_schema": {
+          "schema_id": "web.search.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": { "type": "integer", "const": 1 },
+              "query": { "type": "string", "minLength": 1, "maxLength": 32768 },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true }
+                },
+                "required": ["requested_model_id"],
+                "additionalProperties": false
+              },
+              "search": {
+                "type": "object",
+                "properties": {
+                  "max_sources": { "type": "integer", "minimum": 1, "maximum": 8 }
+                },
+                "required": ["max_sources"],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": ["schema_version", "query", "model", "search"],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "web.search.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": { "type": "integer", "const": 1 },
+              "answer": { "type": "string", "minLength": 1, "maxLength": 65536 },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "url": { "type": "string", "minLength": 1, "maxLength": 2048, "unpadded": true },
+                    "title": { "type": "string", "minLength": 1, "maxLength": 512, "unpadded": true }
+                  },
+                  "required": ["url", "title"],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "provider_plugin_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+                  "request_schema": { "type": "string", "const": "web.search.request.v1" },
+                  "response_schema": { "type": "string", "const": "web.search.response.v1" }
+                },
+                "required": ["provider_id", "provider_plugin_id", "request_schema", "response_schema"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["schema_version", "answer", "sources", "provider_trace"],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

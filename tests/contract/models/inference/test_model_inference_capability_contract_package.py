@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import unittest
 from collections.abc import Callable, Iterable
 from copy import deepcopy
@@ -21,6 +23,8 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    ContextualModelInferenceContractValidationError,
+    validate_contextual_model_infer_request_payload,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.plugins.capability_contract_catalog import (
@@ -101,6 +105,51 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
                 for reference in references
             )
         )
+
+    def test_contextual_free_form_text_matches_declared_schema_and_is_preserved(self) -> None:
+        content = b"bounded artifact"
+        artifact = {
+            "type": "artifact",
+            "artifact_id": "10000000-0000-4000-8000-000000000001",
+            "artifact_version_id": "20000000-0000-4000-8000-000000000002",
+            "content_object_id": hashlib.sha256(content).hexdigest(),
+            "display_name": "context.txt",
+            "media_type": "text/plain",
+            "size_bytes": len(content),
+            "encoding": "base64",
+            "data": base64.b64encode(content).decode("ascii"),
+        }
+
+        for text in ("prompt with trailing space ", " prompt with leading space", " "):
+            with self.subTest(text=repr(text)):
+                payload = {
+                    "schema_version": 1,
+                    "input": [{"type": "text", "text": text}, artifact],
+                    "generation": {},
+                    "metadata": {},
+                }
+                validate_capability_contract_instance(
+                    self.contextual_package.request_schema,
+                    deepcopy(payload),
+                    budget=GENEROUS_VALIDATION_BUDGET,
+                )
+                normalized = validate_contextual_model_infer_request_payload(payload)
+                self.assertEqual(normalized["input"][0]["text"], text)
+
+        for invalid_text in ("", "left\ud800right"):
+            with (
+                self.subTest(invalid_text=repr(invalid_text)),
+                self.assertRaises(ContextualModelInferenceContractValidationError),
+            ):
+                validate_contextual_model_infer_request_payload(
+                    {
+                        "schema_version": 1,
+                        "input": [
+                            {"type": "text", "text": invalid_text},
+                            artifact,
+                        ],
+                    }
+                )
 
     def test_repository_package_and_provider_references_use_literal_digests(self) -> None:
         self.assertEqual(self.discovery.errors, ())

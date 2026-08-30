@@ -46,6 +46,46 @@ ACTOR_ID = "local.node.operator"
 
 
 class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
+    def test_setting_replaced_default_refreshes_its_exact_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            created = create_agent_run_composition_preset(
+                home=app_home,
+                **document_values("Local starter", model_id="llama3.2"),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                preset_id_factory=lambda: PRESET_ID,
+                clock=clock("2026-08-20T10:00:00.000Z"),
+            )
+            set_default_agent_run_composition_preset(
+                home=app_home,
+                preset_id=PRESET_ID,
+                expected_revision=created.preset.revision,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                clock=clock("2026-08-20T10:01:00.000Z"),
+            )
+            replaced = replace_agent_run_composition_preset(
+                home=app_home,
+                preset_id=PRESET_ID,
+                expected_revision=created.preset.revision,
+                **document_values("Local default", model_id="qwen3:8b"),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                clock=clock("2026-08-20T10:02:00.000Z"),
+            )
+            refreshed = set_default_agent_run_composition_preset(
+                home=app_home,
+                preset_id=PRESET_ID,
+                expected_revision=replaced.preset.revision,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                clock=clock("2026-08-20T10:03:00.000Z"),
+            )
+
+        self.assertTrue(refreshed.changed)
+        self.assertEqual(refreshed.default.preset_revision, replaced.preset.revision)
+
     def test_family_specific_event_projection_default_and_tombstone_flow(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))

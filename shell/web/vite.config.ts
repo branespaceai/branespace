@@ -1,12 +1,59 @@
+import { readFileSync } from "node:fs";
+
 import { defineConfig, loadEnv } from "vite";
 import solid from "vite-plugin-solid";
+
+const PLUGIN_VIEW_HOST_PATH = "/plugin-view-host.html";
+const PLUGIN_VIEW_HOST_BYTES = readFileSync(
+  new URL("./public/plugin-view-host.html", import.meta.url),
+);
+const PLUGIN_VIEW_CHILD_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+function fixedPluginViewHost() {
+  return {
+    name: "branespace-fixed-plugin-view-host",
+    configureServer(server: { middlewares: { use: (handler: (request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse, next: () => void) => void) => void } }) {
+      server.middlewares.use((request, response, next) => {
+        const target = new URL(request.url ?? "/", "http://127.0.0.1");
+        if (target.pathname !== PLUGIN_VIEW_HOST_PATH) {
+          next();
+          return;
+        }
+        if (target.search !== "") {
+          response.statusCode = 404;
+          response.end("Not found.");
+          return;
+        }
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          response.statusCode = 405;
+          response.setHeader("Allow", "GET, HEAD");
+          response.end("Method not allowed.");
+          return;
+        }
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.setHeader("Content-Length", String(PLUGIN_VIEW_HOST_BYTES.byteLength));
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Content-Security-Policy", PLUGIN_VIEW_CHILD_CSP);
+        response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+        response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+        response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+        response.setHeader("Referrer-Policy", "no-referrer");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("X-DNS-Prefetch-Control", "off");
+        response.setHeader("X-Frame-Options", "SAMEORIGIN");
+        response.end(request.method === "HEAD" ? undefined : PLUGIN_VIEW_HOST_BYTES);
+      });
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const apiTarget = env.BRANESPACE_API_TARGET || "http://127.0.0.1:8774";
 
   return {
-    plugins: [solid()],
+    plugins: [fixedPluginViewHost(), solid()],
     server: {
       host: "127.0.0.1",
       port: 5173,

@@ -9,11 +9,12 @@ handoff into the separately composed live HTTP execution wrapper.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from threading import Lock, get_ident
-from typing import NoReturn, Protocol
+from typing import Any, NoReturn, Protocol
 
 from branespace.app.services.agent_runs.sequential.http_authority_scope import (
     authority_scope_resolves_to_home,
@@ -45,6 +46,7 @@ from branespace.app.services.agent_runs.sequential.http_initial_challenge import
     preflight_local_http_sequential_run_start,
 )
 from branespace.app.services.agent_runs.sequential.http_preparation import (
+    _prepare_conversation_local_http_sequential_run,
     prepare_memory_bound_local_http_sequential_run,
     prepare_memory_disabled_local_http_sequential_run,
 )
@@ -59,6 +61,10 @@ from branespace.app.services.agent_runs.sequential.initial_currentness import (
 from branespace.app.services.agent_runs.sequential.preparation_results import (
     LocalHttpSequentialRunPreparationResult,
     PreparedLocalHttpSequentialRun,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -80,6 +86,7 @@ from branespace.kernel.domain.agents.sequential_http_idempotency import (
     SequentialHttpStartIdempotencyInput,
 )
 from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+    SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID,
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.agents.sequential_run_challenge_states import (
@@ -94,6 +101,13 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 
 _OWNER_GUARD = object()
 _OWNER_FACTORY_UNAVAILABLE = "production sequential HTTP owner factory is unavailable."
+
+
+class _InitialRequestRoute(StrEnum):
+    GENERIC = "generic"
+    CONVERSATION = "conversation"
+
+
 _LIVE_EXECUTION_STATES = frozenset(
     {
         AgentRunSequentialCommandResultState.SUCCEEDED,
@@ -119,6 +133,7 @@ class SequentialHttpConsumedRunExecutor(Protocol):
         identity: SequentialHttpConsumedRunIdentity,
         live_custody: SequentialRunConsumedLiveCustody,
         live_control: SequentialHttpLiveControlPublication,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> AgentRunSequentialCommandResult: ...
 
 
@@ -297,7 +312,37 @@ class ProductionSequentialHttpChallengeOwner:
     ) -> SequentialHttpChallengePreparationResult:
         """Prepare exactly once and retain only the process-local live custody."""
 
+        return self._prepare_initial(request, route=_InitialRequestRoute.GENERIC)
+
+    def prepare_conversation(
+        self,
+        request: SequentialRunPrepareRequest,
+        *,
+        artifact_inputs: tuple[Mapping[str, Any], ...] = (),
+    ) -> SequentialHttpChallengePreparationResult:
+        """Prepare exactly once through the session-owned conversation route."""
+
+        return self._prepare_initial(
+            request,
+            route=_InitialRequestRoute.CONVERSATION,
+            artifact_inputs=artifact_inputs,
+        )
+
+    def _prepare_initial(
+        self,
+        request: SequentialRunPrepareRequest,
+        *,
+        route: _InitialRequestRoute,
+        artifact_inputs: tuple[Mapping[str, Any], ...] = (),
+    ) -> SequentialHttpChallengePreparationResult:
+
         self._require_open_owner()
+        if type(route) is not _InitialRequestRoute:
+            raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+        if type(artifact_inputs) is not tuple or (
+            route is not _InitialRequestRoute.CONVERSATION and artifact_inputs
+        ):
+            raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
         exact_request = revalidate_prepare_request(request)
         if self._prepare_called:
             raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
@@ -326,7 +371,36 @@ class ProductionSequentialHttpChallengeOwner:
             "delegation_lifetime_seconds": payload["delegation_lifetime_seconds"],
             "request_payload": payload["request"],
         }
-        if payload["memory_mode"] == "disabled":
+        memory_selectors = (
+            None
+            if payload["memory_mode"] == "disabled"
+            else (
+                payload["memory_recall_provider_id"],
+                payload["memory_observe_provider_id"],
+                payload["memory_scope_id"],
+            )
+        )
+        if route is _InitialRequestRoute.CONVERSATION:
+            if (
+                presenter_session_id is None
+                or type(self._shell_origin) is not str
+                or type(self._presenter_registry) is not InMemoryWebShellPresenterRegistry
+            ):
+                raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+            raw = _prepare_conversation_local_http_sequential_run(
+                **arguments,
+                contextual_artifact_inputs=artifact_inputs,
+                memory_selectors=memory_selectors,
+                native_tool_selectors=(
+                    (
+                        _optional_native_tool_selection(payload, "image_generation"),
+                        _optional_native_tool_selection(payload, "web_search"),
+                    )
+                    if payload["schema_id"] == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
+                    else None
+                ),
+            )
+        elif payload["memory_mode"] == "disabled":
             raw = prepare_memory_disabled_local_http_sequential_run(**arguments)
         elif payload["memory_mode"] == "bound":
             raw = prepare_memory_bound_local_http_sequential_run(
@@ -432,6 +506,7 @@ class ProductionSequentialHttpChallengeOwner:
         command: SequentialHttpStartCommand,
         *,
         live_control: SequentialHttpLiveControlPublication,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> AgentRunSequentialCommandResult:
         """Consume once, then cross only the exact consumed-run executor seam."""
 
@@ -440,6 +515,10 @@ class ProductionSequentialHttpChallengeOwner:
             or type(live_control) is not SequentialHttpLiveControlPublication
         ):
             raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+        try:
+            exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+        except TypeError:
+            raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE) from None
         prepared = self._require_prepared(command.challenge_packet.challenge_id)
         prepare_result = prepared.prepare_result
         initialized = consume_approved_local_http_sequential_run(
@@ -469,11 +548,14 @@ class ProductionSequentialHttpChallengeOwner:
                 SequentialHttpChallengeStartDisposition.OUTCOME_UNKNOWN
             )
         self._consumed = True
-        raw = self._executor.execute_consumed_run(
-            identity=identity,
-            live_custody=live_custody,
-            live_control=live_control,
-        )
+        executor_arguments: dict[str, Any] = {
+            "identity": identity,
+            "live_custody": live_custody,
+            "live_control": live_control,
+        }
+        if exact_activity_sink is not None:
+            executor_arguments["activity_sink"] = exact_activity_sink
+        raw = self._executor.execute_consumed_run(**executor_arguments)
         return _revalidate_live_execution_result(
             raw,
             challenge=challenge,
@@ -550,6 +632,22 @@ class ProductionSequentialHttpChallengeOwner:
 
     def __repr__(self) -> str:
         return "<ProductionSequentialHttpChallengeOwner material=redacted>"
+
+
+def _optional_native_tool_selection(
+    payload: Mapping[str, Any],
+    prefix: str,
+) -> tuple[str, str, str] | None:
+    values = (
+        payload[f"{prefix}_provider_id"],
+        payload[f"{prefix}_provider_plugin_id"],
+        payload[f"{prefix}_model_id"],
+    )
+    if all(value is None for value in values):
+        return None
+    if not all(type(value) is str for value in values):
+        raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+    return values
 
 
 def _canonical_source_roots(value: Iterable[Path]) -> tuple[Path, ...]:

@@ -28,6 +28,9 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     SequentialRunComputerOperationState,
     sequential_run_computer_operation_inspection_record,
 )
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
@@ -35,7 +38,6 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
-    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import (
     MOVE_CREATED_EVENT_TYPE,
@@ -268,7 +270,7 @@ def _require_canonical_snapshot(
         )
     _require_lifecycle_state_matrix(job=job, run=run, delegation=delegation)
     try:
-        metadata = validate_sequential_agent_run_job_metadata(job.payload)
+        metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     except Exception as exc:
         raise SequentialRunComputerOperationInspectionStructuralInvalid(
             "operation inspection Job metadata is invalid."

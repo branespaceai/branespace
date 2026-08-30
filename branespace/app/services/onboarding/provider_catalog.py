@@ -5,6 +5,16 @@ from typing import Literal
 
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.agent_run"
+SEQUENTIAL_AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+MEMORY_STEWARD_PLUGIN_ID = "ai.branespace.core.memory"
+LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
+LOCAL_MEMORY_RECALL_PROVIDER_ID = "ai.branespace.memory.local_vector.recall"
+LOCAL_MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.memory.local_vector.observe"
+DEFAULT_MEMORY_SCOPE_ID = "default"
+COMPUTER_RESOURCES_STEWARD_PLUGIN_ID = "ai.branespace.core.computer_resources"
+TOOLS_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
+LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
+LOCAL_COMPUTER_PROVIDER_ID = f"{LOCAL_COMPUTER_PLUGIN_ID}.current_user"
 SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
 LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
 SOURCE_READINESS = "source"
@@ -47,6 +57,21 @@ ONBOARDING_FOUNDATIONS = (
         readiness_requirement=SOURCE_READINESS,
     ),
     OnboardingFoundationDefinition(
+        plugin_id=MEMORY_STEWARD_PLUGIN_ID,
+        label="Core Memory contracts",
+        readiness_requirement=SOURCE_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
+        label="Core computer-resource contracts",
+        readiness_requirement=SOURCE_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=TOOLS_STEWARD_PLUGIN_ID,
+        label="Core image-generation and Web-search contracts",
+        readiness_requirement=SOURCE_READINESS,
+    ),
+    OnboardingFoundationDefinition(
         plugin_id=SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID,
         label="Core spatial semantics contract",
         readiness_requirement=SOURCE_READINESS,
@@ -54,6 +79,16 @@ ONBOARDING_FOUNDATIONS = (
     OnboardingFoundationDefinition(
         plugin_id=AGENT_PLUGIN_ID,
         label="Agentic engine",
+        readiness_requirement=RUNTIME_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=LOCAL_MEMORY_PLUGIN_ID,
+        label="Local Memory",
+        readiness_requirement=RUNTIME_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=LOCAL_COMPUTER_PLUGIN_ID,
+        label="Local computer resource",
         readiness_requirement=RUNTIME_READINESS,
     ),
     OnboardingFoundationDefinition(

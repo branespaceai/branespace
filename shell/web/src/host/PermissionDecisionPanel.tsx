@@ -3,6 +3,7 @@ import { Show, createSignal, onMount } from "solid-js";
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchPermissionDecision } from "../bridge/permissionDecisionClient";
 import type { PermissionDecisionResponse } from "../contracts/permissionDecision";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 export function PermissionDecisionPanel() {
   const [snapshot, setSnapshot] = createSignal<PermissionDecisionResponse>();
@@ -67,10 +68,11 @@ export function PermissionDecisionPanel() {
         )}
       </Show>
 
-      <Show when={!error() && loading() && !snapshot()}>
-        <div class="status-message" aria-live="polite">
-          Reading permission decision.
-        </div>
+      <Show when={!error() && loading()}>
+        <UiLoadingIndicator
+          class="status-message"
+          label="Reading permission decision…"
+        />
       </Show>
 
       <Show when={!error() && snapshot()}>

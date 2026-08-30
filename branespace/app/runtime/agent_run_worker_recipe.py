@@ -6,10 +6,11 @@ import keyword
 from typing import Any, NoReturn, final
 
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
+    agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     validate_runtime_artifact_digest,
@@ -25,6 +26,7 @@ class AgentRunSequentialWorkerLaunchRecipe:
 
     __slots__ = (
         "_activated_manifest_digest",
+        "_execution_profile",
         "_handler_name",
         "_provider_id",
         "_provider_plugin_id",
@@ -43,6 +45,7 @@ class AgentRunSequentialWorkerLaunchRecipe:
         runtime_artifact_paths: tuple[str, ...],
         staged_module_name: str,
         handler_name: str,
+        execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     ) -> None:
         object.__setattr__(self, "_provider_id", _require_non_empty("provider_id", provider_id))
         object.__setattr__(
@@ -70,6 +73,9 @@ class AgentRunSequentialWorkerLaunchRecipe:
             _validate_staged_module_name(staged_module_name),
         )
         object.__setattr__(self, "_handler_name", _validate_handler_name(handler_name))
+        if execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+            raise ValueError("sequential agent execution profile is unsupported.")
+        object.__setattr__(self, "_execution_profile", execution_profile)
 
     @property
     def provider_id(self) -> str:
@@ -81,7 +87,7 @@ class AgentRunSequentialWorkerLaunchRecipe:
 
     @property
     def execution_profile(self) -> str:
-        return AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+        return self._execution_profile
 
     @property
     def facet_id(self) -> str:
@@ -112,7 +118,7 @@ class AgentRunSequentialWorkerLaunchRecipe:
         return (
             AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
             self.execution_profile,
-            AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+            agent_run_sequential_contract_digest(self.execution_profile),
         )
 
     @property
@@ -154,6 +160,7 @@ def rematerialize_agent_run_sequential_worker_launch_recipe(
         runtime_artifact_paths=object.__getattribute__(recipe, "runtime_artifact_paths"),
         staged_module_name=object.__getattribute__(recipe, "staged_module_name"),
         handler_name=object.__getattribute__(recipe, "handler_name"),
+        execution_profile=object.__getattribute__(recipe, "execution_profile"),
     )
 
 

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -10,6 +12,7 @@ from unittest.mock import patch
 
 from branespace.app.services.plugin_runtime import (
     APP_LIFECYCLE_READY_SIGNAL,
+    ONBOARDING_RUNTIME_PLUGIN_IDS,
     ActivatedPluginManifestDigest,
     AppLifecycleHookDescriptor,
     OnboardingRuntimeExpansionError,
@@ -17,14 +20,36 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
+    ProviderContractSidecarResult,
+    ProviderHandlerReference,
     expand_mounted_onboarding_runtime,
     load_ephemeral_onboarding_runtime,
     mount_plugin_runtime,
+)
+from branespace.app.services.plugin_runtime.agent_tool_facets import (
+    AgentToolProviderAuthorityDescriptor,
+    AgentToolProviderOptionsResolverReference,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.web_search import (
+    WEB_SEARCH_CAPABILITY_NAME,
+    WEB_SEARCH_CONTRACT_DIGEST,
+    WEB_SEARCH_CONTRACT_ID,
+    WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID,
+)
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
 )
 
 EXPANSION = "branespace.app.services.plugin_runtime.onboarding_expansion"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
+INDEPENDENT_TOOL_PLUGIN_ID = "ai.branespace.search.fixture"
+UNRELATED_BROKEN_PLUGIN_ID = "ai.branespace.unrelated.broken"
+INDEPENDENT_TOOL_PROVIDER_ID = "ai.branespace.search.fixture.web_search"
+INDEPENDENT_TOOL_CONNECTION_TYPE_ID = "ai.branespace.search.fixture.connection.account"
 
 
 class OnboardingRuntimeExpansionTests(unittest.TestCase):
@@ -62,7 +87,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertFalse(second.changed)
             self.assertIs(mounted.loading_result, candidate)
             self.assertEqual(mounted.runtime_inspection.loaded_plugin_count, 1)
-            load.assert_called_once()
+            load.assert_called_once_with(
+                home=home,
+                plugin_source_roots=roots,
+                included_plugin_ids=frozenset({OPENAI_PLUGIN_ID}),
+            )
 
     def test_noop_does_not_fail_for_an_unrelated_broken_onboarding_plugin(self) -> None:
         with TemporaryDirectory() as directory:
@@ -104,7 +133,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             with patch(
                 f"{EXPANSION}.load_plugin_runtime_providers",
                 return_value=candidate,
-            ):
+            ) as load:
                 result = load_ephemeral_onboarding_runtime(
                     home=home,
                     plugin_source_roots=roots,
@@ -114,6 +143,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertTrue(result.changed)
             self.assertEqual(result.loaded_plugin_ids, (OPENAI_PLUGIN_ID,))
             self.assertEqual(result.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            load.assert_called_once_with(
+                home=home,
+                plugin_source_roots=roots,
+                included_plugin_ids=ONBOARDING_RUNTIME_PLUGIN_IDS,
+            )
 
     def test_ephemeral_load_rejects_failure_of_required_plugin(self) -> None:
         with TemporaryDirectory() as directory:
@@ -173,6 +207,67 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertEqual(sorted(result.changed for result in results), [False, True])
             self.assertTrue(
                 all(result.loaded_plugin_ids == (OPENAI_PLUGIN_ID,) for result in results)
+            )
+            self.assertIs(mounted.loading_result, candidate)
+
+    def test_concurrent_expansion_tolerates_same_unrelated_failure(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = runtime_with_loaded_and_failed_plugin(
+                loaded_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
+            )
+            mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=current,
+                source_roots=roots,
+            )
+            loaded_candidate = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                digest_character="a",
+            )
+            candidate = replace(
+                loaded_candidate,
+                plugin_results=(
+                    *loaded_candidate.plugin_results,
+                    PluginRuntimeLoadResult(
+                        plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
+                        state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                        detail="unrelated provider validation failed",
+                    ),
+                ),
+            )
+            both_candidates_ready = Barrier(2)
+
+            def load_candidate(**_kwargs: object) -> PluginRuntimeLoadingResult:
+                both_candidates_ready.wait(timeout=2)
+                return candidate
+
+            def expand(_index: int) -> OnboardingRuntimeExpansionResult:
+                return expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+
+            with (
+                patch(
+                    f"{EXPANSION}.load_plugin_runtime_providers",
+                    side_effect=load_candidate,
+                ),
+                ThreadPoolExecutor(max_workers=2) as executor,
+            ):
+                results = tuple(executor.map(expand, range(2)))
+
+            self.assertEqual(sorted(result.changed for result in results), [False, True])
+            self.assertTrue(
+                all(
+                    result.loaded_plugin_ids
+                    == tuple(sorted((INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID)))
+                    for result in results
+                )
             )
             self.assertIs(mounted.loading_result, candidate)
 
@@ -245,6 +340,246 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
             self.assertIs(mounted.loading_result, current)
 
+    def test_retains_exact_unrelated_runtime_while_adding_requested_runtime(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
+            mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=current,
+                source_roots=roots,
+            )
+            candidate = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                digest_character="a",
+            )
+
+            with patch(
+                f"{EXPANSION}.load_plugin_runtime_providers",
+                return_value=candidate,
+            ) as load:
+                result = expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+
+            self.assertTrue(result.changed)
+            self.assertEqual(result.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertIs(mounted.loading_result, candidate)
+            retained = next(
+                identity
+                for identity in candidate.activated_manifest_digests
+                if identity.plugin_id == INDEPENDENT_TOOL_PLUGIN_ID
+            )
+            self.assertEqual(retained, current.activated_manifest_digests[0])
+            load.assert_called_once_with(
+                home=home,
+                plugin_source_roots=roots,
+                included_plugin_ids=frozenset({INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID}),
+            )
+
+    def test_unrelated_failed_plugin_does_not_block_requested_runtime_addition(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = runtime_with_loaded_and_failed_plugin(
+                loaded_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
+            )
+            mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=current,
+                source_roots=roots,
+            )
+            loaded_candidate = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                digest_character="a",
+            )
+            candidate = replace(
+                loaded_candidate,
+                plugin_results=(
+                    *loaded_candidate.plugin_results,
+                    PluginRuntimeLoadResult(
+                        plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
+                        state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                        detail="unrelated provider validation failed",
+                    ),
+                ),
+            )
+
+            with patch(
+                f"{EXPANSION}.load_plugin_runtime_providers",
+                return_value=candidate,
+            ):
+                result = expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+
+            self.assertTrue(result.changed)
+            self.assertEqual(result.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertIs(mounted.loading_result, candidate)
+
+    def test_rejects_unrequested_runtime_addition(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = PluginRuntimeLoadingResult.empty()
+            mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=current,
+                source_roots=roots,
+            )
+            candidate = runtime_with_loaded_plugins(
+                (OPENAI_PLUGIN_ID, INDEPENDENT_TOOL_PLUGIN_ID),
+                digest_character="a",
+            )
+
+            with (
+                patch(
+                    f"{EXPANSION}.load_plugin_runtime_providers",
+                    return_value=candidate,
+                ),
+                self.assertRaises(OnboardingRuntimeExpansionError),
+            ):
+                expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+
+            self.assertIs(mounted.loading_result, current)
+
+    def test_rejects_replacement_of_retained_unrelated_runtime(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = runtime_with_loaded_plugin(
+                INDEPENDENT_TOOL_PLUGIN_ID,
+                digest_character="a",
+            )
+            mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=current,
+                source_roots=roots,
+            )
+            candidate = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                digest_character="b",
+            )
+
+            with (
+                patch(
+                    f"{EXPANSION}.load_plugin_runtime_providers",
+                    return_value=candidate,
+                ),
+                self.assertRaises(OnboardingRuntimeExpansionError),
+            ):
+                expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+
+            self.assertIs(mounted.loading_result, current)
+
+    def test_rejects_contribution_drift_from_retained_unrelated_runtime(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            baseline = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
+            current = replace(
+                baseline,
+                plugin_results=(
+                    replace(
+                        baseline.plugin_results[0],
+                        provider_ids=("ai.branespace.search.fixture.web",),
+                    ),
+                ),
+            )
+            mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=current,
+                source_roots=roots,
+            )
+            candidate = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                digest_character="a",
+            )
+
+            with (
+                patch(
+                    f"{EXPANSION}.load_plugin_runtime_providers",
+                    return_value=candidate,
+                ),
+                self.assertRaises(OnboardingRuntimeExpansionError),
+            ):
+                expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+
+            self.assertIs(mounted.loading_result, current)
+
+    def test_rejects_retained_agent_tool_contribution_drift(self) -> None:
+        drifted_provider_id = "ai.branespace.search.fixture.alternate"
+        drift_cases: tuple[tuple[str, dict[str, object]], ...] = (
+            ("provider route", {"provider_id": drifted_provider_id}),
+            ("provider risk", {"risk_class": RiskClass.CRITICAL}),
+            ("handler route", {"handler_provider_id": drifted_provider_id}),
+            ("handler context", {"handler": agent_tool_handler_without_context}),
+            ("sidecar", {"contract_digest": "sha256:" + "b" * 64}),
+            (
+                "authority",
+                {"connection_type_id": "ai.branespace.search.fixture.connection.other"},
+            ),
+            ("resolver route", {"resolver_provider_id": drifted_provider_id}),
+            ("resolver presence", {"include_resolver": False}),
+        )
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            roots = (root / "plugins",)
+            for index, (name, overrides) in enumerate(drift_cases):
+                with self.subTest(name=name):
+                    home = root / f"home-{index}"
+                    current = runtime_with_agent_tool_route(
+                        (INDEPENDENT_TOOL_PLUGIN_ID,),
+                    )
+                    mounted = mount_plugin_runtime(
+                        home=home,
+                        loading_result=current,
+                        source_roots=roots,
+                    )
+                    candidate = runtime_with_agent_tool_route(
+                        (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                        **overrides,
+                    )
+
+                    with (
+                        patch(
+                            f"{EXPANSION}.load_plugin_runtime_providers",
+                            return_value=candidate,
+                        ),
+                        self.assertRaises(OnboardingRuntimeExpansionError),
+                    ):
+                        expand_mounted_onboarding_runtime(
+                            home=home,
+                            plugin_source_roots=roots,
+                            mounted_runtime=mounted,
+                            required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                        )
+
+                    self.assertIs(mounted.loading_result, current)
+
     def test_shutdown_wins_over_candidate_publication(self) -> None:
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
@@ -291,6 +626,102 @@ def runtime_with_loaded_plugin(
     )
 
 
+def agent_tool_handler(_request: object, _context: object) -> dict[str, object]:
+    return {}
+
+
+def agent_tool_handler_without_context(_request: object) -> dict[str, object]:
+    return {}
+
+
+def agent_tool_options_resolver(_query: object, _context: object) -> dict[str, object]:
+    return {}
+
+
+def runtime_with_agent_tool_route(
+    plugin_ids: tuple[str, ...],
+    *,
+    provider_id: str = INDEPENDENT_TOOL_PROVIDER_ID,
+    risk_class: RiskClass = RiskClass.HIGH,
+    handler: Callable[..., object] = agent_tool_handler,
+    handler_provider_id: str | None = None,
+    contract_digest: str = WEB_SEARCH_CONTRACT_DIGEST,
+    connection_type_id: str = INDEPENDENT_TOOL_CONNECTION_TYPE_ID,
+    resolver_provider_id: str | None = None,
+    include_resolver: bool = True,
+) -> PluginRuntimeLoadingResult:
+    baseline = runtime_with_loaded_plugins(plugin_ids, digest_character="a")
+    provider = ActiveCapabilityProviderDescriptor(
+        provider_id=provider_id,
+        provider_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+        capability_name=WEB_SEARCH_CAPABILITY_NAME,
+        risk_class=risk_class,
+    )
+    registry = ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
+        providers=(provider,),
+    )
+    registry.seal()
+    exact_handler = ProviderHandlerReference(
+        provider_id=handler_provider_id or provider_id,
+        provider_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+        capability_name=WEB_SEARCH_CAPABILITY_NAME,
+        handler=handler,
+    )
+    sidecar = ProviderContractSidecarResult(
+        provider_id=provider_id,
+        provider_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+        capability_name=WEB_SEARCH_CAPABILITY_NAME,
+        activated_manifest_digest="sha256:" + "a" * 64,
+        runtime_artifact_revision="sha256:" + "a" * 64,
+        steward_plugin_id=WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=WEB_SEARCH_CONTRACT_ID,
+        contract_digest=contract_digest,
+    )
+    authority = AgentToolProviderAuthorityDescriptor(
+        provider_id=provider_id,
+        provider_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+        capability_name=WEB_SEARCH_CAPABILITY_NAME,
+        provider_class="cloud_api",
+        data_egress_class="external_provider",
+        connection_type_id=connection_type_id,
+    )
+    resolvers = (
+        (
+            AgentToolProviderOptionsResolverReference(
+                provider_id=resolver_provider_id or provider_id,
+                provider_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
+                capability_name=WEB_SEARCH_CAPABILITY_NAME,
+                resolver=agent_tool_options_resolver,
+            ),
+        )
+        if include_resolver
+        else ()
+    )
+    plugin_results = tuple(
+        replace(
+            result,
+            provider_ids=(provider_id,),
+            provider_handler_ids=(exact_handler.provider_id,),
+            provider_contract_sidecars=(sidecar,),
+            _agent_tool_authorities=(authority,),
+            _agent_tool_provider_option_resolvers=resolvers,
+        )
+        if result.plugin_id == INDEPENDENT_TOOL_PLUGIN_ID
+        else result
+        for result in baseline.plugin_results
+    )
+    return replace(
+        baseline,
+        plugin_results=plugin_results,
+        active_capabilities=registry,
+        provider_handlers=(exact_handler,),
+        provider_contract_sidecars=(sidecar,),
+        agent_tool_authorities=(authority,),
+        agent_tool_provider_option_resolvers=resolvers,
+    )
+
+
 def runtime_with_loaded_and_failed_plugin(
     *,
     loaded_plugin_id: str,
@@ -317,7 +748,11 @@ def runtime_with_loaded_plugins(
     digest_character: str,
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = (),
 ) -> PluginRuntimeLoadingResult:
-    empty = PluginRuntimeLoadingResult.empty()
+    registry = ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
+        providers=(),
+    )
+    registry.seal()
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(
             PluginRuntimeLoadResult(
@@ -327,7 +762,7 @@ def runtime_with_loaded_plugins(
             )
             for plugin_id in plugin_ids
         ),
-        active_capabilities=empty.active_capabilities,
+        active_capabilities=registry,
         activated_manifest_digests=tuple(
             ActivatedPluginManifestDigest(
                 plugin_id=plugin_id,

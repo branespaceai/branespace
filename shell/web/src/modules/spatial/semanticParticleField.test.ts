@@ -481,6 +481,81 @@ describe("SemanticParticleField", () => {
     field.dispose();
   });
 
+  test("morphs an identity-matched reader card while unmatched cards fade at their final targets", () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -9);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const canvas = document.createElement("canvas");
+    const viewport = rect(0, 0, 1000, 500);
+    mockRect(canvas, viewport);
+    const coordinates = new DomAnchorProvider(camera, canvas);
+    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    field.setReaderProjectionEnabled(false);
+    field.sync(
+      [
+        {
+          id: "matched",
+          type: "Related response",
+          title: "Matched card",
+          summary: "This stable brane id exists in both projections",
+        },
+        {
+          id: "unmatched",
+          type: "Related response",
+          title: "Unmatched card",
+          summary: "This card has no visible reader source",
+        },
+      ],
+      [
+        { anchorId: "message", satelliteId: "matched", similarity: 0.94 },
+        { anchorId: "message", satelliteId: "unmatched", similarity: 0.82 },
+      ],
+    );
+    field.setAnchors(new Map([["message", messageAnchor()]]));
+    const matchedTarget = new THREE.Vector3(-6, 2, -14);
+    const unmatchedTarget = new THREE.Vector3(7, -1, -16);
+    field.setSpatialLayout(new Map([
+      ["matched", matchedTarget],
+      ["unmatched", unmatchedTarget],
+    ]));
+    const sourceRect = rect(88, 126, 214, 104);
+    field.setReaderEntrySeeds([{
+      id: "matched",
+      role: "neutral",
+      rect: sourceRect,
+      readerRect: viewport,
+      visible: true,
+    }]);
+
+    field.setMode("helix");
+    field.update(0);
+
+    const matched = scene.getObjectByName("semantic-satellite:matched") as
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    const unmatched = scene.getObjectByName("semantic-satellite:unmatched") as
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    const expectedCenter = coordinates.screenToWorldAtZ(
+      sourceRect.left + sourceRect.width * 0.5,
+      sourceRect.top + sourceRect.height * 0.5,
+      coordinates.worldZ,
+    );
+    expect(matched.position.distanceTo(expectedCenter)).toBeLessThan(1e-8);
+    const sourceBounds = projectedBounds(matched, camera, viewport);
+    expect(sourceBounds.width).toBeCloseTo(sourceRect.width, 4);
+    expect(sourceBounds.height).toBeCloseTo(sourceRect.height, 4);
+    expect(matched.material.opacity).toBeGreaterThan(0.5);
+    expect(unmatched.position.distanceTo(unmatchedTarget)).toBeLessThan(1e-8);
+    expect(unmatched.material.opacity).toBe(0);
+
+    field.update(1 / 60);
+    expect(unmatched.position.distanceTo(unmatchedTarget)).toBeLessThan(1e-8);
+    expect(unmatched.material.opacity).toBeGreaterThan(0);
+    field.dispose();
+  });
+
   test("dims nonincident full-spatial cards and edges from the complete relation graph", () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);

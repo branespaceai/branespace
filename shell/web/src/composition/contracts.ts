@@ -6,12 +6,20 @@ export interface Disposable {
 
 export type FrontendModuleTrust = "bundled-trusted";
 
+export type FrontendViewPlacement = "workspace" | "system.module";
+
 export interface FrontendViewDescriptor {
   readonly id: string;
   readonly title: string;
   readonly description: string;
   readonly category?: string;
   readonly hostId: string;
+  /**
+   * Host-owned placement lane. Existing workspace views omit this field and
+   * retain their original workspace behavior; system managers must opt into
+   * the exact `system.module` lane.
+   */
+  readonly placement?: FrontendViewPlacement;
 }
 
 export interface FrontendModuleDescriptor {

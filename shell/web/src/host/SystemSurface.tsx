@@ -39,6 +39,7 @@ import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import { RegistryManager } from "./RegistryManager";
+import { SystemHealthPanel } from "./SystemHealthPanel";
 import { SystemOverviewPanel } from "./SystemOverviewPanel";
 import { SystemPluginSettingsPanel } from "./SystemPluginSettingsPanel";
 import {
@@ -50,6 +51,7 @@ import { UiTooltip } from "./UiPrimitives";
 
 export type SystemSection =
   | "overview"
+  | "health"
   | "registries"
   | "plugins"
   | "settings"
@@ -60,11 +62,18 @@ export interface SystemSectionRequest {
   readonly section: SystemSection;
 }
 
+export interface SystemInventoryState {
+  readonly inventory: PluginInventory | undefined;
+  readonly error: string | undefined;
+  readonly loading: boolean;
+}
+
 const SYSTEM_SECTIONS: readonly {
   id: SystemSection;
   label: string;
 }[] = [
   { id: "overview", label: "Overview" },
+  { id: "health", label: "Health" },
   { id: "registries", label: "Registries" },
   { id: "plugins", label: "Plugins" },
   { id: "profiles", label: "Profiles" },
@@ -82,6 +91,7 @@ interface SystemSurfaceProps {
   sectionRequest?: SystemSectionRequest;
   coreConfigurationRevision?: number;
   onClose?: () => void;
+  onInventoryStateChange?: (state: SystemInventoryState) => void;
 }
 
 export function SystemSurface(props: SystemSurfaceProps) {
@@ -224,6 +234,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
     setInventoryError(undefined);
     setSettingsCatalogError(undefined);
     setProfilesError(undefined);
+    props.onInventoryStateChange?.({
+      inventory: inventory(),
+      error: undefined,
+      loading: true,
+    });
     const [inventoryResult, settingsCatalogResult, profilesResult] =
       await Promise.allSettled([
         fetchPluginInventory({ signal: controller.signal }),
@@ -234,11 +249,19 @@ export function SystemSurface(props: SystemSurfaceProps) {
     if (sequence !== systemSequence) {
       return;
     }
-    if (inventoryResult.status === "fulfilled") {
-      setInventory(inventoryResult.value);
+    const nextInventory =
+      inventoryResult.status === "fulfilled"
+        ? inventoryResult.value
+        : undefined;
+    const nextInventoryError =
+      inventoryResult.status === "fulfilled"
+        ? undefined
+        : systemErrorMessage(inventoryResult.reason);
+    if (nextInventory !== undefined) {
+      setInventory(nextInventory);
     } else {
       setInventory(undefined);
-      setInventoryError(systemErrorMessage(inventoryResult.reason));
+      setInventoryError(nextInventoryError);
     }
     if (settingsCatalogResult.status === "fulfilled") {
       setSettingsCatalog(settingsCatalogResult.value);
@@ -253,6 +276,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
       setProfilesError(systemErrorMessage(profilesResult.reason));
     }
     setSystemLoading(false);
+    props.onInventoryStateChange?.({
+      inventory: nextInventory,
+      error: nextInventoryError,
+      loading: false,
+    });
   }
 
   async function refreshSettings(
@@ -539,7 +567,12 @@ export function SystemSurface(props: SystemSurfaceProps) {
           inventoryError={inventoryError()}
           settingsCatalog={settingsCatalog()}
           profiles={profiles()}
+          loading={systemLoading()}
         />
+      </SystemPanel>
+
+      <SystemPanel id="health" active={section() === "health"}>
+        <SystemHealthPanel />
       </SystemPanel>
 
       <SystemPanel id="plugins" active={section() === "plugins"}>
@@ -568,6 +601,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           authorityAvailable={props.pluginSettings !== undefined}
           catalog={settingsCatalog()}
           catalogError={settingsCatalogError()}
+          catalogLoading={systemLoading()}
           loading={settingsLoading()}
           saving={saving()}
           error={settingsError()}
@@ -596,6 +630,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         <SystemProfilesPanel
           profiles={profiles()}
           error={profilesError()}
+          loading={systemLoading()}
           operations={props.compositionPresets}
           agenticHost={props.agenticHost}
         />

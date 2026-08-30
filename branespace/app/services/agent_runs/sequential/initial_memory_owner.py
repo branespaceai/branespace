@@ -8,6 +8,7 @@ challenge/lifecycle transaction has been strictly read back.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -87,6 +88,8 @@ _PREBINDING_GUARD = object()
 _INITIAL_OWNER_GUARD = object()
 _RUN_CUSTODY_GUARD = object()
 _MEMORY_OWNER_UNAVAILABLE = "initial sequential Run Memory owner unavailable."
+
+logger = logging.getLogger(__name__)
 
 
 class SequentialMemoryPrebindingAdmissionCustody(
@@ -381,6 +384,7 @@ class SequentialBoundMemoryRunCustody:
                     memory_scope_digest=(
                         observe_participant.binding.payload["memory_scope_digest"]
                     ),
+                    execution_profile=self._binding.payload["execution_profile"],
                 ),
                 pair_currentness=currentness,
                 presealed_envelope=self._envelope,
@@ -752,18 +756,17 @@ def _mint_sequential_bound_memory_initial_owner(
         captured_identity, _recall_plan, observe_plan = (
             pair_seal._execution_identity_evidence_for_join()
         )
-        if (
-            captured_identity is not execution_identity
-            or pair_seal._inspect_agent_execution_pair_currentness(
-                app_home=home,
-                source_roots=roots,
-                mounted_runtime=mounted_runtime,
-                recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-                observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-            )
-            is not _MemoryOperationAuthorityInspectionState.READY
-        ):
-            raise ValueError
+        if captured_identity is not execution_identity:
+            raise ValueError("sequential Memory execution identity drifted")
+        currentness_state = pair_seal._inspect_agent_execution_pair_currentness(
+            app_home=home,
+            source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+            observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+        )
+        if currentness_state is not _MemoryOperationAuthorityInspectionState.READY:
+            raise ValueError(f"sequential Memory pair currentness is {currentness_state.value}")
         envelope = _seal_memory_observe_envelope(
             text_inputs=original_input,
             causal_exclusion_id=prepare_result.plan.payload["invocation_id"],
@@ -786,6 +789,7 @@ def _mint_sequential_bound_memory_initial_owner(
         )
         return owner
     except Exception:
+        logger.exception("Sequential bound Memory initial-owner seal failed.")
         if generation_fence is not None:
             with suppress(BaseException):
                 generation_fence.release()

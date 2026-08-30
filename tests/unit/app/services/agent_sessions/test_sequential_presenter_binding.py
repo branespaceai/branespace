@@ -1,0 +1,491 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from branespace.app.services.agent_runs.core.context import (
+    AgentRunConversationHistorySource,
+    AgentRunConversationHistorySourceMessage,
+)
+from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge import (
+    SequentialRunInitialChallengePreparationState,
+)
+from branespace.app.services.agent_runs.sequential.preparation_surface import (
+    _local_http_surface,
+    _resolve_presenter_session,
+)
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
+from branespace.app.services.agent_sessions.sequential_runtime import (
+    ProductionAgentSessionSequentialRunner,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocumentV2,
+    SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunMemoryMode,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
+)
+from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
+PRESENTER_SESSION_ID = "20000000-0000-4000-8000-000000000002"
+SUCCESSOR_SESSION_ID = "20000000-0000-4000-8000-000000000003"
+SECOND_SUCCESSOR_SESSION_ID = "20000000-0000-4000-8000-000000000004"
+UNKNOWN_SESSION_ID = "20000000-0000-4000-8000-000000000009"
+SHELL_ORIGIN = "http://127.0.0.1:5173"
+AUTHORITY_SCOPE = "app_home:/tmp/brane-home"
+HANDOFF_CODE = base64.urlsafe_b64encode(b"h" * 32).rstrip(b"=").decode("ascii")
+
+
+class UtcClock:
+    def __init__(self, value: datetime) -> None:
+        self.value = value
+
+    def __call__(self) -> datetime:
+        return self.value
+
+
+class SequentialPresenterBindingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = UtcClock(datetime(2026, 8, 28, 10, 0, 0, tzinfo=UTC))
+        session_ids = iter(
+            (PRESENTER_SESSION_ID, SUCCESSOR_SESSION_ID, SECOND_SUCCESSOR_SESSION_ID)
+        )
+        self.registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=AUTHORITY_SCOPE,
+            handoff_code=HANDOFF_CODE,
+            monotonic_now=lambda: 1.0,
+            utc_now=self.clock,
+            random_bytes=lambda count: b"k" * count,
+            new_uuid=lambda: next(session_ids),
+        )
+        self.session = self.registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
+            shell_origin=SHELL_ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+        self.runner = ProductionAgentSessionSequentialRunner(
+            app_home=Path("/tmp/unused-branespace-presenter-test"),
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            presenter_registry=self.registry,
+            runtime_snapshot=None,  # type: ignore[arg-type]
+            challenge_custody=None,  # type: ignore[arg-type]
+            command_coordinator=None,  # type: ignore[arg-type]
+            generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
+        )
+
+    def tearDown(self) -> None:
+        self.registry.close()
+
+    def test_submission_preflight_binds_exact_session_or_authenticated_successor(self) -> None:
+        self.assertEqual(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                web_presenter_session_id=PRESENTER_SESSION_ID,
+                shell_origin=SHELL_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+            ),
+            PRESENTER_SESSION_ID,
+        )
+
+        successor = self.registry.reissue_from_active_session(
+            presenter_session_id=self.session.presenter_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+
+        self.assertEqual(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                web_presenter_session_id=PRESENTER_SESSION_ID,
+                shell_origin=SHELL_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+            ),
+            successor.presenter_session_id,
+        )
+
+    def test_submission_preflight_rejects_wrong_context_or_insufficient_runway(self) -> None:
+        self.assertIsNone(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                web_presenter_session_id=PRESENTER_SESSION_ID,
+                shell_origin="http://localhost:5173",
+                authority_scope=AUTHORITY_SCOPE,
+            )
+        )
+        self.assertIsNone(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                web_presenter_session_id=PRESENTER_SESSION_ID,
+                shell_origin=SHELL_ORIGIN,
+                authority_scope="app_home:/tmp/other",
+            )
+        )
+        self.clock.value = datetime(2026, 8, 28, 17, 25, 1, tzinfo=UTC)
+        self.assertIsNone(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                web_presenter_session_id=PRESENTER_SESSION_ID,
+                shell_origin=SHELL_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+            )
+        )
+
+    def test_worker_never_substitutes_the_sole_unrelated_active_session(self) -> None:
+        result = self.runner.invoke(
+            claimed=SimpleNamespace(
+                web_presenter_session_id=UNKNOWN_SESSION_ID,
+                execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            ),  # type: ignore[arg-type]
+            goal_text_blocks=("Hello.",),
+            artifact_blocks=(),
+            conversation_history=object(),  # type: ignore[arg-type]
+            workspace=object(),  # type: ignore[arg-type]
+            activity_sink=lambda _kind, _payload: None,
+        )
+
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(result.reason_code, "web_operation_presenter_unavailable")
+
+    def test_worker_preserves_root_across_rotation_at_preparation_boundary(self) -> None:
+        first_successor = self.registry.reissue_from_active_session(
+            presenter_session_id=PRESENTER_SESSION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+        custody = _RotateAtPreparationBoundary(
+            registry=self.registry,
+            clock=self.clock,
+            active_session_id=first_successor.presenter_session_id,
+        )
+        self.runner._challenge_custody = custody
+        claimed = SimpleNamespace(
+            web_presenter_session_id=PRESENTER_SESSION_ID,
+            execution_profile=AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+            turn_id="30000000-0000-4000-8000-000000000001",
+            conversation_id="30000000-0000-4000-8000-000000000002",
+            selection=SimpleNamespace(
+                preset_id="preset_" + ("1" * 32),
+                preset_revision="rev_" + ("2" * 32),
+            ),
+            conversation_authority_agent_provider_id="agent.test",
+            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
+            accepted_event_id="30000000-0000-4000-8000-000000000003",
+            claimed_generation_id="30000000-0000-4000-8000-000000000004",
+        )
+        preset = SimpleNamespace(
+            document=_preset_document_v4(),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            inputs = root / "inputs"
+            work = root / "work"
+            outputs = root / "outputs"
+            for directory in (inputs, work, outputs):
+                directory.mkdir()
+            workspace = AgentSessionOperationWorkspace(
+                root=root,
+                inputs=inputs,
+                work=work,
+                outputs=outputs,
+                _outputs_device=0,
+                _outputs_inode=0,
+            )
+            artifact_content = b"i" * 1_725_839
+            with patch.object(self.runner, "_current_preset", return_value=preset):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=(
+                        "I wonder what would John Von Neumann say on C++ or superstring theory. ",
+                    ),
+                    artifact_blocks=(
+                        {
+                            "type": "artifact",
+                            "artifact_id": "50000000-0000-4000-8000-000000000001",
+                            "artifact_version_id": "50000000-0000-4000-8000-000000000002",
+                            "content_object_id": hashlib.sha256(artifact_content).hexdigest(),
+                            "display_name": "generated-image.png",
+                            "media_type": "image/png",
+                            "size_bytes": len(artifact_content),
+                            "encoding": "base64",
+                            "data": base64.b64encode(artifact_content).decode("ascii"),
+                        },
+                    ),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(
+                            AgentRunConversationHistorySourceMessage(
+                                message_id="60000000-0000-4000-8000-000000000001",
+                                role="user",
+                                text_blocks=("Earlier message. ",),
+                            ),
+                        ),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
+        self.assertNotIn("attachments", custody.request.payload["request"])
+        self.assertLess(
+            len(canonical_json_bytes(custody.request.payload["request"])),
+            SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
+        )
+        self.assertEqual(
+            custody.artifact_inputs[0]["data"],
+            base64.b64encode(artifact_content).decode("ascii"),
+        )
+        self.assertEqual(
+            custody.request.payload["request"]["goal"][0]["text"],
+            "I wonder what would John Von Neumann say on C++ or superstring theory. ",
+        )
+        self.assertEqual(
+            custody.request.payload["request"]["metadata"]["branespace.conversation_context.v1"][
+                "messages"
+            ][0]["content"][0]["text"],
+            "Earlier message. ",
+        )
+        self.assertEqual(
+            custody.request.payload["presenter_session_id"],
+            PRESENTER_SESSION_ID,
+        )
+        self.assertEqual(custody.successor.presenter_session_id, SECOND_SUCCESSOR_SESSION_ID)
+        self.assertEqual(
+            custody.presenter_binding.presenter_session_id,
+            PRESENTER_SESSION_ID,
+        )
+        self.assertEqual(
+            custody.presenter_binding.expires_at,
+            custody.successor.expires_at,
+        )
+
+    def test_invalid_predispatch_envelope_is_a_known_failure(self) -> None:
+        custody = _UnexpectedPreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = SimpleNamespace(
+            web_presenter_session_id=PRESENTER_SESSION_ID,
+            execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            turn_id="30000000-0000-4000-8000-000000000001",
+            conversation_id="30000000-0000-4000-8000-000000000002",
+            selection=SimpleNamespace(
+                preset_id="preset_" + ("1" * 32),
+                preset_revision="rev_" + ("2" * 32),
+            ),
+            conversation_authority_agent_provider_id="agent.test",
+            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
+            accepted_event_id="30000000-0000-4000-8000-000000000003",
+            claimed_generation_id="30000000-0000-4000-8000-000000000004",
+        )
+        preset = SimpleNamespace(
+            document=_preset_document_v4(),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            inputs = root / "inputs"
+            work = root / "work"
+            outputs = root / "outputs"
+            for directory in (inputs, work, outputs):
+                directory.mkdir()
+            workspace = AgentSessionOperationWorkspace(
+                root=root,
+                inputs=inputs,
+                work=work,
+                outputs=outputs,
+                _outputs_device=0,
+                _outputs_inode=0,
+            )
+            with patch.object(self.runner, "_current_preset", return_value=preset):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("invalid \ud800 text",),
+                    artifact_blocks=(),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
+        self.assertFalse(result.outcome_unknown)
+        self.assertEqual(custody.calls, 0)
+
+    def test_retained_v2_preset_cannot_reach_challenge_custody(self) -> None:
+        custody = _UnexpectedPreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = SimpleNamespace(
+            web_presenter_session_id=PRESENTER_SESSION_ID,
+            execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            turn_id="30000000-0000-4000-8000-000000000001",
+            conversation_id="30000000-0000-4000-8000-000000000002",
+            selection=SimpleNamespace(
+                preset_id="preset_" + ("1" * 32),
+                preset_revision="rev_" + ("2" * 32),
+            ),
+            conversation_authority_agent_provider_id="agent.test",
+            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
+            accepted_event_id="30000000-0000-4000-8000-000000000003",
+            claimed_generation_id="30000000-0000-4000-8000-000000000004",
+        )
+        preset = SimpleNamespace(
+            document=SequentialAgentRunCompositionPresetDocumentV2(
+                **_preset_document_fields(),
+            ),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            with patch.object(self.runner, "_current_preset", return_value=preset):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("Hello.",),
+                    artifact_blocks=(),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
+        self.assertEqual(custody.calls, 0)
+
+
+class _RotateAtPreparationBoundary:
+    def __init__(
+        self,
+        *,
+        registry: InMemoryWebShellPresenterRegistry,
+        clock: UtcClock,
+        active_session_id: str,
+    ) -> None:
+        self._registry = registry
+        self._clock = clock
+        self._active_session_id = active_session_id
+        self.request = None
+        self.successor = None
+        self.presenter_binding = None
+        self.artifact_inputs = ()
+
+    def prepare(self, request):
+        del request
+        raise AssertionError("session runner must not use the generic preparation route")
+
+    def prepare_conversation(self, request, *, artifact_inputs=()):
+        self.request = request
+        self.artifact_inputs = artifact_inputs
+        self.successor = self._registry.reissue_from_active_session(
+            presenter_session_id=self._active_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+        surface = _local_http_surface(
+            verified_authority_scope=AUTHORITY_SCOPE,
+            shell_origin=SHELL_ORIGIN,
+            presenter_registry=self._registry,
+            presenter_session_id=request.payload["presenter_session_id"],
+            computer_predicates=request.payload["computer_predicates"],
+        )
+        self.presenter_binding = _resolve_presenter_session(
+            surface,
+            mounted_runtime=SimpleNamespace(
+                computer_resources=SimpleNamespace(host_generation_id=HOST_GENERATION_ID)
+            ),
+            challenge_expires=self._clock.value + timedelta(seconds=300),
+            delegation_lifetime_seconds=1_800,
+        )
+        return SimpleNamespace(
+            state=SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            prepare_result=None,
+        )
+
+
+class _UnexpectedPreparationCustody:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def prepare_conversation(self, _request, *, artifact_inputs=()):
+        del artifact_inputs
+        self.calls += 1
+        raise AssertionError("invalid pre-dispatch envelope reached challenge custody")
+
+
+def _preset_document_fields() -> dict[str, object]:
+    return {
+        "display_name": "Standard agent",
+        "agent_provider_id": "agent.test",
+        "agent_provider_plugin_id": "plugin.agent.test",
+        "model_provider_id": "model.test",
+        "model_provider_plugin_id": "plugin.model.test",
+        "model_id": "model-1",
+        "memory_mode": SequentialAgentRunMemoryMode.DISABLED,
+        "memory_plugin_id": None,
+        "memory_recall_provider_id": None,
+        "memory_observe_provider_id": None,
+        "memory_scope_id": None,
+        "computer_resource_reference": "40000000-0000-4000-8000-000000000001",
+        "image_generation_provider_id": None,
+        "image_generation_provider_plugin_id": None,
+        "image_generation_model_id": None,
+        "web_search_provider_id": None,
+        "web_search_provider_plugin_id": None,
+        "web_search_model_id": None,
+    }
+
+
+def _preset_document_v4() -> SequentialAgentRunCompositionPresetDocumentV4:
+    return SequentialAgentRunCompositionPresetDocumentV4(**_preset_document_fields())
+
+
+def _workspace(root: Path) -> AgentSessionOperationWorkspace:
+    inputs = root / "inputs"
+    work = root / "work"
+    outputs = root / "outputs"
+    for directory in (inputs, work, outputs):
+        directory.mkdir()
+    return AgentSessionOperationWorkspace(
+        root=root,
+        inputs=inputs,
+        work=work,
+        outputs=outputs,
+        _outputs_device=0,
+        _outputs_inode=0,
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

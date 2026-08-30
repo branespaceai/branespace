@@ -210,7 +210,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 143)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 154)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -220,7 +220,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `143`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `154`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -365,14 +365,14 @@ class ProjectMetadataTests(unittest.TestCase):
             declared_targets["138"],
             {"040", "079", "116", "134", "136"},
         )
-        self.assertLessEqual(len(adr_138.splitlines()), 300)
+        self.assertLessEqual(len(adr_138.splitlines()), 305)
         for required in (
             "agent.run.single_move.conversation_history.model_only.v1",
             "agent.run.single_move.conversation_history.contextual.v1",
             "context.read_bounded_conversation_history()",
-            "agent.run.conversation_history_egress_authority_scope.v1",
+            "agent.run.conversation_context_egress_authority_scope.v2",
             "existing `model.infer.authority_scope.v1` grant and this "
-            "history-egress grant are conjunctive",
+            "context-egress grant are conjunctive",
             "Neither can substitute for the other",
             "before any history materialization or handle issuance",
             "immediately before accepting the bound model callback",
@@ -384,7 +384,7 @@ class ProjectMetadataTests(unittest.TestCase):
             "newest whole pairs that fit all limits",
             "kernel.conversation.turn.context_selected",
             "all-or-none ADR-105 input-lineage batch",
-            "No prior turn contributes an attachment",
+            "Core does not discover ambient prior material",
         ):
             self.assertIn(required, normalized_138)
         for forbidden in (
@@ -395,10 +395,17 @@ class ProjectMetadataTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, normalized_138)
 
-        for reciprocal_number in ("040", "079", "116", "134", "136"):
+        for reciprocal_number in ("040", "079", "116"):
             reciprocal = " ".join(contents_by_number[reciprocal_number].split())
             self.assertIn(
                 "agent.run.conversation_history_egress_authority_scope.v1",
+                reciprocal,
+                paths_by_number[reciprocal_number],
+            )
+        for reciprocal_number in ("134", "136"):
+            reciprocal = " ".join(contents_by_number[reciprocal_number].split())
+            self.assertIn(
+                "agent.run.conversation_context_egress_authority_scope.v2",
                 reciprocal,
                 paths_by_number[reciprocal_number],
             )
@@ -499,7 +506,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertIsNotNone(closed_runtime_match, adr_133_path)
         if closed_runtime_match is None:
             self.fail(adr_133_path)
-        expected_runtime_plugin_ids = frozenset(
+        expected_registration_only_plugin_ids = frozenset(
             {
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.provider.openai",
@@ -509,9 +516,40 @@ class ProjectMetadataTests(unittest.TestCase):
         )
         self.assertEqual(
             frozenset(closed_runtime_match.group("plugin_ids").splitlines()),
-            expected_runtime_plugin_ids,
+            expected_registration_only_plugin_ids,
         )
-        self.assertEqual(ONBOARDING_RUNTIME_PLUGIN_IDS, expected_runtime_plugin_ids)
+        self.assertEqual(
+            ONBOARDING_RUNTIME_PLUGIN_IDS,
+            expected_registration_only_plugin_ids
+            | {
+                "ai.branespace.memory.local_vector",
+                "ai.branespace.provider.computer.local_macos",
+            },
+        )
+        normalized_133 = " ".join(adr_133.split())
+        for required in (
+            "exact **delta boundary**",
+            "candidate loaded-plugin set minus the current loaded-plugin set",
+            "exact requested onboarding runtimes",
+            "normalized non-callable contribution projection",
+            "complete loaded-plugin set remains a subset of the closed onboarding set",
+            "failure reported for an unrequested, non-loaded plugin",
+            "Before any runtime entrypoint import",
+            "exact union of current loaded-plugin IDs and requested onboarding IDs",
+            "cannot execute an activated outside-set entrypoint",
+        ):
+            self.assertIn(required, normalized_133, adr_133_path)
+
+        adr_146_path = ADR_DIRECTORY / "ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        normalized_146 = " ".join(adr_146_path.read_text(encoding="utf-8").split())
+        for required in (
+            "closed foundation-addition set",
+            "unrelated registration-only runtimes already mounted by Core may coexist",
+            "exact local Memory resolvers may already be present",
+            "settings snapshot matches the exact activated Memory plugin version and manifest digest",
+            "exact unchanged selector values",
+        ):
+            self.assertIn(required, normalized_146, adr_146_path)
 
     def test_normative_companions_are_exact_single_layer_and_status_bound(self) -> None:
         records = adr_records()

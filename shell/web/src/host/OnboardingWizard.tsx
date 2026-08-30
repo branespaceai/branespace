@@ -23,6 +23,7 @@ import {
   isSelectableModel,
   type DiscoveryRole,
   type EmbeddingSelectionOption,
+  type OnboardingActivity,
   type OnboardingStepIndex,
   type OnboardingWizardViewModel,
 } from "./OnboardingWizardView";
@@ -59,6 +60,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [furthestStep, setFurthestStep] = createSignal<OnboardingStepIndex>(0);
   const [error, setError] = createSignal<string>();
   const [progress, setProgress] = createSignal<string>();
+  const [activity, setActivity] = createSignal<OnboardingActivity>();
   let controller: AbortController | undefined;
   let discoveryController: AbortController | undefined;
   const automaticDiscoveryKeys: Partial<Record<DiscoveryRole, string>> = {};
@@ -183,6 +185,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     controller?.abort();
     controller = new AbortController();
     setError(undefined);
+    const inspectionActivity: OnboardingActivity | undefined =
+      snapshot() === undefined && activity() === undefined
+        ? {
+            kind: "inspecting_onboarding",
+            label: "Loading onboarding state from Core…",
+          }
+        : undefined;
+    if (inspectionActivity !== undefined) setActivity(inspectionActivity);
     try {
       const next = await operations.inspectOnboarding({ signal: controller.signal });
       if (
@@ -199,6 +209,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     } catch (caught) {
       setError(message(caught));
       return undefined;
+    } finally {
+      if (activity() === inspectionActivity) setActivity(undefined);
     }
   }
 
@@ -283,6 +295,13 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     discoveryController = new AbortController();
     setBusy(true);
     setError(undefined);
+    setProgress(undefined);
+    const discoveryActivity = modelDiscoveryActivity(
+      roles,
+      selectedProvider(),
+      selectedEmbeddingProvider(),
+    );
+    setActivity(discoveryActivity);
     const failures: string[] = [];
     try {
       const view = host.bindAgenticView({
@@ -333,6 +352,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       }
     } finally {
       if (failures.length > 0) setError(failures.join(" "));
+      if (activity() === discoveryActivity) setActivity(undefined);
       setBusy(false);
     }
   }
@@ -459,6 +479,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       }
       setBusy(true);
       setError(undefined);
+      setProgress(undefined);
+      const preparationActivity: OnboardingActivity = {
+        kind: "preparing_provider",
+        label: `Preparing ${provider.label} for ${role}…`,
+      };
+      setActivity(preparationActivity);
       let shouldDiscover = false;
       try {
         const result = await operations.prepareProvider({
@@ -470,16 +496,17 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         automaticDiscoveryKeys[role] = undefined;
         await refresh({ preserveExpanded: true, preserveSelections: true });
         shouldDiscover = !result.restartRequired;
-        setProgress(
-          result.restartRequired
-            ? `${provider.label} is saved, but Core could not safely expand this runtime generation. Restart branespace serve as a recovery step.`
-            : `${provider.label} is ready; loading available models.`,
-        );
+        if (result.restartRequired) {
+          setProgress(
+            `${provider.label} is saved, but Core could not safely expand this runtime generation. Restart branespace serve as a recovery step.`,
+          );
+        }
       } catch (caught) {
         const failure = messageWithoutSecrets(caught, [draft.apiKey]);
         await refresh({ preserveExpanded: true, preserveSelections: true });
         setError(failure);
       } finally {
+        if (activity() === preparationActivity) setActivity(undefined);
         setBusy(false);
       }
       if (shouldDiscover) await discoverAvailableModels([role]);
@@ -759,10 +786,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
     setBusy(true);
     setError(undefined);
+    const applyActivity: OnboardingActivity = {
+      kind: "applying_onboarding",
+      label: "Core is validating and applying the onboarding plan…",
+    };
+    setActivity(applyActivity);
     controller?.abort();
     controller = new AbortController();
     try {
-      setProgress("Core is validating and applying the compiled onboarding plan…");
       const result = await operations.applyOnboarding({
         inference: {
           providerKey: provider.providerKey,
@@ -794,10 +825,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         embeddingSecret,
       ]);
       setProgress(undefined);
-      await refresh();
+      await refresh({ preserveExpanded: true, preserveSelections: true });
       setExpanded(true);
       setError(failure);
     } finally {
+      if (activity() === applyActivity) setActivity(undefined);
       setBusy(false);
     }
   }
@@ -814,6 +846,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     missingSource,
     error,
     progress,
+    activity,
     inference: {
       providerKey,
       provider: selectedProvider,
@@ -886,6 +919,26 @@ function discoveryRoleForStep(
   if (step === 1) return "inference";
   if (step === 2) return "embedding";
   return undefined;
+}
+
+function modelDiscoveryActivity(
+  roles: readonly DiscoveryRole[],
+  inferenceProvider: OnboardingProviderStatus | undefined,
+  embeddingProvider: OnboardingProviderStatus | undefined,
+): OnboardingActivity {
+  if (roles.length !== 1) {
+    return {
+      kind: "discovering_models",
+      label: "Fetching available models from the selected providers…",
+    };
+  }
+  const role = roles[0]!;
+  const provider =
+    role === "inference" ? inferenceProvider : embeddingProvider;
+  return {
+    kind: "discovering_models",
+    label: `Fetching ${role} models${provider === undefined ? "" : ` from ${provider.label}`}…`,
+  };
 }
 
 function initialBaseUrl(

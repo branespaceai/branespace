@@ -16,6 +16,9 @@ from branespace.app.services.agent_runs.sequential.memory_observation import (
 from branespace.app.services.agent_runs.sequential.terminalization import (
     SequentialTerminalizationResult,
 )
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunNativeImageArtifactDrafts,
+)
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 _EXECUTION_STATES = frozenset(
@@ -51,6 +54,10 @@ class SequentialAgentRunExecutionResult:
         default=None,
         repr=False,
     )
+    generated_artifacts: AgentRunNativeImageArtifactDrafts = field(
+        default_factory=AgentRunNativeImageArtifactDrafts,
+        repr=False,
+    )
     _cancellation_continuation: SequentialCancellationResult | None = field(
         default=None,
         repr=False,
@@ -71,6 +78,12 @@ class SequentialAgentRunExecutionResult:
             if self.state != "succeeded":
                 raise ValueError("only successful execution may return provider output.")
             object.__setattr__(self, "response", freeze_json_like(self.response))
+        generated_artifacts = self.generated_artifacts
+        if type(generated_artifacts) is not AgentRunNativeImageArtifactDrafts:
+            raise ValueError("generated image artifact provenance is invalid.")
+        if generated_artifacts and self.state != "succeeded":
+            raise ValueError("only successful execution may retain generated artifacts.")
+        object.__setattr__(self, "generated_artifacts", generated_artifacts)
         retained_cancellation = self._cancellation_continuation
         if retained_cancellation is not None and (
             self.state != "outcome_unknown"
@@ -144,7 +157,8 @@ class SequentialAgentRunExecutionResult:
             f"state={self.state!r}, reason_code={self.reason_code!r}, "
             f"job_id={self.job_id!r}, run_id={self.run_id!r}, "
             "response=<transient>, terminalization=<evidence>, "
-            "observation=<evidence>, cancellation=<private>)"
+            "observation=<evidence>, generated_artifacts=<transient>, "
+            "cancellation=<private>)"
         )
 
     def __reduce__(self) -> NoReturn:

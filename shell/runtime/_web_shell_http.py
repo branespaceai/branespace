@@ -18,6 +18,13 @@ MAX_STATIC_REQUEST_PATH_BYTES = 2048
 MAX_PROXY_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_PROXY_RESPONSE_BYTES = 256 * 1024 * 1024
 PROXY_TIMEOUT_SECONDS = 60.0
+PLUGIN_VIEW_HOST_PATH = "plugin-view-host.html"
+PLUGIN_VIEW_CHILD_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'unsafe-inline'; img-src data:; connect-src 'none'; "
+    "font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; "
+    "worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
 
 _HASHED_ASSET_PATTERN = re.compile(r"(?:^|/)[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+\Z")
 _HOP_BY_HOP_HEADERS = frozenset(
@@ -208,13 +215,16 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
         except ArtifactError:
             self._send_text(404, "Not found.")
             return
+        if relative == PLUGIN_VIEW_HOST_PATH and target.query:
+            self._send_text(404, "Not found.")
+            return
         if not self.shell_server.assets.contains(relative):
             if not _eligible_spa_navigation(self, relative):
                 self._send_text(404, "Not found.")
                 return
             relative = "index.html"
         try:
-            contents, record = self.shell_server.assets.read(relative)
+            contents, _record = self.shell_server.assets.read(relative)
         except FileNotFoundError:
             self._send_text(404, "Not found.")
             return
@@ -222,9 +232,12 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
             self._send_text(503, "Web Shell artifact is unavailable.")
             return
         self.send_response_only(200)
-        _send_security_headers(self)
+        _send_security_headers(
+            self,
+            plugin_view_host=relative == PLUGIN_VIEW_HOST_PATH,
+        )
         self.send_header("Content-Type", _content_type(relative))
-        self.send_header("Content-Length", str(record.size))
+        self.send_header("Content-Length", str(len(contents)))
         self.send_header("Cache-Control", _cache_control(relative))
         self.end_headers()
         if self.command == "GET":
@@ -518,19 +531,32 @@ def _request_content_length(values: list[str]) -> int:
     return int(values[0])
 
 
-def _send_security_headers(handler: BaseHTTPRequestHandler) -> None:
+def _send_security_headers(
+    handler: BaseHTTPRequestHandler,
+    *,
+    plugin_view_host: bool = False,
+) -> None:
     handler.send_header(
         "Content-Security-Policy",
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
-        "worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        PLUGIN_VIEW_CHILD_CSP
+        if plugin_view_host
+        else (
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
+            "worker-src 'self'; frame-src 'self'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'none'"
+        ),
     )
     handler.send_header("Cross-Origin-Opener-Policy", "same-origin")
     handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
     handler.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("X-Content-Type-Options", "nosniff")
-    handler.send_header("X-Frame-Options", "DENY")
+    handler.send_header("X-DNS-Prefetch-Control", "off")
+    handler.send_header(
+        "X-Frame-Options",
+        "SAMEORIGIN" if plugin_view_host else "DENY",
+    )
 
 
 def _cache_control(relative: str) -> str:

@@ -70,7 +70,15 @@ class WebShellArtifactFixture:
         assets = self.dist / "assets"
         assets.mkdir(parents=True)
         (self.dist / "index.html").write_text(
-            "<!doctype html><script src='/assets/app-12345678.js'></script>",
+            "<!doctype html><html><head></head><body>"
+            "<script src='/assets/app-12345678.js'></script></body></html>",
+            encoding="utf-8",
+        )
+        (self.dist / "plugin-view-host.html").write_text(
+            "<!doctype html><html><head>"
+            "<meta http-equiv='Content-Security-Policy' "
+            "content=\"default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'\">"
+            "</head><body><script>globalThis.fixtureHost = true;</script></body></html>",
             encoding="utf-8",
         )
         (assets / "app-12345678.js").write_text("globalThis.fixture = true;\n", encoding="utf-8")

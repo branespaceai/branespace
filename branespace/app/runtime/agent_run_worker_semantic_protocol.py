@@ -27,7 +27,9 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_computer_plan_payload,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
@@ -59,6 +61,8 @@ _MAX_WORKER_SETTINGS_CANONICAL_BYTES = 1_048_576
 _MAX_MEMORY_RESULT_CANONICAL_BYTES = 2_097_152
 _MAX_MODEL_RESULT_CANONICAL_BYTES = 2_097_152
 _MAX_COMPUTER_RESULT_CANONICAL_BYTES = 3_145_728
+_MAX_ACTIVITY_RESULT_CANONICAL_BYTES = 16 * 1024
+_MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES = 524_288
 _SEMANTIC_ENQUEUE_MAX_WAIT_NS = 2_000_000_000
 _SEMANTIC_START_PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000"
 _SEMANTIC_START_PREFLIGHT_GUARD = object()
@@ -108,7 +112,7 @@ _FINAL_RESULT_FIELDS = frozenset(
 _WORKER_FAILURE_FIELDS = frozenset(
     ("launch_nonce", "reason", "run_id", "session_id", "worker_generation_id")
 )
-_PROVIDER_CONTEXT_FIELDS = frozenset(
+_PROVIDER_CONTEXT_V1_FIELDS = frozenset(
     (
         "binding_digest",
         "computer_plan",
@@ -118,6 +122,9 @@ _PROVIDER_CONTEXT_FIELDS = frozenset(
         "schema_id",
         "schema_version",
     )
+)
+_PROVIDER_CONTEXT_V2_FIELDS = _PROVIDER_CONTEXT_V1_FIELDS | frozenset(
+    ("image_generation_available", "web_search_available")
 )
 _WORKER_SETTINGS_FIELDS = frozenset(
     (
@@ -149,10 +156,13 @@ _COMPUTER_PLAN_FIELDS = frozenset(
 _OPERATIONS = frozenset(
     (
         "computer_execution",
+        "emit_activity",
+        "image_generation",
         "memory_recall",
         "model_inference",
         "seal_base",
         "seal_transient",
+        "web_search",
     )
 )
 _CALLBACK_ERROR_REASONS = frozenset(
@@ -179,7 +189,7 @@ class AgentRunSequentialWorkerSemanticInput:
     session_id: str
 
     def __post_init__(self) -> None:
-        request = AgentRunRequest.from_payload(self.request)
+        request = AgentRunRequest.from_sequential_payload(self.request)
         context = _validate_provider_context(self.provider_context)
         _require_canonical_size(
             request.payload,
@@ -314,7 +324,14 @@ class _AgentRunSequentialWorkerOperationRequest:
         if self.operation not in _OPERATIONS:
             raise ValueError("sequential agent worker operation is invalid.")
         _require_positive_integer("operation_ordinal", self.operation_ordinal)
-        object.__setattr__(self, "payload", _freeze_object(self.payload))
+        payload = _freeze_object(self.payload)
+        if self.operation == "emit_activity":
+            _require_canonical_size(
+                payload,
+                maximum=_MAX_ACTIVITY_RESULT_CANONICAL_BYTES,
+                label="activity",
+            )
+        object.__setattr__(self, "payload", payload)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -331,15 +348,20 @@ class _AgentRunSequentialWorkerOperationResult:
         if self.state not in ("succeeded", "failed"):
             raise ValueError("sequential agent worker operation state is invalid.")
         result = _freeze_object(self.result)
+        if self.operation == "emit_activity" and self.state != "succeeded":
+            raise ValueError("sequential agent worker activity result is invalid.")
         if self.state == "failed":
             _validate_callback_error(result, operation=self.operation)
         else:
             maximum = {
                 "computer_execution": _MAX_COMPUTER_RESULT_CANONICAL_BYTES,
+                "emit_activity": _MAX_ACTIVITY_RESULT_CANONICAL_BYTES,
+                "image_generation": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
                 "memory_recall": _MAX_MEMORY_RESULT_CANONICAL_BYTES,
                 "model_inference": _MAX_MODEL_RESULT_CANONICAL_BYTES,
                 "seal_base": _MAX_MODEL_RESULT_CANONICAL_BYTES,
                 "seal_transient": _MAX_MODEL_RESULT_CANONICAL_BYTES,
+                "web_search": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
             }[self.operation]
             _require_canonical_size(result, maximum=maximum, label="operation result")
         object.__setattr__(self, "result", result)
@@ -647,14 +669,29 @@ def _semantic_start_frame_size(
 
 
 def _validate_provider_context(value: Any) -> Mapping[str, Any]:
-    context = _object(value, _PROVIDER_CONTEXT_FIELDS, "provider context")
+    if type(value) is not dict:
+        raise ValueError("sequential agent worker provider context is invalid.")
+    tool_profile = value.get("execution_profile") in {
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    }
+    context = _object(
+        value,
+        _PROVIDER_CONTEXT_V2_FIELDS if tool_profile else _PROVIDER_CONTEXT_V1_FIELDS,
+        "provider context",
+    )
     if (
         context["schema_id"] != _PROVIDER_CONTEXT_SCHEMA_ID
         or context["schema_version"] != 1
-        or context["execution_profile"] != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+        or context["execution_profile"] not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES
         or context["memory_mode"] not in ("disabled", "bound")
     ):
         raise ValueError("sequential agent worker provider context is invalid.")
+    if tool_profile and (
+        type(context["image_generation_available"]) is not bool
+        or type(context["web_search_available"]) is not bool
+    ):
+        raise ValueError("sequential agent worker native-tool availability is invalid.")
     _require_sha256("binding_digest", context["binding_digest"])
     _validate_worker_settings(context["plugin_settings"])
     try:
@@ -718,10 +755,12 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
         raise ValueError("sequential agent worker callback error is invalid.")
     expected_role = {
         "computer_execution": "computer_execution",
+        "image_generation": "image_generation",
         "memory_recall": "memory_recall",
         "model_inference": "model_inference",
         "seal_base": "model_inference",
         "seal_transient": "model_inference",
+        "web_search": "web_search",
     }[operation]
     if (
         value["schema_id"] != "agent.run.sequential.callback_error.v1"

@@ -47,7 +47,8 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     terminalize_sequential_run_computer_operation,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     MODEL_INFER_CONTRACT_DIGEST,
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
@@ -74,6 +75,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionResponse,
 )
 from branespace.kernel.domain.extensions.runtime import (
+    JOB_CREATED_EVENT_TYPE,
     MOVE_CREATED_EVENT_TYPE,
     MOVE_STATE_CHANGED_EVENT_TYPE,
     RUNTIME_EVENT_SOURCE,
@@ -436,7 +438,9 @@ class _SequentialRunComputerOperationSQLiteFixture(
                 "invocation_id": invocation_id,
                 "job_id": job_id,
                 "run_id": run_id,
-                "execution_profile": "agent.run.sequential.trusted_host.v1",
+                "execution_profile": (
+                    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+                ),
                 "agent_binding_digest": agent_binding.digest,
                 "computer_binding_digest": sequential_computer_binding_digest(binding),
                 "physical_resource_lock_id": physical_resource_lock_id,
@@ -477,6 +481,17 @@ class _SequentialRunComputerOperationSQLiteFixture(
                 VALUES (?, 'agent.run.v1', 'running', ?)
                 """,
                 (job_id, encode_canonical_json(job_payload)),
+            )
+            self.events.append(
+                event_type=JOB_CREATED_EVENT_TYPE,
+                actor_id=initiator.actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "job_id": job_id,
+                    "job_type": "agent.run.v1",
+                    "state": "queued",
+                    "payload": dict(job_payload),
+                },
             )
             self.connection.execute(
                 "INSERT INTO runs (id, job_id, state) VALUES (?, ?, 'running')",
@@ -826,12 +841,15 @@ def _agent_binding(
     requirement = AgentRunSequentialRuntimeRequirementDescriptor(
         provider_id="agent.example",
         provider_plugin_id="plugin.agent.example",
+        execution_profile=(AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE),
     )
     return SequentialAgentRunBinding(
         {
             "schema_id": "agent.run.sequential.binding.v1",
             "schema_version": 1,
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
+            "execution_profile": (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+            ),
             "capability_name": "agent.run",
             "host_generation_id": computer_binding["host_generation_id"],
             "agent_provider_id": "agent.example",
@@ -839,11 +857,17 @@ def _agent_binding(
             "agent_manifest_digest": _MANIFEST_DIGEST,
             "agent_runtime_artifact_revision": _ARTIFACT_REVISION,
             "agent_contract_steward_plugin_id": "ai.branespace.core.agent_runtime",
-            "agent_contract_id": "agent.run.sequential.trusted_host.v1",
-            "agent_contract_digest": AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+            "agent_contract_id": (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+            ),
+            "agent_contract_digest": AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST,
             "agent_runtime_sidecar_steward_plugin_id": ("ai.branespace.core.agent_runtime"),
-            "agent_runtime_sidecar_contract_id": ("agent.run.sequential.trusted_host.v1"),
-            "agent_runtime_sidecar_contract_digest": (AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST),
+            "agent_runtime_sidecar_contract_id": (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+            ),
+            "agent_runtime_sidecar_contract_digest": (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST
+            ),
             "agent_worker_handler_facet_id": "agent.run.worker_handler.sequential.v1",
             "agent_settings_revision": None,
             "model_provider_id": "model.example",
@@ -875,6 +899,8 @@ def _agent_binding(
             "memory_limits_id": None,
             "memory_recall_dependency_id": None,
             "memory_observe_dependency_id": None,
+            "image_generation_binding": None,
+            "web_search_binding": None,
             "computer_binding": computer_binding,
             "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
             "runtime_requirement_digest": requirement.digest,

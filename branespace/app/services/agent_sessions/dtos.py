@@ -38,6 +38,17 @@ class AgentSessionTurnAttachmentView:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionTurnOutputArtifactView:
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionSummary:
     session_id: str
     title: str
@@ -67,6 +78,8 @@ class AgentSessionTurnView:
     output_message_id: str | None
     output_text_blocks: tuple[str, ...]
     output_content_error: str | None
+    output_artifacts: tuple[AgentSessionTurnOutputArtifactView, ...]
+    output_artifacts_error: str | None
     agent_run_invocation_id: str | None
     job_id: str | None
     run_id: str | None
@@ -105,6 +118,25 @@ class AgentSessionTurnSubmissionResult:
 class AgentSessionMutationResult:
     session: AgentSessionSummary
     duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionDeletionResult:
+    session_id: str
+    duplicate: bool
+    content_cleanup_pending: bool
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentSessionArtifactContent:
+    session_id: str
+    turn_id: str
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    content: bytes
 
 
 @dataclass(frozen=True, slots=True)

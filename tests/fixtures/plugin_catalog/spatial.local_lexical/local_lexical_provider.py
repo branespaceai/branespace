@@ -8,12 +8,14 @@ claim.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 import uuid
 from collections.abc import Mapping, Sequence
 
 LOCAL_LEXICAL_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
 LOCAL_LEXICAL_PROVIDER_ID = "ai.branespace.spatial.local_lexical.default"
+LOCAL_LEXICAL_RECORD_PROVIDER_ID = "ai.branespace.spatial.local_lexical.semantic_record"
 SEMANTIC_NEIGHBORHOOD_CAPABILITY_NAME = "spatial.semantic_neighborhood.rank"
 SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
 SEMANTIC_NEIGHBORHOOD_CONTRACT_ID = "spatial.semantic_neighborhood.rank.v1"
@@ -22,6 +24,17 @@ SEMANTIC_NEIGHBORHOOD_CONTRACT_DIGEST = (
 )
 SEMANTIC_NEIGHBORHOOD_REQUEST_SCHEMA_ID = "spatial.semantic_neighborhood.rank.request.v1"
 SEMANTIC_NEIGHBORHOOD_RESPONSE_SCHEMA_ID = "spatial.semantic_neighborhood.rank.response.v1"
+SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY_NAME = "spatial.semantic_record_neighborhood.rank"
+SEMANTIC_RECORD_NEIGHBORHOOD_CONTRACT_ID = "spatial.semantic_record_neighborhood.rank.v1"
+SEMANTIC_RECORD_NEIGHBORHOOD_CONTRACT_DIGEST = (
+    "sha256:6e49fc0ef6f48dc2cefd28743c608392a83eb635366ffbcd9846519f169e3dee"
+)
+SEMANTIC_RECORD_NEIGHBORHOOD_REQUEST_SCHEMA_ID = (
+    "spatial.semantic_record_neighborhood.rank.request.v1"
+)
+SEMANTIC_RECORD_NEIGHBORHOOD_RESPONSE_SCHEMA_ID = (
+    "spatial.semantic_record_neighborhood.rank.response.v1"
+)
 
 _MAX_FOCUS_ITEMS = 16
 _MAX_CANDIDATE_ITEMS = 256
@@ -31,6 +44,7 @@ _MAX_SCORE_MICROS = 1_000_000
 _MAX_TEXT_BYTES = 32 * 1024
 _MAX_FOCUS_TEXT_BYTES = 64 * 1024
 _MAX_CANDIDATE_TEXT_BYTES = 512 * 1024
+_MAX_RECORD_TEXT_BYTES = 2 * 1024
 _STOPWORDS = frozenset(
     (
         "a",
@@ -79,6 +93,22 @@ _ITEM_FIELDS = frozenset(
     )
 )
 _INVALID_REQUEST = "invalid local lexical spatial-neighborhood request"
+_INVALID_RECORD_REQUEST = "invalid local lexical semantic-record request"
+_VERSIONED_IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v(?:[1-9][0-9]*)$")
+_RECORD_REQUEST_ALLOWED_FIELDS = frozenset(
+    (
+        "schema_id",
+        "schema_version",
+        "focus_session_id",
+        "focus_turn_id",
+        "max_neighbors",
+        "focus_items",
+        "record_items",
+    )
+)
+_RECORD_REQUEST_REQUIRED_FIELDS = _RECORD_REQUEST_ALLOWED_FIELDS - {"focus_turn_id"}
+_RECORD_FOCUS_ITEM_FIELDS = frozenset(("source_message_id", "text"))
+_RECORD_ITEM_FIELDS = frozenset(("record_type_id", "record_id", "revision", "text"))
 
 
 class LocalLexicalProviderError(RuntimeError):
@@ -105,6 +135,160 @@ def handle_semantic_neighborhood_rank(request):
         raise
     except Exception:
         raise LocalLexicalProviderError(_INVALID_REQUEST) from None
+
+
+def handle_semantic_record_neighborhood_rank(request):
+    """Return a fresh, globally bounded lexical domain-record neighborhood."""
+
+    try:
+        payload = object.__getattribute__(request, "payload")
+        max_neighbors, focus_items, record_items = _validated_record_payload(payload)
+        return {
+            "schema_id": SEMANTIC_RECORD_NEIGHBORHOOD_RESPONSE_SCHEMA_ID,
+            "schema_version": 1,
+            "neighbors": _rank_record_neighbors(
+                focus_items=focus_items,
+                record_items=record_items,
+                max_neighbors=max_neighbors,
+            ),
+        }
+    except LocalLexicalProviderError:
+        raise
+    except Exception:
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST) from None
+
+
+def _validated_record_payload(
+    payload: object,
+) -> tuple[int, tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
+    if not isinstance(payload, Mapping):
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    fields = frozenset(payload)
+    if not _RECORD_REQUEST_REQUIRED_FIELDS.issubset(fields) or not fields.issubset(
+        _RECORD_REQUEST_ALLOWED_FIELDS
+    ):
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    if (
+        payload["schema_id"] != SEMANTIC_RECORD_NEIGHBORHOOD_REQUEST_SCHEMA_ID
+        or type(payload["schema_version"]) is not int
+        or payload["schema_version"] != 1
+    ):
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    _canonical_uuid(payload["focus_session_id"], error=_INVALID_RECORD_REQUEST)
+    if "focus_turn_id" in payload:
+        _canonical_uuid(payload["focus_turn_id"], error=_INVALID_RECORD_REQUEST)
+    max_neighbors = payload["max_neighbors"]
+    if type(max_neighbors) is not int or not 1 <= max_neighbors <= _MAX_NEIGHBORS:
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    focus_items = _validated_record_focus_items(payload["focus_items"])
+    record_items = _validated_record_items(payload["record_items"])
+    if not focus_items:
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    return max_neighbors, focus_items, record_items
+
+
+def _validated_record_focus_items(value: object) -> tuple[dict[str, object], ...]:
+    sequence = _bounded_sequence(
+        value,
+        maximum_count=_MAX_FOCUS_ITEMS,
+        error=_INVALID_RECORD_REQUEST,
+    )
+    total = 0
+    seen: set[str] = set()
+    items: list[dict[str, object]] = []
+    for item in sequence:
+        if not isinstance(item, Mapping) or frozenset(item) != _RECORD_FOCUS_ITEM_FIELDS:
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        source_message_id = _canonical_uuid(
+            item["source_message_id"],
+            error=_INVALID_RECORD_REQUEST,
+        )
+        text = _bounded_text(
+            item["text"],
+            maximum_bytes=_MAX_TEXT_BYTES,
+            error=_INVALID_RECORD_REQUEST,
+        )
+        if source_message_id in seen:
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        seen.add(source_message_id)
+        total += len(text.encode("utf-8"))
+        if total > _MAX_FOCUS_TEXT_BYTES:
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        items.append({"source_message_id": source_message_id, "text": text})
+    return tuple(items)
+
+
+def _validated_record_items(value: object) -> tuple[dict[str, object], ...]:
+    sequence = _bounded_sequence(
+        value,
+        maximum_count=_MAX_CANDIDATE_ITEMS,
+        error=_INVALID_RECORD_REQUEST,
+    )
+    total = 0
+    seen: set[tuple[str, str]] = set()
+    items: list[dict[str, object]] = []
+    for item in sequence:
+        if not isinstance(item, Mapping) or frozenset(item) != _RECORD_ITEM_FIELDS:
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        record_type_id = _record_type_id(item["record_type_id"])
+        record_id = _record_uuid(item["record_id"])
+        revision = item["revision"]
+        if type(revision) is not int or not 1 <= revision < (1 << 63):
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        identity = (record_type_id, record_id)
+        if identity in seen:
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        seen.add(identity)
+        text = _bounded_text(
+            item["text"],
+            maximum_bytes=_MAX_RECORD_TEXT_BYTES,
+            error=_INVALID_RECORD_REQUEST,
+        )
+        total += len(text.encode("utf-8"))
+        if total > _MAX_CANDIDATE_TEXT_BYTES:
+            raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+        items.append(
+            {
+                "record_type_id": record_type_id,
+                "record_id": record_id,
+                "revision": revision,
+                "text": text,
+            }
+        )
+    return tuple(items)
+
+
+def _bounded_sequence(
+    value: object,
+    *,
+    maximum_count: int,
+    error: str,
+) -> Sequence[object]:
+    if (
+        not isinstance(value, Sequence)
+        or isinstance(value, str | bytes | bytearray)
+        or len(value) > maximum_count
+    ):
+        raise LocalLexicalProviderError(error)
+    return value
+
+
+def _record_type_id(value: object) -> str:
+    if (
+        type(value) is not str
+        or value != value.strip()
+        or len(value.encode("utf-8", errors="strict")) > 255
+        or _VERSIONED_IDENTIFIER.fullmatch(value) is None
+    ):
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    return value
+
+
+def _record_uuid(value: object) -> str:
+    record_id = _canonical_uuid(value, error=_INVALID_RECORD_REQUEST)
+    if uuid.UUID(record_id).variant != uuid.RFC_4122:
+        raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
+    return record_id
 
 
 def _validated_payload(
@@ -191,26 +375,31 @@ def _validated_items(
     return tuple(items)
 
 
-def _canonical_uuid(value: object) -> str:
+def _canonical_uuid(value: object, *, error: str = _INVALID_REQUEST) -> str:
     if type(value) is not str or value != value.strip():
-        raise LocalLexicalProviderError(_INVALID_REQUEST)
+        raise LocalLexicalProviderError(error)
     try:
         parsed = uuid.UUID(value)
     except AttributeError, ValueError:
-        raise LocalLexicalProviderError(_INVALID_REQUEST) from None
+        raise LocalLexicalProviderError(error) from None
     if str(parsed) != value:
-        raise LocalLexicalProviderError(_INVALID_REQUEST)
+        raise LocalLexicalProviderError(error)
     return value
 
 
-def _bounded_text(value: object) -> str:
+def _bounded_text(
+    value: object,
+    *,
+    maximum_bytes: int = _MAX_TEXT_BYTES,
+    error: str = _INVALID_REQUEST,
+) -> str:
     if (
         type(value) is not str
         or not value
         or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
-        or len(value.encode("utf-8")) > _MAX_TEXT_BYTES
+        or len(value.encode("utf-8")) > maximum_bytes
     ):
-        raise LocalLexicalProviderError(_INVALID_REQUEST)
+        raise LocalLexicalProviderError(error)
     return value
 
 
@@ -266,6 +455,57 @@ def _rank_neighbors(
     ]
 
 
+def _rank_record_neighbors(
+    *,
+    focus_items: tuple[dict[str, object], ...],
+    record_items: tuple[dict[str, object], ...],
+    max_neighbors: int,
+) -> list[dict[str, object]]:
+    focus_tokens = tuple(_lexical_tokens(str(item["text"])) for item in focus_items)
+    record_tokens = tuple(_lexical_tokens(str(item["text"])) for item in record_items)
+    scored: list[tuple[int, str, str, str, int, int]] = []
+    for source, source_tokens in zip(focus_items, focus_tokens, strict=True):
+        if not source_tokens:
+            continue
+        for target, target_tokens in zip(record_items, record_tokens, strict=True):
+            overlap = len(source_tokens.intersection(target_tokens))
+            if not overlap:
+                continue
+            denominator = len(source_tokens) + len(target_tokens)
+            score_micros = min(
+                _MAX_SCORE_MICROS,
+                ((2 * overlap * _MAX_SCORE_MICROS) + (denominator // 2)) // denominator,
+            )
+            scored.append(
+                (
+                    -score_micros,
+                    str(target["record_type_id"]),
+                    str(target["record_id"]),
+                    str(source["source_message_id"]),
+                    int(target["revision"]),
+                    score_micros,
+                )
+            )
+    scored.sort()
+    return [
+        {
+            "source_message_id": source_message_id,
+            "target_record_type_id": record_type_id,
+            "target_record_id": record_id,
+            "target_revision": revision,
+            "score_micros": score_micros,
+        }
+        for (
+            _,
+            record_type_id,
+            record_id,
+            source_message_id,
+            revision,
+            score_micros,
+        ) in scored[:max_neighbors]
+    ]
+
+
 def _lexical_tokens(text: str) -> frozenset[str]:
     normalized = unicodedata.normalize("NFKC", text).casefold()
     tokens: set[str] = set()
@@ -298,4 +538,16 @@ def register(context) -> None:
         steward_plugin_id=SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID,
         contract_id=SEMANTIC_NEIGHBORHOOD_CONTRACT_ID,
         contract_digest=SEMANTIC_NEIGHBORHOOD_CONTRACT_DIGEST,
+    )
+    context.provide_capability(
+        provider_id=LOCAL_LEXICAL_RECORD_PROVIDER_ID,
+        capability_name=SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY_NAME,
+        risk_class="low",
+        handler=handle_semantic_record_neighborhood_rank,
+    )
+    context.declare_provider_contract(
+        provider_id=LOCAL_LEXICAL_RECORD_PROVIDER_ID,
+        steward_plugin_id=SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=SEMANTIC_RECORD_NEIGHBORHOOD_CONTRACT_ID,
+        contract_digest=SEMANTIC_RECORD_NEIGHBORHOOD_CONTRACT_DIGEST,
     )

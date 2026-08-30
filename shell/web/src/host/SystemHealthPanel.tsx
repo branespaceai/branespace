@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 
 import { fetchKernelStatus } from "../bridge/statusClient";
 import type { KernelStatus, StatusState } from "../contracts/status";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 const HEALTH_QUERY_DEADLINE_MS = 5_000;
 
@@ -75,22 +76,58 @@ export function SystemHealthPanel() {
         </button>
       </header>
 
-      <p class="system-health__summary" role="status" aria-live="polite">
-        {healthSummary(state(), counts())}
-      </p>
+      <Show
+        when={state() === "loading"}
+        fallback={
+          <p class="system-health__summary" role="status" aria-live="polite">
+            {healthSummary(state(), counts())}
+          </p>
+        }
+      >
+        <UiLoadingIndicator
+          class="system-health__summary"
+          label="Reading current node health from Core…"
+        />
+      </Show>
 
       <Show when={snapshot()}>
         {(current) => (
-          <ul class="system-health__checks" aria-label="Node health checks">
-            <For each={current().checks}>
-              {(check) => (
-                <li data-state={check.state}>
-                  <span>{check.name}</span>
-                  <strong>{statusLabel(check.state)}</strong>
-                </li>
-              )}
-            </For>
-          </ul>
+          <div
+            class="system-inventory__scroll system-health__scroll"
+            aria-label="Node health checks"
+            tabIndex={0}
+          >
+            <table class="system-inventory__table system-health__table">
+              <caption class="system-visually-hidden">
+                Current Core health checks
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Check</th>
+                  <th class="system-health__status-heading" scope="col">
+                    Status
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={current().checks}>
+                  {(check) => (
+                    <tr data-state={check.state}>
+                      <th scope="row">{check.name}</th>
+                      <td>
+                        <strong
+                          class="system-health__status"
+                          data-state={check.state}
+                        >
+                          {statusLabel(check.state)}
+                        </strong>
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
         )}
       </Show>
     </section>

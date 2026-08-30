@@ -201,7 +201,8 @@ class MountedPluginRuntime:
 
     @property
     def computer_resources(self) -> MountedComputerResourceCatalog:
-        return self._computer_resources
+        with self._generation_lock:
+            return self._computer_resources
 
     def loading_result_for_host(
         self,
@@ -251,6 +252,68 @@ class MountedPluginRuntime:
                 raise RuntimeError("bounded onboarding runtime expansion is unavailable.")
             return published
         finally:
+            scope.revoke()
+
+    def _publish_standard_onboarding_foundation_expansion(
+        self,
+        *,
+        expected_loading_result: PluginRuntimeLoadingResult,
+        candidate_loading_result: PluginRuntimeLoadingResult,
+    ) -> bool:
+        """Publish one validated empty-computer-to-standard resource generation."""
+
+        if (
+            type(expected_loading_result) is not PluginRuntimeLoadingResult
+            or type(candidate_loading_result) is not PluginRuntimeLoadingResult
+            or expected_loading_result.computer_provider_runtime_facets
+        ):
+            raise RuntimeError("standard onboarding runtime expansion is unavailable.")
+        scope = self.open_operation_scope()
+        candidate_catalog: MountedComputerResourceCatalog | None = None
+        published = False
+        prior_catalog: MountedComputerResourceCatalog | None = None
+        try:
+            with self._generation_lock:
+                prior_catalog = self._computer_resources
+            if prior_catalog.inspection_records(durable_quarantined_physical_resource_lock_ids=()):
+                raise RuntimeError("standard onboarding runtime expansion is unavailable.")
+            candidate_catalog = mount_computer_resources(
+                app_home=self._host_identity.app_home,
+                facets=candidate_loading_result.computer_provider_runtime_facets,
+                operation_scope_registry=self._operation_scope_registry,
+            )
+            if not candidate_catalog.inspection_records(
+                durable_quarantined_physical_resource_lock_ids=()
+            ):
+                raise RuntimeError("standard onboarding runtime expansion is unavailable.")
+
+            def publish() -> bool:
+                nonlocal published
+                with self._generation_lock:
+                    if (
+                        self._loading_result is not expected_loading_result
+                        or self._computer_resources is not prior_catalog
+                    ):
+                        return False
+                    candidate_inspection = runtime_inspection_from_loading_result(
+                        candidate_loading_result,
+                        source_roots=self._runtime_inspection.source_roots,
+                    )
+                    self._runtime_inspection = candidate_inspection
+                    self._computer_resources = candidate_catalog
+                    self._loading_result = candidate_loading_result
+                    published = True
+                    return True
+
+            result = scope._run_while_active(publish)
+            if type(result) is not bool:
+                raise RuntimeError("standard onboarding runtime expansion is unavailable.")
+            if published:
+                prior_catalog.stop()
+            return result
+        finally:
+            if candidate_catalog is not None and not published:
+                candidate_catalog.stop()
             scope.revoke()
 
     @property

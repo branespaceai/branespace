@@ -37,9 +37,9 @@ from branespace.kernel.domain.agents.agent_run_facts import (
     parse_agent_run_job_metadata_payload,
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_JOB_TYPE,
     AGENT_RUN_LIFECYCLE_INVALID_REASON,
+    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.memory_aware_facts import (
     parse_agent_run_memory_aware_job_metadata_payload,
@@ -48,7 +48,7 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.substrate.events import require_non_empty
 
@@ -61,11 +61,8 @@ __all__ = (
 
 _SIGNED_64_MAX = (1 << 63) - 1
 _MISSING_JOB_LEGACY_ERRORS = ("job row count must be exactly 1; found 0.",)
-_LEGACY_EXECUTION_PROFILES = frozenset(
-    {
-        AGENT_RUN_EXECUTION_PROFILE,
-        AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    }
+_LEGACY_EXECUTION_PROFILES = AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES | frozenset(
+    {AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE}
 )
 
 
@@ -128,7 +125,7 @@ class ProfileAwareAgentRunInspectionResult:
                 else self.sequential_inspection.record
             )
             valid = (
-                self.execution_profile == AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+                self.execution_profile in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES
                 and self.legacy_inspection is None
                 and type(self.sequential_inspection) is SequentialAgentRunInspection
                 and self.reason_code is None
@@ -273,14 +270,14 @@ def _read_validated_execution_profile(
         return None, None
 
     profile = job.payload.get("execution_profile")
-    if profile == AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
+    if profile in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
         # The exact Job/profile pair is the routing discriminator.  The
         # sequential inspector owns validation of every remaining root fact so
         # corruption becomes its exact invalid/structural_invalid null record.
         return profile, None
 
     try:
-        if profile == AGENT_RUN_EXECUTION_PROFILE:
+        if profile in AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES:
             parse_agent_run_job_metadata_payload(job.payload)
         elif profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
             parse_agent_run_memory_aware_job_metadata_payload(job.payload)

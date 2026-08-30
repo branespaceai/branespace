@@ -12,6 +12,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace import __version__
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
 from branespace.app.services.backups import commands as snapshot_commands
 from branespace.app.services.backups import queries as snapshot_queries
 from branespace.app.services.backups.commands import (
@@ -124,6 +127,79 @@ def minimal_compatibility_lock_bytes() -> bytes:
 
 
 class OfflineNodeSnapshotTests(LocalCliTestCase):
+    def test_operation_workspace_root_is_optional_and_omitted_from_v1_snapshot(
+        self,
+    ) -> None:
+        for source_workspace_exists in (False, True):
+            with (
+                self.subTest(source_workspace_exists=source_workspace_exists),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                root = Path(tmpdir)
+                home = self._initialize_home(root / "home")
+                workspace_root = home / "agent-session-workspaces"
+                if source_workspace_exists:
+                    workspace_root.mkdir(mode=0o700)
+                    output = workspace_root / "turn-id" / "outputs"
+                    output.mkdir(mode=0o700, parents=True)
+                    unpublished = output / "unpublished.txt"
+                    unpublished.write_text("transient output\n", encoding="utf-8")
+                    unpublished.chmod(0o600)
+                snapshot = root / "snapshot"
+
+                create_node_snapshot(
+                    app_home=home,
+                    destination=snapshot,
+                    node_is_stopped=True,
+                )
+                inspected = verify_node_snapshot(snapshot)
+                manifest = json.loads((snapshot / "manifest.json").read_bytes())
+                restored = root / "restored"
+                restore_node_snapshot(snapshot_path=snapshot, app_home=restored)
+
+                self.assertEqual(manifest["format"], "branespace.offline_node_snapshot.v1")
+                self.assertEqual(manifest["excluded_roots"], ["logs", "runs", "secrets"])
+                self.assertEqual(
+                    manifest["recreated_empty_roots"],
+                    ["logs", "runs", "secrets"],
+                )
+                self.assertNotIn(
+                    "agent-session-workspaces",
+                    manifest["included_roots"],
+                )
+                self.assertFalse(
+                    any(
+                        entry.path == "agent-session-workspaces"
+                        or entry.path.startswith("agent-session-workspaces/")
+                        for entry in (*inspected.directories, *inspected.files)
+                    )
+                )
+                self.assertFalse((restored / "agent-session-workspaces").exists())
+
+                workspace = AgentSessionOperationWorkspace.prepare(
+                    home=restored,
+                    turn_id="00000000-0000-4000-8000-000000000148",
+                    attachments=(),
+                )
+                self.assertTrue(workspace.inputs.is_dir())
+                self.assertTrue(workspace.work.is_dir())
+                self.assertTrue(workspace.outputs.is_dir())
+
+    def test_create_validates_optional_operation_workspace_root_custody(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            home = self._initialize_home(root / "home")
+            workspace_root = home / "agent-session-workspaces"
+            workspace_root.mkdir(mode=0o700)
+            workspace_root.chmod(0o777)
+
+            with self.assertRaisesRegex(NodeSnapshotError, "custody is not private"):
+                create_node_snapshot(
+                    app_home=home,
+                    destination=root / "snapshot",
+                    node_is_stopped=True,
+                )
+
     def test_round_trip_preserves_durable_state_and_recreates_exclusions_empty(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

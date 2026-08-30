@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+const rendererTransitionState = vi.hoisted(() => ({
+  calls: [] as Array<{
+    readonly operation: "capture" | "resize" | "set-mode";
+    readonly full: boolean;
+    readonly mode?: string;
+  }>,
+}));
+
 vi.mock("three", async (importOriginal) => {
   const actual = await importOriginal<typeof import("three")>();
   class WebGLRenderer {
@@ -53,6 +61,49 @@ vi.mock("three/addons/controls/OrbitControls.js", async () => {
     dispose(): void {}
   }
   return { OrbitControls };
+});
+
+vi.mock("./threeRenderer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./threeRenderer")>();
+  return {
+    ...actual,
+    async mountThreeSpatialRenderer(
+      ...args: Parameters<typeof actual.mountThreeSpatialRenderer>
+    ) {
+      const renderer = await actual.mountThreeSpatialRenderer(...args);
+      if (renderer === undefined) return undefined;
+      const container = args[0];
+      const isFull = () =>
+        container.closest(".spatial-enhancement")?.classList.contains(
+          "spatial-enhancement--full",
+        ) === true;
+      return {
+        ...renderer,
+        captureReaderTransition() {
+          rendererTransitionState.calls.push({
+            operation: "capture",
+            full: isFull(),
+          });
+          renderer.captureReaderTransition();
+        },
+        resize() {
+          rendererTransitionState.calls.push({
+            operation: "resize",
+            full: isFull(),
+          });
+          renderer.resize();
+        },
+        setMode(mode: Parameters<typeof renderer.setMode>[0]) {
+          rendererTransitionState.calls.push({
+            operation: "set-mode",
+            full: isFull(),
+            mode,
+          });
+          renderer.setMode(mode);
+        },
+      };
+    },
+  };
 });
 
 import type {
@@ -148,6 +199,7 @@ describe("Spatial semantic surface interaction", () => {
     }
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    rendererTransitionState.calls.length = 0;
     document.body.replaceChildren();
   });
 
@@ -501,8 +553,11 @@ describe("Spatial semantic surface interaction", () => {
     expect(mode?.disabled).toBe(true);
     expect(mode?.textContent).toBe("Spatial unavailable");
     expect(mode?.getAttribute("aria-pressed")).toBe("false");
-    expect(mode?.getAttribute("aria-label")).toContain(
-      "3D spatial mode unavailable",
+    expect(mode?.getAttribute("aria-label")).toBe(
+      "Semantic 3D spatial perspective",
+    );
+    expect(mode?.getAttribute("aria-description")).toContain(
+      "WebGL or WebGPU acceleration is unavailable",
     );
     expect(status?.dataset.rendererState).toBe("reader-only");
     expect(status?.textContent).toContain("accessible DOM fallback");
@@ -655,27 +710,161 @@ describe("Spatial semantic surface interaction", () => {
     ).toBe(true);
   });
 
+  test("uses a non-overlapping semantic grid when the field and reader are split", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++frame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const { container, readerRoot, composerRoot, message } =
+      await mountNeighborhoodSurface(neighborhoodWithTwoTargets());
+    const field = container.querySelector<HTMLElement>(".spatial-field");
+    if (field === null) throw new Error("Spatial field was not mounted.");
+    const semanticFieldBounds = domRect(0, 0, 560, 720);
+    const readerBounds = domRect(560, 0, 560, 720);
+    mockRect(field, semanticFieldBounds);
+    mockRect(readerRoot, readerBounds);
+    mockRect(message, domRect(650, 180, 380, 120));
+    mockRect(composerRoot, domRect(610, 540, 460, 140));
+
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    const root = container.querySelector<HTMLElement>(".spatial-enhancement");
+    const layer = container.querySelector<HTMLElement>(
+      ".spatial-reader-semantic-layer",
+    );
+    const cards = [
+      ...container.querySelectorAll<HTMLElement>(
+        ".spatial-reader-semantic-card:not([hidden])",
+      ),
+    ];
+    expect(root?.dataset.readerLayout).toBe("grid");
+    expect(layer?.getAttribute("aria-label")).toBe("Semantic neighborhood");
+    expect(cards).toHaveLength(2);
+    expect(cards.every((card) => card.style.order === "")).toBe(true);
+    expect(
+      cards.map((card) =>
+        card.querySelector(".spatial-reader-semantic-card__title")?.textContent
+      ),
+    ).toEqual(["Related answer", "Related question"]);
+    expect(
+      cards.every((card) =>
+        card.style.left === "" &&
+        card.style.top === "" &&
+        card.style.width === "" &&
+        card.style.height === ""
+      ),
+    ).toBe(true);
+    expect(cards.map((card) => card.dataset.spatialClusterCount)).toEqual([
+      "1",
+      "1",
+    ]);
+    expect(cards.every((card) => card.dataset.spatialDepthBand === "near"))
+      .toBe(true);
+
+    mockRect(field, domRect(0, 0, 1120, 720));
+    mockRect(readerRoot, domRect(0, 0, 1120, 720));
+    mockRect(message, domRect(360, 180, 400, 120));
+    mockRect(composerRoot, domRect(300, 540, 520, 140));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    expect(root?.dataset.readerLayout).toBe("ambient");
+    expect(cards.every((card) => card.style.order === "")).toBe(true);
+  });
+
+  test("leaves an empty split field blank without fabricating semantic cards", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++frame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const { container, readerRoot } = await mountNeighborhoodSurface(
+      emptyNeighborhood(),
+    );
+    const field = container.querySelector<HTMLElement>(".spatial-field");
+    if (field === null) throw new Error("Spatial field was not mounted.");
+    mockRect(field, domRect(0, 0, 560, 720));
+    mockRect(readerRoot, domRect(560, 0, 560, 720));
+
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    const root = container.querySelector<HTMLElement>(".spatial-enhancement");
+    expect(root?.dataset.readerLayout).toBe("grid");
+    expect(container.querySelector(".spatial-reader-semantic-empty")).toBeNull();
+    expect(container.textContent).not.toContain("No related conversations yet.");
+    expect(
+      container.querySelectorAll(
+        ".spatial-reader-semantic-card:not([hidden])",
+      ),
+    ).toHaveLength(0);
+  });
+
   test("keeps full spatial entry disabled while renderer capability is pending", async () => {
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});
     let assertedPending = false;
 
-    await mountNeighborhoodSurface(
+    const { container } = await mountNeighborhoodSurface(
       validNeighborhood(),
       "brane-current",
       ({ container }) => {
         const mode = container.querySelector<HTMLButtonElement>(
           ".spatial-control--primary",
         );
+        const loading = container.querySelector<HTMLElement>(
+          ".spatial-renderer-loading",
+        );
+        const toolbar = container.querySelector<HTMLElement>(".spatial-toolbar");
         const status = container.querySelector<HTMLElement>(".spatial-status");
         expect(mode?.textContent).toBe("Checking spatial");
         expect(mode?.disabled).toBe(true);
         expect(mode?.getAttribute("aria-label")).toBe(
-          "Checking 3D spatial mode availability",
+          "Semantic 3D spatial perspective",
         );
+        expect(mode?.getAttribute("data-ui-tooltip")).toBe(
+          "Semantic 3D spatial perspective",
+        );
+        expect(mode?.getAttribute("aria-description")).toContain(
+          "Checking WebGL or WebGPU acceleration",
+        );
+        expect(mode?.hasAttribute("title")).toBe(false);
+        expect(
+          container.querySelector<HTMLElement>(".spatial-heading")?.textContent,
+        ).toBe("Semantic 3D spatial perspective");
         expect(status?.dataset.rendererState).toBe("pending");
         expect(status?.textContent).toContain(
           "checking WebGL or WebGPU acceleration",
+        );
+        expect(toolbar?.getAttribute("aria-busy")).toBe("true");
+        expect(loading?.hidden).toBe(false);
+        expect(loading?.classList.contains("ui-loading-indicator--circular")).toBe(
+          true,
+        );
+        expect(loading?.getAttribute("role")).toBe("status");
+        expect(loading?.getAttribute("aria-live")).toBe("polite");
+        expect(loading?.getAttribute("aria-atomic")).toBe("true");
+        expect(
+          loading
+            ?.querySelector(".ui-loading-indicator__graphic")
+            ?.getAttribute("aria-hidden"),
+        ).toBe("true");
+        expect(loading?.textContent).toBe(
+          "Checking 3D spatial mode availability…",
         );
         expect(
           container.querySelector(".spatial-enhancement")?.classList.contains(
@@ -687,6 +876,15 @@ describe("Spatial semantic surface interaction", () => {
     );
 
     expect(assertedPending).toBe(true);
+    await flushMicrotasks();
+    expect(
+      container.querySelector<HTMLElement>(".spatial-renderer-loading")?.hidden,
+    ).toBe(true);
+    expect(
+      container.querySelector<HTMLElement>(".spatial-toolbar")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("false");
   });
 
   test.each(["missing", "throwing"] as const)(
@@ -756,8 +954,8 @@ describe("Spatial semantic surface interaction", () => {
       );
       expect(mode?.textContent).toBe("Spatial unavailable");
       expect(mode?.disabled).toBe(true);
-      expect(mode?.getAttribute("aria-label")).toContain(
-        "labeled semantic projection could not initialize",
+      expect(mode?.getAttribute("aria-label")).toBe(
+        "Semantic 3D spatial perspective",
       );
       mode?.click();
       expect(
@@ -982,6 +1180,79 @@ describe("Spatial semantic surface interaction", () => {
     expect(navigateToTarget).not.toHaveBeenCalled();
   });
 
+  test("captures reader geometry before expanding and resizes before spatial mode starts", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const { container } = await mountNeighborhoodSurface(
+      focusOnlyNeighborhood(),
+    );
+    await flushMicrotasks();
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    if (mode === null) throw new Error("Spatial mode control was not mounted.");
+    expect(mode.disabled).toBe(false);
+    rendererTransitionState.calls.length = 0;
+
+    mode.click();
+
+    expect(rendererTransitionState.calls.slice(0, 3)).toEqual([
+      { operation: "capture", full: false },
+      { operation: "resize", full: true },
+      { operation: "set-mode", full: true, mode: "helix" },
+    ]);
+  });
+
+  test("shows message details only while the full spatial scene is active", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const { container } = await mountNeighborhoodSurface(
+      focusOnlyNeighborhood(),
+    );
+    await flushMicrotasks();
+
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    const card = container.querySelector<HTMLButtonElement>(".spatial-card");
+    const inspector = container.querySelector<HTMLElement>(
+      ".spatial-inspector",
+    );
+    if (mode === null || card === null || inspector === null) {
+      throw new Error("Spatial detail controls were not mounted.");
+    }
+
+    card.dispatchEvent(new MouseEvent("mouseenter"));
+    expect(inspector.hidden).toBe(true);
+    expect(inspector.textContent).toBe("");
+
+    mode.click();
+    expect(inspector.hidden).toBe(false);
+    expect(inspector.textContent).toContain("Preview");
+    card.click();
+    expect(inspector.hidden).toBe(false);
+    expect(inspector.textContent).toContain("Locked selection");
+    expect(inspector.textContent).toContain("Current question");
+
+    mode.click();
+    expect(inspector.hidden).toBe(true);
+    expect(inspector.textContent).toBe("");
+
+    mode.click();
+    expect(inspector.hidden).toBe(false);
+    expect(inspector.textContent).toContain("Locked selection");
+  });
+
   test("forces the linear reader when reduced motion is requested and never auto-reenters", async () => {
     vi.stubGlobal("WebGLRenderingContext", class {});
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
@@ -1001,7 +1272,9 @@ describe("Spatial semantic surface interaction", () => {
     }
     expect(mode.disabled).toBe(true);
     expect(mode.textContent).toBe("Spatial unavailable");
-    expect(mode.getAttribute("aria-label")).toContain("reduced motion");
+    expect(mode.getAttribute("aria-label")).toBe(
+      "Semantic 3D spatial perspective",
+    );
     mode.click();
     expect(root.classList.contains("spatial-enhancement--full")).toBe(false);
 
@@ -1169,6 +1442,16 @@ function focusOnlyNeighborhood(): SpatialSemanticNeighborhood {
   return {
     ...base,
     nodes: [base.nodes[0]!],
+    edges: [],
+  };
+}
+
+function emptyNeighborhood(): SpatialSemanticNeighborhood {
+  const base = validNeighborhood();
+  return {
+    ...base,
+    state: "empty",
+    nodes: [],
     edges: [],
   };
 }

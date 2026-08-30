@@ -1,0 +1,369 @@
+import { describe, expect, test, vi } from "vitest";
+
+import type { TrustedRouteClient } from "./trustedRouteClient";
+import { createDomainRecordOperations } from "./domainRecordClient";
+
+const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const PLUGIN_ID = "ai.example.records";
+const RECORD_TYPE_ID = "example.record.v1";
+const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const DECLARATION_DIGEST =
+  "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+describe("trusted domain-record bridge", () => {
+  test("parses one cross-validated activated catalog with four inert operations", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
+    const operations = createDomainRecordOperations(
+      { get } as unknown as TrustedRouteClient,
+    );
+
+    await expect(operations.listDomainRecordTypes()).resolves.toMatchObject({
+      schemaVersion: 1,
+      recordTypes: [
+        {
+          declaringPluginId: PLUGIN_ID,
+          recordTypeId: RECORD_TYPE_ID,
+          presentations: [
+            { operation: "create", actionLabel: "Create record" },
+            { operation: "read" },
+            { operation: "update", actionLabel: "Save changes" },
+            {
+              operation: "delete",
+              actionLabel: "Remove record",
+              confirmation: "This removes the record from active use.",
+            },
+          ],
+        },
+      ],
+    });
+    expect(get).toHaveBeenCalledWith("/api/v1/domain-record-types", {
+      signal: undefined,
+      maxResponseBytes: 1_048_576,
+    });
+  });
+
+  test("fences CRUD to the observed catalog and sends exact typed routes", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValueOnce(catalog());
+    const post = vi
+      .fn<TrustedRouteClient["post"]>()
+      .mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(record())
+      .mockResolvedValueOnce(mutation("created"))
+      .mockResolvedValueOnce(mutation("updated"))
+      .mockResolvedValueOnce(mutation("tombstoned"));
+    const operations = createDomainRecordOperations(
+      { get, post } as unknown as TrustedRouteClient,
+    );
+    await operations.listDomainRecordTypes();
+
+    await expect(
+      operations.queryDomainRecords({
+        declaringPluginId: PLUGIN_ID,
+        recordTypeId: RECORD_TYPE_ID,
+        declarationDigest: DECLARATION_DIGEST,
+        limit: 10,
+      }),
+    ).resolves.toMatchObject({ records: [{ recordId: RECORD_ID }] });
+    await expect(
+      operations.readDomainRecord({
+        declaringPluginId: PLUGIN_ID,
+        recordTypeId: RECORD_TYPE_ID,
+        declarationDigest: DECLARATION_DIGEST,
+        recordId: RECORD_ID,
+      }),
+    ).resolves.toMatchObject({ recordId: RECORD_ID, revision: 1 });
+    await operations.createDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      document: {
+        label: "Example",
+        tags: ["alpha"],
+        status: "open",
+        opaque: { preserved: true },
+      },
+    });
+    await operations.replaceDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      recordId: RECORD_ID,
+      expectedRevision: 1,
+      document: {
+        label: "Revised",
+        tags: [],
+        status: "closed",
+        opaque: { preserved: true },
+      },
+    });
+    await operations.tombstoneDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      recordId: RECORD_ID,
+      expectedRevision: 2,
+    });
+
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      "/api/v1/domain-records/query",
+      "/api/v1/domain-records/read",
+      "/api/v1/domain-records/create",
+      "/api/v1/domain-records/replace",
+      "/api/v1/domain-records/tombstone",
+    ]);
+    expect(post.mock.calls[2]?.[1]).toMatchObject({
+      headers: { "Idempotency-Key": ACTION_ID },
+      body: {
+        declaring_plugin_id: PLUGIN_ID,
+        record_type_id: RECORD_TYPE_ID,
+        declaration_digest: DECLARATION_DIGEST,
+        action_id: ACTION_ID,
+        document: {
+          label: "Example",
+          tags: ["alpha"],
+          status: "open",
+          opaque: { preserved: true },
+        },
+      },
+      acceptedStatuses: [200, 201, 202, 404, 409],
+    });
+    expect(post.mock.calls[3]?.[1].body).toMatchObject({ record_id: RECORD_ID });
+    expect(post.mock.calls[4]?.[1].body).toMatchObject({ record_id: RECORD_ID });
+  });
+
+  test("rejects unobserved types, undeclared fields, and invalid select values before transport", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const operations = createDomainRecordOperations(
+      { get, post } as unknown as TrustedRouteClient,
+    );
+
+    await expect(
+      operations.queryDomainRecords({
+        declaringPluginId: PLUGIN_ID,
+        recordTypeId: RECORD_TYPE_ID,
+        declarationDigest: DECLARATION_DIGEST,
+        limit: 1,
+      }),
+    ).rejects.toThrow("current activated catalog");
+    await operations.listDomainRecordTypes();
+    await expect(
+      operations.createDomainRecord({
+        declaringPluginId: PLUGIN_ID,
+        recordTypeId: RECORD_TYPE_ID,
+        declarationDigest: DECLARATION_DIGEST,
+        actionId: ACTION_ID,
+        document: { status: "open" },
+      }),
+    ).rejects.toThrow("Label is missing");
+    await expect(
+      operations.createDomainRecord({
+        declaringPluginId: PLUGIN_ID,
+        recordTypeId: RECORD_TYPE_ID,
+        declarationDigest: DECLARATION_DIGEST,
+        actionId: ACTION_ID,
+        document: { label: "Example", status: "unsupported" },
+      }),
+    ).rejects.toThrow("enum");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test("rejects executable or drifting presentation metadata", async () => {
+    const withScript = catalog();
+    Object.assign(withScript.record_types[0].presentations[0], {
+      script: "alert(1)",
+    });
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(withScript),
+    } as unknown as TrustedRouteClient);
+    await expect(operations.listDomainRecordTypes()).rejects.toThrow(
+      "response shape",
+    );
+
+    const drifted = catalog();
+    drifted.record_types[0].presentations[1].domain_record_type_id =
+      "another.type";
+    const driftedOperations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(drifted),
+    } as unknown as TrustedRouteClient);
+    await expect(driftedOperations.listDomainRecordTypes()).rejects.toThrow(
+      "identity is inconsistent",
+    );
+  });
+
+  test("accepts host-derived padded labels and newline-separated summaries", async () => {
+    const catalogValue = catalog();
+    const pageValue = page();
+    pageValue.records[0]!.label = " Padded printable label ";
+    pageValue.records[0]!.summary = "first\nsecond";
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalogValue),
+      post: vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(pageValue),
+    } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+
+    await expect(operations.queryDomainRecords({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      limit: 1,
+    })).resolves.toMatchObject({
+      records: [{
+        label: " Padded printable label ",
+        summary: "first\nsecond",
+      }],
+    });
+  });
+});
+
+function catalog() {
+  return {
+    schema_version: 1,
+    record_types: [
+      {
+        declaring_plugin_id: PLUGIN_ID,
+        record_type_id: RECORD_TYPE_ID,
+        declaration_digest: DECLARATION_DIGEST,
+        stable_brane_type: "example.record",
+        version_brane_type: "example.record.version",
+        has_version_relation_type: "example.record.has_version",
+        version_content_relation_type: "example.record.version.content",
+        created_event_type: "example.record.created",
+        replaced_event_type: "example.record.replaced",
+        tombstoned_event_type: "example.record.tombstoned",
+        record_schema_id: "example.record.schema.v1",
+        record_schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            label: { type: "string", maxLength: 160 },
+            tags: {
+              type: "array",
+              maxItems: 8,
+              items: { type: "string", maxLength: 32 },
+            },
+            status: {
+              type: "string",
+              maxLength: 16,
+              enum: ["open", "closed"],
+            },
+          },
+          required: ["label", "status"],
+        },
+        display: { label_field: "/label", summary_fields: ["/status"] },
+        semantic_fields: ["/label", "/tags"],
+        presentations: [
+          {
+            id: "example.record.create.v1",
+            domain_record_type_id: RECORD_TYPE_ID,
+            operation: "create",
+            title: "Create record",
+            description: "Add one record.",
+            fields: [
+              { name: "label", label: "Label", control: "text" },
+              { name: "tags", label: "Tags", control: "tags" },
+              { name: "status", label: "Status", control: "select" },
+            ],
+            action_label: "Create record",
+          },
+          {
+            id: "example.record.read.v1",
+            domain_record_type_id: RECORD_TYPE_ID,
+            operation: "read",
+            title: "Record details",
+            description: "Inspect the current record.",
+            fields: [
+              { name: "label", label: "Label", control: "text" },
+              { name: "status", label: "Status", control: "select" },
+            ],
+          },
+          {
+            id: "example.record.update.v1",
+            domain_record_type_id: RECORD_TYPE_ID,
+            operation: "update",
+            title: "Update record",
+            description: "Replace the current record values.",
+            fields: [
+              { name: "label", label: "Label", control: "text" },
+              { name: "tags", label: "Tags", control: "tags" },
+              { name: "status", label: "Status", control: "select" },
+            ],
+            action_label: "Save changes",
+          },
+          {
+            id: "example.record.delete.v1",
+            domain_record_type_id: RECORD_TYPE_ID,
+            operation: "delete",
+            title: "Remove record",
+            description: "Remove this record from active use.",
+            action_label: "Remove record",
+            confirmation: "This removes the record from active use.",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function record() {
+  return {
+    schema_version: 1,
+    declaring_plugin_id: PLUGIN_ID,
+    record_type_id: RECORD_TYPE_ID,
+    declaration_digest: DECLARATION_DIGEST,
+    corpus_revision: 3,
+    record: display(),
+    document: {
+      label: "Example",
+      tags: ["alpha"],
+      status: "open",
+      opaque: { preserved: true },
+    },
+  };
+}
+
+function page() {
+  return {
+    schema_version: 1,
+    declaring_plugin_id: PLUGIN_ID,
+    record_type_id: RECORD_TYPE_ID,
+    declaration_digest: DECLARATION_DIGEST,
+    corpus_revision: 3,
+    records: [display()],
+  };
+}
+
+function display() {
+  return {
+    record_id: RECORD_ID,
+    revision: 1,
+    lifecycle_state: "active",
+    label: "Example",
+    summary: "open",
+    created_event_sequence: 1,
+    created_at: "2026-08-29T10:00:00Z",
+    changed_event_sequence: 1,
+    changed_at: "2026-08-29T10:00:00Z",
+  };
+}
+
+function mutation(
+  outcome: "created" | "updated" | "tombstoned",
+) {
+  return {
+    schema_version: 1,
+    declaring_plugin_id: PLUGIN_ID,
+    record_type_id: RECORD_TYPE_ID,
+    declaration_digest: DECLARATION_DIGEST,
+    action_id: ACTION_ID,
+    result_state: outcome,
+    record_id: RECORD_ID,
+    revision: outcome === "created" ? 1 : outcome === "updated" ? 2 : 3,
+    lifecycle_state: outcome === "tombstoned" ? "tombstoned" : "active",
+    corpus_revision: outcome === "created" ? 3 : outcome === "updated" ? 4 : 5,
+    replayed: false,
+  };
+}

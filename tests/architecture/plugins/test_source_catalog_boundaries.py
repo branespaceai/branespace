@@ -22,6 +22,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "core.models",
             "core.settings",
             "core.spatial_semantics",
+            "core.tools",
         }
 
         self.assertEqual(
@@ -220,7 +221,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(plugin_files, ["plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.memory")
-        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertEqual(manifest["version"], "0.1.2")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
@@ -230,6 +231,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "memory.observe.v1",
                 "memory.recall.v1",
                 "memory.revectorize.v1",
+                "memory.items.query.v1",
+                "memory.item.forget.v1",
             ],
         )
         self.assertEqual(manifest["brane_types"], [])
@@ -307,7 +310,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["id"], "ai.branespace.core.conversations")
         self.assertEqual(manifest["name"], "Core Conversations")
-        self.assertEqual(manifest["version"], "0.2.1")
+        self.assertEqual(manifest["version"], "0.2.3")
         self.assertEqual(manifest["type"], "feature")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
@@ -336,6 +339,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "core.conversation.turn.executed_as_agent_run",
                 "core.message.generated_by_agent_run",
                 "core.conversation.turn.input_artifact_version",
+                "core.conversation.turn.generated_artifact_version",
             ],
         )
         self.assertEqual(
@@ -344,6 +348,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "kernel.conversation.session.renamed",
                 "kernel.conversation.session.archived",
                 "kernel.conversation.session.restored",
+                "kernel.conversation.session.deleted",
                 "kernel.conversation.turn.accepted",
                 "kernel.conversation.turn.dispatch_started",
                 "kernel.conversation.turn.cancellation_requested",
@@ -360,6 +365,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "conversation_agent_turns",
                 "conversation_agent_sessions",
                 "conversation_agent_turn_attachments",
+                "conversation_agent_session_content_deletions",
             ],
         )
         self.assertEqual(manifest["streams"], [])

@@ -8,6 +8,13 @@ Accepted
 
 Accepted on 2026-08-20 after the owner selected the separate-artifact option.
 
+Amended by ADR-153 on 2026-08-29. The pinned trusted Shell may fetch exact
+activated installed-plugin view assets through one bounded authenticated local
+read operation and mount them only in its fixed opaque-origin sandbox. Those
+bytes remain separately identified plugin runtime artifacts; they neither join
+the trusted Shell artifact nor widen its loopback proxy into a generic asset or
+remote-URL service.
+
 Builds on ADR-005, ADR-006, ADR-040, and ADR-042.
 
 ## Context

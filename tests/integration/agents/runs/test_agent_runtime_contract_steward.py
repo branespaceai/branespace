@@ -29,14 +29,18 @@ class AgentRuntimeContractStewardTests(unittest.TestCase):
         self.assertEqual(len(matching), 1)
         manifest = matching[0].manifest
         self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.version, "0.1.4")
+        self.assertEqual(manifest.version, "0.1.11")
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
             (
+                "agent.run.conversation_artifacts.v1",
                 "agent.run.sequential.trusted_host.v1",
+                "agent.run.sequential.contextual_trusted_host.v1",
                 "agent.run.sequential.response.transform.public_text.v1",
+                "agent.run.sequential.conversation_tools_trusted_host.v4",
+                "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
             ),
         )
         self.assertEqual(

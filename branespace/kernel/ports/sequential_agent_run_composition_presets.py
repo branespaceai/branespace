@@ -6,7 +6,7 @@ from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDefault,
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
-    SequentialAgentRunCompositionPresetDocument,
+    SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetRecord,
 )
 
@@ -16,7 +16,7 @@ class SequentialAgentRunCompositionPresetStore(Protocol):
         self,
         *,
         preset_id: str,
-        document: SequentialAgentRunCompositionPresetDocument,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
         revision: str,
         timestamp: str,
     ) -> SequentialAgentRunCompositionPresetRecord: ...
@@ -25,7 +25,17 @@ class SequentialAgentRunCompositionPresetStore(Protocol):
         self,
         *,
         preset_id: str,
-        document: SequentialAgentRunCompositionPresetDocument,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
+        revision: str,
+        timestamp: str,
+    ) -> SequentialAgentRunCompositionPresetRecord: ...
+
+    def replace_family(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
         revision: str,
         timestamp: str,
     ) -> SequentialAgentRunCompositionPresetRecord: ...

@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import base64
+from collections.abc import Iterable
+from pathlib import Path
+
+from branespace.app.services.plugin_views.catalog import (
+    PluginViewAssetNotFound,
+    PluginViewCatalogUnavailable,
+    activated_plugin_view_type_value,
+    list_activated_plugin_view_types,
+    read_activated_plugin_view_asset,
+)
+from branespace.surfaces.http.features.plugin_views.contracts import (
+    PluginViewAssetProjection,
+    PluginViewEndpointNotFound,
+    PluginViewEndpointUnavailable,
+    PluginViewTypeCatalogProjection,
+)
+
+
+class AppPluginViewEndpoint:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+    ) -> None:
+        self._app_home = Path(app_home)
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def list_view_types(self) -> PluginViewTypeCatalogProjection:
+        try:
+            views = list_activated_plugin_view_types(
+                app_home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+            )
+        except PluginViewCatalogUnavailable as exc:
+            raise PluginViewEndpointUnavailable(str(exc)) from None
+        return PluginViewTypeCatalogProjection(
+            view_types=tuple(activated_plugin_view_type_value(view) for view in views)
+        )
+
+    def read_asset(
+        self,
+        *,
+        declaring_plugin_id: str,
+        plugin_version: str,
+        view_type_id: str,
+        declaration_digest: str,
+        manifest_digest: str,
+        activation_lifecycle_revision: int,
+        runtime_artifact_revision: str,
+        asset_role: str,
+        path: str,
+        size_bytes: int,
+        content_digest: str,
+    ) -> PluginViewAssetProjection:
+        try:
+            result = read_activated_plugin_view_asset(
+                app_home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                declaring_plugin_id=declaring_plugin_id,
+                plugin_version=plugin_version,
+                view_type_id=view_type_id,
+                declaration_digest=declaration_digest,
+                manifest_digest=manifest_digest,
+                activation_lifecycle_revision=activation_lifecycle_revision,
+                runtime_artifact_revision=runtime_artifact_revision,
+                asset_role=asset_role,
+                path=path,
+                size_bytes=size_bytes,
+                content_digest=content_digest,
+            )
+        except PluginViewAssetNotFound as exc:
+            raise PluginViewEndpointNotFound(str(exc)) from None
+        except PluginViewCatalogUnavailable as exc:
+            raise PluginViewEndpointUnavailable(str(exc)) from None
+        return PluginViewAssetProjection(
+            declaring_plugin_id=result.view.declaring_plugin_id,
+            plugin_version=result.view.plugin_version,
+            view_type_id=result.view.view_type_id,
+            declaration_digest=result.view.declaration_digest,
+            manifest_digest=result.view.manifest_digest,
+            activation_lifecycle_revision=result.view.activation_lifecycle_revision,
+            runtime_artifact_revision=result.view.runtime_artifact_revision,
+            asset_role=result.asset.role,
+            path=result.asset.path,
+            size_bytes=result.asset.size_bytes,
+            content_digest=result.asset.content_digest,
+            bytes_base64=base64.b64encode(result.content).decode("ascii"),
+        )

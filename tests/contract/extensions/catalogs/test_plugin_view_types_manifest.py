@@ -1,0 +1,389 @@
+from __future__ import annotations
+
+import unittest
+
+from branespace.kernel.domain.extensions.plugin_views import ViewRecordOperation
+from branespace.kernel.domain.extensions.plugins import (
+    PluginManifest,
+    PluginManifestValidationError,
+)
+from branespace.kernel.services.plugins.activation import (
+    manifest_contract_digest,
+    manifest_contract_payload,
+)
+
+
+class PluginViewTypesManifestTests(unittest.TestCase):
+    def test_source_manifest_accepts_closed_view_type(self) -> None:
+        manifest = PluginManifest.from_source_mapping(manifest_data(view_types=[valid_view_type()]))
+
+        self.assertEqual(len(manifest.view_types), 1)
+        declaration = manifest.view_types[0]
+        self.assertEqual(declaration.view_type_id, "fixture.entries.view.v1")
+        self.assertEqual(declaration.script_path, "web/entries.js")
+        self.assertEqual(declaration.style_path, "web/entries.css")
+        self.assertEqual(
+            declaration.record_access[0].operations,
+            tuple(ViewRecordOperation),
+        )
+
+    def test_manifest_allows_omitted_or_explicit_empty_family(self) -> None:
+        omitted = PluginManifest.from_source_mapping(manifest_data())
+        explicit = PluginManifest.from_source_mapping(manifest_data(view_types=[]))
+
+        self.assertEqual(omitted.view_types, ())
+        self.assertEqual(explicit.view_types, ())
+        self.assertNotIn("view_types", manifest_contract_payload(omitted))
+        self.assertNotIn("view_types", manifest_contract_payload(explicit))
+        self.assertEqual(manifest_contract_digest(omitted), manifest_contract_digest(explicit))
+
+    def test_view_family_is_bound_into_manifest_digest_with_normalized_access(self) -> None:
+        without = PluginManifest.from_source_mapping(manifest_data())
+        with_view = PluginManifest.from_source_mapping(
+            manifest_data(view_types=[valid_view_type()])
+        )
+        reordered_value = valid_view_type()
+        reordered_value["record_access"] = [
+            {
+                "record_type_id": "fixture.entry.v1",
+                "operations": list(reversed(valid_operations())),
+            }
+        ]
+        reordered = PluginManifest.from_source_mapping(manifest_data(view_types=[reordered_value]))
+        changed_value = valid_view_type()
+        changed_value["title"] = "Entry workspace"
+        changed = PluginManifest.from_source_mapping(manifest_data(view_types=[changed_value]))
+
+        payload = manifest_contract_payload(with_view)["view_types"][0]
+        self.assertEqual(payload["view_type_id"], "fixture.entries.view.v1")
+        self.assertEqual(payload["record_access"][0]["operations"], valid_operations())
+        self.assertNotEqual(manifest_contract_digest(without), manifest_contract_digest(with_view))
+        self.assertEqual(manifest_contract_digest(with_view), manifest_contract_digest(reordered))
+        self.assertNotEqual(manifest_contract_digest(with_view), manifest_contract_digest(changed))
+
+    def test_manifest_rejects_unknown_or_missing_closed_fields(self) -> None:
+        unknown_view = {**valid_view_type(), "route": "/entries"}
+        missing_view = valid_view_type()
+        missing_view.pop("script_path")
+        unknown_access = valid_view_type()
+        unknown_access["record_access"] = [
+            {
+                "record_type_id": "fixture.entry.v1",
+                "operations": ["query"],
+                "permission": "all",
+            }
+        ]
+        missing_access = valid_view_type()
+        missing_access["record_access"] = [{"record_type_id": "fixture.entry.v1"}]
+
+        for declaration in (unknown_view, missing_view, unknown_access, missing_access):
+            with (
+                self.subTest(declaration=declaration),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_manifest_bounds_and_uniquely_identifies_view_types(self) -> None:
+        too_many = [
+            {
+                **valid_view_type(),
+                "view_type_id": f"fixture.entries.view_{index}.v1",
+            }
+            for index in range(17)
+        ]
+
+        with self.assertRaisesRegex(PluginManifestValidationError, "more than 16"):
+            PluginManifest.from_source_mapping(manifest_data(view_types=too_many))
+        with self.assertRaisesRegex(PluginManifestValidationError, "view_type_id"):
+            PluginManifest.from_source_mapping(
+                manifest_data(view_types=[valid_view_type(), valid_view_type()])
+            )
+
+    def test_manifest_rejects_invalid_record_access_lists(self) -> None:
+        invalid_access_lists = (
+            [
+                {
+                    "record_type_id": f"fixture.entry_{index}.v1",
+                    "operations": ["query"],
+                }
+                for index in range(9)
+            ],
+            [valid_record_access(), valid_record_access()],
+            [{"record_type_id": "fixture.entry.v1", "operations": []}],
+            [
+                {
+                    "record_type_id": "fixture.entry.v1",
+                    "operations": ["query", "query"],
+                }
+            ],
+            [
+                {
+                    "record_type_id": "fixture.entry.v1",
+                    "operations": ["mutate"],
+                }
+            ],
+        )
+
+        for record_access in invalid_access_lists:
+            declaration = {**valid_view_type(), "record_access": record_access}
+            with (
+                self.subTest(record_access=record_access),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_record_access_must_reference_same_manifest_record_type(self) -> None:
+        declaration = valid_view_type()
+        declaration["record_access"] = [
+            {"record_type_id": "fixture.unknown.v1", "operations": ["query"]}
+        ]
+
+        with self.assertRaisesRegex(PluginManifestValidationError, "same manifest"):
+            PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_present_access_requires_matching_same_manifest_presentation(self) -> None:
+        pairs = (
+            ("present_create", "create"),
+            ("present_update", "update"),
+            ("present_delete", "delete"),
+        )
+
+        for access_operation, presentation_operation in pairs:
+            declaration = valid_view_type()
+            declaration["record_access"] = [
+                {
+                    "record_type_id": "fixture.entry.v1",
+                    "operations": [access_operation],
+                }
+            ]
+            presentations = [
+                item
+                for item in valid_presentations()
+                if item["operation"] != presentation_operation
+            ]
+            with (
+                self.subTest(operation=access_operation),
+                self.assertRaisesRegex(PluginManifestValidationError, "matching same-manifest"),
+            ):
+                PluginManifest.from_source_mapping(
+                    manifest_data(
+                        view_types=[declaration],
+                        presentations=presentations,
+                    )
+                )
+
+    def test_query_and_read_access_do_not_require_presentations(self) -> None:
+        declaration = valid_view_type()
+        declaration["record_access"] = [
+            {
+                "record_type_id": "fixture.entry.v1",
+                "operations": ["query", "read"],
+            }
+        ]
+
+        manifest = PluginManifest.from_source_mapping(
+            manifest_data(view_types=[declaration], presentations=[])
+        )
+
+        self.assertEqual(
+            manifest.view_types[0].record_access[0].operations,
+            (ViewRecordOperation.QUERY, ViewRecordOperation.READ),
+        )
+
+    def test_asset_paths_must_name_distinct_declared_runtime_artifacts(self) -> None:
+        invalid_values = (
+            {**valid_view_type(), "script_path": "web/missing.js"},
+            {**valid_view_type(), "style_path": "web/missing.css"},
+            {**valid_view_type(), "style_path": "web/entries.js"},
+            {**valid_view_type(), "style_path": None},
+        )
+
+        for declaration in invalid_values:
+            with (
+                self.subTest(declaration=declaration),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_style_asset_is_optional(self) -> None:
+        declaration = valid_view_type()
+        declaration.pop("style_path")
+
+        manifest = PluginManifest.from_mapping(
+            manifest_data(
+                view_types=[declaration],
+                runtime_artifacts=["web/entries.js"],
+            )
+        )
+
+        self.assertIsNone(manifest.view_types[0].style_path)
+        self.assertNotIn(
+            "style_path",
+            manifest_contract_payload(manifest)["view_types"][0],
+        )
+
+    def test_manifest_bounds_plain_text(self) -> None:
+        invalid_values = (
+            {**valid_view_type(), "title": "x" * 129},
+            {**valid_view_type(), "description": "x" * 1_025},
+            {**valid_view_type(), "title": " Padded "},
+            {**valid_view_type(), "description": "line one\nline two"},
+        )
+
+        for declaration in invalid_values:
+            with (
+                self.subTest(declaration=declaration),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_activation_allows_empty_entrypoint_only_for_exact_view_asset_set(self) -> None:
+        manifest = PluginManifest.from_mapping(manifest_data(view_types=[valid_view_type()]))
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(len(manifest.view_types), 1)
+
+        with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints"):
+            PluginManifest.from_mapping(
+                manifest_data(
+                    view_types=[valid_view_type()],
+                    runtime_artifacts=[
+                        "web/entries.js",
+                        "web/entries.css",
+                        "runtime.py",
+                    ],
+                )
+            )
+
+
+def manifest_data(
+    *,
+    view_types: list[dict[str, object]] | None = None,
+    presentations: list[dict[str, object]] | None = None,
+    runtime_artifacts: list[str] | None = None,
+) -> dict[str, object]:
+    data: dict[str, object] = {
+        "id": "ai.branespace.fixture.views",
+        "name": "Fixture Views",
+        "version": "0.1.0",
+        "type": "feature",
+        "entrypoints": {},
+        "capabilities": {"provides": [], "requires": []},
+        "brane_types": ["fixture.entry", "fixture.entry_version"],
+        "relation_types": ["fixture.entry.has_version", "fixture.entry.has_content"],
+        "event_types": [
+            "fixture.entry.created",
+            "fixture.entry.replaced",
+            "fixture.entry.tombstoned",
+        ],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+        "domain_record_types": [valid_domain_record_type()],
+        "domain_record_presentations": (
+            valid_presentations() if presentations is None else presentations
+        ),
+    }
+    if view_types is not None:
+        data["view_types"] = view_types
+        if view_types or runtime_artifacts is not None:
+            data["runtime_artifacts"] = (
+                ["web/entries.js", "web/entries.css"]
+                if runtime_artifacts is None
+                else runtime_artifacts
+            )
+    elif runtime_artifacts is not None:
+        data["runtime_artifacts"] = runtime_artifacts
+    return data
+
+
+def valid_domain_record_type() -> dict[str, object]:
+    return {
+        "record_type_id": "fixture.entry.v1",
+        "stable_brane_type": "fixture.entry",
+        "version_brane_type": "fixture.entry_version",
+        "has_version_relation_type": "fixture.entry.has_version",
+        "version_content_relation_type": "fixture.entry.has_content",
+        "created_event_type": "fixture.entry.created",
+        "replaced_event_type": "fixture.entry.replaced",
+        "tombstoned_event_type": "fixture.entry.tombstoned",
+        "record_schema_id": "fixture.entry.schema.v1",
+        "record_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 160},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+        "display": {"label_field": "/name", "summary_fields": []},
+        "semantic_fields": ["/name"],
+    }
+
+
+def valid_presentations() -> list[dict[str, object]]:
+    field = {"name": "name", "label": "Name", "control": "text"}
+    return [
+        {
+            "id": "fixture.entry.presentation.create.v1",
+            "domain_record_type_id": "fixture.entry.v1",
+            "operation": "create",
+            "title": "Create entry",
+            "description": "Create one entry.",
+            "fields": [field],
+            "action_label": "Create entry",
+        },
+        {
+            "id": "fixture.entry.presentation.read.v1",
+            "domain_record_type_id": "fixture.entry.v1",
+            "operation": "read",
+            "title": "Entry details",
+            "description": "Review one entry.",
+            "fields": [field],
+        },
+        {
+            "id": "fixture.entry.presentation.update.v1",
+            "domain_record_type_id": "fixture.entry.v1",
+            "operation": "update",
+            "title": "Update entry",
+            "description": "Replace one entry.",
+            "fields": [field],
+            "action_label": "Save entry",
+        },
+        {
+            "id": "fixture.entry.presentation.delete.v1",
+            "domain_record_type_id": "fixture.entry.v1",
+            "operation": "delete",
+            "title": "Remove entry",
+            "description": "Remove one entry from active results.",
+            "action_label": "Remove entry",
+            "confirmation": "Remove this entry from active results?",
+        },
+    ]
+
+
+def valid_operations() -> list[str]:
+    return [operation.value for operation in ViewRecordOperation]
+
+
+def valid_record_access() -> dict[str, object]:
+    return {
+        "record_type_id": "fixture.entry.v1",
+        "operations": valid_operations(),
+    }
+
+
+def valid_view_type() -> dict[str, object]:
+    return {
+        "view_type_id": "fixture.entries.view.v1",
+        "title": "Fixture entries",
+        "description": "Browse entries and open trusted record forms.",
+        "script_path": "web/entries.js",
+        "style_path": "web/entries.css",
+        "record_access": [valid_record_access()],
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

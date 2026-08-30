@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 const WORKSPACE = css("workspace.css");
 const PRODUCT_SURFACE = css("product-surface.css");
 const THEMES = css("themes.css");
+const UI_PRIMITIVES = css("ui-primitives.css");
 
 describe("Workspace theme contract", () => {
   test("uses semantic disabled colors instead of fading workspace controls", () => {
@@ -47,6 +48,49 @@ describe("Workspace theme contract", () => {
     );
   });
 
+  test("keeps overflow navigation on the shared theme control contract", () => {
+    const navigation = ruleBody(
+      PRODUCT_SURFACE,
+      ".product-toolbar-tabs .workspace-tab-scroll",
+    );
+
+    expect(navigation).toContain("color: var(--shell-text)");
+    expect(navigation).toContain("border-color: var(--shell-border)");
+    expect(navigation).toContain("background: var(--shell-control-bg)");
+    expect(navigation).not.toMatch(/#|rgba?\(/);
+  });
+
+  test("keeps approval attention persistent and semantic across themes", () => {
+    const attention = ruleBody(WORKSPACE, ".workspace-tab__attention");
+
+    expect(attention).toContain("color: var(--shell-warn)");
+    expect(attention).toContain("border: 1px solid var(--shell-warn)");
+    expect(attention).toContain("background: var(--shell-warn-bg)");
+    expect(attention).not.toMatch(/#|rgba?\(/);
+  });
+
+  test("keeps portaled notifications on the document-level theme contract", () => {
+    const toast = ruleBody(WORKSPACE, ".workspace-toast");
+    const close = ruleBody(WORKSPACE, ".workspace-toast__close");
+    const closeHover = ruleBody(WORKSPACE, ".workspace-toast__close:hover");
+    const closeFocus = ruleBody(
+      WORKSPACE,
+      ".workspace-toast__close:focus-visible",
+    );
+
+    expect(toast).toContain("color: var(--shell-text)");
+    expect(toast).toContain("var(--shell-panel)");
+    expect(toast).toContain("var(--shell-border)");
+    expect(toast).toContain("box-shadow: var(--shell-shadow)");
+    expect(close).toContain("color: var(--shell-muted)");
+    expect(close).toContain("border: 1px solid var(--shell-border)");
+    expect(close).toContain("background: var(--shell-control-bg)");
+    expect(closeHover).toContain("color: var(--shell-text)");
+    expect(closeHover).toContain("background: var(--shell-control-hover)");
+    expect(closeFocus).toContain("outline: 2px solid var(--shell-focus)");
+    expect(`${toast}\n${close}\n${closeHover}`).not.toContain("--workspace-");
+  });
+
   test("includes the utility menu in the Windows 98 surface contract", () => {
     const utilityAction = ruleBody(
       THEMES,
@@ -59,6 +103,33 @@ describe("Workspace theme contract", () => {
     expect(utilityAction).toContain("color: #000000");
     expect(utilityAction).toContain("background: transparent");
     expect(utilityAction).toContain("backdrop-filter: none");
+  });
+
+  test("uses shared semantic action pairs throughout archived conversations", () => {
+    const archiveAction = ruleBody(
+      WORKSPACE,
+      ".workspace-archive-dialog__item-actions > .ui-action",
+    );
+    const confirmation = ruleBody(
+      WORKSPACE,
+      ".workspace-archive-dialog__confirmation",
+    );
+    const confirmationTitle = ruleBody(
+      WORKSPACE,
+      ".workspace-archive-dialog__confirmation h4",
+    );
+
+    expect(archiveAction).not.toMatch(/\b(?:color|background|border-color)\s*:/);
+    expect(ruleBody(UI_PRIMITIVES, ".ui-action--primary")).toContain(
+      "var(--shell-on-accent)",
+    );
+    expect(ruleBody(UI_PRIMITIVES, ".ui-action--danger")).toContain(
+      "var(--shell-on-danger)",
+    );
+    expect(confirmation).toContain("border: 1px solid var(--shell-fail)");
+    expect(confirmation).toContain("background: var(--shell-fail-bg)");
+    expect(confirmationTitle).toContain("color: var(--shell-fail)");
+    expect(WORKSPACE).not.toMatch(/#(?:ffd9d9|9b2938|7fe3e5|67cda4)\b/i);
   });
 });
 

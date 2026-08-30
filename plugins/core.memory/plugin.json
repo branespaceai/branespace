@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.memory",
   "name": "Core Memory Contracts",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -210,6 +210,199 @@
                 "enum": [
                   "activated",
                   "already_active"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "memory.items.query.v1",
+        "capability_name": "memory.items.query",
+        "semantic_profile": {
+          "profile_id": "memory.items.query.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# memory.items.query.semantics.v1\n\n- Effect: one exact active Memory provider reads a bounded page of its current privately retained memory items for an authenticated local management surface.\n- Request: limit bounds one page; optional search is provider-interpreted text matching; optional cursor is opaque provider continuation state.\n- Response: items expose private memory text and stable provider-owned identities only to the authorized local caller; order and cursor construction are provider-owned.\n- Ownership: Core validates and transports the bounded contract but never queries, indexes, logs, persists, or interprets private Memory content.\n- Database: the host exposes a sealed read-only own-plugin database facet for this exact provider and contract.\n- Failure: invalid input or output, provider drift, denial, unavailable storage, or stale/invalid cursor is not a successful page.\n- Authority: this dedicated high-risk management contract is excluded from generic capability invocation."
+        },
+        "request_schema": {
+          "schema_id": "memory.items.query.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50
+              },
+              "search": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "unpadded": true
+              }
+            },
+            "required": [
+              "schema_version",
+              "limit"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "memory.items.query.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "memory_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "memory_scope_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "retained_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    }
+                  },
+                  "required": [
+                    "memory_id",
+                    "memory_scope_id",
+                    "revision",
+                    "retained_sequence",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 50
+              },
+              "next_cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "unpadded": true
+              }
+            },
+            "required": [
+              "schema_version",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "memory.item.forget.v1",
+        "capability_name": "memory.item.forget",
+        "semantic_profile": {
+          "profile_id": "memory.item.forget.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# memory.item.forget.semantics.v1\n\n- Effect: one exact active Memory provider durably excludes one exact current memory revision from future active recall.\n- Request: action_id is a canonical lowercase hyphenated UUID string and the provider idempotency key; memory_id and memory_scope_id identify the private item; expected_revision prevents forgetting a changed item.\n- Outcomes: forgotten means the exclusion committed; already_forgotten is an idempotent replay or prior exclusion; not_found reveals no item; revision_conflict means the current revision differs; revectorization_in_progress means the provider refused to race an active rebuild.\n- Retention: forgetting is logical removal from active Memory and does not claim forensic erasure of historical private database pages, backups, or storage media.\n- Ownership: the Memory provider owns private lookup, lifecycle mutation, vector exclusion, and idempotency evidence; Core persists no item content or private lifecycle mirror.\n- Database: the host exposes a sealed write own-plugin database facet for this exact provider and contract.\n- Failure: denial, provider drift, invalid input or output, rollback, or uncertain commit is not converted to a successful outcome or retried automatically.\n- Authority: this dedicated high-risk management contract is excluded from generic capability invocation."
+        },
+        "request_schema": {
+          "schema_id": "memory.item.forget.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "action_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "memory_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "memory_scope_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "expected_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "schema_version",
+              "action_id",
+              "memory_id",
+              "memory_scope_id",
+              "expected_revision"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "memory.item.forget.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "forgotten",
+                  "already_forgotten",
+                  "not_found",
+                  "revision_conflict",
+                  "revectorization_in_progress"
                 ]
               }
             },

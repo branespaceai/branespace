@@ -1,3 +1,10 @@
+/* Semantic Shell color contract.
+ *
+ * Component styles consume these paired roles; they do not invent foreground
+ * and background colors. User-selectable values live in themes.css and are
+ * applied by the nearest data-theme attribute. The values here are safe light
+ * fallbacks for non-product and pre-bootstrap surfaces.
+ */
 :root {
   color-scheme: light;
   --shell-font-sans:
@@ -31,8 +38,21 @@
   --shell-warn-bg: #fff5db;
   --shell-fail: #b42318;
   --shell-fail-bg: #fff0ed;
+  --shell-danger: #a42b23;
+  --shell-on-danger: #ffffff;
   --shell-focus: #1d5fd1;
   --shell-shadow: 0 12px 32px rgba(21, 23, 26, 0.08);
+  --shell-tooltip-text: #f6fbfc;
+  --shell-tooltip-bg: #222b30;
+  --shell-tooltip-border: #3d4c54;
+  --shell-menu-text: #182b34;
+  --shell-menu-muted: #5f7481;
+  --shell-menu-bg: #fcfeff;
+  --shell-menu-border: #c5d3d9;
+  --shell-menu-hover-text: #15232c;
+  --shell-menu-hover-bg: #e6f3f5;
+  --shell-code-text: #adbac7;
+  --shell-code-bg: #22272e;
 }
 
 * {

@@ -1,0 +1,466 @@
+import type {
+  PluginViewAssetBytes,
+  PluginViewAssetDescriptor,
+  PluginViewAssetRole,
+  PluginViewOperations,
+  PluginViewRecordAccess,
+  PluginViewRecordOperation,
+  PluginViewTypeCatalog,
+  PluginViewTypeDescriptor,
+} from "../contracts/pluginViews";
+import type { TrustedRouteClient } from "./trustedRouteClient";
+
+const MAX_RESPONSE_BYTES = 8 * 1_024 * 1_024;
+// ADR-153 caps declarations at sixteen per manifest; Core's activated catalog
+// is independently bounded across all installed plugin releases.
+const MAX_VIEW_TYPES = 512;
+const MAX_RECORD_TYPES = 8;
+const MAX_ASSETS = 2;
+const MAX_SCRIPT_BYTES = 4 * 1_024 * 1_024;
+const MAX_STYLE_BYTES = 1 * 1_024 * 1_024;
+const MAX_PATH_LENGTH = 1_024;
+const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
+const VIEW_TYPE_ID = /^[a-z0-9](?:[a-z0-9.]{0,254})$/;
+const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/;
+const ASSET_ROLES = new Set<PluginViewAssetRole>(["script", "style"]);
+const RECORD_OPERATIONS = new Set<PluginViewRecordOperation>([
+  "query",
+  "read",
+  "present_create",
+  "present_update",
+  "present_delete",
+]);
+
+export function createPluginViewOperations(
+  client: TrustedRouteClient,
+): PluginViewOperations {
+  let currentViews = new Map<string, PluginViewTypeDescriptor>();
+
+  const operations: PluginViewOperations = {
+    async listPluginViewTypes(options = {}): Promise<PluginViewTypeCatalog> {
+      const response = await client.get("/api/v1/plugin-view-types", {
+        signal: options.signal,
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+      const catalog = parseCatalog(response);
+      currentViews = new Map(
+        catalog.viewTypes.map((view) => [viewKey(view), view]),
+      );
+      return catalog;
+    },
+
+    async readPluginViewAsset(options): Promise<PluginViewAssetBytes> {
+      const view = requireCurrentView(options.view, currentViews);
+      const asset = view.assets.find(
+        (candidate) =>
+          candidate.role === options.asset.role &&
+          candidate.path === options.asset.path,
+      );
+      if (asset === undefined || !sameAsset(asset, options.asset)) {
+        throw new TypeError("Plugin view asset is not in the current catalog.");
+      }
+      const response = await client.post("/api/v1/plugin-view-assets/read", {
+        body: {
+          declaring_plugin_id: view.declaringPluginId,
+          plugin_version: view.pluginVersion,
+          view_type_id: view.viewTypeId,
+          declaration_digest: view.declarationDigest,
+          manifest_digest: view.manifestDigest,
+          activation_lifecycle_revision: view.activationLifecycleRevision,
+          runtime_artifact_revision: view.runtimeArtifactRevision,
+          asset_role: asset.role,
+          path: asset.path,
+          size_bytes: asset.sizeBytes,
+          content_digest: asset.contentDigest,
+        },
+        signal: options.signal,
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+      return parseAssetResponse(response, view, asset);
+    },
+  };
+  return Object.freeze(operations);
+}
+
+function parseCatalog(value: unknown): PluginViewTypeCatalog {
+  const record = requireRecord(value, "Plugin view catalog");
+  requireKeys(record, ["schema_version", "view_types"]);
+  if (record.schema_version !== 1) {
+    throw new TypeError("Plugin view catalog schema version is unsupported.");
+  }
+  const viewTypes = requireArray(
+    record.view_types,
+    MAX_VIEW_TYPES,
+    "Plugin view types",
+  ).map(parseViewType);
+  requireUnique(
+    viewTypes.map((view) => viewKey(view)),
+    "Plugin view catalog contains duplicate identities.",
+  );
+  return { schemaVersion: 1, viewTypes };
+}
+
+function parseViewType(value: unknown): PluginViewTypeDescriptor {
+  const record = requireRecord(value, "Plugin view type");
+  requireKeys(record, [
+    "declaring_plugin_id",
+    "plugin_name",
+    "plugin_version",
+    "view_type_id",
+    "title",
+    "description",
+    "declaration_digest",
+    "manifest_digest",
+    "activation_lifecycle_revision",
+    "runtime_artifact_revision",
+    "assets",
+    "record_access",
+  ]);
+  const assets = requireArray(record.assets, MAX_ASSETS, "Plugin view assets")
+    .map(parseAssetDescriptor);
+  requireUnique(
+    assets.map((asset) => asset.role),
+    "Plugin view contains duplicate asset roles.",
+  );
+  if (assets.filter((asset) => asset.role === "script").length !== 1) {
+    throw new TypeError("Plugin view must contain exactly one script asset.");
+  }
+  const recordAccess = requireArray(
+    record.record_access,
+    MAX_RECORD_TYPES,
+    "Plugin view record access",
+  ).map(parseRecordAccess);
+  requireUnique(
+    recordAccess.map((access) => access.recordTypeId),
+    "Plugin view contains duplicate record access.",
+  );
+  return {
+    declaringPluginId: requireRouteId(
+      record.declaring_plugin_id,
+      "Plugin identity",
+    ),
+    pluginName: requireUnpaddedUtf8Text(record.plugin_name, 1, 128, "Plugin name"),
+    pluginVersion: requireUnpaddedUtf8Text(
+      record.plugin_version,
+      1,
+      128,
+      "Plugin version",
+    ),
+    viewTypeId: requireMatchingText(
+      record.view_type_id,
+      VIEW_TYPE_ID,
+      "Plugin view identity",
+    ),
+    title: requireUnpaddedUtf8Text(record.title, 1, 128, "Plugin view title"),
+    description: requireUnpaddedUtf8Text(
+      record.description,
+      1,
+      1_024,
+      "Plugin view description",
+    ),
+    declarationDigest: requireDigest(
+      record.declaration_digest,
+      "Plugin view declaration digest",
+    ),
+    manifestDigest: requireDigest(record.manifest_digest, "Plugin manifest digest"),
+    activationLifecycleRevision: requireInteger(
+      record.activation_lifecycle_revision,
+      1,
+      Number.MAX_SAFE_INTEGER,
+      "Plugin activation lifecycle revision",
+    ),
+    runtimeArtifactRevision: requireDigest(
+      record.runtime_artifact_revision,
+      "Plugin runtime artifact revision",
+    ),
+    assets,
+    recordAccess,
+  };
+}
+
+function parseAssetDescriptor(value: unknown): PluginViewAssetDescriptor {
+  const record = requireRecord(value, "Plugin view asset");
+  requireKeys(record, ["role", "path", "size_bytes", "content_digest"]);
+  const role = requireEnum(record.role, ASSET_ROLES, "Plugin view asset role");
+  const maximum = role === "script" ? MAX_SCRIPT_BYTES : MAX_STYLE_BYTES;
+  return {
+    role,
+    path: requireAssetPath(record.path),
+    sizeBytes: requireInteger(
+      record.size_bytes,
+      1,
+      maximum,
+      "Plugin view asset size",
+    ),
+    contentDigest: requireDigest(
+      record.content_digest,
+      "Plugin view asset digest",
+    ),
+  };
+}
+
+function parseRecordAccess(value: unknown): PluginViewRecordAccess {
+  const record = requireRecord(value, "Plugin view record access");
+  requireKeys(record, ["record_type_id", "declaration_digest", "operations"]);
+  const recordOperations = requireArray(
+    record.operations,
+    RECORD_OPERATIONS.size,
+    "Plugin view record operations",
+  ).map((operation) =>
+    requireEnum(operation, RECORD_OPERATIONS, "Plugin view record operation")
+  );
+  if (recordOperations.length === 0) {
+    throw new TypeError("Plugin view record operations are empty.");
+  }
+  requireUnique(
+    recordOperations,
+    "Plugin view record operations contain duplicates.",
+  );
+  return {
+    recordTypeId: requireRouteId(record.record_type_id, "Record type identity"),
+    declarationDigest: requireDigest(
+      record.declaration_digest,
+      "Record declaration digest",
+    ),
+    operations: recordOperations,
+  };
+}
+
+function parseAssetResponse(
+  value: unknown,
+  view: PluginViewTypeDescriptor,
+  asset: PluginViewAssetDescriptor,
+): PluginViewAssetBytes {
+  const record = requireRecord(value, "Plugin view asset response");
+  requireKeys(record, [
+    "schema_version",
+    "declaring_plugin_id",
+    "plugin_version",
+    "view_type_id",
+    "declaration_digest",
+    "manifest_digest",
+    "activation_lifecycle_revision",
+    "runtime_artifact_revision",
+    "asset_role",
+    "path",
+    "size_bytes",
+    "content_digest",
+    "encoding",
+    "bytes_base64",
+  ]);
+  if (
+    record.schema_version !== 1 ||
+    record.declaring_plugin_id !== view.declaringPluginId ||
+    record.plugin_version !== view.pluginVersion ||
+    record.view_type_id !== view.viewTypeId ||
+    record.declaration_digest !== view.declarationDigest ||
+    record.manifest_digest !== view.manifestDigest ||
+    record.activation_lifecycle_revision !== view.activationLifecycleRevision ||
+    record.runtime_artifact_revision !== view.runtimeArtifactRevision ||
+    record.asset_role !== asset.role ||
+    record.path !== asset.path ||
+    record.size_bytes !== asset.sizeBytes ||
+    record.content_digest !== asset.contentDigest ||
+    record.encoding !== "base64"
+  ) {
+    throw new TypeError("Plugin view asset response coordinate is inconsistent.");
+  }
+  const bytesBase64 = requireBase64(record.bytes_base64, asset.sizeBytes);
+  return { view, asset, bytesBase64 };
+}
+
+function requireCurrentView(
+  requested: PluginViewTypeDescriptor,
+  current: ReadonlyMap<string, PluginViewTypeDescriptor>,
+): PluginViewTypeDescriptor {
+  const observed = current.get(viewKey(requested));
+  if (observed === undefined || !sameViewCoordinate(observed, requested)) {
+    throw new TypeError("Plugin view is not in the current activated catalog.");
+  }
+  return observed;
+}
+
+export function samePluginViewCoordinate(
+  left: PluginViewTypeDescriptor,
+  right: PluginViewTypeDescriptor,
+): boolean {
+  return sameViewCoordinate(left, right);
+}
+
+function sameViewCoordinate(
+  left: PluginViewTypeDescriptor,
+  right: PluginViewTypeDescriptor,
+): boolean {
+  return (
+    left.declaringPluginId === right.declaringPluginId &&
+    left.pluginVersion === right.pluginVersion &&
+    left.viewTypeId === right.viewTypeId &&
+    left.declarationDigest === right.declarationDigest &&
+    left.manifestDigest === right.manifestDigest &&
+    left.activationLifecycleRevision === right.activationLifecycleRevision &&
+    left.runtimeArtifactRevision === right.runtimeArtifactRevision &&
+    left.assets.length === right.assets.length &&
+    left.assets.every((asset, index) => sameAsset(asset, right.assets[index])) &&
+    left.recordAccess.length === right.recordAccess.length &&
+    left.recordAccess.every((access, index) => {
+      const other = right.recordAccess[index];
+      return other !== undefined &&
+        access.recordTypeId === other.recordTypeId &&
+        access.declarationDigest === other.declarationDigest &&
+        access.operations.length === other.operations.length &&
+        access.operations.every((operation, operationIndex) =>
+          operation === other.operations[operationIndex]
+        );
+    })
+  );
+}
+
+function sameAsset(
+  left: PluginViewAssetDescriptor,
+  right: PluginViewAssetDescriptor | undefined,
+): boolean {
+  return right !== undefined &&
+    left.role === right.role &&
+    left.path === right.path &&
+    left.sizeBytes === right.sizeBytes &&
+    left.contentDigest === right.contentDigest;
+}
+
+function viewKey(view: Pick<PluginViewTypeDescriptor, "declaringPluginId" | "viewTypeId">): string {
+  return JSON.stringify([view.declaringPluginId, view.viewTypeId]);
+}
+
+function requireAssetPath(value: unknown): string {
+  const path = requireUnpaddedUtf8Text(value, 1, MAX_PATH_LENGTH, "Plugin view asset path");
+  if (
+    path.startsWith("/") ||
+    path.includes("\\") ||
+    path.split("/").some((segment) => segment.length === 0 || segment === "." || segment === "..")
+  ) {
+    throw new TypeError("Plugin view asset path is invalid.");
+  }
+  return path;
+}
+
+function requireBase64(value: unknown, expectedBytes: number): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > Math.ceil(expectedBytes / 3) * 4) {
+    throw new TypeError("Plugin view asset bytes are invalid.");
+  }
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    throw new TypeError("Plugin view asset bytes are invalid.");
+  }
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const decodedLength = (value.length / 4) * 3 - padding;
+  if (decodedLength !== expectedBytes) {
+    throw new TypeError("Plugin view asset byte length is inconsistent.");
+  }
+  return value;
+}
+
+function requireRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireKeys(record: Record<string, unknown>, required: readonly string[]): void {
+  const allowed = new Set(required);
+  if (
+    !required.every((key) => Object.hasOwn(record, key)) ||
+    Object.keys(record).some((key) => !allowed.has(key))
+  ) {
+    throw new TypeError("Plugin view response shape is invalid.");
+  }
+}
+
+function requireArray(value: unknown, maximum: number, label: string): readonly unknown[] {
+  if (!Array.isArray(value) || value.length > maximum) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
+}
+
+function requireUnique(values: readonly string[], message: string): void {
+  if (new Set(values).size !== values.length) throw new TypeError(message);
+}
+
+function requireRouteId(value: unknown, label: string): string {
+  return requireMatchingText(value, ROUTE_ID, label);
+}
+
+function requireDigest(value: unknown, label: string): string {
+  return requireMatchingText(value, SHA256_DIGEST, label);
+}
+
+function requireMatchingText(value: unknown, pattern: RegExp, label: string): string {
+  if (typeof value !== "string" || !pattern.test(value)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
+}
+
+function requireEnum<T extends string>(
+  value: unknown,
+  allowed: ReadonlySet<T>,
+  label: string,
+): T {
+  if (typeof value !== "string" || !allowed.has(value as T)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value as T;
+}
+
+function requireInteger(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  label: string,
+): number {
+  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value as number;
+}
+
+function requireText(value: unknown, minimum: number, maximum: number, label: string): string {
+  if (typeof value !== "string") throw new TypeError(`${label} is invalid.`);
+  const scalars = [...value];
+  if (scalars.length < minimum || scalars.length > maximum || scalars.some((character) => {
+    const codePoint = character.codePointAt(0);
+    return codePoint === undefined || (codePoint >= 0xd800 && codePoint <= 0xdfff);
+  })) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
+}
+
+function requireUtf8Text(
+  value: unknown,
+  minimumBytes: number,
+  maximumBytes: number,
+  label: string,
+): string {
+  const result = requireText(value, 1, maximumBytes, label);
+  const size = new TextEncoder().encode(result).byteLength;
+  if (
+    size < minimumBytes ||
+    size > maximumBytes ||
+    result.normalize("NFC") !== result ||
+    /[\p{C}\p{Zl}\p{Zp}]/u.test(result)
+  ) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return result;
+}
+
+function requireUnpaddedUtf8Text(
+  value: unknown,
+  minimumBytes: number,
+  maximumBytes: number,
+  label: string,
+): string {
+  const result = requireUtf8Text(value, minimumBytes, maximumBytes, label);
+  if (result.trim() !== result) throw new TypeError(`${label} is invalid.`);
+  return result;
+}

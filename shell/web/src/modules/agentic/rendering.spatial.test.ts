@@ -69,6 +69,8 @@ function completedTurn(index: number): AgentSessionTurn {
     outputMessageId: durableId("3", index),
     outputTextBlocks: [`Answer ${index}`],
     outputContentError: null,
+    outputArtifacts: [],
+    outputArtifactsError: null,
     agentRunInvocationId: durableId("4", index),
     jobId: durableId("5", index),
     runId: durableId("6", index),

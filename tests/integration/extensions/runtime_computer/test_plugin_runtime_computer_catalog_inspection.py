@@ -37,6 +37,7 @@ from tests.support.computer.runtime_mounts import (
     RESOURCE_REFERENCE_TWO,
     _declaration,
     _facet,
+    _FakeSupervisorManager,
     _inspect,
     _loading_result,
     _mount,
@@ -79,6 +80,28 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(calls, 1)
         self.assertEqual(host_facts.call_count, 2)
+
+    def test_inspection_restarts_only_a_dead_unused_ready_worker(self) -> None:
+        manager = _FakeSupervisorManager()
+        with (
+            patch(
+                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            _patched_host_facts(),
+        ):
+            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            (before,) = _inspect(catalog)
+            manager.proxies[-1].alive = False
+
+            (after,) = _inspect(catalog)
+
+        self.assertTrue(before.execution_ready)
+        self.assertTrue(after.execution_ready)
+        self.assertEqual(before.descriptor, after.descriptor)
+        self.assertEqual(manager.launch_count, 1)
+        self.assertEqual(manager.restart_count, 1)
 
     def test_runtime_mount_and_loader_composition_do_not_eagerly_resolve_resources(
         self,

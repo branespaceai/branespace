@@ -404,6 +404,12 @@ class PluginRuntimeLoadResult:
     _model_provider_account_catalog_resolvers: tuple[
         ModelProviderAccountCatalogResolverReference, ...
     ] = field(default=(), repr=False, compare=False)
+    _agent_tool_authorities: tuple[Any, ...] = field(default=(), repr=False, compare=False)
+    _agent_tool_provider_option_resolvers: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
 
     @property
     def agent_run_sequential_worker_facets(self) -> tuple[Any, ...]:
@@ -417,6 +423,14 @@ class PluginRuntimeLoadResult:
         """Private process-local catalog callbacks; inspection projections clear them."""
 
         return self._model_provider_account_catalog_resolvers
+
+    @property
+    def agent_tool_authorities(self) -> tuple[Any, ...]:
+        return self._agent_tool_authorities
+
+    @property
+    def agent_tool_provider_option_resolvers(self) -> tuple[Any, ...]:
+        return self._agent_tool_provider_option_resolvers
 
 
 @dataclass(frozen=True)

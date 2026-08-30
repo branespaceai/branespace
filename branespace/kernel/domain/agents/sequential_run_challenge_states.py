@@ -9,6 +9,9 @@ from typing import Any, final
 
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sequential_computer_execution_authority import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
@@ -79,6 +82,7 @@ __all__ = (
     "SequentialRunApprovalDecisionResult",
     "SequentialRunSupervisedChallenge",
     "approve_sequential_run_challenge",
+    "approve_sequential_run_challenge_without_effect_delegation",
     "consume_sequential_run_challenge",
     "decide_sequential_run_challenge_cli",
     "decide_sequential_run_challenge_verified_web",
@@ -325,7 +329,13 @@ def validate_sequential_run_supervised_challenge_payload(
         raise SequentialRunChallengeValidationError(
             "challenge fingerprint does not match plan commitment."
         )
-    literal("request_schema_id", payload["request_schema_id"], AGENT_RUN_REQUEST_SCHEMA_ID)
+    if payload["request_schema_id"] not in {
+        AGENT_RUN_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    }:
+        raise SequentialRunChallengeValidationError("request_schema_id is unsupported.")
     integer(
         "computer_allowance",
         payload["computer_allowance"],
@@ -566,6 +576,43 @@ def approve_sequential_run_challenge(
         decision=decision,
         approval_phrase=approval_phrase,
         transitioned_at=transitioned_at,
+    )
+
+
+def approve_sequential_run_challenge_without_effect_delegation(
+    challenge: SequentialRunSupervisedChallenge,
+    *,
+    prepare_result: SequentialRunPrepareResult,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge:
+    """Approve only a Web Run whose every effect still requires one-use approval."""
+
+    current = _require_state(challenge, SequentialRunSupervisedChallengeState.PREPARED)
+    validate_sequential_run_challenge_prepare_result(
+        current,
+        prepare_result=prepare_result,
+    )
+    plan = prepare_result.plan.payload
+    if (
+        plan["command_origin"] != "local.http"
+        or plan["presenter_id"] != SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
+        or plan["approval_method"] != SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
+        or plan["presenter_session_id"] is None
+        or not plan["computer_predicates"]
+        or any(
+            predicate["approval_requirement"] != "per_operation"
+            for predicate in plan["computer_predicates"]
+        )
+    ):
+        raise SequentialRunChallengeValidationError(
+            "implicit outer approval requires exact one-use approval for every effect."
+        )
+    transitioned = _active_transition_time(current, transitioned_at)
+    return _replace_challenge(
+        current,
+        state=SequentialRunSupervisedChallengeState.APPROVED.value,
+        state_changed_at=_format_time(transitioned),
+        approved_at=_format_time(transitioned),
     )
 
 

@@ -112,7 +112,7 @@ def local_model_inference_request_payload_from_text_blocks(
     normalized_blocks = tuple(input_text_blocks)
     if not normalized_blocks:
         raise ValueError(LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON)
-    if any(not isinstance(text, str) or not text.strip() for text in normalized_blocks):
+    if any(not isinstance(text, str) or not text for text in normalized_blocks):
         raise ValueError(LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON)
 
     payload = {
@@ -142,7 +142,7 @@ def local_model_inference_request_payload(
     input_text: str,
     model_id: str,
 ) -> dict[str, Any]:
-    if not isinstance(input_text, str) or not input_text.strip():
+    if not isinstance(input_text, str) or not input_text:
         raise ValueError(LOCAL_MODEL_INPUT_EMPTY_REASON)
     return local_model_inference_request_payload_from_text_blocks(
         input_text_blocks=(input_text,),

@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   createOnboardingOperations,
   OnboardingCommandRejectedError,
+  SequentialPresetCompatibilityError,
 } from "./onboardingClient";
 import type {
   TrustedRouteClient,
@@ -354,6 +355,114 @@ describe("onboarding trusted route client", () => {
         "00000000-0000-4000-8000-000000000002",
     });
   });
+
+  test("parses the current v4 preset family while retaining v1-v3 history", async () => {
+    const v1 = sequentialPreset();
+    const v2 = sequentialPresetV2();
+    const v3 = sequentialPresetV3();
+    const v4 = sequentialPresetV4();
+    const v5 = sequentialPresetV5();
+    const client: TrustedRouteClient = {
+      get: vi.fn(async () => ({
+        family: "agent.run.composition_preset.sequential_trusted_host.v1",
+        execution_profile: "agent.run.sequential.trusted_host.v1",
+        limit: 100,
+        returned_count: 5,
+        next_after_preset_id: null,
+        default: {
+          preset_id: v5.preset_id,
+          preset_revision: v5.revision,
+          set_at: "2026-08-29T00:00:00.000Z",
+        },
+        presets: [v1, v2, v3, v4, v5],
+      })),
+      post: vi.fn(),
+      postBinary: vi.fn(),
+      put: vi.fn(),
+      delete: vi.fn(),
+      postWithoutBody: vi.fn(),
+    };
+
+    const catalog = await createOnboardingOperations(
+      client,
+    ).listSequentialCompositionPresets();
+
+    expect(catalog.defaultPresetId).toBe(v5.preset_id);
+    expect(catalog.presets[0]).toMatchObject({
+      family: "agent.run.composition_preset.sequential_trusted_host.v1",
+      imageGenerationProviderId: null,
+      webSearchProviderId: null,
+    });
+    expect(catalog.presets[1]).toMatchObject({
+      family: "agent.run.composition_preset.sequential_trusted_host.v2",
+      executionProfile:
+        "agent.run.sequential.conversation_tools_trusted_host.v2",
+      imageGenerationProviderId: "ai.branespace.provider.openai.image",
+      imageGenerationProviderPluginId: "ai.branespace.provider.openai",
+      imageGenerationModelId: "gpt-image-1",
+      webSearchProviderId: "ai.branespace.provider.openai.web_search",
+      webSearchProviderPluginId: "ai.branespace.provider.openai",
+      webSearchModelId: "gpt-5.6",
+    });
+    expect(catalog.presets[2]).toMatchObject({
+      family: "agent.run.composition_preset.sequential_trusted_host.v2",
+      executionProfile:
+        "agent.run.sequential.conversation_tools_trusted_host.v3",
+      imageGenerationProviderId: "ai.branespace.provider.openai.image",
+      webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    });
+    expect(catalog.presets[3]).toMatchObject({
+      family: "agent.run.composition_preset.sequential_trusted_host.v3",
+      executionProfile:
+        "agent.run.sequential.conversation_tools_trusted_host.v4",
+      imageGenerationProviderId: "ai.branespace.provider.openai.image",
+      webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    });
+    expect(catalog.presets[4]).toMatchObject({
+      family: "agent.run.composition_preset.sequential_trusted_host.v4",
+      executionProfile:
+        "agent.run.sequential.conversation_tools_trusted_host.v4",
+      imageGenerationProviderId: "ai.branespace.provider.openai.image",
+      webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    });
+
+    vi.mocked(client.get).mockResolvedValueOnce({
+      family: "agent.run.composition_preset.sequential_trusted_host.v1",
+      execution_profile: "agent.run.sequential.trusted_host.v1",
+      limit: 100,
+      returned_count: 1,
+      next_after_preset_id: null,
+      default: null,
+      presets: [
+        {
+          ...v2,
+          image_generation_model_id: null,
+        },
+      ],
+    });
+    await expect(
+      createOnboardingOperations(client).listSequentialCompositionPresets(),
+    ).rejects.toThrow("provider binding is incomplete");
+
+    vi.mocked(client.get).mockResolvedValueOnce({
+      family: "agent.run.composition_preset.sequential_trusted_host.v1",
+      execution_profile: "agent.run.sequential.trusted_host.v1",
+      limit: 100,
+      returned_count: 1,
+      next_after_preset_id: null,
+      default: null,
+      presets: [
+        {
+          ...v4,
+          execution_profile:
+            "agent.run.sequential.conversation_tools_trusted_host.v5",
+        },
+      ],
+    });
+    await expect(
+      createOnboardingOperations(client).listSequentialCompositionPresets(),
+    ).rejects.toBeInstanceOf(SequentialPresetCompatibilityError);
+  });
 });
 
 function onboarding() {
@@ -484,5 +593,52 @@ function sequentialPreset() {
     deleted_at: null,
     availability: "available",
     availability_reason: null,
+  };
+}
+
+function sequentialPresetV2() {
+  return {
+    ...sequentialPreset(),
+    family: "agent.run.composition_preset.sequential_trusted_host.v2",
+    execution_profile:
+      "agent.run.sequential.conversation_tools_trusted_host.v2",
+    preset_id: "preset_22222222222222222222222222222222",
+    revision: "rev_22222222222222222222222222222222",
+    image_generation_provider_id: "ai.branespace.provider.openai.image",
+    image_generation_provider_plugin_id: "ai.branespace.provider.openai",
+    image_generation_model_id: "gpt-image-1",
+    web_search_provider_id: "ai.branespace.provider.openai.web_search",
+    web_search_provider_plugin_id: "ai.branespace.provider.openai",
+    web_search_model_id: "gpt-5.6",
+  };
+}
+
+function sequentialPresetV3() {
+  return {
+    ...sequentialPresetV2(),
+    execution_profile:
+      "agent.run.sequential.conversation_tools_trusted_host.v3",
+    preset_id: "preset_33333333333333333333333333333333",
+    revision: "rev_33333333333333333333333333333333",
+  };
+}
+
+function sequentialPresetV4() {
+  return {
+    ...sequentialPresetV3(),
+    family: "agent.run.composition_preset.sequential_trusted_host.v3",
+    execution_profile:
+      "agent.run.sequential.conversation_tools_trusted_host.v4",
+    preset_id: "preset_44444444444444444444444444444444",
+    revision: "rev_44444444444444444444444444444444",
+  };
+}
+
+function sequentialPresetV5() {
+  return {
+    ...sequentialPresetV4(),
+    family: "agent.run.composition_preset.sequential_trusted_host.v4",
+    preset_id: "preset_55555555555555555555555555555555",
+    revision: "rev_55555555555555555555555555555555",
   };
 }

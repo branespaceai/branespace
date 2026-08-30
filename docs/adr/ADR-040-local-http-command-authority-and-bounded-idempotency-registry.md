@@ -87,6 +87,10 @@ routing, provider work, or trace construction. No generic construction HTTP
 command, source adapter, sink, or bearer-derived construction authority is
 admitted.
 
+Amended by ADR-149 on 2026-08-29 to exclude `memory.items.query` and
+`memory.item.forget` from generic HTTP invocation and admit only their
+dedicated authority-verified, bounded, no-store Memory-manager operations.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -192,6 +196,9 @@ The generic HTTP command excludes:
   ADR-116; and
 - `memory.observe`, `memory.recall`, and `memory.revectorize`, whose private
   content, binding, disclosure, and lifecycle rules are governed by ADR-121;
+  and `memory.items.query` and `memory.item.forget`, whose private inventory,
+  logical-forget, revision, and provider-database rules are governed by
+  ADR-149;
   and
 - `computer.execute`, whose exact resource binding, critical authority,
   one-attempt effect, cancellation, and provenance are governed by ADR-122.
@@ -457,6 +464,16 @@ HTTP start and cancel consume caller-supplied keys in their separate command
 namespaces. The local CLI consumes no key and creates no registry row. A
 deterministic non-content digest in revectorization Job metadata seals the
 admitted command and binding; it is not an idempotency key.
+
+ADR-149 additionally admits dedicated authenticated Memory-item query and
+logical-forget operations. Query accepts only bounded paging and local search
+selectors and exposes one exact active provider's validated private projection.
+Forget accepts one exact item, scope, expected revision, and bounded action id;
+the provider's private transactional action record owns idempotency. Neither
+operation enters the generic HTTP capability or command-idempotency path, and
+Core persists no Memory content, private item identity, cursor, vector, score,
+or search text. An uncertain write is reconciled by bounded readback rather
+than automatic retry.
 
 ### Bounded Idempotency Registry
 

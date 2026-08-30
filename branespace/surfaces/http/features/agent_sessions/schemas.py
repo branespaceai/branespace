@@ -9,9 +9,12 @@ from .contracts import (
     AgentSessionAttachmentProjection,
     AgentSessionCorpusRevisionProjection,
     AgentSessionCreateProjection,
+    AgentSessionDeletionProjection,
     AgentSessionMutationProjection,
+    AgentSessionOutputArtifactProjection,
     AgentSessionProjection,
     AgentSessionSelectionProjection,
+    AgentSessionSequentialChallengeProjection,
     AgentSessionSummaryProjection,
     AgentSessionTurnCancellationProjection,
     AgentSessionTurnProjection,
@@ -74,6 +77,12 @@ class AgentSessionTurnSubmitRequest(BaseModel):
 
     preset_id: str = Field(min_length=1, max_length=64)
     preset_revision: str = Field(min_length=1, max_length=64)
+    sequential_preset_id: str | None = Field(default=None, min_length=1, max_length=64)
+    sequential_preset_revision: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+    )
     model_id: str | None = Field(default=None, min_length=1, max_length=255)
     goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
     attachments: list[AgentSessionAttachmentRequest] = Field(default_factory=list, max_length=8)
@@ -94,6 +103,31 @@ class AgentSessionAttachmentResponse(BaseModel):
         cls,
         value: AgentSessionAttachmentProjection,
     ) -> AgentSessionAttachmentResponse:
+        return cls(
+            position=value.position,
+            artifact_id=value.artifact_id,
+            artifact_version_id=value.artifact_version_id,
+            content_object_id=value.content_object_id,
+            display_name=value.display_name,
+            media_type=value.media_type,
+            size_bytes=value.size_bytes,
+        )
+
+
+class AgentSessionOutputArtifactResponse(BaseModel):
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionOutputArtifactProjection,
+    ) -> AgentSessionOutputArtifactResponse:
         return cls(
             position=value.position,
             artifact_id=value.artifact_id,
@@ -179,6 +213,8 @@ class AgentSessionTurnResponse(BaseModel):
     output_message_id: str | None
     output_text_blocks: list[str]
     output_content_error: str | None
+    output_artifacts: list[AgentSessionOutputArtifactResponse]
+    output_artifacts_error: str | None
     agent_run_invocation_id: str | None
     job_id: str | None
     run_id: str | None
@@ -214,6 +250,11 @@ class AgentSessionTurnResponse(BaseModel):
             output_message_id=value.output_message_id,
             output_text_blocks=list(value.output_text_blocks),
             output_content_error=value.output_content_error,
+            output_artifacts=[
+                AgentSessionOutputArtifactResponse.from_projection(item)
+                for item in value.output_artifacts
+            ],
+            output_artifacts_error=value.output_artifacts_error,
             agent_run_invocation_id=value.agent_run_invocation_id,
             job_id=value.job_id,
             run_id=value.run_id,
@@ -249,6 +290,40 @@ class AgentSessionCorpusRevisionResponse(BaseModel):
             revision=value.revision,
             changed=value.revision > after_revision,
         )
+
+
+class AgentSessionDeletionResponse(BaseModel):
+    session_id: str
+    deleted: Literal[True] = True
+    duplicate: bool
+    content_cleanup_pending: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionDeletionProjection,
+    ) -> AgentSessionDeletionResponse:
+        return cls(
+            session_id=value.session_id,
+            duplicate=value.duplicate,
+            content_cleanup_pending=value.content_cleanup_pending,
+        )
+
+
+class AgentSessionSequentialChallengeResponse(BaseModel):
+    schema_id: Literal["conversation.turn.sequential_challenge.v1"] = (
+        "conversation.turn.sequential_challenge.v1"
+    )
+    schema_version: Literal[1] = 1
+    state: Literal["active", "none"]
+    challenge_id: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        value: AgentSessionSequentialChallengeProjection,
+    ) -> AgentSessionSequentialChallengeResponse:
+        return cls(state=value.state, challenge_id=value.challenge_id)
 
 
 class AgentSessionResponse(BaseModel):

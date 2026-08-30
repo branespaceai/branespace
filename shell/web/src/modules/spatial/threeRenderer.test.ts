@@ -4,6 +4,10 @@ const rendererState = vi.hoisted(() => ({
   gpuCameras: [] as unknown[],
   cssCameras: [] as unknown[],
   gpuScenes: [] as unknown[],
+  cssScenes: [] as unknown[],
+  cssObjects: [] as unknown[],
+  gpuSizes: [] as Array<readonly [number, number]>,
+  cssSizes: [] as Array<readonly [number, number]>,
   disposeCalls: 0,
 }));
 
@@ -17,7 +21,9 @@ vi.mock("three", async (importOriginal) => {
     }
 
     setPixelRatio(): void {}
-    setSize(): void {}
+    setSize(width: number, height: number): void {
+      rendererState.gpuSizes.push([width, height]);
+    }
     render(scene: unknown, camera: unknown): void {
       rendererState.gpuScenes.push(scene);
       rendererState.gpuCameras.push(camera);
@@ -34,12 +40,16 @@ vi.mock("three/addons/renderers/CSS3DRenderer.js", async () => {
   class CSS3DObject extends THREE.Object3D {
     constructor(readonly element: HTMLElement) {
       super();
+      rendererState.cssObjects.push(this);
     }
   }
   class CSS3DRenderer {
     readonly domElement = document.createElement("div");
-    setSize(): void {}
-    render(_scene: unknown, camera: unknown): void {
+    setSize(width: number, height: number): void {
+      rendererState.cssSizes.push([width, height]);
+    }
+    render(scene: unknown, camera: unknown): void {
+      rendererState.cssScenes.push(scene);
       rendererState.cssCameras.push(camera);
     }
   }
@@ -80,6 +90,10 @@ describe("ThreeSpatialRenderer", () => {
     rendererState.gpuCameras.length = 0;
     rendererState.cssCameras.length = 0;
     rendererState.gpuScenes.length = 0;
+    rendererState.cssScenes.length = 0;
+    rendererState.cssObjects.length = 0;
+    rendererState.gpuSizes.length = 0;
+    rendererState.cssSizes.length = 0;
     rendererState.disposeCalls = 0;
     frameCallbacks = new Map();
     nextFrame = 0;
@@ -236,6 +250,111 @@ describe("ThreeSpatialRenderer", () => {
     ).toBe(false);
     expect(readerCard.visible).toBe(false);
     expect(renderer?.pick(readerClientX, readerClientY)).toBeUndefined();
+    renderer?.dispose();
+  });
+
+  test("captures fresh primary and satellite reader rectangles immediately before entry", async () => {
+    const viewport = rect(0, 0, 1000.75, 600.5);
+    vi.mocked(HTMLCanvasElement.prototype.getBoundingClientRect).mockReturnValue(
+      viewport,
+    );
+    const container = document.createElement("div");
+    mockRect(container, viewport);
+    const reader = document.createElement("main");
+    mockRect(reader, viewport);
+    const composer = document.createElement("form");
+    mockRect(composer, rect(300, 480, 400, 100));
+    const message = document.createElement("article");
+    let messageRect = rect(72, 92, 220, 88);
+    message.getBoundingClientRect = () => messageRect;
+    const card = document.createElement("button");
+    Object.defineProperties(card, {
+      offsetWidth: { configurable: true, value: 190 },
+      offsetHeight: { configurable: true, value: 100 },
+    });
+    const semanticCard = document.createElement("button");
+    let semanticRect = rect(28, 286, 176, 94);
+    semanticCard.getBoundingClientRect = () => semanticRect;
+    reader.append(message, semanticCard);
+    container.append(reader, composer, card);
+    document.body.append(container);
+    const renderer = await mountThreeSpatialRenderer(container);
+    expect(rendererState.gpuSizes.at(-1)).toEqual([
+      viewport.width,
+      viewport.height,
+    ]);
+    expect(rendererState.cssSizes.at(-1)).toEqual([
+      viewport.width,
+      viewport.height,
+    ]);
+
+    renderer?.syncProjection({
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: [{
+        id: "stable-primary",
+        role: "assistant",
+        title: "Assistant",
+        summary: "Stable primary identity",
+        element: message,
+        cardElement: card,
+      }],
+      satellites: [{
+        id: "stable-satellite",
+        type: "Related response",
+        title: "Related answer",
+        summary: "Stable satellite identity",
+        readerElement: semanticCard,
+      }],
+      relations: [{
+        anchorId: "stable-primary",
+        satelliteId: "stable-satellite",
+        similarity: 0.92,
+      }],
+    });
+
+    messageRect = rect(318, 146, 248, 104);
+    semanticRect = rect(86, 352, 206, 112);
+    renderer?.captureReaderTransition();
+    renderer?.resize();
+    renderer?.setMode("helix");
+
+    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
+    const gpuScene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    const primary = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name === "spatial-primary:stable-primary",
+    ) as THREE.Object3D;
+    const satellite = gpuScene.getObjectByName(
+      "semantic-satellite:stable-satellite",
+    ) as THREE.Object3D;
+    expect(screenPoint(primary.position, camera, viewport)).toEqual({
+      x: messageRect.left + messageRect.width * 0.5,
+      y: messageRect.top + messageRect.height * 0.5,
+    });
+    expect(screenPoint(satellite.position, camera, viewport)).toEqual({
+      x: semanticRect.left + semanticRect.width * 0.5,
+      y: semanticRect.top + semanticRect.height * 0.5,
+    });
+    const primarySeedPosition = primary.position.clone();
+    const satelliteSeedPosition = satellite.position.clone();
+    const firstFrame = [...frameCallbacks.values()][0];
+    expect(firstFrame).toBeDefined();
+    frameCallbacks.clear();
+    firstFrame?.(1_000);
+    expect(primary.position.distanceTo(primarySeedPosition)).toBeLessThan(1e-10);
+    expect(satellite.position.distanceTo(satelliteSeedPosition)).toBeLessThan(
+      1e-10,
+    );
+
+    const secondFrame = [...frameCallbacks.values()][0];
+    expect(secondFrame).toBeDefined();
+    frameCallbacks.clear();
+    secondFrame?.(1_016.67);
+    expect(primary.position.distanceTo(primarySeedPosition)).toBeGreaterThan(0);
+    expect(satellite.position.distanceTo(satelliteSeedPosition)).toBeGreaterThan(
+      0,
+    );
     renderer?.dispose();
   });
 
@@ -512,6 +631,23 @@ function drainFrames(callbacks: Map<number, FrameRequestCallback>): number {
     frames += 1;
   }
   return frames;
+}
+
+function screenPoint(
+  world: THREE.Vector3,
+  camera: THREE.PerspectiveCamera,
+  viewport: DOMRect,
+): { readonly x: number; readonly y: number } {
+  camera.updateMatrixWorld();
+  const projected = world.clone().project(camera);
+  return {
+    x: Number(
+      (viewport.left + (projected.x + 1) * viewport.width * 0.5).toFixed(6),
+    ),
+    y: Number(
+      (viewport.top + (1 - projected.y) * viewport.height * 0.5).toFixed(6),
+    ),
+  };
 }
 
 function fakeCanvasContext(): Partial<CanvasRenderingContext2D> {

@@ -11,6 +11,8 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON,
     SequentialComputerExecutionExecutor,
     SequentialComputerExecutionMoveFacts,
+    SequentialImageGenerationExecutor,
+    SequentialImageGenerationMoveFacts,
     SequentialMemoryRecallExecutor,
     SequentialMemoryRecallMoveFacts,
     SequentialModelInferenceExecutor,
@@ -25,6 +27,8 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveRole,
     SequentialMoveSessionPredicate,
     SequentialMoveTerminalEvidence,
+    SequentialWebSearchExecutor,
+    SequentialWebSearchMoveFacts,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_JOB_TYPE
@@ -230,6 +234,58 @@ class SequentialAgentMoveLifecycleOwner:
                 "require_computer_execution_terminal_readback",
                 None,
             ),
+            execute_effect=execute_effect,
+        )
+
+    def invoke_image_generation[ValueT](
+        self,
+        *,
+        move_metadata: Mapping[str, Any],
+        facts: SequentialImageGenerationMoveFacts,
+        execute_effect: SequentialImageGenerationExecutor[ValueT],
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        """Admit and terminalize one exact bound image-generation Move."""
+        return self._invoke_role(
+            role=SequentialMoveRole.IMAGE_GENERATION,
+            move_metadata=move_metadata,
+            append_intent=getattr(
+                facts,
+                "append_image_generation_intent_in_current_transaction",
+                None,
+            ),
+            read_intent=getattr(facts, "require_image_generation_intent_readback", None),
+            append_terminal=getattr(
+                facts,
+                "append_image_generation_terminal_in_current_transaction",
+                None,
+            ),
+            read_terminal=getattr(facts, "require_image_generation_terminal_readback", None),
+            execute_effect=execute_effect,
+        )
+
+    def invoke_web_search[ValueT](
+        self,
+        *,
+        move_metadata: Mapping[str, Any],
+        facts: SequentialWebSearchMoveFacts,
+        execute_effect: SequentialWebSearchExecutor[ValueT],
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        """Admit and terminalize one exact bound web-search Move."""
+        return self._invoke_role(
+            role=SequentialMoveRole.WEB_SEARCH,
+            move_metadata=move_metadata,
+            append_intent=getattr(
+                facts,
+                "append_web_search_intent_in_current_transaction",
+                None,
+            ),
+            read_intent=getattr(facts, "require_web_search_intent_readback", None),
+            append_terminal=getattr(
+                facts,
+                "append_web_search_terminal_in_current_transaction",
+                None,
+            ),
+            read_terminal=getattr(facts, "require_web_search_terminal_readback", None),
             execute_effect=execute_effect,
         )
 

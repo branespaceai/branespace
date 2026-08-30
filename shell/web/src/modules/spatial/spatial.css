@@ -1,26 +1,22 @@
 .spatial-enhancement {
-  --spatial-cyan: #78e4ea;
-  --spatial-text: #edfafa;
-  --spatial-muted: #92adb1;
-  --spatial-panel: rgba(7, 21, 26, 0.9);
-  --spatial-reader-surface: linear-gradient(
-    150deg,
-    rgba(10, 35, 41, 0.96),
-    rgba(7, 19, 28, 0.94)
-  );
-  --spatial-reader-title: #edfafa;
-  --spatial-reader-summary: #9cb7bd;
-  --spatial-reader-question: #78a3ff;
-  --spatial-reader-response: #62d3c3;
+  --spatial-cyan: var(--shell-link);
+  --spatial-text: var(--shell-text);
+  --spatial-muted: var(--shell-muted);
+  --spatial-panel: var(--shell-panel);
+  --spatial-reader-surface: var(--shell-panel-subtle);
+  --spatial-reader-title: var(--shell-text);
+  --spatial-reader-summary: var(--shell-muted);
+  --spatial-reader-question: var(--shell-link);
+  --spatial-reader-response: var(--shell-pass);
   --spatial-reader-shadow: 0 11px 28px rgba(0, 0, 0, 0.2);
-  --spatial-card-surface: rgba(6, 21, 28, 0.94);
-  --spatial-card-text: #edf7ff;
-  --spatial-card-muted: #9eb3be;
-  --spatial-card-user: #78a8ff;
-  --spatial-card-assistant: #74dce5;
-  --spatial-card-neutral: #a4b5bf;
-  --spatial-card-emphasis: #9cf2e7;
-  --spatial-card-edge-muted: rgba(82, 113, 123, 0.72);
+  --spatial-card-surface: var(--shell-panel);
+  --spatial-card-text: var(--shell-text);
+  --spatial-card-muted: var(--shell-muted);
+  --spatial-card-user: var(--shell-link);
+  --spatial-card-assistant: var(--shell-pass);
+  --spatial-card-neutral: var(--shell-muted);
+  --spatial-card-emphasis: var(--shell-link);
+  --spatial-card-edge-muted: var(--shell-border);
   position: absolute;
   z-index: 1;
   inset: 0;
@@ -49,10 +45,10 @@
   gap: 6px;
   max-width: calc(100% - 36px);
   padding: 7px;
-  border: 1px solid rgba(120, 228, 234, 0.18);
+  border: 1px solid var(--shell-border);
   border-radius: 11px;
   pointer-events: auto;
-  background: rgba(5, 17, 21, 0.82);
+  background: var(--shell-panel);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
   backdrop-filter: blur(14px);
 }
@@ -68,19 +64,19 @@
 .spatial-control {
   min-height: 34px;
   padding: 0 10px;
-  border: 1px solid rgba(146, 199, 204, 0.17);
+  border: 1px solid var(--shell-border);
   border-radius: 7px;
   color: var(--spatial-text);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--shell-control-bg);
   cursor: pointer;
   font-size: 0.69rem;
   font-weight: 780;
 }
 
 .spatial-control--primary {
-  color: #031012;
+  color: var(--shell-on-accent);
   border-color: transparent;
-  background: linear-gradient(135deg, #81e5e7, #6cd2aa);
+  background: var(--shell-accent);
 }
 
 .spatial-control--icon {
@@ -88,8 +84,11 @@
 }
 
 .spatial-control:disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
   cursor: not-allowed;
-  opacity: 0.52;
+  opacity: 1;
 }
 
 .spatial-control:focus-visible,
@@ -97,7 +96,7 @@
 .spatial-alternative__summary:focus-visible,
 .spatial-alternative__item:focus-visible,
 .spatial-reader-semantic-card:focus-visible {
-  outline: 2px solid var(--spatial-cyan);
+  outline: 2px solid var(--shell-focus);
   outline-offset: 3px;
 }
 
@@ -134,7 +133,7 @@
 }
 
 .spatial-reader-semantic-card {
-  --spatial-reader-artifact-accent: #62d3c3;
+  --spatial-reader-artifact-accent: var(--shell-pass);
   --spatial-reader-depth: 0px;
   --spatial-reader-opacity: 0.84;
   --spatial-reader-scale: 1;
@@ -337,7 +336,7 @@
 }
 
 .spatial-card {
-  --spatial-accent: #9bb1c2;
+  --spatial-accent: var(--shell-muted);
   position: absolute;
   z-index: var(--spatial-depth, 1);
   top: var(--spatial-y, 50%);
@@ -356,7 +355,7 @@
   border-radius: 10px;
   color: var(--spatial-text);
   pointer-events: auto;
-  background: linear-gradient(180deg, rgba(16, 31, 46, 0.88), rgba(7, 18, 29, 0.84));
+  background: var(--spatial-card-surface);
   box-shadow: 0 15px 35px rgba(0, 0, 0, 0.18);
   cursor: pointer;
   text-align: left;
@@ -375,12 +374,12 @@
 }
 
 .spatial-card--user {
-  --spatial-accent: #78a8ff;
+  --spatial-accent: var(--shell-link);
 }
 
 .spatial-card--assistant {
-  --spatial-accent: #62d3c3;
-  background: linear-gradient(180deg, rgba(13, 38, 38, 0.9), rgba(7, 25, 27, 0.86));
+  --spatial-accent: var(--shell-pass);
+  background: var(--spatial-card-surface);
 }
 
 .spatial-card::before {
@@ -423,7 +422,7 @@
 
 .spatial-card__title {
   overflow: hidden;
-  color: color-mix(in srgb, var(--spatial-accent) 78%, white 18%);
+  color: var(--spatial-accent);
   font-size: 0.61rem;
   letter-spacing: 0.07em;
   text-overflow: ellipsis;
@@ -433,7 +432,7 @@
 
 .spatial-card__ordinal,
 .spatial-card__footer {
-  color: rgba(175, 205, 218, 0.64);
+  color: var(--spatial-card-muted);
   font-size: 0.54rem;
   font-variant-numeric: tabular-nums;
 }
@@ -441,7 +440,7 @@
 .spatial-card__summary {
   display: -webkit-box;
   overflow: hidden;
-  color: #eef8fc;
+  color: var(--spatial-card-text);
   font-size: 0.68rem;
   line-height: 1.42;
   -webkit-box-orient: vertical;
@@ -455,13 +454,17 @@
   bottom: 22px;
   width: min(280px, calc(100% - 36px));
   padding: 16px;
-  border: 1px solid rgba(120, 228, 234, 0.19);
+  border: 1px solid var(--shell-border);
   border-radius: 12px;
   color: var(--spatial-text);
   pointer-events: auto;
   background: var(--spatial-panel);
   box-shadow: 0 18px 45px rgba(0, 0, 0, 0.32);
   backdrop-filter: blur(15px);
+}
+
+.spatial-enhancement:not(.spatial-enhancement--full) .spatial-inspector {
+  display: none;
 }
 
 .spatial-inspector__eyebrow {
@@ -534,7 +537,7 @@
 
 .spatial-alternative[data-projection-state="refreshing"] .spatial-alternative__summary,
 .spatial-alternative[data-projection-state="degraded"] .spatial-alternative__summary {
-  border-color: rgba(244, 190, 95, 0.38);
+  border-color: color-mix(in srgb, var(--shell-warn) 48%, var(--shell-border));
 }
 
 .spatial-alternative__summary {
@@ -543,7 +546,7 @@
   justify-content: space-between;
   gap: 9px;
   padding: 10px 12px;
-  border: 1px solid rgba(120, 228, 234, 0.2);
+  border: 1px solid var(--shell-border);
   border-radius: 9px;
   color: var(--spatial-text);
   background: var(--spatial-panel);
@@ -578,10 +581,10 @@
 .spatial-alternative__count {
   min-width: 20px;
   padding: 2px 6px;
-  border: 1px solid rgba(120, 228, 234, 0.18);
+  border: 1px solid var(--shell-border);
   border-radius: 999px;
-  color: var(--spatial-cyan);
-  background: rgba(120, 228, 234, 0.07);
+  color: var(--shell-link);
+  background: var(--shell-panel-subtle);
   font-size: 0.62rem;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -594,9 +597,9 @@
   margin-top: 6px;
   overflow: auto;
   padding: 6px;
-  border: 1px solid rgba(120, 228, 234, 0.15);
+  border: 1px solid var(--shell-border);
   border-radius: 9px;
-  background: #08171c;
+  background: var(--shell-panel);
 }
 
 .spatial-alternative__item {
@@ -605,15 +608,18 @@
   padding: 9px;
   border: 0;
   border-radius: 7px;
-  color: var(--spatial-text);
-  background: rgba(255, 255, 255, 0.03);
+  color: var(--shell-text);
+  background: var(--shell-control-bg);
   cursor: pointer;
   text-align: left;
 }
 
 .spatial-alternative__item:disabled {
-  opacity: 0.58;
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
   cursor: not-allowed;
+  opacity: 1;
 }
 
 .spatial-alternative__item span {
@@ -635,7 +641,7 @@
   pointer-events: auto;
   background:
     radial-gradient(circle at 50% 45%, rgba(30, 91, 104, 0.2), transparent 42%),
-    rgba(3, 10, 13, 0.96);
+    var(--shell-bg);
 }
 
 .spatial-enhancement--full .spatial-atmosphere {
@@ -654,7 +660,7 @@
 }
 
 .spatial-enhancement--full .spatial-field {
-  inset: 76px 0 0;
+  inset: 0;
   pointer-events: auto;
   perspective: 1100px;
   perspective-origin: 50% 46%;
@@ -705,10 +711,6 @@
   .spatial-status {
     flex: 1 1 100%;
   }
-
-  .spatial-enhancement--full .spatial-field {
-    bottom: 92px;
-  }
 }
 
 @media (max-width: 560px) {
@@ -754,11 +756,9 @@
 }
 
 /* Product reader presentation ------------------------------------------------
- * The semantic layer may remain mounted as a disposable projection, but its
- * interactive cards belong to the explicit spatial scene. The ordinary DOM
- * reader keeps pointer-transparent labeled artifacts in measured free space.
- * Related navigation remains available in the explicit spatial scene without
- * adding another control to the ordinary conversation reader.
+ * Wide workspaces give the disposable semantic projection a dedicated field.
+ * Narrow workspaces retain the measured ambient fallback around the primary
+ * linear conversation. Full spatial mode remains a separate explicit scene.
  */
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-atmosphere {
@@ -779,7 +779,21 @@
   backdrop-filter: none;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :not(.spatial-control--primary):not(.spatial-status) {
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :not(.spatial-heading):not(.spatial-control--primary):not(.spatial-status):not(.spatial-renderer-loading):not(.domain-record-create-menu) {
+  display: none;
+}
+
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-renderer-loading {
+  max-width: min(20rem, calc(100vw - 70px));
+  padding: 7px 9px;
+  border: 1px solid var(--shell-border);
+  border-radius: 9px;
+  color: var(--shell-muted);
+  background: var(--shell-panel);
+  box-shadow: var(--shell-shadow);
+}
+
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-renderer-loading[hidden] {
   display: none;
 }
 
@@ -794,9 +808,9 @@
 }
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary {
-  color: #dff8fb;
-  border-color: rgba(120, 228, 234, 0.2);
-  background: rgba(23, 53, 63, 0.72);
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-control-bg);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.26);
   backdrop-filter: blur(16px);
 }
@@ -807,11 +821,29 @@
   line-height: 1;
 }
 
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__summary::before {
+  content: "+";
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__summary {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 0;
+}
+
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary:disabled {
-  color: #9eb3b8;
-  border-color: rgba(158, 179, 184, 0.16);
-  background: rgba(18, 35, 40, 0.56);
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
   box-shadow: none;
+  opacity: 1;
 }
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-status {
@@ -819,10 +851,10 @@
   max-width: 260px;
   overflow: hidden;
   padding: 7px 9px;
-  border: 1px solid rgba(244, 190, 95, 0.3);
+  border: 1px solid color-mix(in srgb, var(--shell-warn) 42%, var(--shell-border));
   border-radius: 9px;
-  color: #f4d899;
-  background: rgba(35, 29, 18, 0.78);
+  color: var(--shell-warn);
+  background: var(--shell-warn-bg);
   text-overflow: ellipsis;
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.22);
   backdrop-filter: blur(14px);
@@ -854,6 +886,138 @@
   opacity: 1;
 }
 
+@media (min-width: 1040px) {
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    background: transparent;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-atmosphere {
+    opacity: 0.72;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      rgb(0 0 0 / 100%) 0 76%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      rgb(0 0 0 / 100%) 0 76%,
+      transparent 100%
+    );
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-toolbar {
+    position: relative;
+    top: auto;
+    right: auto;
+    left: auto;
+    display: grid;
+    min-height: 64px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 14px 18px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-control--primary {
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: start;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .domain-record-create-menu {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-renderer-loading {
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+    max-width: 16rem;
+    box-shadow: none;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-status {
+    grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-field {
+    position: relative;
+    inset: auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    transform: none;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-three-canvas,
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-css3d-host {
+    display: none;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    grid-auto-rows: minmax(120px, auto);
+    align-content: start;
+    gap: 14px;
+    overflow-y: auto;
+    padding: 18px;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer[hidden] {
+    display: none;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card {
+    --spatial-reader-preview-scale: 1.04;
+    position: relative;
+    z-index: var(--spatial-reader-stack-order, 1);
+    width: auto;
+    height: auto;
+    min-height: 120px;
+    align-content: start;
+    gap: 7px;
+    padding: 14px;
+    border-radius: 13px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__type {
+    font-size: 0.56rem;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__title {
+    font-size: 0.76rem;
+    line-height: 1.3;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__summary {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.64rem;
+    line-height: 1.4;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-previewed="true"] {
+    --spatial-reader-preview-scale: 1.04;
+  }
+}
+
 @media (max-width: 760px) {
   .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar {
     top: 8px;
@@ -862,75 +1026,67 @@
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary {
-  color: #245667;
-  border-color: rgba(45, 83, 101, 0.2);
-  background: rgba(252, 254, 255, 0.92);
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-control-bg);
   box-shadow: 0 12px 34px rgba(34, 65, 79, 0.14);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__summary,
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__list {
-  color: #183743;
-  border-color: rgba(45, 83, 101, 0.18);
-  background: rgba(252, 254, 255, 0.95);
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-panel);
   box-shadow: 0 12px 34px rgba(34, 65, 79, 0.14);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__item {
-  color: #183743;
-  background: rgba(45, 83, 101, 0.055);
+  color: var(--shell-text);
+  background: var(--shell-control-bg);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__item span,
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__summary::after {
-  color: #607b86;
+  color: var(--shell-muted);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement {
-  --spatial-card-surface: rgba(249, 254, 255, 0.98);
-  --spatial-card-text: #183743;
-  --spatial-card-muted: #607b86;
-  --spatial-card-user: #315cbd;
-  --spatial-card-assistant: #147c75;
-  --spatial-card-neutral: #526b78;
-  --spatial-card-emphasis: #0e7788;
-  --spatial-card-edge-muted: rgba(73, 112, 127, 0.66);
+  --spatial-card-surface: var(--shell-panel);
+  --spatial-card-text: var(--shell-text);
+  --spatial-card-muted: var(--shell-muted);
+  --spatial-card-user: var(--shell-link);
+  --spatial-card-assistant: var(--shell-pass);
+  --spatial-card-neutral: var(--shell-muted);
+  --spatial-card-emphasis: var(--shell-link);
+  --spatial-card-edge-muted: var(--shell-border);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) {
-  --spatial-reader-surface: linear-gradient(
-    150deg,
-    rgba(249, 254, 255, 0.97),
-    rgba(236, 247, 250, 0.95)
-  );
-  --spatial-reader-title: #183743;
-  --spatial-reader-summary: #607b86;
-  --spatial-reader-question: #315cbd;
-  --spatial-reader-response: #147c75;
+  --spatial-reader-surface: var(--shell-panel-subtle);
+  --spatial-reader-title: var(--shell-text);
+  --spatial-reader-summary: var(--shell-muted);
+  --spatial-reader-question: var(--shell-link);
+  --spatial-reader-response: var(--shell-pass);
   --spatial-reader-shadow: 0 11px 28px rgba(34, 65, 79, 0.13);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-reader-semantic-card {
-  color: #183743;
+  color: var(--shell-text);
   border-color: rgba(46, 144, 151, 0.28);
-  background: linear-gradient(
-    150deg,
-    rgba(249, 254, 255, 0.94),
-    rgba(236, 247, 250, 0.91)
-  );
+  background: var(--shell-panel-subtle);
   box-shadow: 0 11px 28px rgba(34, 65, 79, 0.13);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-reader-semantic-card__title {
-  color: #183743;
+  color: var(--shell-text);
 }
 
 .product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-reader-semantic-card__summary {
-  color: #607b86;
+  color: var(--shell-muted);
 }
 
 .product-shell[data-theme="windows98"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary {
-  color: #000000;
+  color: var(--shell-text);
   border: 2px outset #ffffff;
   border-radius: 0;
   background: #c0c0c0;
@@ -939,22 +1095,22 @@
 }
 
 .product-shell[data-theme="windows98"] .spatial-enhancement {
-  --spatial-card-surface: #c0c0c0;
-  --spatial-card-text: #000000;
-  --spatial-card-muted: #303030;
-  --spatial-card-user: #000080;
-  --spatial-card-assistant: #006060;
-  --spatial-card-neutral: #404040;
-  --spatial-card-emphasis: #0000ff;
-  --spatial-card-edge-muted: #808080;
+  --spatial-card-surface: var(--shell-panel);
+  --spatial-card-text: var(--shell-text);
+  --spatial-card-muted: var(--shell-muted);
+  --spatial-card-user: var(--shell-link);
+  --spatial-card-assistant: var(--shell-pass);
+  --spatial-card-neutral: var(--shell-muted);
+  --spatial-card-emphasis: var(--shell-link);
+  --spatial-card-edge-muted: var(--shell-border);
 }
 
 .product-shell[data-theme="windows98"] .spatial-enhancement:not(.spatial-enhancement--full) {
-  --spatial-reader-surface: #c0c0c0;
-  --spatial-reader-title: #000000;
-  --spatial-reader-summary: #303030;
-  --spatial-reader-question: #000080;
-  --spatial-reader-response: #006060;
+  --spatial-reader-surface: var(--shell-panel);
+  --spatial-reader-title: var(--shell-text);
+  --spatial-reader-summary: var(--shell-muted);
+  --spatial-reader-question: var(--shell-link);
+  --spatial-reader-response: var(--shell-pass);
   --spatial-reader-shadow: none;
 }
 

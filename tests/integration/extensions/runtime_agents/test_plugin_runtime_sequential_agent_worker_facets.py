@@ -21,9 +21,11 @@ from branespace.app.services.plugin_runtime.registration import RuntimeRegistrat
 from branespace.app.services.plugin_runtime.requirement_normalization import (
     AgentRunSequentialWorkerFacetValidationError,
     materialize_agent_run_sequential_worker_facets,
+    typed_agent_run_sequential_worker_declarations_from_context,
 )
 from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
 )
@@ -73,6 +75,32 @@ class SequentialAgentWorkerRegistrationTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(CapabilityRegistrationError, "already declared"):
             declare_worker(context)
+
+    def test_same_provider_can_declare_distinct_sequential_profiles(self) -> None:
+        context = sequential_context()
+
+        declare_worker(context)
+        context.declare_agent_run_worker_handler(
+            provider_id=PROVIDER_ID,
+            execution_profile=(AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE),
+            staged_module_name="sequential",
+            handler_name="handle",
+        )
+
+        declarations, error = typed_agent_run_sequential_worker_declarations_from_context(
+            context,
+            providers=context.provider_descriptors,
+            handlers=context.provider_handlers,
+        )
+
+        self.assertIsNone(error)
+        self.assertEqual(
+            tuple(declaration.execution_profile for declaration in declarations),
+            (
+                PROFILE,
+                AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            ),
+        )
 
     def test_registration_rejects_in_process_wrong_provider_risk_profile_and_names(self) -> None:
         in_process = sequential_context(handler=forbidden_parent_handler)

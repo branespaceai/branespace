@@ -6,9 +6,14 @@ from typing import Any
 
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunBinding
 from branespace.kernel.domain.agents.agent_run_primitives import (
-    agent_run_execution_profile_uses_conversation_history,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
+    AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
     AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
@@ -28,10 +33,10 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 
 CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_ID = (
-    "agent.run.conversation_history_egress_authority_scope.v1"
+    "agent.run.conversation_context_egress_authority_scope.v2"
 )
-CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_VERSION = 1
-CONVERSATION_HISTORY_DISCLOSURE_CLASS = "completed_conversation_text"
+CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_VERSION = 2
+CONVERSATION_HISTORY_DISCLOSURE_CLASS = "completed_conversation_text_and_selected_artifacts"
 
 _SCOPE_FIELDS = frozenset(
     (
@@ -42,12 +47,21 @@ _SCOPE_FIELDS = frozenset(
         "agent_run_binding_digest",
         "history_disclosure",
         "selection_contract",
+        "artifact_selection_contract",
     )
 )
 _AGENT_PROVIDER_FIELDS = frozenset(("provider_id", "provider_plugin_id"))
 _MODEL_AUTHORITY_FIELDS = frozenset(("schema_id", "scope", "digest"))
 _HISTORY_DISCLOSURE_FIELDS = frozenset(("class",))
 _SELECTION_CONTRACT_FIELDS = frozenset(("schema_id", "digest"))
+_HISTORY_AUTHORITY_PROFILES = frozenset(
+    {
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    }
+)
 
 
 class ConversationHistoryEgressAuthorityValidationError(ValueError):
@@ -118,6 +132,10 @@ class ConversationHistoryEgressAuthorityScope:
                 "selection_contract": {
                     "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
                     "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                },
+                "artifact_selection_contract": {
+                    "schema_id": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
+                    "digest": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
                 },
             }
         )
@@ -202,6 +220,29 @@ def validate_conversation_history_egress_authority_scope(
         raise ConversationHistoryEgressAuthorityValidationError(
             "history hard-limit contract digest is unsupported."
         )
+    artifact_selection_contract = _json_object(
+        scope["artifact_selection_contract"],
+        "artifact_selection_contract",
+    )
+    _require_exact_fields(
+        artifact_selection_contract,
+        _SELECTION_CONTRACT_FIELDS,
+        "artifact_selection_contract",
+    )
+    if (
+        artifact_selection_contract["schema_id"]
+        != AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID
+    ):
+        raise ConversationHistoryEgressAuthorityValidationError(
+            "artifact selection schema is unsupported."
+        )
+    if (
+        artifact_selection_contract["digest"]
+        != AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST
+    ):
+        raise ConversationHistoryEgressAuthorityValidationError(
+            "artifact selection hard-limit contract digest is unsupported."
+        )
 
     return freeze_json_like(scope)
 
@@ -253,7 +294,7 @@ def _require_text(value: Any, field_name: str) -> str:
 
 def _require_history_execution_profile(value: Any) -> str:
     execution_profile = _require_text(value, "execution_profile")
-    if not agent_run_execution_profile_uses_conversation_history(execution_profile):
+    if execution_profile not in _HISTORY_AUTHORITY_PROFILES:
         raise ConversationHistoryEgressAuthorityValidationError(
             "execution_profile is not a supported conversation-history profile."
         )

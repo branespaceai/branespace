@@ -43,11 +43,17 @@ from branespace.surfaces.http.features.computer_executions.routes import (
 from branespace.surfaces.http.features.connections.routes import (
     router as connections_router,
 )
+from branespace.surfaces.http.features.domain_records.routes import (
+    router as domain_records_router,
+)
 from branespace.surfaces.http.features.local_access.presenter_routes import (
     router as web_shell_presenter_router,
 )
 from branespace.surfaces.http.features.local_access.routes import (
     router as shell_authority_handoff_router,
+)
+from branespace.surfaces.http.features.memory.manager_routes import (
+    router as memory_manager_router,
 )
 from branespace.surfaces.http.features.memory.routes import (
     router as memory_revectorizations_router,
@@ -78,12 +84,18 @@ from branespace.surfaces.http.features.plugin_registry_sources.routes import (
 from branespace.surfaces.http.features.plugin_runtime.routes import (
     plugin_runtime_router,
 )
+from branespace.surfaces.http.features.plugin_views.routes import (
+    router as plugin_views_router,
+)
 from branespace.surfaces.http.features.secrets.routes import router as secrets_router
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.routes import (
     router as sequential_agent_run_composition_presets_router,
 )
 from branespace.surfaces.http.features.spatial_semantic_neighborhoods.routes import (
     router as spatial_semantic_neighborhoods_router,
+)
+from branespace.surfaces.http.features.spatial_semantic_record_neighborhoods.routes import (
+    router as spatial_semantic_record_neighborhoods_router,
 )
 from branespace.surfaces.http.features.substrate_inspection.routes import (
     branes_router,
@@ -140,11 +152,13 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(sequential_agent_run_composition_presets_router)
     app.include_router(connections_router)
     app.include_router(computer_executions_router)
+    app.include_router(domain_records_router)
     app.include_router(events_router)
     app.include_router(memory_aware_agent_runs_router)
     # Keep the static sequential routes ahead of the future profile-aware
     # ``/agent-runs/{job_id}`` inspection route.
     app.include_router(sequential_agent_runs_router)
+    app.include_router(memory_manager_router)
     app.include_router(memory_revectorizations_router)
     app.include_router(model_embedding_target_presets_router)
     app.include_router(model_provider_options_router)
@@ -158,11 +172,13 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(plugins_router)
     app.include_router(plugin_registry_sources_router)
     app.include_router(plugin_runtime_router)
+    app.include_router(plugin_views_router)
     app.include_router(relations_router)
     app.include_router(runtime_router)
     app.include_router(settings_router)
     app.include_router(shell_authority_handoff_router)
     app.include_router(spatial_semantic_neighborhoods_router)
+    app.include_router(spatial_semantic_record_neighborhoods_router)
     app.include_router(status_router)
     app.include_router(web_shell_presenter_router)
     return app
@@ -180,12 +196,17 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/computer-resources",
         "/api/v1/connections",
         "/api/v1/connection-defaults",
+        "/api/v1/domain-records",
+        "/api/v1/domain-record-types",
         "/api/v1/model-provider-options",
         "/api/v1/model-embedding-target-presets",
+        "/api/v1/memory/items",
         "/api/v1/onboarding",
         "/api/v1/plugin-registries",
         "/api/v1/plugin-settings",
         "/api/v1/plugins",
+        "/api/v1/plugin-view-assets",
+        "/api/v1/plugin-view-types",
         "/api/v1/secrets",
         "/api/v1/shell/presenter-sessions",
         "/api/v1/shell/session-reattachments",
@@ -222,6 +243,10 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         "/api/v1/agent-runs/memory-aware/"
     ):
         return "Memory-aware agent run endpoint is unavailable."
+    if path == "/api/v1/domain-record-types" or path.startswith(
+        "/api/v1/domain-records/"
+    ):
+        return "Domain-record endpoint is unavailable."
     if path == "/api/v1/agent-runs" or path.startswith("/api/v1/agent-runs/"):
         return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
@@ -236,6 +261,8 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Spatial semantic-neighborhood endpoint is unavailable."
     if path == "/api/v1/onboarding":
         return "Onboarding status is unavailable."
+    if path == "/api/v1/memory/items" or path.startswith("/api/v1/memory/items/"):
+        return "Memory manager is unavailable."
     if path == "/api/v1/model-embedding-target-presets" or path.startswith(
         "/api/v1/model-embedding-target-presets/"
     ):
@@ -252,6 +279,10 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Plugin registry source endpoint is unavailable."
     if path == "/api/v1/plugins/runtime" or path.startswith("/api/v1/plugins/runtime/"):
         return "Plugin runtime inspection endpoint is unavailable."
+    if path == "/api/v1/plugin-view-types" or path.startswith(
+        "/api/v1/plugin-view-assets/"
+    ):
+        return "Plugin view endpoint is unavailable."
     if path == "/api/v1/plugins" or path.startswith("/api/v1/plugins/"):
         return "Plugin management endpoint is unavailable."
     return "Model provider options endpoint is unavailable."

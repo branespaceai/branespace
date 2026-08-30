@@ -37,13 +37,67 @@ describe("RegistryManager trusted interaction boundary", () => {
 
     await waitFor(() => listPluginRegistries.mock.calls.length === 1);
     expect(button(host, "Check registry").disabled).toBe(true);
+    expect(
+      host.querySelector<HTMLElement>(".ui-loading-indicator")?.textContent,
+    ).toBe("Loading registry sources from Core…");
+    expect(
+      host.querySelector<HTMLElement>(".registry-manager")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("true");
     expect(host.textContent).toContain("Waiting for Core's local recommendation");
     expect(host.textContent).not.toContain("https://registry.branespace.ai");
     expect(probePluginRegistry).not.toHaveBeenCalled();
 
     resolveListing?.(listing([]));
     await waitFor(() => !button(host, "Check registry").disabled);
+    expect(host.querySelector(".ui-loading-indicator")).toBeNull();
+    expect(
+      host.querySelector<HTMLElement>(".registry-manager")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("false");
     expect(host.textContent).toContain("https://registry.branespace.ai");
+  });
+
+  test("keeps an animated status visible while refreshing an existing source list", async () => {
+    let resolveRefresh: ((value: PluginRegistryList) => void) | undefined;
+    const pendingRefresh = new Promise<PluginRegistryList>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    const listPluginRegistries = vi
+      .fn<PluginRegistryOperations["listPluginRegistries"]>()
+      .mockResolvedValueOnce(listing([source()]))
+      .mockReturnValueOnce(pendingRefresh);
+    const { host } = renderSystemManager(
+      operations({ listPluginRegistries }),
+    );
+
+    await waitFor(() => host.textContent?.includes(source().displayName));
+    const refresh = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Refresh registry sources"]',
+    );
+    expect(refresh).not.toBeNull();
+    refresh?.click();
+
+    await waitFor(() => listPluginRegistries.mock.calls.length === 2);
+    const indicator = host.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(indicator?.textContent).toBe("Loading registry sources from Core…");
+    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(
+      host.querySelector<HTMLElement>(".registry-agenda")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("true");
+    expect(host.textContent).toContain(source().displayName);
+
+    resolveRefresh?.(listing([source()]));
+    await waitFor(() => host.querySelector(".ui-loading-indicator") === null);
+    expect(refresh?.disabled).toBe(false);
   });
 
   test("does not contact a registry until Check, then pins the checked identity on add", async () => {
@@ -111,6 +165,63 @@ describe("RegistryManager trusted interaction boundary", () => {
     });
     await waitFor(() => listPluginRegistries.mock.calls.length === 2);
     expect(onEnabledStateChange).toHaveBeenLastCalledWith(true);
+  });
+
+  test("recognizes an exact configured registry instead of attempting a duplicate add", async () => {
+    const configured = source();
+    const probePluginRegistry = vi
+      .fn<PluginRegistryOperations["probePluginRegistry"]>()
+      .mockResolvedValue(probe());
+    const addPluginRegistry = vi
+      .fn<PluginRegistryOperations["addPluginRegistry"]>();
+    const { host } = renderManager(
+      operations({
+        listPluginRegistries: vi.fn().mockResolvedValue(listing([configured])),
+        probePluginRegistry,
+        addPluginRegistry,
+      }),
+    );
+
+    await waitFor(() => host.textContent?.includes(configured.displayName));
+    button(host, "Check registry").click();
+    await waitFor(() => probePluginRegistry.mock.calls.length === 1);
+
+    const alreadyAdded = button(host, "Registry already added and enabled");
+    expect(alreadyAdded.disabled).toBe(true);
+    expect(addPluginRegistry).not.toHaveBeenCalled();
+  });
+
+  test("recognizes an exact registry created during an add conflict", async () => {
+    const configured = source();
+    const listPluginRegistries = vi
+      .fn<PluginRegistryOperations["listPluginRegistries"]>()
+      .mockResolvedValueOnce(listing([]))
+      .mockResolvedValueOnce(listing([configured]));
+    const probePluginRegistry = vi
+      .fn<PluginRegistryOperations["probePluginRegistry"]>()
+      .mockResolvedValue(probe());
+    const addPluginRegistry = vi
+      .fn<PluginRegistryOperations["addPluginRegistry"]>()
+      .mockRejectedValue(
+        new ApiClientError("Registry source identity conflict.", "http", 409),
+      );
+    const { host } = renderManager(
+      operations({
+        listPluginRegistries,
+        probePluginRegistry,
+        addPluginRegistry,
+      }),
+    );
+
+    await waitFor(() => listPluginRegistries.mock.calls.length === 1);
+    button(host, "Check registry").click();
+    await waitFor(() => probePluginRegistry.mock.calls.length === 1);
+    button(host, "Confirm and add registry").click();
+
+    await waitFor(() => listPluginRegistries.mock.calls.length === 2);
+    expect(addPluginRegistry).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("already added and enabled");
+    expect(host.textContent).not.toContain("newer registry-source revision");
   });
 
   test("rejects a registry without anonymous catalog access", async () => {
@@ -413,6 +524,16 @@ describe("RegistryManager trusted interaction boundary", () => {
     expect(host.querySelector("caption")?.textContent).toBe(
       "Configured registry sources",
     );
+    expect(
+      host
+        .querySelector(".registry-inventory__scroll")
+        ?.classList.contains("system-inventory__scroll"),
+    ).toBe(true);
+    expect(
+      host
+        .querySelector(".registry-inventory__table")
+        ?.classList.contains("system-inventory__table"),
+    ).toBe(true);
     expect(
       Array.from(host.querySelectorAll<HTMLTableRowElement>("tbody tr")).map(
         (row) => row.dataset.registrySourceId,

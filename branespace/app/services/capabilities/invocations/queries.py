@@ -62,6 +62,9 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    ContextualModelInferenceRequest,
+)
 from branespace.kernel.ports.secrets import SecretVault
 
 from .activity_secrets import (
@@ -509,7 +512,14 @@ def _invoke_typed_model_inference_provider(
         if type(expected_authority_scope) is not ModelInferenceAuthorityScope:
             raise ValueError
         expected_authority_scope.__post_init__()
-        typed_request = ModelInferenceRequest.from_payload(request_envelope.payload)
+        typed_request = (
+            ContextualModelInferenceRequest.from_payload(request_envelope.payload)
+            if any(
+                isinstance(block, Mapping) and block.get("type") == "artifact"
+                for block in request_envelope.payload.get("input", ())
+            )
+            else ModelInferenceRequest.from_payload(request_envelope.payload)
+        )
         primary = binding.primary
         scope = expected_authority_scope.payload
         if (

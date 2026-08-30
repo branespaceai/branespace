@@ -9,11 +9,11 @@ const DIAGNOSTICS = css("diagnostics.css");
 
 describe("Branespace brand mark theme contract", () => {
   test("keeps the original artwork in dark and Windows 98 themes", () => {
-    expect(ruleBody(PRODUCT_SHELL, ".product-shell")).toContain(
+    expect(ruleBody(THEMES, '[data-theme="dark"]')).toContain(
       "--product-brand-mark-filter: none",
     );
     expect(
-      ruleBody(THEMES, '.product-shell[data-theme="windows98"]'),
+      ruleBody(THEMES, '[data-theme="windows98"]'),
     ).toContain("--product-brand-mark-filter: none");
     expect(ruleBody(PRODUCT_SHELL, ".product-brand__mark")).toContain(
       "filter: var(--product-brand-mark-filter)",
@@ -23,7 +23,7 @@ describe("Branespace brand mark theme contract", () => {
   test("uses a reversible luminance treatment for light product and developer headers", () => {
     const lightTheme = ruleBody(
       THEMES,
-      '.product-shell[data-theme="light"]',
+      '[data-theme="light"]',
     );
     const developerMark = ruleBody(DIAGNOSTICS, ".shell-brand__logo");
 

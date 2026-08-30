@@ -2,6 +2,9 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { OnboardingApplyResult } from "../contracts/onboarding";
+import type { PluginInventory } from "../contracts/pluginSystem";
+import type { BundledSystemModuleRegistration } from "../composition/systemModules";
+import { NATIVE_DOM_HOST_ID } from "../composition/hostRegistry";
 
 const captured = vi.hoisted(() => ({
   onboardingProps: undefined as Record<string, unknown> | undefined,
@@ -88,13 +91,14 @@ describe("Shell application surface composition", () => {
       dispose();
     }
     document.body.replaceChildren();
+    document.documentElement.removeAttribute("data-theme");
     window.localStorage.clear();
     captured.onboardingProps = undefined;
     captured.systemProps = undefined;
     captured.workspaceProps = undefined;
   });
 
-  test("composes branded tabs with one System menu, theme selection, and routed settings", () => {
+  test("composes branded tabs with one System menu, theme selection, and routed settings", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     activeDisposers.push(
@@ -103,6 +107,9 @@ describe("Shell application surface composition", () => {
 
     const product = host.querySelector("[data-shell-surface-host]");
     expect(product).not.toBeNull();
+    expect(document.documentElement.dataset.theme).toBe(
+      product?.getAttribute("data-theme"),
+    );
     expect(product?.querySelector(".product-toolbar-tabs")).not.toBeNull();
     expect(product?.querySelector(".product-workspace-tab")).toBeNull();
     expect(
@@ -129,11 +136,98 @@ describe("Shell application surface composition", () => {
 
     const systemMenu = product?.querySelector<HTMLDetailsElement>(".system-menu");
     const systemSummary = systemMenu?.querySelector<HTMLElement>("summary");
+    const publishWorkspaceState = captured.workspaceProps?.onUtilityStateChange;
+    expect(publishWorkspaceState).toBeTypeOf("function");
+    (
+      publishWorkspaceState as (state: {
+        archiveDialogOpen: boolean;
+        archivedSessionCount: number;
+        busy: boolean;
+        safeMode: boolean;
+        spatialEnabled: boolean;
+      }) => void
+    )({
+      archiveDialogOpen: false,
+      archivedSessionCount: 3,
+      busy: false,
+      safeMode: false,
+      spatialEnabled: false,
+    });
+    await Promise.resolve();
     systemSummary?.click();
     expect(systemMenu?.open).toBe(true);
+    const systemOptions = systemMenu?.querySelector<HTMLElement>(
+      ":scope > .system-menu__popover",
+    );
+    expect(systemOptions?.getAttribute("role")).toBe("group");
+    expect(systemOptions?.getAttribute("aria-label")).toBe("System options");
+    expect(
+      systemMenu?.querySelector(
+        '[role="menu"], [role="menuitem"], [role="menuitemradio"]',
+      ),
+    ).toBeNull();
     expect(product?.textContent).toContain("Plugins Manager");
     expect(product?.textContent).toContain("Onboarding Wizard");
+    expect(product?.textContent).toContain("Archived conversations (3)");
     expect(product?.textContent).toContain("Windows 98 (Nostalgic)");
+    const settings = submenu(product, "Settings");
+    const settingsOptions = settings.querySelector(
+      ":scope > .system-menu__submenu-options",
+    );
+    expect(settingsOptions?.getAttribute("role")).toBe("group");
+    expect(settingsOptions?.getAttribute("aria-label")).toBe(
+      "Settings sections",
+    );
+    expect(
+      settings.querySelector(":scope > summary")?.getAttribute("role"),
+    ).toBeNull();
+    expect(
+      Array.from(settingsOptions?.querySelectorAll(":scope > button") ?? []).map(
+        (item) => item.textContent?.trim(),
+      ),
+    ).toEqual([
+      "Registries",
+      "Plugins Manager",
+      "Provider Settings",
+      "Profiles",
+      "All settings",
+    ]);
+    expect(settingsOptions?.lastElementChild?.textContent?.trim()).toBe(
+      "All settings",
+    );
+    expect(
+      settingsOptions?.lastElementChild?.previousElementSibling?.getAttribute(
+        "role",
+      ),
+    ).toBe("separator");
+    const themeOptions = product?.querySelector<HTMLElement>(
+      ".system-menu__theme-options",
+    );
+    expect(themeOptions?.getAttribute("role")).toBe("group");
+    expect(themeOptions?.getAttribute("aria-label")).toBe("Theme choices");
+    const themeButtons = Array.from(
+      themeOptions?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    );
+    expect(
+      themeButtons.find((item) => item.textContent?.includes("Dark"))
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      themeButtons.find((item) => item.textContent?.includes("Light"))
+        ?.getAttribute("aria-pressed"),
+    ).toBe("false");
+    const about = submenu(product, "About");
+    expect(about.open).toBe(false);
+    expect(
+      Array.from(
+        systemMenu?.querySelector(".system-menu__popover")?.children ?? [],
+      ).some((element) => element.matches("a")),
+    ).toBe(false);
+    about.querySelector<HTMLElement>(":scope > summary")?.click();
+    expect(about.open).toBe(true);
+    expect(about.textContent).toContain(
+      "local-first, plugin-native personal AI operating space",
+    );
     expect(link(product, "Source code")).toMatchObject({
       href: "https://github.com/branespaceai/branespace",
       rel: "noopener noreferrer",
@@ -144,7 +238,17 @@ describe("Shell application surface composition", () => {
       rel: "noopener noreferrer",
       target: "_blank",
     });
+    const sourceLink = link(product, "Source code");
+    sourceLink.addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+    sourceLink.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(systemMenu?.open).toBe(false);
+    expect(about.open).toBe(false);
+    expect(document.activeElement).toBe(systemSummary);
 
+    systemSummary?.click();
     button(product, "Onboarding Wizard").click();
     expect(captured.onboardingProps?.openRequest).toBe(1);
     expect(workspaceView?.hidden).toBe(false);
@@ -152,8 +256,8 @@ describe("Shell application surface composition", () => {
     expect(systemMenu?.open).toBe(false);
 
     systemSummary?.click();
-
-    button(product, "System Settings").click();
+    settings.querySelector<HTMLElement>(":scope > summary")?.click();
+    button(product, "All settings").click();
     expect(workspaceView?.hidden).toBe(false);
     expect(systemView?.open).toBe(true);
     expect(
@@ -165,6 +269,19 @@ describe("Shell application surface composition", () => {
     expect(systemView?.open).toBe(false);
 
     systemSummary?.click();
+    button(product, "Archived conversations (3)").click();
+    expect(
+      (captured.workspaceProps?.utilityRequest as { command?: string } | undefined)
+        ?.command,
+    ).toBe("open-archive");
+    expect(systemMenu?.open).toBe(false);
+    const onArchiveDialogClose = captured.workspaceProps?.onArchiveDialogClose;
+    expect(onArchiveDialogClose).toBeTypeOf("function");
+    (onArchiveDialogClose as () => void)();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(systemSummary);
+
+    systemSummary?.click();
     button(product, "Enable spatial").click();
     expect(
       (captured.workspaceProps?.utilityRequest as { command?: string } | undefined)
@@ -172,12 +289,11 @@ describe("Shell application surface composition", () => {
     ).toBe("toggle-spatial");
 
     systemSummary?.click();
-    const themes = Array.from(
-      product?.querySelectorAll<HTMLDetailsElement>(".system-menu__submenu") ?? [],
-    )[0];
+    const themes = submenu(product, "Themes");
     themes?.querySelector<HTMLElement>("summary")?.click();
     button(product, "Light").click();
     expect(product?.getAttribute("data-theme")).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
     expect(window.localStorage.getItem("branespace.shell.theme.v1")).toBe(
       "light",
     );
@@ -193,12 +309,26 @@ describe("Shell application surface composition", () => {
       expect(themes?.open).toBe(true);
       button(product, label).click();
       expect(product?.getAttribute("data-theme")).toBe(expected);
+      expect(document.documentElement.dataset.theme).toBe(expected);
       expect(window.localStorage.getItem("branespace.shell.theme.v1")).toBe(
         expected,
       );
       expect(systemMenu?.open).toBe(false);
       expect(themes?.open).toBe(false);
     }
+  });
+
+  test("restores a pre-existing document theme after the product surface unmounts", async () => {
+    document.documentElement.dataset.theme = "host-owned-theme";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => ProductSurfaceHost(emptyOperations), host);
+
+    await Promise.resolve();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    dispose();
+    expect(document.documentElement.dataset.theme).toBe("host-owned-theme");
   });
 
   test("propagates the exact configured inference preset to the workspace", async () => {
@@ -306,7 +436,7 @@ describe("Shell application surface composition", () => {
     expect(document.activeElement).toBe(systemSummary);
   });
 
-  test("opens Settings as a dismissible modal and restores System focus", async () => {
+  test("routes nested Settings sections through a dismissible modal and restores System focus", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     activeDisposers.push(
@@ -320,42 +450,277 @@ describe("Shell application surface composition", () => {
     const systemSummary = product?.querySelector<HTMLElement>(
       ".system-menu > summary",
     );
-    systemSummary?.click();
-    button(product, "Profiles").click();
-
+    const settings = submenu(product, "Settings");
+    const settingsSummary = settings.querySelector<HTMLElement>(
+      ":scope > summary",
+    );
     const dialog = product?.querySelector<HTMLDialogElement>(".system-modal");
-    expect(dialog?.open).toBe(true);
-    expect(
-      (captured.systemProps?.sectionRequest as { section?: string } | undefined)
-        ?.section,
-    ).toBe("profiles");
+    const routes = [
+      ["Registries", "registries", "close"],
+      ["Plugins Manager", "plugins", "cancel"],
+      ["Provider Settings", "settings", "backdrop"],
+      ["Profiles", "profiles", "escape"],
+      ["All settings", "overview", "close"],
+    ] as const;
 
-    const cancel = new Event("cancel", { cancelable: true });
-    dialog?.dispatchEvent(cancel);
-    expect(cancel.defaultPrevented).toBe(true);
-    expect(dialog?.open).toBe(false);
-    await new Promise((resolve) => window.setTimeout(resolve, 0));
-    expect(document.activeElement).toBe(systemSummary);
+    for (const [label, section, dismissal] of routes) {
+      systemSummary?.click();
+      settingsSummary?.click();
+      expect(settings.open).toBe(true);
+      button(product, label).click();
+      expect(dialog?.open).toBe(true);
+      expect(settings.open).toBe(false);
+      expect(
+        (captured.systemProps?.sectionRequest as
+          | { section?: string }
+          | undefined)?.section,
+      ).toBe(section);
 
+      if (dismissal === "cancel") {
+        const cancel = new Event("cancel", { cancelable: true });
+        dialog?.dispatchEvent(cancel);
+        expect(cancel.defaultPrevented).toBe(true);
+      } else if (dismissal === "backdrop") {
+        dialog?.click();
+      } else if (dismissal === "escape") {
+        dialog?.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      } else {
+        button(product, "Close settings").click();
+      }
+
+      expect(dialog?.open).toBe(false);
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+      expect(document.activeElement).toBe(systemSummary);
+    }
+  });
+
+  test("dismisses an open nested System submenu with Escape and restores root focus", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(
+      render(() => ProductSurfaceHost(emptyOperations), host),
+    );
+    await Promise.resolve();
+
+    const product = host.querySelector<HTMLElement>(
+      "[data-shell-surface-host]",
+    );
+    const systemMenu = product?.querySelector<HTMLDetailsElement>(".system-menu");
+    const systemSummary = systemMenu?.querySelector<HTMLElement>(
+      ":scope > summary",
+    );
+    const about = submenu(product, "About");
+    const aboutSummary = about.querySelector<HTMLElement>(":scope > summary");
     systemSummary?.click();
-    button(product, "System Settings").click();
-    expect(dialog?.open).toBe(true);
-    dialog?.click();
-    expect(dialog?.open).toBe(false);
+    aboutSummary?.click();
+    aboutSummary?.focus();
+    expect(systemMenu?.open).toBe(true);
+    expect(about.open).toBe(true);
 
-    systemSummary?.click();
-    button(product, "System Settings").click();
-    expect(dialog?.open).toBe(true);
-    dialog?.dispatchEvent(
+    aboutSummary?.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "Escape",
         bubbles: true,
         cancelable: true,
       }),
     );
-    expect(dialog?.open).toBe(false);
+    expect(systemMenu?.open).toBe(false);
+    expect(about.open).toBe(false);
+    expect(document.activeElement).toBe(systemSummary);
+  });
+
+  test("surfaces local release differences and routes the review action to Plugins", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(
+      render(() => ProductSurfaceHost(emptyOperations), host),
+    );
+    const publishInventory = captured.systemProps?.onInventoryStateChange;
+    expect(publishInventory).toBeTypeOf("function");
+    (publishInventory as (state: {
+      inventory: PluginInventory;
+      error: undefined;
+      loading: false;
+    }) => void)({
+      inventory: localReleaseDifferenceInventory(),
+      error: undefined,
+      loading: false,
+    });
+    await Promise.resolve();
+
+    const product = host.querySelector<HTMLElement>("[data-shell-surface-host]");
+    const releaseCount = product?.querySelector<HTMLElement>(
+      ".system-menu__release-count",
+    );
+    expect(releaseCount?.textContent).toBe("1");
+    expect(releaseCount?.getAttribute("aria-label")).toBe(
+      "1 local plugin release difference ready for review",
+    );
+
+    const systemMenu = product?.querySelector<HTMLDetailsElement>(".system-menu");
+    systemMenu?.querySelector<HTMLElement>(":scope > summary")?.click();
+    button(product, "Review local release differences (1)").click();
+
+    expect(systemMenu?.open).toBe(false);
+    expect(product?.querySelector<HTMLDialogElement>(".system-modal")?.open).toBe(
+      true,
+    );
+    expect(
+      (captured.systemProps?.sectionRequest as
+        | { section?: string }
+        | undefined)?.section,
+    ).toBe("plugins");
+  });
+
+  test("routes an installed bundled module through System and restores visible System focus", async () => {
+    const runtimeDisposed = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(
+      render(
+        () =>
+          ProductSurfaceHost({
+            ...emptyOperations,
+            systemModules: [systemModuleRegistration(runtimeDisposed)],
+          }),
+        host,
+      ),
+    );
+    const publishInventory = captured.systemProps?.onInventoryStateChange;
+    expect(publishInventory).toBeTypeOf("function");
+    (publishInventory as (state: {
+      inventory: PluginInventory;
+      error: undefined;
+      loading: false;
+    }) => void)({
+      inventory: memoryInventory(),
+      error: undefined,
+      loading: false,
+    });
+    await Promise.resolve();
+
+    const product = host.querySelector<HTMLElement>("[data-shell-surface-host]");
+    const systemMenu = product?.querySelector<HTMLDetailsElement>(".system-menu");
+    const systemSummary = systemMenu?.querySelector<HTMLElement>(":scope > summary");
+    systemSummary?.click();
+    const modulesSummary = Array.from(
+      systemMenu?.querySelectorAll<HTMLElement>(".system-menu__submenu > summary") ?? [],
+    ).find((summary) => summary.textContent?.includes("Modules"));
+    modulesSummary?.click();
+    button(product, "Memory manager").click();
+    await waitFor(
+      () =>
+        document.body
+          .querySelector(".system-module-dialog__mount")
+          ?.textContent?.includes("Memory manager content") === true,
+    );
+    expect(systemMenu?.open).toBe(false);
+
+    const close = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close module manager"]',
+    );
+    close?.click();
+    await waitFor(() => runtimeDisposed.mock.calls.length === 1);
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(systemSummary);
   });
 });
+
+function systemModuleRegistration(
+  runtimeDisposed: () => void,
+): BundledSystemModuleRegistration {
+  return {
+    authorityAvailable: () => true,
+    descriptor: {
+      id: "ai.branespace.shell.memory",
+      title: "Memory",
+      version: "1.0.0",
+      apiVersion: 1,
+      trust: "bundled-trusted",
+      backendPluginDependencies: ["ai.branespace.memory.local_vector"],
+      views: [
+        {
+          id: "manager",
+          title: "Memory manager",
+          description: "Manage retained memories.",
+          hostId: NATIVE_DOM_HOST_ID,
+          placement: "system.module",
+        },
+      ],
+    },
+    createLoader: () => async () => ({
+      apiVersion: 1,
+      activate: () => ({
+        createView: () => ({
+          kind: "dom",
+          mount(container: HTMLElement) {
+            container.textContent = "Memory manager content";
+            return { dispose: () => container.replaceChildren() };
+          },
+          dispose() {},
+        }),
+        dispose: runtimeDisposed,
+      }),
+    }),
+  };
+}
+
+function memoryInventory(): PluginInventory {
+  return {
+    sourceDiscoveredCount: 1,
+    sourceErrorCount: 0,
+    sourceConflictCount: 0,
+    lifecycleRecordCount: 1,
+    lifecycleError: null,
+    activationError: null,
+    runtimeStarted: true,
+    entries: [
+      {
+        pluginId: "ai.branespace.memory.local_vector",
+        name: "Memory",
+        version: "0.2.2",
+        sourceDiscovered: true,
+        sourceVersion: "0.2.2",
+        sourceManifestDigest: `sha256:${"1".repeat(64)}`,
+        installed: true,
+        lifecycleVersion: "0.2.2",
+        lifecycleState: "enabled",
+        enabled: true,
+        activated: true,
+        runtimeLoaded: true,
+        preflightState: "eligible",
+        preflightBlockers: [],
+        runtimeState: "loaded",
+        runtimeDetail: "Runtime provider registered.",
+      },
+    ],
+  };
+}
+
+function localReleaseDifferenceInventory(): PluginInventory {
+  const current = memoryInventory();
+  const plugin = current.entries[0];
+  if (plugin === undefined) {
+    throw new Error("Expected the memory inventory fixture to contain a plugin.");
+  }
+  return {
+    ...current,
+    entries: [
+      {
+        ...plugin,
+        version: "0.2.4",
+        sourceVersion: "0.2.4",
+        lifecycleVersion: "0.2.3",
+      },
+    ],
+  };
+}
 
 function button(root: Element | null, label: string): HTMLButtonElement {
   const match = Array.from(root?.querySelectorAll("button") ?? []).find(
@@ -363,6 +728,21 @@ function button(root: Element | null, label: string): HTMLButtonElement {
   );
   if (!(match instanceof HTMLButtonElement)) {
     throw new Error(`Button ${label} was not found.`);
+  }
+  return match;
+}
+
+function submenu(root: Element | null, label: string): HTMLDetailsElement {
+  const match = Array.from(
+    root?.querySelectorAll<HTMLDetailsElement>(".system-menu__submenu") ?? [],
+  ).find(
+    (candidate) =>
+      candidate
+        .querySelector<HTMLElement>(":scope > summary > span:first-child")
+        ?.textContent?.trim() === label,
+  );
+  if (!(match instanceof HTMLDetailsElement)) {
+    throw new Error(`Submenu ${label} was not found.`);
   }
   return match;
 }
@@ -375,4 +755,14 @@ function link(root: Element | null, label: string): HTMLAnchorElement {
     throw new Error(`Link ${label} was not found.`);
   }
   return match;
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 1_000) {
+  const deadline = performance.now() + timeoutMs;
+  while (!predicate()) {
+    if (performance.now() > deadline) {
+      throw new Error("Timed out waiting for SurfaceHost state.");
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2));
+  }
 }

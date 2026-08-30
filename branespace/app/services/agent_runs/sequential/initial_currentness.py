@@ -42,6 +42,9 @@ from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SequentialBoundModelEffectCustody,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    PreparedSequentialNativeTool,
+)
 from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
     _SequentialConsumptionAuthorityDrift,
     _SequentialRunConsumptionAuthoritySnapshot,
@@ -130,6 +133,8 @@ class _SequentialRunLiveComposition:
     computer_limits: SequentialRunComputerLimits = field(repr=False)
     agent_settings_currentness: _SequentialAgentSettingsCurrentnessCustody = field(repr=False)
     model: SequentialBoundModelEffectCustody = field(repr=False)
+    image_generation: PreparedSequentialNativeTool | None = field(repr=False)
+    web_search: PreparedSequentialNativeTool | None = field(repr=False)
     computer_currentness: SequentialComputerCurrentnessProof = field(repr=False)
     memory_owner: SequentialBoundMemoryInitialOwner | None = field(repr=False)
 
@@ -659,6 +664,8 @@ def _capture_sequential_run_initial_currentness_custody(
     worker_recipe: AgentRunSequentialWorkerLaunchRecipe,
     computer: SequentialRunComputerResourcePreparation,
     model: SequentialBoundModelEffectCustody,
+    image_generation: PreparedSequentialNativeTool | None,
+    web_search: PreparedSequentialNativeTool | None,
     memory_owner: SequentialBoundMemoryInitialOwner | None,
 ) -> SequentialRunInitialCurrentnessCustody:
     """Capture exact transient objects; no transport reconstruction is accepted."""
@@ -692,6 +699,18 @@ def _capture_sequential_run_initial_currentness_custody(
             or authority_scope.payload["plan_commitment"] != prepare_result.plan_commitment
             or model.app_home.expanduser().resolve() != home
             or tuple(root.expanduser().resolve() for root in model.plugin_source_roots) != roots
+            or not _prepared_native_tool_matches_binding(
+                prepared=image_generation,
+                binding_payload=binding.payload["image_generation_binding"]
+                if "image_generation_binding" in binding.payload
+                else None,
+            )
+            or not _prepared_native_tool_matches_binding(
+                prepared=web_search,
+                binding_payload=binding.payload["web_search_binding"]
+                if "web_search_binding" in binding.payload
+                else None,
+            )
             or (
                 binding.payload["memory_mode"] == "bound"
                 and type(memory_owner) is not SequentialBoundMemoryInitialOwner
@@ -740,6 +759,8 @@ def _capture_sequential_run_initial_currentness_custody(
             computer_limits=computer.limits,
             agent_settings_currentness=settings_currentness,
             model=model,
+            image_generation=image_generation,
+            web_search=web_search,
             computer_currentness=computer_currentness,
             memory_owner=memory_owner,
         )
@@ -755,6 +776,23 @@ def _capture_sequential_run_initial_currentness_custody(
         if memory_owner is not None:
             memory_owner.revoke()
         raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE) from None
+
+
+def _prepared_native_tool_matches_binding(
+    *,
+    prepared: PreparedSequentialNativeTool | None,
+    binding_payload: object,
+) -> bool:
+    if binding_payload is None:
+        return prepared is None
+    return (
+        type(prepared) is PreparedSequentialNativeTool
+        and prepared.binding.payload == binding_payload
+        and prepared.binding.payload["authority_scope_schema_id"]
+        == prepared.authority_scope.schema_id
+        and prepared.binding.payload["authority_scope_digest"]
+        == prepared.authority_scope.digest
+    )
 
 
 def _inspect_static_composition(

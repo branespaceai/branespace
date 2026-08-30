@@ -4,13 +4,18 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
 )
 from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunCommandProjection,
+    AgentRunModelAuthorityGrantProjection,
     AgentRunModelAuthorityProjection,
     MemoryAwareAgentRunCommandProjection,
     MemoryAwareAgentRunLaneProjection,
@@ -68,13 +73,122 @@ class AgentRunModelAuthorityRequest(BaseModel):
         min_length=1,
         max_length=255,
     )
+    conversation_authority_agent_provider_id: str | None = Field(
+        default=None, min_length=1, max_length=255
+    )
+    expected_conversation_authority_agent_provider_plugin_id: str | None = Field(
+        default=None, min_length=1, max_length=255
+    )
+    memory_mode: Literal["disabled", "bound"] = "disabled"
+    memory_plugin_id: str | None = Field(default=None, min_length=1, max_length=255)
+    memory_recall_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    memory_observe_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    memory_scope_id: str | None = Field(default=None, min_length=1, max_length=255)
+    image_generation_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    image_generation_provider_plugin_id: str | None = Field(
+        default=None, min_length=1, max_length=255
+    )
+    image_generation_model_id: str | None = Field(default=None, min_length=1, max_length=255)
+    web_search_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    web_search_provider_plugin_id: str | None = Field(default=None, min_length=1, max_length=255)
+    web_search_model_id: str | None = Field(default=None, min_length=1, max_length=255)
+    grant_kind: (
+        Literal[
+            "leaf_model",
+            "conversation_history",
+            "memory_retention",
+            "memory_embedding",
+            "image_generation",
+            "web_search",
+        ]
+        | None
+    ) = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_profile_fields(cls, value: Any) -> Any:
+        if type(value) is not dict:
+            return value
+        profile = value.get("execution_profile", AGENT_RUN_EXECUTION_PROFILE)
+        tool_profiles = {
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        }
+        tool_fields = {
+            "conversation_authority_agent_provider_id",
+            "expected_conversation_authority_agent_provider_plugin_id",
+            "memory_mode",
+            "memory_plugin_id",
+            "memory_recall_provider_id",
+            "memory_observe_provider_id",
+            "memory_scope_id",
+            "image_generation_provider_id",
+            "image_generation_provider_plugin_id",
+            "image_generation_model_id",
+            "web_search_provider_id",
+            "web_search_provider_plugin_id",
+            "web_search_model_id",
+            "grant_kind",
+        }
+        if profile not in tool_profiles:
+            if any(field in value for field in tool_fields):
+                raise ValueError("Legacy model authorization does not accept v2 fields.")
+            return value
+        if not all(
+            type(value.get(field)) is str
+            for field in (
+                "conversation_authority_agent_provider_id",
+                "expected_conversation_authority_agent_provider_plugin_id",
+            )
+        ):
+            raise ValueError("v2 authorization requires one exact companion Agent provider.")
+        memory_mode = value.get("memory_mode", "disabled")
+        memory_selectors = tuple(
+            value.get(field)
+            for field in (
+                "memory_plugin_id",
+                "memory_recall_provider_id",
+                "memory_observe_provider_id",
+                "memory_scope_id",
+            )
+        )
+        if memory_mode == "disabled":
+            if any(item is not None for item in memory_selectors):
+                raise ValueError("Disabled Memory selection requires all selectors to be null.")
+        elif memory_mode == "bound" and not all(type(item) is str for item in memory_selectors):
+            raise ValueError("Bound Memory selection requires every exact selector.")
+        for prefix in ("image_generation", "web_search"):
+            triple = (
+                value.get(f"{prefix}_provider_id"),
+                value.get(f"{prefix}_provider_plugin_id"),
+                value.get(f"{prefix}_model_id"),
+            )
+            if any(item is not None for item in triple) and not all(
+                item is not None for item in triple
+            ):
+                raise ValueError(f"{prefix} selection must be all-null or all-present.")
+        return value
 
 
 class AgentRunModelAuthorityGrantResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     kind: str
     state: Literal["active", "missing", "revoked"]
     authority_scope_schema_id: str
     authority_scope_digest: str
+
+
+class AgentRunModelAuthorityToolGrantResponse(AgentRunModelAuthorityGrantResponse):
+    caller_plugin_id: str
+    capability_name: Literal["model.infer", "model.embed", "image.generate", "web.search"]
+    risk_class: Literal["high"]
+    provider_id: str
+    provider_plugin_id: str
+    model_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
 
 
 class AgentRunModelAuthorityResponse(BaseModel):
@@ -94,7 +208,9 @@ class AgentRunModelAuthorityResponse(BaseModel):
     risk_class: Literal["high"]
     execution_profile: str
     binding_digest: str
-    required_grants: list[AgentRunModelAuthorityGrantResponse]
+    required_grants: list[
+        AgentRunModelAuthorityToolGrantResponse | AgentRunModelAuthorityGrantResponse
+    ]
     conjunction_active: bool
     already_granted: bool
     reactivated: bool
@@ -124,13 +240,7 @@ class AgentRunModelAuthorityResponse(BaseModel):
             execution_profile=projection.execution_profile,
             binding_digest=projection.binding_digest,
             required_grants=[
-                AgentRunModelAuthorityGrantResponse(
-                    kind=grant.kind,
-                    state=grant.state,
-                    authority_scope_schema_id=grant.authority_scope_schema_id,
-                    authority_scope_digest=grant.authority_scope_digest,
-                )
-                for grant in projection.required_grants
+                _authority_grant_response(grant) for grant in projection.required_grants
             ],
             conjunction_active=projection.conjunction_active,
             already_granted=projection.already_granted,
@@ -138,6 +248,43 @@ class AgentRunModelAuthorityResponse(BaseModel):
             grant_found=projection.grant_found,
             already_revoked=projection.already_revoked,
         )
+
+
+def _authority_grant_response(
+    grant: AgentRunModelAuthorityGrantProjection,
+) -> AgentRunModelAuthorityGrantResponse:
+    extended = (
+        grant.caller_plugin_id,
+        grant.capability_name,
+        grant.risk_class,
+        grant.provider_id,
+        grant.provider_plugin_id,
+        grant.model_id,
+        grant.provider_class,
+        grant.data_egress_class,
+    )
+    common = {
+        "kind": grant.kind,
+        "state": grant.state,
+        "authority_scope_schema_id": grant.authority_scope_schema_id,
+        "authority_scope_digest": grant.authority_scope_digest,
+    }
+    if all(value is None for value in extended) and grant.connection_type_id is None:
+        return AgentRunModelAuthorityGrantResponse(**common)
+    if any(value is None for value in extended):
+        raise ValueError("Tool-aware model authorization grant is incomplete.")
+    return AgentRunModelAuthorityToolGrantResponse(
+        **common,
+        caller_plugin_id=grant.caller_plugin_id,
+        capability_name=grant.capability_name,
+        risk_class=grant.risk_class,
+        provider_id=grant.provider_id,
+        provider_plugin_id=grant.provider_plugin_id,
+        model_id=grant.model_id,
+        provider_class=grant.provider_class,
+        data_egress_class=grant.data_egress_class,
+        connection_type_id=grant.connection_type_id,
+    )
 
 
 class AgentRunTextBlockResponse(BaseModel):

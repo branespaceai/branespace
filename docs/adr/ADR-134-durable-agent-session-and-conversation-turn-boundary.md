@@ -6,6 +6,11 @@ Date: 2026-08-22
 
 Accepted
 
+Amended by ADR-147 on 2026-08-27 so an ordinary durable turn may seal and run
+the current standard sequential preset, retain server-owned custody across
+browser refresh, pause for exact computer-operation approval, and publish
+bounded workspace outputs as durable artifacts.
+
 Accepted on 2026-08-22 after the owner required the product Shell and CLI to
 provide reload-safe, Core-owned Agentic sessions rather than transient browser
 invocations.
@@ -54,6 +59,20 @@ still owns the transcript and execution context, while the new exact
 links to completed canonical messages in other non-archived sessions. It does
 not merge sessions, append messages or relations, alter lifecycle, or add any
 neighbor to model context.
+
+Amended by ADR-143 on 2026-08-26. Archive remains reversible and closing a view
+remains non-mutating, but the archived inventory now also admits a separately
+confirmed permanent deletion from the current home. ADR-143 owns its event,
+projection-removal, shared-content, cleanup, and honest-erasure stop lines.
+
+Amended by ADR-144 on 2026-08-26 to make ordinary durable turns select a
+distinct artifact-authoring history profile and publish its bounded exact
+output artifacts with the generated message at completion. The older profiles
+remain compatibility choices and artifacts never become ambient later context.
+
+Amended by ADR-145 on 2026-08-26. The trusted Shell now proposes bounded exact
+inputs and outputs from completed turns by default, while Core continues to
+seal and revalidate accepted turn attachments as durable input truth.
 
 ## Context
 
@@ -106,6 +125,7 @@ events
   kernel.conversation.session.renamed
   kernel.conversation.session.archived
   kernel.conversation.session.restored
+  kernel.conversation.session.deleted
   kernel.conversation.turn.accepted
   kernel.conversation.turn.dispatch_started
   kernel.conversation.turn.context_selected
@@ -223,19 +243,21 @@ non-archived sessions as views after reattachment, and creating an Agentic view
 first creates its Core session. Browser view ids, selected-tab state, DOM,
 menus, scroll position, and theme remain disposable presentation state. A
 closed tab may disappear from the current projection without changing the
-session; explicit Delete in the product UI means durable archive, not physical
-erasure.
+session. Archive is the reversible product action; ADR-143's separately named
+Delete permanently action exists only inside the archived inventory and does
+not claim physical or forensic erasure.
 
-An archived session may appear in one bounded restore inventory with its exact
-Core session identity and bounded display metadata. The only action admitted
-from that inventory is Restore for that exact identity. The inventory row is
-not an Agentic view, transcript, active session, conversation selector,
-history selector, or alternate model-context selector; opening the inventory
-must not bind or disclose the archived conversation. Only a successful exact
-Restore returns the session to the non-archived listing and makes it eligible
-for an ordinary one-to-one Agentic view. The restore inventory is therefore
-not a historical-session selector. No historical-session selector or second
-browser session identity is admitted.
+An archived session may appear in one bounded inventory with its exact Core
+session identity and bounded display metadata. The actions admitted from that
+inventory are Restore and ADR-143's separately confirmed Delete permanently
+for that exact identity. The inventory row is not an Agentic view, transcript,
+active session, conversation selector, history selector, or alternate
+model-context selector; opening the inventory must not bind or disclose the
+archived conversation. Only a successful exact Restore returns the session to
+the non-archived listing and makes it eligible for an ordinary one-to-one
+Agentic view. Delete permanently removes it under ADR-143 and never opens it as
+history. The inventory is therefore not a historical-session selector. No
+historical-session selector or second browser session identity is admitted.
 
 ### Content And Selection
 
@@ -247,7 +269,9 @@ identity, lifecycle, selection, and reason metadata.
 The turn seals one current ADR-127 composition selection: preset id and
 revision, exact agent provider and plugin, exact model provider and plugin, and
 model id. It also seals the session-owned execution profile and, where
-applicable, ADR-136's exact current-turn attachment selection and confirmation.
+applicable, ADR-136's exact attachment selection submitted for that turn and
+confirmation. ADR-145 permits that selection to name a newly imported version
+or an exact version from an earlier completed turn.
 The saved preset remains independently mutable; the turn retains the accepted
 operation intent. It stores no secret, bearer, grant, connection credential,
 runtime callable, or context-preset identity.
@@ -256,7 +280,7 @@ Every dispatch revalidates the current provider/runtime binding and exact
 profile-required authority through ADR-116. A legacy profile requires its
 unchanged leaf-model grant. Either ADR-138 history profile requires both that
 grant and its exact
-`agent.run.conversation_history_egress_authority_scope.v1` grant. Core checks
+`agent.run.conversation_context_egress_authority_scope.v2` grant. Core checks
 the pair from one current permission snapshot before history materialization
 and again immediately before model custody. Session acceptance is neither
 grant and does not reserve a provider effect. A later model override affects
@@ -266,10 +290,11 @@ Ordinary durable turns select ADR-138's history model-only profile when they
 have no current attachment and its history contextual profile when they do.
 The exact bound agent provider owns prior completed-text composition through
 the restricted host source; Core records the closed selection and ADR-105
-message-level input lineage. Zero earlier history is valid. No other prior
-message, prior attachment, failed output, Memory, or hidden Shell transcript
-may enter model context. The older model-only and contextual profiles remain
-explicit compatibility choices, never implicit fallback.
+message-level input lineage. Zero earlier history is valid. Core discovers no
+ambient prior attachment; only ADR-145's exact Shell-submitted completed input
+or output selectors may enter the contextual turn. Failed output, Memory, and
+hidden Shell transcript remain excluded. Older profiles remain explicit
+compatibility choices, never implicit fallback.
 
 A leaf-model grant created for an older turn or compatibility profile never
 authorizes the history-bearing dispatch. Missing, revoked, unreadable, or
@@ -355,10 +380,10 @@ or uncertain state and retained text. Core remains the sole lifecycle owner;
 the Shell is disposable.
 
 The amended slice supports the admitted single-move compositions, one active
-turn per conversation, retained text, ADR-136 current-turn attachments,
+turn per conversation, retained text, ADR-136 exact turn attachments,
 ADR-138's bounded earlier completed-text context, polling or reconnectable
 lifecycle snapshots, event-backed rename/archive metadata, conservative
 cancellation, and conservative crash recovery. Sequential resumable agents,
-ambient or summarized context, prior attachments, provider-token deltas,
+ambient or summarized context, Core-discovered attachments, provider-token deltas,
 retry, semantic authors, and background scheduling beyond the bounded worker
 remain unadmitted here.

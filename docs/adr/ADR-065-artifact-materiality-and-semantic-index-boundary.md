@@ -6,6 +6,11 @@ Date: 2026-06-29
 
 Accepted
 
+Amended by ADR-144 on 2026-08-26 to admit one bounded Agent-authored output
+publication path into this existing artifact/version/content graph. Exact
+bytes and graph relations remain canonical; provider results and Shell state
+do not become artifact truth.
+
 Amended by ADR-132 on 2026-08-21 to admit one bounded trusted-local import
 operation that creates the existing stable artifact, version, and exact-content
 relations using generic brane and relation events. Filename/media-type

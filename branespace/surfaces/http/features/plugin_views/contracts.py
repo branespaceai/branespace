@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+class PluginViewEndpointInvalid(ValueError):
+    pass
+
+
+class PluginViewEndpointNotFound(LookupError):
+    pass
+
+
+class PluginViewEndpointUnavailable(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewTypeCatalogProjection:
+    view_types: tuple[Mapping[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewAssetProjection:
+    declaring_plugin_id: str
+    plugin_version: str
+    view_type_id: str
+    declaration_digest: str
+    manifest_digest: str
+    activation_lifecycle_revision: int
+    runtime_artifact_revision: str
+    asset_role: str
+    path: str
+    size_bytes: int
+    content_digest: str
+    bytes_base64: str
+
+
+class PluginViewEndpoint(Protocol):
+    def list_view_types(self) -> PluginViewTypeCatalogProjection: ...
+
+    def read_asset(
+        self,
+        *,
+        declaring_plugin_id: str,
+        plugin_version: str,
+        view_type_id: str,
+        declaration_digest: str,
+        manifest_digest: str,
+        activation_lifecycle_revision: int,
+        runtime_artifact_revision: str,
+        asset_role: str,
+        path: str,
+        size_bytes: int,
+        content_digest: str,
+    ) -> PluginViewAssetProjection: ...

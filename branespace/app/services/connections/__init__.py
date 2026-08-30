@@ -11,6 +11,15 @@ from .commands import (
     set_global_default_connection,
     update_connection,
 )
+from .default_credentials import (
+    DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND,
+    DefaultConnectionCredentialError,
+    DefaultConnectionCredentialOutcomeUnknown,
+    DefaultConnectionCredentialUnavailable,
+    configure_default_connection_credential,
+    inspect_default_connection_credential,
+    resolve_default_connection_credential_contract,
+)
 from .dtos import (
     ConnectionCommandResult,
     ConnectionDefaultResolutionResult,
@@ -19,6 +28,8 @@ from .dtos import (
     ConnectionListResult,
     ConnectionOnboardingResult,
     ConnectionRecordResult,
+    DefaultConnectionCredentialConfigureResult,
+    DefaultConnectionCredentialStatusResult,
 )
 from .onboarding import (
     CONNECTION_ONBOARD_COMMAND,
@@ -46,12 +57,21 @@ __all__ = [
     "ConnectionOnboardingResult",
     "ConnectionQueryError",
     "ConnectionRecordResult",
+    "DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND",
+    "DefaultConnectionCredentialConfigureResult",
+    "DefaultConnectionCredentialError",
+    "DefaultConnectionCredentialOutcomeUnknown",
+    "DefaultConnectionCredentialUnavailable",
+    "DefaultConnectionCredentialStatusResult",
     "CONNECTION_ONBOARD_COMMAND",
     "create_connection",
+    "configure_default_connection_credential",
     "delete_connection",
     "disable_connection",
     "get_connection",
     "list_connections",
+    "inspect_default_connection_credential",
+    "resolve_default_connection_credential_contract",
     "resolve_global_default_connection",
     "set_global_default_connection",
     "onboard_connection",

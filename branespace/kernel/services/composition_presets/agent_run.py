@@ -261,7 +261,11 @@ class AgentRunCompositionPresetService:
             preset = self._required_active(preset_id)
             self._require_revision(preset, expected_revision)
             existing = self._presets.get_default()
-            if existing is not None and existing.preset_id == preset_id:
+            if (
+                existing is not None
+                and existing.preset_id == preset_id
+                and existing.preset_revision == preset.revision
+            ):
                 return AgentRunCompositionPresetDefaultMutationResult(
                     default=existing,
                     changed=False,

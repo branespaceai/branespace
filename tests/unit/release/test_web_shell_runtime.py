@@ -112,13 +112,34 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.fixture.close()
 
     def test_static_get_head_spa_cache_mime_security_and_host_bounds(self) -> None:
+        original_index = (self.artifact_root / "dist/index.html").read_bytes()
         response, body = self._request("GET", "/")
         self.assertEqual(response.status, 200)
         self.assertIn(b"doctype html", body)
         self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.assertEqual(response.getheader("Content-Length"), str(len(body)))
         self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
         self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"), "same-origin")
-        self.assertIn("default-src 'none'", response.getheader("Content-Security-Policy"))
+        policy = response.getheader("Content-Security-Policy")
+        self.assertIn("default-src 'none'", policy)
+        self.assertIn("script-src 'self'", policy)
+        self.assertIn("frame-src 'self'", policy)
+        self.assertEqual(response.getheader("X-Frame-Options"), "DENY")
+        script_sources = policy.split("script-src ", 1)[1].split(";", 1)[0]
+        self.assertNotIn("nonce-", script_sources)
+        self.assertNotIn("unsafe-eval", script_sources)
+        self.assertNotIn("blob:", script_sources)
+        self.assertNotIn("data:", script_sources)
+
+        second_response, second_body = self._request("GET", "/")
+        self.assertEqual(second_response.status, 200)
+        self.assertEqual(second_body, body)
+
+        head_response, head_body = self._request("HEAD", "/")
+        self.assertEqual(head_response.status, 200)
+        self.assertEqual(head_body, b"")
+        self.assertEqual(head_response.getheader("Content-Length"), str(len(body)))
+        self.assertEqual(body, original_index)
 
         response, body = self._request("HEAD", "/assets/app-12345678.js")
         self.assertEqual(response.status, 200)
@@ -128,10 +149,14 @@ class WebShellRuntimeTests(unittest.TestCase):
             response.getheader("Cache-Control"),
             "public, max-age=31536000, immutable",
         )
+        self.assertNotIn("nonce-", response.getheader("Content-Security-Policy"))
 
         response, body = self._request("GET", "/sessions/fixture", headers={"Accept": "text/html"})
         self.assertEqual(response.status, 200)
         self.assertIn(b"doctype html", body)
+        self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.assertEqual(body, original_index)
+        self.assertEqual((self.artifact_root / "dist/index.html").read_bytes(), original_index)
         self.assertEqual(
             self._request("GET", "/missing.js", headers={"Accept": "text/html"})[0].status, 404
         )
@@ -146,6 +171,30 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.assertEqual(rejected.status, 421)
         rejected.read()
         connection.close()
+
+    def test_plugin_view_host_is_exact_non_fallback_and_has_child_only_policy(self) -> None:
+        expected = (self.artifact_root / "dist/plugin-view-host.html").read_bytes()
+        response, body = self._request("GET", "/plugin-view-host.html")
+
+        self.assertEqual(response.status, 200)
+        self.assertEqual(body, expected)
+        self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.assertEqual(response.getheader("X-Frame-Options"), "SAMEORIGIN")
+        policy = response.getheader("Content-Security-Policy")
+        self.assertIn("script-src 'unsafe-inline' 'unsafe-eval'", policy)
+        self.assertIn("frame-ancestors 'self'", policy)
+        script_sources = policy.split("script-src ", 1)[1].split(";", 1)[0]
+        for forbidden in ("'self'", "nonce-", "sha256-", "blob:", "data:"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, script_sources)
+        head, head_body = self._request("HEAD", "/plugin-view-host.html")
+        self.assertEqual(head.status, 200)
+        self.assertEqual(head_body, b"")
+        self.assertEqual(head.getheader("Content-Length"), str(len(expected)))
+        self.assertEqual(
+            self._request("GET", "/plugin-view-host.html?unexpected=1")[0].status,
+            404,
+        )
 
     def test_proxy_preserves_method_path_body_and_security_headers_without_caching(self) -> None:
         request_body = b'{"secret_reference":"vault:item"}'
@@ -166,6 +215,8 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.assertEqual(body, b'{"proxied":true}')
         self.assertEqual(response.getheader("Cache-Control"), "no-store")
         self.assertIsNone(response.getheader("Authorization"))
+        self.assertNotIn("nonce-", response.getheader("Content-Security-Policy"))
+        self.assertNotIn(b"branespace-shell-csp-nonce", body)
 
         captured = _CoreHandler.captures.get(timeout=1)
         self.assertEqual(captured["method"], "POST")

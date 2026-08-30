@@ -25,6 +25,9 @@ from branespace.app.services.agent_runs.sequential.foreground_execution import (
     _execute_consumed_sequential_agent_run_foreground,
     _open_sequential_http_live_execution_slot,
 )
+from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
+)
 from branespace.app.services.agent_runs.sequential.http_authority_scope import (
     authority_scope_resolves_to_home,
     constant_time_text_equal,
@@ -63,6 +66,10 @@ from branespace.app.services.agent_runs.sequential.initial_currentness import (
 )
 from branespace.app.services.agent_runs.sequential.live_cancellation import (
     _SequentialAgentRunLiveCancellationControl,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
 )
 from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
     SequentialWebComputerOperationApprovalPresenter,
@@ -641,6 +648,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
         "_authority_scope",
         "_classifier",
         "_computer_process_gates",
+        "_generated_artifact_handoff",
     )
 
     def __init__(
@@ -650,6 +658,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
         verified_authority_scope: str,
         computer_process_gates: ComputerExecutionProcessGates,
         metadata_classifier: SequentialHttpDurableMetadataClassifier,
+        generated_artifact_handoff: SequentialGeneratedArtifactHandoff,
     ) -> None:
         if (
             not isinstance(app_home, Path)
@@ -659,12 +668,14 @@ class ProductionSequentialHttpConsumedRunExecutor:
             )
             or type(computer_process_gates) is not ComputerExecutionProcessGates
             or not callable(getattr(metadata_classifier, "classify_cancellation", None))
+            or type(generated_artifact_handoff) is not SequentialGeneratedArtifactHandoff
         ):
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         self._app_home = resolve_home(app_home)
         self._authority_scope = verified_authority_scope
         self._computer_process_gates = computer_process_gates
         self._classifier = metadata_classifier
+        self._generated_artifact_handoff = generated_artifact_handoff
 
     def execute_consumed_run(
         self,
@@ -672,6 +683,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
         identity: SequentialHttpConsumedRunIdentity,
         live_custody: SequentialRunConsumedLiveCustody,
         live_control: SequentialHttpLiveControlPublication,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> AgentRunSequentialCommandResult:
         if (
             type(identity) is not SequentialHttpConsumedRunIdentity
@@ -679,6 +691,10 @@ class ProductionSequentialHttpConsumedRunExecutor:
             or type(live_control) is not SequentialHttpLiveControlPublication
         ):
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        try:
+            exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+        except TypeError:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE) from None
         cancellation_slot = _open_sequential_http_live_execution_slot()
         settlement = _TerminalSettlement()
         presenter: SequentialWebComputerOperationApprovalPresenter | None = None
@@ -718,6 +734,9 @@ class ProductionSequentialHttpConsumedRunExecutor:
 
         try:
             with closing(connect_existing_database(database_path(self._app_home))) as connection:
+                operation_workspace = self._generated_artifact_handoff.expected_operation_workspace(
+                    invocation_id=identity.invocation_id,
+                )
                 execution = _execute_consumed_sequential_agent_run_foreground(
                     live_custody=live_custody,
                     computer_process_gates=self._computer_process_gates,
@@ -725,16 +744,30 @@ class ProductionSequentialHttpConsumedRunExecutor:
                     cancellation_slot=cancellation_slot,
                     approval_presenter_factory=approval_presenter_factory,
                     live_control_ready=publish_live_control,
+                    activity_sink=exact_activity_sink,
+                    output_workspace=operation_workspace,
                 )
             if execution.job_id != identity.job_id or execution.run_id != identity.run_id:
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
-            result = project_sequential_execution_start_result(
+            projected = project_sequential_execution_start_result(
                 app_home=self._app_home,
                 challenge_id=identity.challenge_id,
                 invocation_id=identity.invocation_id,
                 memory_mode=identity.memory_mode,
                 execution=execution,
             )
+            if projected.state is AgentRunSequentialCommandResultState.SUCCEEDED:
+                self._generated_artifact_handoff.publish_proven_success(
+                    invocation_id=identity.invocation_id,
+                    job_id=identity.job_id,
+                    run_id=identity.run_id,
+                    artifacts=execution.generated_artifacts,
+                )
+            else:
+                self._generated_artifact_handoff.abandon(
+                    invocation_id=identity.invocation_id,
+                )
+            result = projected
             settlement.publish(result)
             return result
         finally:

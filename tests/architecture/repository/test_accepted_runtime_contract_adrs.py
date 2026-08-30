@@ -470,6 +470,47 @@ recorded_at
         )
         self.assertIn("agent.run.sequential.trusted_host.v1", companion)
         self.assertNotIn("agent.run.sequential.model_memory_trusted_host.v1", companion)
+        for identity in (
+            "agent.run.request.sequential_conversation.v2",
+            "agent.run.request.sequential_conversation_contextual.v3",
+            "agent.run.request.sequential_conversation_contextual.v2",
+            "agent.run.sequential.conversation_tools_trusted_host.v4",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v4",
+            "agent.run.semantics.sequential.conversation_tools_trusted_host.v4",
+            "agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v5",
+            "agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v4",
+            "agent.run.composition_preset.sequential_trusted_host.v4",
+        ):
+            with self.subTest(current_conversation_identity=identity):
+                self.assertIn(identity, companion)
+        for historical_digest in (
+            "sha256:06c45e94ea6184ffc5fe8a48133146ce8a3e9de226927d9879bc390caab67930",
+            "sha256:e0b5a8b65f430b197b6339aa15d677bee3fc652c6ff6cc4d9f239878bc71b325",
+            "sha256:b9f67a21fd4dae695c1416aecab918ac528cb55bf45ac5cf8ca27da221068674",
+            "sha256:61687a247881f59763a81516659c5f6718245f7c0261bc07f5b4a6c7a416ad02",
+            "sha256:76715e6209aca4b6c4132f6b656fed4abe070503d18232db658e39e6bc6f5a95",
+            "sha256:9f7a07d03e644194ac774cbefeeed2cd8243bdc89c659b344af050c2e3881c9d",
+            "sha256:bf11d6b8a127ea292282b397fa13f9d5aaf1cd723a03860db92ec199c25798b8",
+            "sha256:0c26e10f178613d8fa2fb0f187b3d33ae3246ea614e0ec6887cced530f3d2782",
+            "sha256:de6d765cc45977e8eb5a8ef00baef8b9c4b8ba42115b94f00e152064d9b84afb",
+        ):
+            with self.subTest(historical_conversation_digest=historical_digest):
+                self.assertIn(historical_digest, companion)
+        self.assertIn(
+            "Historical recognition is read-only",
+            " ".join(companion.split()),
+        )
+        self.assertIn(
+            "separate generic sequential/contextual v1 packages remain live and exact",
+            " ".join(companion.split()),
+        )
+        self.assertIn(
+            "A deterministic managed-default upgrade is one canonical "
+            "compare-and-swap event sequence after all exact bound providers "
+            "are current and ready",
+            " ".join(companion.split()),
+        )
         self.assertIn("memory_modes: [disabled, bound]", companion)
         self.assertIn(
             "memory_participant_correlation: disabled_zero_or_bound_exact_pair",
@@ -514,6 +555,38 @@ recorded_at
         self.assertIn(
             "task/subtask result evaluation, semantic verification",
             " ".join(companion.split()),
+        )
+        self.assertIn("activity_available", companion)
+        self.assertIn("emit_activity(kind, payload, /)", companion)
+        self.assertIn(
+            "status             {message}\n"
+            "reasoning_summary  {summary}\n"
+            "tool_started       {tool_name, summary}\n"
+            "tool_progress      {tool_name, summary}\n"
+            "tool_completed     {tool_name, summary}\n"
+            "tool_failed        {tool_name, summary}",
+            companion,
+        )
+        normalized_companion = " ".join(companion.split())
+        self.assertIn(
+            "`output_text_delta` is not admitted from this sequential-agent context",
+            normalized_companion,
+        )
+        self.assertIn(
+            "The complete canonical JSON activity envelope—`kind` plus "
+            "`payload`—is limited to 16 KiB.",
+            normalized_companion,
+        )
+        self.assertIn(
+            "An absent observer, unavailable activity callback, interrupted stream, "
+            "or throwing presentation sink is acknowledged and dropped without "
+            "changing Run execution or terminal semantics.",
+            normalized_companion,
+        )
+        self.assertIn(
+            "This additive ADR-137 sideband changes no `agent.run` capability "
+            "request/result package bytes or digest.",
+            normalized_companion,
         )
         self.assertIn(
             "does not make the profile production-eligible",

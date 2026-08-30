@@ -21,6 +21,14 @@ attachment selection and egress rules, while requiring ADR-138's separate
 history-egress grant. The existing contextual profile remains unchanged, and
 no prior attachment is admitted.
 
+Amended by ADR-145 on 2026-08-26. Artifact-authoring conversations now use a
+persistent exact context-egress grant and bounded default completed-artifact
+selection; the Web Shell's former second per-turn recipient checkbox is no
+longer required for that family. ADR-145's 2026-08-27 amendment also permits
+the trusted Shell to resubmit exact versions accepted by earlier completed
+turns under the same bounded contract; Core does not discover ambient prior
+attachments.
+
 Facade alignment recorded on 2026-08-25: external providers use only the exact
 closed `branespace.plugin_api.contracts.models.infer_contextual_v1` aliases
 admitted by ADR-004. That import surface grants no artifact access,
@@ -103,22 +111,24 @@ exact material in aggregate. Every selected content object must still match
 its SHA-256 identity and claimed size. Duplicate positions or repeated exact
 version identities are rejected.
 
-Direct and compatibility submissions continue to select the existing
-text-only or contextual profile explicitly. Ordinary ADR-134 session turns
-select ADR-138's history model-only profile without attachments and its history
-contextual profile with one or more current attachment selectors. The latter
-reuses this decision's exact current-turn selection, confirmation,
-materialization, compatibility, and egress contract. Neither profile admits a
-prior-turn attachment. Core does not silently discard attachments or fall back
-to another execution profile.
+Direct and compatibility submissions continue to select the existing text-only
+or contextual profile explicitly. Ordinary ADR-134 session turns select
+ADR-138's history model-only profile without attachments and its history
+contextual profile with one or more exact attachment selectors submitted for
+the current turn. Under ADR-145, such selectors may name newly imported files
+or exact versions from earlier completed turns. The latter reuses this
+decision's exact selection, confirmation, materialization, compatibility, and
+egress contract. Core does not discover ambient prior attachments, silently
+discard attachments, or fall back to another execution profile.
 
 ### Explicit Recipient And Egress Confirmation
 
 The local presenter shows the selected profile, exact model provider, model,
-and attachment chips before submission. A contextual turn command must carry a
-positive attachment-egress confirmation bound into its idempotency digest and
-accepted event. The confirmation means only that this turn may disclose the
-selected exact material to the selected exact model provider under its current
+newly selected unsent attachment chips, and transcript-card controls for
+completed contextual versions. A contextual turn command must carry a positive
+attachment-egress confirmation bound into its idempotency digest and accepted
+event. The confirmation means only that this turn may disclose the selected
+exact material to the selected exact model provider under its current
 authority and connection. It is not a reusable grant and does not authorize a
 different provider, model, version, turn, tool, computer resource, or retry.
 
@@ -126,11 +136,11 @@ Local providers use the same explicit submission semantics even when their
 registered data-egress class is local. A cloud provider still requires the
 existing exact model authority; the turn confirmation never replaces it.
 
-For ADR-138's combined history contextual profile, current-turn attachment
+For ADR-138's combined history contextual profile, exact-turn attachment
 confirmation also never replaces
-`agent.run.conversation_history_egress_authority_scope.v1`. Core requires the
+`agent.run.conversation_context_egress_authority_scope.v2`. Core requires the
 unchanged leaf-model grant, the distinct history grant, and the exact
-current-turn attachment confirmation before materializing their respective
+exact-turn attachment confirmation before materializing their respective
 inputs. Revocation or mismatch fails closed; Core does not omit one input class
 or switch to either older profile.
 
@@ -187,10 +197,11 @@ the external call automatically.
 Cancellation fences output publication but does not retract bytes already
 sent. Operation-scoped material buffers and provider request bodies are
 released when the attempt settles. The original contextual profile creates no
-history context. ADR-138's separate combined profile adds only bounded earlier
-text through its restricted source; it does not add prior attachments. Neither
-profile creates a provider file-retention claim, remote deletion guarantee,
-resumable upload, automatic retry, or computer-resource materialization.
+history context. ADR-138's separate combined profile adds bounded earlier text;
+ADR-145 lets the trusted Shell also submit exact completed input/output versions
+under this attachment contract. Core discovers no ambient prior artifact.
+Neither profile creates a provider file-retention claim, remote deletion
+guarantee, resumable upload, automatic retry, or computer-resource materialization.
 
 ## Alternatives Rejected
 
@@ -220,6 +231,6 @@ Durable Agentic session turns can consume exact imported images and files while
 preserving local artifact truth, provider compatibility, explicit egress, and
 the existing crash semantics. Text-only providers and profiles remain valid
 and unchanged. ADR-138's combined history contextual profile reuses these
-current-turn rules without admitting historical material. Provider
-implementations must explicitly claim and correctly encode the contextual
-contract before the Shell enables attachment submission for their profiles.
+exact-turn rules; ADR-145 governs bounded completed-version reselection.
+Provider implementations must explicitly claim and correctly encode the
+contextual contract before the Shell enables attachment submission.

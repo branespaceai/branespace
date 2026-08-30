@@ -15,12 +15,10 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
     freeze,
     integer,
     literal,
+    profile,
     sha256,
     text,
     uuid,
-)
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.agents.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_LOCAL_HTTP_SINK_ADAPTER_ID,
@@ -249,11 +247,7 @@ def validate_sequential_http_start_idempotency_input(value: Any) -> Mapping[str,
     )
     exact["challenge_id"] = uuid("challenge_id", exact["challenge_id"])
     exact["invocation_id"] = uuid("invocation_id", exact["invocation_id"])
-    literal(
-        "execution_profile",
-        exact["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    )
+    profile(exact)
     exact["binding_digest"] = sha256("binding_digest", exact["binding_digest"])
     exact["plan_commitment"] = _plan_commitment(exact["plan_commitment"])
     return freeze(exact)
@@ -275,11 +269,7 @@ def validate_sequential_http_construction_start_idempotency_input(
     )
     exact["challenge_id"] = uuid("challenge_id", exact["challenge_id"])
     exact["invocation_id"] = uuid("invocation_id", exact["invocation_id"])
-    literal(
-        "execution_profile",
-        exact["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    )
+    profile(exact)
     exact["binding_digest"] = sha256("binding_digest", exact["binding_digest"])
     exact["plan_commitment"] = _plan_commitment(exact["plan_commitment"])
     exact["response_construction_display_digest"] = sha256(

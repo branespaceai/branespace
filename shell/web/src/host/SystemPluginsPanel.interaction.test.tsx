@@ -19,6 +19,33 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     document.body.replaceChildren();
   });
 
+  test("renders the shared loading indicator for a pending Core inventory", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(
+      () => (
+        <SystemPluginsPanel
+          authorityAvailable
+          inventory={undefined}
+          error={undefined}
+          loading
+          busyPluginId={undefined}
+          lifecycleError={undefined}
+          lifecycleStatus={undefined}
+          activationConfirmation={undefined}
+          onAction={vi.fn()}
+        />
+      ),
+      host,
+    );
+    disposers.push(dispose);
+
+    const indicator = host.querySelector<HTMLElement>(".ui-loading-indicator");
+    expect(indicator?.getAttribute("role")).toBe("status");
+    expect(indicator?.textContent).toBe("Reading Core plugin projections…");
+    expect(host.textContent).not.toContain("No plugin projections are available");
+  });
+
   test("searches the complete inventory while rendering a bounded first page", async () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -99,6 +126,208 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     await Promise.resolve();
     expect(host.querySelectorAll(".plugin-card")).toHaveLength(5);
     expect(host.textContent).toContain("Plugin 4");
+  });
+
+  test("shows exact local and installed releases without inferring update direction", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const onAction = vi.fn();
+    const installed = plugin(0, {
+      installed: true,
+      enabled: true,
+      activated: true,
+      runtimeLoaded: true,
+    });
+    renderPanel(
+      host,
+      inventory([
+        {
+          ...installed,
+          version: "0.9.0",
+          sourceVersion: "0.9.0",
+          lifecycleVersion: "1.0.0",
+        },
+      ]),
+      onAction,
+    );
+
+    const card = host.querySelector<HTMLElement>(".plugin-card");
+    expect(card?.textContent).toContain("Installed v1.0.0");
+    expect(card?.textContent).toContain("Local source v0.9.0");
+    expect(card?.textContent).toContain(
+      "Local source release 0.9.0 differs from installed release 1.0.0",
+    );
+
+    buttonByAriaLabel(host, "Actions and details for Plugin 0").click();
+    await Promise.resolve();
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu?.textContent).toContain("Replace release");
+    expect(menu?.textContent).not.toContain("Update");
+    button(menu!, "Replace release").click();
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pluginId: "ai.branespace.example.0",
+        sourceVersion: "0.9.0",
+        lifecycleVersion: "1.0.0",
+      }),
+      "install",
+    );
+  });
+
+  test("checks enabled registries only after the user asks and keeps metadata non-installing", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const source = registrySource();
+    const pendingCatalog = deferred<
+      Awaited<ReturnType<PluginRegistryOperations["listPluginRegistryCatalog"]>>
+    >();
+    const listPluginRegistries = vi.fn().mockResolvedValue({
+      recommended: {
+        kind: "official",
+        displayName: "Official Branespace Registry",
+        baseUrl: "https://registry.branespace.ai",
+        allowInsecureHttp: false,
+      },
+      acquisitionAvailable: false,
+      acquisitionUnavailableReason: "Remote acquisition is unavailable.",
+      sources: [source],
+    });
+    const listPluginRegistryCatalog = vi
+      .fn<PluginRegistryOperations["listPluginRegistryCatalog"]>()
+      .mockReturnValue(pendingCatalog.promise);
+    const installed = plugin(0, { installed: true });
+    renderPanel(
+      host,
+      inventory([
+        {
+          ...installed,
+          version: "1.1.0",
+          sourceVersion: "1.1.0",
+        },
+      ]),
+      vi.fn(),
+      registryOperations({
+        listPluginRegistries,
+        listPluginRegistryCatalog,
+      }),
+    );
+
+    expect(listPluginRegistries).not.toHaveBeenCalled();
+    expect(listPluginRegistryCatalog).not.toHaveBeenCalled();
+
+    button(host, "Check for updates").click();
+    await vi.waitFor(() => {
+      expect(listPluginRegistryCatalog).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      host.querySelector<HTMLElement>(".plugin-update-check__loading")
+        ?.textContent,
+    ).toBe("Checking enabled registries for installed plugin releases…");
+    expect(button(host, "Checking…").disabled).toBe(true);
+
+    pendingCatalog.resolve({
+      ...catalogPage(
+        source,
+        "ai.branespace.example.0",
+        "A higher release claim.",
+      ),
+      items: [
+        {
+          ...catalogPage(
+            source,
+            "ai.branespace.example.0",
+            "A higher release claim.",
+          ).items[0]!,
+          currentVersion: "1.1.0",
+        },
+      ],
+    });
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("Higher numeric version advertised");
+    });
+    expect(host.textContent).toContain("Installed v1.0.0 → advertised v1.1.0");
+    expect(host.textContent).toContain(
+      "Local registry · ai.branespace.registry.local",
+    );
+    expect(host.textContent).toContain(
+      "cannot yet prove candidate compatibility or installability",
+    );
+    expect(host.textContent).toContain("Remote acquisition is unavailable.");
+    expect(button(host, "Review local release")).not.toBeNull();
+    expect(
+      Array.from(host.querySelectorAll("button")).some((item) =>
+        /install update|update now/i.test(item.textContent ?? ""),
+      ),
+    ).toBe(false);
+    expect(listPluginRegistryCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceId: source.sourceId,
+        page: 1,
+        pageSize: 50,
+        query: "ai.branespace.example.0",
+      }),
+    );
+  });
+
+  test("shows conflicting registry versions separately instead of selecting by priority", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const first = registrySource();
+    const second: PluginRegistrySource = {
+      ...registrySource(),
+      sourceId: "source-second",
+      registryId: "ai.branespace.registry.second",
+      displayName: "Second registry",
+      priority: 100,
+      revision: "revision-2",
+      identityDigest: `sha256:${"c".repeat(64)}`,
+    };
+    const operations = registryOperations({
+      listPluginRegistries: vi.fn().mockResolvedValue({
+        recommended: {
+          kind: "official",
+          displayName: "Official Branespace Registry",
+          baseUrl: "https://registry.branespace.ai",
+          allowInsecureHttp: false,
+        },
+        acquisitionAvailable: false,
+        acquisitionUnavailableReason: "Remote acquisition is unavailable.",
+        sources: [second, first],
+      }),
+      listPluginRegistryCatalog: vi.fn(async (input) => ({
+        ...catalogPage(
+          input.sourceId === first.sourceId ? first : second,
+          "ai.branespace.example.0",
+          "Conflicting release claim.",
+        ),
+        items: [
+          {
+            ...catalogPage(
+              input.sourceId === first.sourceId ? first : second,
+              "ai.branespace.example.0",
+              "Conflicting release claim.",
+            ).items[0]!,
+            currentVersion:
+              input.sourceId === first.sourceId ? "1.1.0" : "2.0.0",
+          },
+        ],
+      })),
+    });
+    renderPanel(
+      host,
+      inventory([plugin(0, { installed: true })]),
+      vi.fn(),
+      operations,
+    );
+
+    button(host, "Check for updates").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Registry conflict"));
+
+    expect(host.textContent).toContain("advertised v1.1.0");
+    expect(host.textContent).toContain("advertised v2.0.0");
+    expect(host.textContent).toContain("Local registry");
+    expect(host.textContent).toContain("Second registry");
   });
 
   test("opens accessible plugin details from the card and keeps lifecycle actions in the menu", async () => {
@@ -317,6 +546,11 @@ describe("SystemPluginsPanel dense inventory projection", () => {
 
     buttonByAriaLabel(host, "Open details for Plugin 0").click();
     await vi.waitFor(() => expect(listPluginRegistryCatalog).toHaveBeenCalledTimes(1));
+    expect(
+      host.querySelector<HTMLElement>(
+        ".plugin-detail-dialog__loading.ui-loading-indicator",
+      )?.textContent,
+    ).toBe("Loading publisher information from Core…");
     buttonByAriaLabel(host, "Close plugin details").click();
     await Promise.resolve();
     buttonByAriaLabel(host, "Open details for Plugin 1").click();

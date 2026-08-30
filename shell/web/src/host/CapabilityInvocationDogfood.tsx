@@ -6,6 +6,7 @@ import type {
   CapabilityInvocationPreflightResponse,
   CapabilityInvocationResponse,
 } from "../contracts/capabilityInvocation";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 type ProbeState = "idle" | "running" | "succeeded" | "failed";
 
@@ -83,7 +84,7 @@ export function CapabilityInvocationDogfood(
     <section
       class="dogfood-panel"
       aria-labelledby="dogfood-title"
-      aria-busy={running()}
+      aria-busy={running() || preflightLoading()}
     >
       <div class="dogfood-panel__header">
         <div>
@@ -119,9 +120,10 @@ export function CapabilityInvocationDogfood(
       </div>
 
       <Show when={preflightLoading()}>
-        <div class="status-message" aria-live="polite">
-          Checking probe readiness.
-        </div>
+        <UiLoadingIndicator
+          class="status-message"
+          label="Checking probe readiness…"
+        />
       </Show>
 
       <Show when={!preflightLoading() && preflightError()}>

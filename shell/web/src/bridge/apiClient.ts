@@ -1,6 +1,7 @@
 export type ApiClientErrorKind =
   | "http"
   | "invalid_json"
+  | "invalid_request"
   | "network"
   | "aborted"
   | "response_too_large";
@@ -38,6 +39,8 @@ export interface BinaryPostRequestOptions extends JsonRequestOptions {
   contentType: string;
 }
 
+export type BinaryGetRequestOptions = JsonRequestOptions;
+
 export interface TextEventStreamEvent {
   readonly event: string;
   readonly data: string;
@@ -74,6 +77,65 @@ export async function fetchJson<T>(
   }
 
   return parseJsonResponse<T>(response, options);
+}
+
+export async function fetchBinary(
+  path: string,
+  options: BinaryGetRequestOptions = {},
+): Promise<Blob> {
+  const url = requestUrl(path, options.apiBase);
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(url, {
+      credentials: "omit",
+      cache: "no-store",
+      headers: {
+        Accept: "*/*",
+        ...options.headers,
+      },
+      signal: options.signal,
+    });
+  } catch {
+    throw requestFailure(options.signal);
+  }
+  if (!response.ok && !(options.acceptedStatuses ?? []).includes(response.status)) {
+    throw new ApiClientError(
+      `The local branespace node returned HTTP ${response.status}.`,
+      "http",
+      response.status,
+    );
+  }
+  const maximum = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isInteger(maximum) || maximum < 1) {
+    throw new TypeError("Binary response bound is invalid.");
+  }
+  const declaredLength = response.headers.get("Content-Length");
+  if (
+    declaredLength !== null &&
+    /^[0-9]+$/.test(declaredLength) &&
+    Number(declaredLength) > maximum
+  ) {
+    throw new ApiClientError(
+      "The local branespace node returned an oversized response.",
+      "response_too_large",
+      response.status,
+    );
+  }
+  let content: ArrayBuffer;
+  try {
+    content = await response.arrayBuffer();
+  } catch {
+    throw requestFailure(options.signal);
+  }
+  if (content.byteLength > maximum) {
+    throw new ApiClientError(
+      "The local branespace node returned an oversized response.",
+      "response_too_large",
+      response.status,
+    );
+  }
+  const contentType = response.headers.get("Content-Type")?.split(";", 1)[0] ?? "";
+  return new Blob([content], { type: contentType });
 }
 
 export async function postJson<T>(

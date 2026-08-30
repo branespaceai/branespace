@@ -43,11 +43,11 @@ interface SpatialConversationRecord {
   readonly abort: AbortController;
   readonly positionVelocity: THREE.Vector3;
   readonly targetQuaternion: THREE.Quaternion;
-  scaleVelocity: number;
+  readonly scaleVelocity: THREE.Vector3;
   opacityVelocity: number;
   opacity: number;
   readonly targetPosition: THREE.Vector3;
-  targetScale: number;
+  readonly targetScale: THREE.Vector3;
   targetOpacity: number;
 }
 
@@ -64,8 +64,11 @@ const HELIX_ANGLE_STEP = 1.08;
 const HELIX_VERTICAL_STEP = 0.74;
 const SPHERE_RADIUS = 5.25;
 const CARD_SPRING_FREQUENCY = 8.5;
+const READER_ENTRY_CARD_SPRING_FREQUENCY = 5.8;
 const CARD_ORIENTATION_FREQUENCY = 7.5;
+const READER_ENTRY_ORIENTATION_FREQUENCY = 5.4;
 const CAMERA_SPRING_FREQUENCY = 9.5;
+const READER_ENTRY_CAMERA_SPRING_FREQUENCY = 6.2;
 const CONTROL_DAMPING_FACTOR = 0.14;
 const CONTROL_MIN_DISTANCE = 4.5;
 const CONTROL_MAX_DISTANCE = 72;
@@ -118,6 +121,7 @@ export class SpatialConversation {
   #cameraIntent: "home" | "focus" | "manual" = "home";
   #focusTransition = false;
   #controlsSettling = false;
+  #readerEntryTransition = false;
   #controlsQuietFrames = 0;
   #viewportWidth = 1;
   #viewportHeight = 1;
@@ -203,8 +207,7 @@ export class SpatialConversation {
     items: readonly SpatialConversationItem[],
     seeds: readonly SpatialPrimarySeed[],
   ): void {
-    this.#seedById.clear();
-    for (const seed of seeds) this.#seedById.set(seed.id, seed);
+    this.setReaderSeeds(seeds);
     const desiredIds = new Set(items.map((item) => item.id));
 
     for (const [id, record] of this.#records) {
@@ -234,18 +237,18 @@ export class SpatialConversation {
         abort,
         positionVelocity: new THREE.Vector3(),
         targetQuaternion: new THREE.Quaternion(),
-        scaleVelocity: 0,
+        scaleVelocity: new THREE.Vector3(),
         opacityVelocity: 0,
         opacity: 0,
         targetPosition: new THREE.Vector3(),
-        targetScale: 0,
+        targetScale: new THREE.Vector3(),
         targetOpacity: 0,
       };
       record.object.name = `spatial-primary:${item.id}`;
       prepareCard(card);
       const seedStart = this.#seedStart(item, index, items.length);
       record.object.position.copy(seedStart.position);
-      record.object.scale.setScalar(seedStart.scale);
+      record.object.scale.copy(seedStart.scale);
       record.opacity = seedStart.visible ? 1 : 0;
       card.style.opacity = String(record.opacity);
       card.hidden = this.#mode === "reader";
@@ -286,6 +289,17 @@ export class SpatialConversation {
     this.callbacks.onInvalidate();
   }
 
+  /**
+   * Replaces the disposable reader geometry used by the next spatial entry.
+   * The Shell calls this immediately before it changes layout so a scroll or
+   * resize since the last projection sync cannot leave the morph using stale
+   * DOM coordinates.
+   */
+  setReaderSeeds(seeds: readonly SpatialPrimarySeed[]): void {
+    this.#seedById.clear();
+    for (const seed of seeds) this.#seedById.set(seed.id, seed);
+  }
+
   setMode(mode: SpatialConversationMode): void {
     if (this.#mode === mode) return;
     const wasReader = this.#mode === "reader";
@@ -296,6 +310,7 @@ export class SpatialConversation {
     this.host.setAttribute("aria-hidden", String(mode === "reader"));
 
     if (mode === "reader") {
+      this.#readerEntryTransition = false;
       this.#cameraIntent = "home";
       this.#restoreReaderCamera(true);
       for (const record of this.#records.values()) {
@@ -308,25 +323,28 @@ export class SpatialConversation {
         this.#settleControlMomentum();
       }
       for (const [id, record] of this.#records) {
-        const seed = this.#seedById.get(id);
-        if (wasReader && seed !== undefined) {
+        record.item.cardElement.hidden = false;
+        if (wasReader) {
           const start = this.#seedStart(
             record.item,
             [...this.#records.keys()].indexOf(id),
             this.#records.size,
           );
           record.object.position.copy(start.position);
-          record.object.scale.setScalar(start.scale);
+          record.object.scale.copy(start.scale);
+          this.camera.getWorldQuaternion(record.object.quaternion);
           record.positionVelocity.set(0, 0, 0);
-          record.scaleVelocity = 0;
+          record.scaleVelocity.set(0, 0, 0);
           record.opacity = start.visible ? 1 : 0;
           record.opacityVelocity = 0;
+          record.item.cardElement.style.opacity = String(record.opacity);
         }
-        record.item.cardElement.hidden = false;
       }
+      this.#readerEntryTransition = wasReader;
+      if (wasReader) this.#seedById.clear();
       this.#applyLayout();
       this.#cameraIntent = "home";
-      this.#fitScene(wasReader);
+      this.#fitScene(false);
     }
     this.callbacks.onInvalidate();
   }
@@ -446,13 +464,22 @@ export class SpatialConversation {
   update(dt: number, immediate = false): boolean {
     if (this.#mode === "reader") return false;
     let moving = false;
+    const cameraFrequency = this.#readerEntryTransition
+      ? READER_ENTRY_CAMERA_SPRING_FREQUENCY
+      : CAMERA_SPRING_FREQUENCY;
+    const cardFrequency = this.#readerEntryTransition
+      ? READER_ENTRY_CARD_SPRING_FREQUENCY
+      : CARD_SPRING_FREQUENCY;
+    const orientationFrequency = this.#readerEntryTransition
+      ? READER_ENTRY_ORIENTATION_FREQUENCY
+      : CARD_ORIENTATION_FREQUENCY;
 
     if (this.#focusTransition) {
       moving = stepCriticalVector(
         this.controls.target,
         this.#cameraTargetVelocity,
         this.#cameraTarget,
-        CAMERA_SPRING_FREQUENCY,
+        cameraFrequency,
         dt,
         immediate,
       ) || moving;
@@ -460,7 +487,7 @@ export class SpatialConversation {
         this.camera.position,
         this.#cameraPositionVelocity,
         this.#cameraPositionTarget,
-        CAMERA_SPRING_FREQUENCY,
+        cameraFrequency,
         dt,
         immediate,
       ) || moving;
@@ -491,26 +518,23 @@ export class SpatialConversation {
         record.object.position,
         record.positionVelocity,
         record.targetPosition,
-        CARD_SPRING_FREQUENCY,
+        cardFrequency,
         dt,
         immediate,
       ) || moving;
-      const scale = stepCriticalScalar(
-        record.object.scale.x,
+      moving = stepCriticalVector(
+        record.object.scale,
         record.scaleVelocity,
         record.targetScale,
-        CARD_SPRING_FREQUENCY,
+        cardFrequency,
         dt,
         immediate,
-      );
-      record.object.scale.setScalar(scale.value);
-      record.scaleVelocity = scale.velocity;
-      moving = scale.moving || moving;
+      ) || moving;
       const opacity = stepCriticalScalar(
         record.opacity,
         record.opacityVelocity,
         record.targetOpacity,
-        CARD_SPRING_FREQUENCY,
+        cardFrequency,
         dt,
         immediate,
         OPACITY_EPSILON,
@@ -527,10 +551,13 @@ export class SpatialConversation {
       moving = stepDampedQuaternion(
         record.object.quaternion,
         record.targetQuaternion,
-        CARD_ORIENTATION_FREQUENCY,
+        orientationFrequency,
         dt,
         immediate,
       ) || moving;
+    }
+    if (this.#readerEntryTransition && (immediate || !moving)) {
+      this.#readerEntryTransition = false;
     }
     return moving;
   }
@@ -695,7 +722,7 @@ export class SpatialConversation {
       record.targetQuaternion.copy(
         cameraFacingQuaternion(target, this.camera.position),
       );
-      record.targetScale = cardScale;
+      record.targetScale.setScalar(cardScale);
       record.targetOpacity = this.#targetOpacityFor(record.item.id);
     });
   }
@@ -714,9 +741,11 @@ export class SpatialConversation {
     item: SpatialConversationItem,
     index: number,
     count: number,
-  ): { position: THREE.Vector3; scale: number; visible: boolean } {
+  ): { position: THREE.Vector3; scale: THREE.Vector3; visible: boolean } {
     const seed = this.#seedById.get(item.id);
-    const scale = this.coordinates.worldPerPixelAtZ(this.coordinates.worldZ);
+    const worldPerPixel = this.coordinates.worldPerPixelAtZ(
+      this.coordinates.worldZ,
+    );
     if (seed === undefined) {
       const hostRect = this.host.getBoundingClientRect();
       const progress = count <= 1 ? 0.5 : index / (count - 1);
@@ -726,21 +755,24 @@ export class SpatialConversation {
           THREE.MathUtils.lerp(hostRect.top + 32, hostRect.bottom - 64, progress),
           this.coordinates.worldZ,
         ),
-        scale,
+        scale: new THREE.Vector3().setScalar(worldPerPixel),
         visible: false,
       };
     }
+    const cardRect = item.cardElement.getBoundingClientRect();
+    const cardWidth = item.cardElement.offsetWidth || cardRect.width ||
+      seed.rect.width || 1;
+    const cardHeight = item.cardElement.offsetHeight || cardRect.height ||
+      seed.rect.height || 1;
+    const scaleX = worldPerPixel * Math.max(1, seed.rect.width) / cardWidth;
+    const scaleY = worldPerPixel * Math.max(1, seed.rect.height) / cardHeight;
     return {
       position: this.coordinates.screenToWorldAtZ(
         seed.rect.left + seed.rect.width * 0.5,
-        THREE.MathUtils.clamp(
-          seed.rect.top + seed.rect.height * 0.5,
-          seed.readerRect.top + 16,
-          seed.readerRect.bottom - 32,
-        ),
+        seed.rect.top + seed.rect.height * 0.5,
         this.coordinates.worldZ,
       ),
-      scale,
+      scale: new THREE.Vector3(scaleX, scaleY, Math.sqrt(scaleX * scaleY)),
       visible: seed.visible,
     };
   }
@@ -802,7 +834,10 @@ export class SpatialConversation {
       const height = record.item.cardElement.offsetHeight || rect.height || 100;
       cardRadius = Math.max(
         cardRadius,
-        Math.hypot(width, height) * record.targetScale * 0.5,
+        Math.hypot(
+          width * record.targetScale.x,
+          height * record.targetScale.y,
+        ) * 0.5,
       );
     }
 
@@ -854,8 +889,8 @@ export class SpatialConversation {
     );
     return THREE.MathUtils.clamp(
       FOCUS_FIT_MARGIN * Math.max(
-        width * record.targetScale * 0.5 / Math.tan(horizontalHalfFov),
-        height * record.targetScale * 0.5 / Math.tan(verticalHalfFov),
+        width * record.targetScale.x * 0.5 / Math.tan(horizontalHalfFov),
+        height * record.targetScale.y * 0.5 / Math.tan(verticalHalfFov),
       ),
       FOCUS_MIN_DISTANCE,
       FOCUS_MAX_DISTANCE,

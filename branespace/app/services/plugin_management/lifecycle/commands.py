@@ -7,12 +7,17 @@ from pathlib import Path
 
 from branespace.app.runtime.plugin_runtime_artifacts import (
     PluginRuntimeArtifactError,
+    snapshot_plugin_runtime_artifact_stage,
     stage_plugin_runtime_artifacts,
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
+)
+from branespace.app.services.plugin_views.assets import (
+    PluginViewAssetValidationError,
+    validate_plugin_view_artifact_snapshot,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -465,7 +470,16 @@ def activation_runtime_artifact_phase_result(
             source_root=Path(candidate.manifest_path).parent,
             artifact_paths=manifest.runtime_artifacts,
         )
-    except (PluginRuntimeArtifactError, ValueError) as exc:
+        if manifest.view_types:
+            validate_plugin_view_artifact_snapshot(
+                manifest=manifest,
+                snapshot=snapshot_plugin_runtime_artifact_stage(
+                    app_home=app_home,
+                    plugin_id=manifest.id,
+                    runtime_artifact_revision=staged.runtime_artifact_revision,
+                ),
+            )
+    except (PluginRuntimeArtifactError, PluginViewAssetValidationError, ValueError) as exc:
         return PluginRuntimeArtifactPhaseResult.failed(
             plugin_id=manifest.id,
             manifest_digest=manifest_digest,

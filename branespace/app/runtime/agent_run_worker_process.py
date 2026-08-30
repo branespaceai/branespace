@@ -292,10 +292,16 @@ def _invoke_semantic_handler(
         provider_context = semantic_input.provider_context
         request, context = _build_agent_run_sequential_worker_context(
             request=to_json_compatible(semantic_input.request),
+            execution_profile=provider_context["execution_profile"],
             binding_digest=provider_context["binding_digest"],
             memory_mode=provider_context["memory_mode"],
             plugin_settings=to_json_compatible(provider_context["plugin_settings"]),
             computer_plan=to_json_compatible(provider_context["computer_plan"]),
+            image_generation_available=provider_context.get(
+                "image_generation_available",
+                False,
+            ),
+            web_search_available=provider_context.get("web_search_available", False),
             exchange=exchange,
         )
     except BaseException:

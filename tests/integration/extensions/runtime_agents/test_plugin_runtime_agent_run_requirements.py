@@ -18,6 +18,8 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
 )
@@ -125,7 +127,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 execution_profile=PROFILE,
             )
 
-    def test_registration_accepts_all_single_move_profiles_for_one_provider(self) -> None:
+    def test_registration_accepts_all_live_single_move_profiles_for_one_provider(self) -> None:
         context = registered_agent_context()
 
         profiles = (
@@ -148,7 +150,51 @@ class AgentRunModelRequirementTests(unittest.TestCase):
             profiles,
         )
 
-    def test_loading_accepts_all_single_move_profiles_for_one_provider(self) -> None:
+    def test_registration_rejects_retired_artifact_authoring_profiles(self) -> None:
+        context = registered_agent_context()
+
+        for profile in (
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+        ):
+            with (
+                self.subTest(profile=profile),
+                self.assertRaisesRegex(CapabilityRegistrationError, "profile is not supported"),
+            ):
+                context.declare_agent_run_model_requirement(
+                    provider_id=PROVIDER_ID,
+                    execution_profile=profile,
+                )
+
+    def test_loading_rejects_privately_staged_retired_profile(self) -> None:
+        for profile in (
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+        ):
+            with self.subTest(profile=profile):
+
+                def register(
+                    context: RuntimeRegistrationContext,
+                    *,
+                    profile: str = profile,
+                ) -> None:
+                    register_agent_provider(context)
+                    context._agent_run_model_requirements.append(
+                        AgentRunModelRequirementDescriptor(
+                            provider_id=PROVIDER_ID,
+                            provider_plugin_id=PLUGIN_ID,
+                            execution_profile=profile,
+                        )
+                    )
+
+                loaded = load_contribution(register=register)
+
+                assert_failed_provider_validation(
+                    loaded,
+                    "execution profile is unavailable for live registration",
+                )
+
+    def test_loading_accepts_all_live_single_move_profiles_for_one_provider(self) -> None:
         profiles = (
             AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
             AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,

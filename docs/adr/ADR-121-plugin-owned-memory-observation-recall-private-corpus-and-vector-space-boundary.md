@@ -45,6 +45,11 @@ optional pair in `agent.run.sequential.trusted_host.v1`.
 or Observe lane; `memory_mode=bound` seals exactly one same-plugin and
 same-scope Recall/Observe pair under all existing ADR-121 rules.
 
+Amended by ADR-149 on 2026-08-29 to add separate bounded provider-private item
+inspection and logical-forget contracts. Forget creates a content-free private
+tombstone and removes one exact revision from active recall and revectorization;
+it is not physical deletion, portable Memory, editing, or forensic erasure.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
@@ -609,10 +614,12 @@ possible cloud egress, recovery logic, and potentially repeated provider calls.
 The first observation path is explicit post-terminal coordination rather than a
 generic durable reaction system.
 
-This adds no editing/forgetting/consolidation, public Memory branes,
-export/import, backup, forensic erasure, repository-wide uninstall, ANN,
+ADR-149 adds bounded inspection and exact logical forgetting. This still adds
+no editing/consolidation, public Memory branes, export/import, backup, physical
+or forensic erasure, repository-wide uninstall, ANN,
 cross-provider score normalization, multi-node/remote sync, hostile-plugin
-containment, dynamic multi-Move production, computer integration, or GUI.
+containment, dynamic multi-Move production, computer integration, or a dynamic
+plugin-supplied GUI.
 
 Exact schema fields, digests, SQL, algorithms, routes, rollout, tests, and live
 gates remain in ADR-117 artifacts or non-authoritative implementation evidence.

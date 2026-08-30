@@ -7,7 +7,7 @@ import {
 import { SystemProfileSecondaryPanels } from "./SystemProfileSecondaryPanels";
 import { ProfileError, ProfileHelpTip } from "./SystemProfilePresentation";
 import { SystemRunProfilesPanel } from "./SystemRunProfilesPanel";
-import { UiTooltip } from "./UiPrimitives";
+import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
   const controller = createSystemProfilesController(props);
@@ -19,15 +19,35 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
     compositionPresets,
     embeddingPresets,
     providerError,
+    providersLoading,
     refreshPresets,
     refreshProviders,
+    presetsLoading,
     sequentialPresets,
     setAgenda,
   } = controller;
 
   const runProfileCount = () =>
-    (compositionPresets()?.presets.length ?? 0) +
-    (sequentialPresets()?.presets.length ?? 0);
+    presetsLoading() &&
+    compositionPresets() === undefined &&
+    sequentialPresets() === undefined
+      ? "…"
+      : (compositionPresets()?.presets.length ?? 0) +
+        (sequentialPresets()?.presets.length ?? 0);
+  const embeddingProfileCount = () =>
+    presetsLoading() && embeddingPresets() === undefined
+      ? "…"
+      : (embeddingPresets()?.presets.length ?? 0);
+  const contractProfileCount = () =>
+    props.loading && props.profiles === undefined
+      ? "…"
+      : (props.profiles?.profiles.length ?? 0);
+  const loadingLabel = () =>
+    profileLoadingLabel(
+      props.loading,
+      providersLoading(),
+      presetsLoading(),
+    );
 
   function selectAgenda(value: string) {
     if (value === "run" || value === "embedding" || value === "contracts") {
@@ -36,7 +56,7 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
   }
 
   return (
-    <div class="profiles-agenda">
+    <div class="profiles-agenda" aria-busy={loadingLabel() !== undefined}>
       <div class="profile-agenda-toolbar">
         <div class="profile-agenda-toolbar__primary">
           <select
@@ -47,10 +67,10 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
           >
             <option value="run">Run profiles · {runProfileCount()}</option>
             <option value="embedding">
-              Embedding profiles · {embeddingPresets()?.presets.length ?? 0}
+              Embedding profiles · {embeddingProfileCount()}
             </option>
             <option value="contracts">
-              Capability contracts · {props.profiles?.profiles.length ?? 0}
+              Capability contracts · {contractProfileCount()}
             </option>
           </select>
           <div
@@ -70,7 +90,9 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
                 type="button"
                 aria-label="Refresh profiles"
                 aria-describedby={descriptionId}
-                disabled={busyPresetId() !== undefined}
+                disabled={
+                  loadingLabel() !== undefined || busyPresetId() !== undefined
+                }
                 onClick={() => {
                   void refreshProviders();
                   void refreshPresets();
@@ -84,6 +106,16 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
           </UiTooltip>
         </div>
       </div>
+
+      <Show when={loadingLabel()}>
+        {(label) => (
+          <UiLoadingIndicator
+            class="system-empty"
+            label={label()}
+            variant="linear"
+          />
+        )}
+      </Show>
 
       <Show when={providerError()}>
         {(message) => <ProfileError message={message()} />}
@@ -104,4 +136,15 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
       />
     </div>
   );
+}
+
+function profileLoadingLabel(
+  systemLoading: boolean,
+  providersLoading: boolean,
+  presetsLoading: boolean,
+): string | undefined {
+  if (systemLoading || providersLoading || presetsLoading) {
+    return "Loading profile catalogs from Core…";
+  }
+  return undefined;
 }

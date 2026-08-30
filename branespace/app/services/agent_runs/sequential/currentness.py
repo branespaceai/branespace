@@ -16,6 +16,9 @@ from branespace.app.services.agent_runs.sequential.session_initialization import
 from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    PreparedSequentialNativeTool,
+)
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -50,10 +53,12 @@ from .currentness_durable import (
     _inspect_callback_durable_currentness,
     _inspect_lifecycle_durable_currentness,
     _inspect_model_effect_durable_currentness,
+    _inspect_native_tool_effect_durable_currentness,
 )
 from .currentness_runtime import (
     _inspect_sequential_agent_runtime_currentness,
     _inspect_sequential_model_runtime_currentness,
+    _inspect_sequential_native_tool_runtime_currentness,
 )
 from .host_custody import _sequential_exact_host_loading_result
 from .lifecycle_types import SequentialMoveRole
@@ -79,6 +84,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         "_computer_currentness",
         "_delegation",
         "_host_generation_id",
+        "_image_generation",
         "_job",
         "_lock",
         "_memory_currentness",
@@ -90,6 +96,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         "_runtime_scope",
         "_source_roots",
         "_worker_generation_id",
+        "_web_search",
     )
 
     def __init__(
@@ -109,6 +116,8 @@ class SequentialAgentExecutionCurrentnessCustody:
         recipe: AgentRunSequentialWorkerLaunchRecipe,
         worker_generation_id: str,
         model_child: _PresealedModelInferenceChild,
+        image_generation: PreparedSequentialNativeTool | None,
+        web_search: PreparedSequentialNativeTool | None,
         memory_currentness: SequentialADR121MemoryPairCurrentness | None,
         computer_currentness: SequentialFixtureComputerCurrentnessProof,
     ) -> None:
@@ -130,6 +139,8 @@ class SequentialAgentExecutionCurrentnessCustody:
         self._recipe = recipe
         self._worker_generation_id = worker_generation_id
         self._model_child = model_child
+        self._image_generation = image_generation
+        self._web_search = web_search
         self._memory_currentness = memory_currentness
         self._computer_currentness = computer_currentness
         self._lock = RLock()
@@ -251,6 +262,59 @@ class SequentialAgentExecutionCurrentnessCustody:
                 run_id=run_id,
                 operation_id=operation_id,
             )
+
+    def native_tool_effect_currentness(
+        self,
+        *,
+        role: SequentialMoveRole,
+        run_id: str,
+        move_id: str,
+        callback_ordinal: int,
+        binding_digest: str,
+        worker_generation_id: str,
+    ) -> str | None:
+        """Fence one exact bound image/search provider effect just before dispatch."""
+
+        prepared = {
+            SequentialMoveRole.IMAGE_GENERATION: self._image_generation,
+            SequentialMoveRole.WEB_SEARCH: self._web_search,
+        }.get(role)
+        if (
+            prepared is None
+            or binding_digest != self._binding.digest
+            or worker_generation_id != self._worker_generation_id
+            or run_id != self._run.id
+        ):
+            return "binding_changed"
+        with self._lock:
+            durable = _inspect_native_tool_effect_durable_currentness(
+                app_home=self._app_home,
+                captured_job=self._job,
+                captured_run=self._run,
+                captured_delegation=self._delegation,
+                binding=self._binding,
+                authority_scope=self._authority_scope,
+                role=role,
+                run_id=run_id,
+                move_id=move_id,
+                callback_ordinal=callback_ordinal,
+            )
+            delegation = self._current_delegation()
+            if delegation is None:
+                return "outcome_unknown"
+            if delegation.state is SequentialRunDelegationState.REVOKED:
+                return "cancelled"
+            result = self._inspect_full_composition(
+                durable=durable,
+                job=self._job,
+                run=self._run,
+                delegation=delegation,
+            )
+        if result.state is SequentialExecutionCurrentnessState.READY:
+            return None
+        if result.state is SequentialExecutionCurrentnessState.DENIED:
+            return "binding_changed"
+        return "outcome_unknown"
 
     def require_callback_delegation_revision(
         self,
@@ -380,6 +444,22 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     child=self._model_child,
                 ),
+                _inspect_sequential_native_tool_runtime_currentness(
+                    app_home=self._app_home,
+                    source_roots=self._source_roots,
+                    mounted_runtime=self._mounted_runtime,
+                    binding=self._binding,
+                    prepared=self._image_generation,
+                    binding_field="image_generation_binding",
+                ),
+                _inspect_sequential_native_tool_runtime_currentness(
+                    app_home=self._app_home,
+                    source_roots=self._source_roots,
+                    mounted_runtime=self._mounted_runtime,
+                    binding=self._binding,
+                    prepared=self._web_search,
+                    binding_field="web_search_binding",
+                ),
                 self._inspect_memory_currentness(run_id=run.id),
                 self._inspect_computer_currentness(
                     delegation=delegation,
@@ -492,6 +572,8 @@ def capture_sequential_agent_execution_currentness_custody(
     worker_recipe: AgentRunSequentialWorkerLaunchRecipe,
     worker_generation_id: str,
     model_child: _PresealedModelInferenceChild,
+    image_generation: PreparedSequentialNativeTool | None = None,
+    web_search: PreparedSequentialNativeTool | None = None,
     memory_currentness: SequentialADR121MemoryPairCurrentness | None,
     fixture_computer_currentness: SequentialFixtureComputerCurrentnessProof,
 ) -> SequentialAgentExecutionCurrentnessCustody:
@@ -507,6 +589,14 @@ def capture_sequential_agent_execution_currentness_custody(
             or type(worker_recipe) is not AgentRunSequentialWorkerLaunchRecipe
             or type(model_child) is not _PresealedModelInferenceChild
             or type(fixture_computer_currentness) is not SequentialFixtureComputerCurrentnessProof
+            or not _prepared_native_tool_matches_binding(
+                prepared=image_generation,
+                binding_payload=session.binding.payload.get("image_generation_binding"),
+            )
+            or not _prepared_native_tool_matches_binding(
+                prepared=web_search,
+                binding_payload=session.binding.payload.get("web_search_binding"),
+            )
         ):
             raise ValueError
         host_generation_id = _require_uuid(
@@ -571,6 +661,8 @@ def capture_sequential_agent_execution_currentness_custody(
             recipe=worker_recipe,
             worker_generation_id=exact_worker_generation_id,
             model_child=model_child,
+            image_generation=image_generation,
+            web_search=web_search,
             memory_currentness=memory_currentness,
             computer_currentness=fixture_computer_currentness,
         )
@@ -589,6 +681,23 @@ def capture_sequential_agent_execution_currentness_custody(
         raise SequentialAgentExecutionCurrentnessUnavailable(
             SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE_REASON
         ) from None
+
+
+def _prepared_native_tool_matches_binding(
+    *,
+    prepared: PreparedSequentialNativeTool | None,
+    binding_payload: object,
+) -> bool:
+    if binding_payload is None:
+        return prepared is None
+    return (
+        type(prepared) is PreparedSequentialNativeTool
+        and prepared.binding.payload == binding_payload
+        and prepared.authority_scope.schema_id
+        == prepared.binding.payload["authority_scope_schema_id"]
+        and prepared.authority_scope.digest
+        == prepared.binding.payload["authority_scope_digest"]
+    )
 
 
 def _exact_external_result(value: Any) -> SequentialExecutionCurrentnessResult:

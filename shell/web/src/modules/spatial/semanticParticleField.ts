@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type {
   DomAnchorProvider,
   SpatialMessageAnchor,
+  SpatialPrimarySeed,
 } from "./domAnchorProvider";
 import { stepCriticalScalar, stepCriticalVector } from "./spatialConversation";
 import {
@@ -186,9 +187,8 @@ interface SatelliteRecord {
   readonly velocity: THREE.Vector3;
   readonly targetPosition: THREE.Vector3;
   readonly targetQuaternion: THREE.Quaternion;
-  scale: number;
-  scaleVelocity: number;
-  targetScale: number;
+  readonly scaleVelocity: THREE.Vector3;
+  readonly targetScale: THREE.Vector3;
   opacity: number;
   opacityVelocity: number;
   targetOpacity: number;
@@ -201,6 +201,7 @@ export const MAX_READER_SEMANTIC_SATELLITES = 6;
 export const MAX_READER_SEMANTIC_CARDS_PER_CLUSTER = 3;
 export const MAX_READER_ARTIFACT_OVERLAP_RATIO = 0.24;
 const PARTICLE_SPRING_FREQUENCY = 10;
+const READER_ENTRY_PARTICLE_SPRING_FREQUENCY = 6.2;
 const PARTICLE_ORIENTATION_FREQUENCY = 8;
 const BASE_CARD_WIDTH_WORLD = 2.15;
 const BASE_CARD_ASPECT = 2.55;
@@ -567,6 +568,8 @@ export class SemanticParticleField {
   #relations: readonly SemanticRelationInput[] = [];
   #anchors: ReadonlyMap<string, SpatialMessageAnchor> = new Map();
   #spatialLayout: ReadonlyMap<string, THREE.Vector3> = new Map();
+  readonly #readerEntrySeedById = new Map<string, SpatialPrimarySeed>();
+  #readerEntryTransition = false;
   #readerExclusions: readonly SemanticScreenRect[] = [];
   #anchorSignature = "";
   #interaction: SemanticFieldInteraction = {};
@@ -687,9 +690,8 @@ export class SemanticParticleField {
         velocity: new THREE.Vector3(),
         targetPosition: new THREE.Vector3(),
         targetQuaternion: new THREE.Quaternion(),
-        scale: 0.01,
-        scaleVelocity: 0,
-        targetScale: 0,
+        scaleVelocity: new THREE.Vector3(),
+        targetScale: new THREE.Vector3(),
         opacity: 0,
         opacityVelocity: 0,
         targetOpacity: 0,
@@ -727,9 +729,26 @@ export class SemanticParticleField {
 
   setMode(mode: SemanticFieldMode): void {
     if (this.#mode === mode) return;
+    const enteringSpatial = this.#mode === "reader" && mode !== "reader";
     this.#mode = mode;
     this.#resolveTargets();
+    if (enteringSpatial) {
+      this.#readerEntryTransition = true;
+      this.#applyReaderEntrySeeds();
+    } else if (mode === "reader") {
+      this.#readerEntryTransition = false;
+      this.#readerEntrySeedById.clear();
+    }
     this.#dirty = true;
+  }
+
+  /**
+   * Captures disposable DOM geometry for the next reader-to-spatial morph.
+   * Exact ids are the only bridge between the DOM grid and GPU projection.
+   */
+  setReaderEntrySeeds(seeds: readonly SpatialPrimarySeed[]): void {
+    this.#readerEntrySeedById.clear();
+    for (const seed of seeds) this.#readerEntrySeedById.set(seed.id, seed);
   }
 
   /**
@@ -803,33 +822,32 @@ export class SemanticParticleField {
     // those slots prevents a spring transition from crossing DOM content.
     // Full spatial mode retains its real-depth motion and camera navigation.
     const settleImmediately = immediate || this.#mode === "reader";
+    const springFrequency = this.#readerEntryTransition
+      ? READER_ENTRY_PARTICLE_SPRING_FREQUENCY
+      : PARTICLE_SPRING_FREQUENCY;
     let moving = false;
     for (const record of this.#records.values()) {
       moving = stepCriticalVector(
         record.mesh.position,
         record.velocity,
         record.targetPosition,
-        PARTICLE_SPRING_FREQUENCY,
+        springFrequency,
         dt,
         settleImmediately,
       ) || moving;
-      const scale = stepCriticalScalar(
-        record.scale,
+      moving = stepCriticalVector(
+        record.mesh.scale,
         record.scaleVelocity,
         record.targetScale,
-        PARTICLE_SPRING_FREQUENCY,
+        springFrequency,
         dt,
         settleImmediately,
-      );
-      record.scale = scale.value;
-      record.scaleVelocity = scale.velocity;
-      moving = scale.moving || moving;
-      record.mesh.scale.setScalar(record.scale);
+      ) || moving;
       const opacity = stepCriticalScalar(
         record.opacity,
         record.opacityVelocity,
         record.targetOpacity,
-        PARTICLE_SPRING_FREQUENCY,
+        springFrequency,
         dt,
         settleImmediately,
         0.002,
@@ -855,6 +873,12 @@ export class SemanticParticleField {
     this.#updateEdges();
     const wasDirty = this.#dirty;
     this.#dirty = false;
+    if (
+      this.#readerEntryTransition &&
+      (immediate || (!moving && !wasDirty))
+    ) {
+      this.#readerEntryTransition = false;
+    }
     return moving || wasDirty;
   }
 
@@ -1003,13 +1027,13 @@ export class SemanticParticleField {
       record.anchorId = relation?.anchorId;
       if (anchor === undefined || relation === undefined) {
         record.targetOpacity = 0;
-        record.targetScale = 0.01;
+        record.targetScale.setScalar(0.01);
         continue;
       }
 
       if (this.#mode === "reader" && !this.#readerProjectionEnabled) {
         record.targetOpacity = 0;
-        record.targetScale = 0.01;
+        record.targetScale.setScalar(0.01);
         continue;
       }
 
@@ -1021,7 +1045,7 @@ export class SemanticParticleField {
         const readerPlacement = readerPlacementBySatellite.get(satelliteId);
         if (readerPlacement === undefined) {
           record.targetOpacity = 0;
-          record.targetScale = 0.01;
+          record.targetScale.setScalar(0.01);
           continue;
         }
         const { layout, presentation } = readerPlacement;
@@ -1072,10 +1096,12 @@ export class SemanticParticleField {
       const incident = !relationFocus.active ||
         relationFocus.satelliteIds.has(satelliteId);
       const muted = relationFocus.active && !incident;
-      record.targetScale = this.#mode === "reader"
-        ? readerScale ?? 0.01
-        : (0.78 + relation.similarity * 0.24) *
-          (selected ? 1.18 : hovered ? 1.08 : muted ? 0.82 : 1);
+      record.targetScale.setScalar(
+        this.#mode === "reader"
+          ? readerScale ?? 0.01
+          : (0.78 + relation.similarity * 0.24) *
+            (selected ? 1.18 : hovered ? 1.08 : muted ? 0.82 : 1),
+      );
       record.targetOpacity = this.#mode === "reader"
         ? readerOpacity ?? 0
         : muted
@@ -1089,6 +1115,54 @@ export class SemanticParticleField {
       // material neutral so it never tints the theme-resolved card texture.
       record.material.color.set(0xffffff);
     }
+  }
+
+  #applyReaderEntrySeeds(): void {
+    const worldPerPixel = this.coordinates.worldPerPixelAtZ(
+      this.coordinates.worldZ,
+    );
+    for (const [satelliteId, record] of this.#records) {
+      const seed = this.#readerEntrySeedById.get(satelliteId);
+      const hasVisibleSource = seed?.visible === true &&
+        seed.rect.width > 0 && seed.rect.height > 0;
+      if (hasVisibleSource && seed !== undefined) {
+        record.mesh.position.copy(
+          this.coordinates.screenToWorldAtZ(
+            seed.rect.left + seed.rect.width * 0.5,
+            seed.rect.top + seed.rect.height * 0.5,
+            this.coordinates.worldZ,
+          ),
+        );
+        const scaleX = Math.max(
+          0.01,
+          seed.rect.width * worldPerPixel / BASE_CARD_WIDTH_WORLD,
+        );
+        const scaleY = Math.max(
+          0.01,
+          seed.rect.height * worldPerPixel /
+            (BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT),
+        );
+        record.mesh.scale.set(
+          scaleX,
+          scaleY,
+          Math.sqrt(scaleX * scaleY),
+        );
+        record.opacity = 1;
+      } else {
+        // A spatial object without a visible 2D counterpart must not fly in
+        // from an invented origin. It starts at its true target and fades in.
+        record.mesh.position.copy(record.targetPosition);
+        record.mesh.scale.copy(record.targetScale);
+        record.opacity = 0;
+      }
+      record.velocity.set(0, 0, 0);
+      record.scaleVelocity.set(0, 0, 0);
+      record.opacityVelocity = 0;
+      record.mesh.quaternion.copy(record.targetQuaternion);
+      record.material.opacity = record.opacity;
+      record.mesh.visible = record.opacity > 0.005;
+    }
+    this.#readerEntrySeedById.clear();
   }
 
   #allocateEdges(edgeCount: number): void {

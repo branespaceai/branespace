@@ -7,6 +7,14 @@ const AGENTIC = readFileSync(
   resolve(process.cwd(), "src/modules/agentic/agentic.css"),
   "utf8",
 );
+const PRODUCT_SHELL = readFileSync(
+  resolve(process.cwd(), "src/styles/product-shell.css"),
+  "utf8",
+);
+const PRODUCT_SURFACE = readFileSync(
+  resolve(process.cwd(), "src/styles/product-surface.css"),
+  "utf8",
+);
 
 describe("Agentic composer layout contract", () => {
   test("keeps the desktop composer compact without removing its controls", () => {
@@ -34,6 +42,16 @@ describe("Agentic composer layout contract", () => {
     expect(footer).toContain("gap: 6px");
     expect(attachment).toContain("width: 36px");
     expect(send).toContain("width: 38px");
+    expect(send).toContain("place-items: center");
+    expect(send).not.toContain("font-size: 0");
+    const sendIcon = ruleBody(
+      AGENTIC,
+      ".product-shell .agentic-run-action__icon",
+    );
+    expect(sendIcon).toContain("display: block");
+    expect(sendIcon).toContain("width: 20px");
+    expect(sendIcon).toContain("height: 20px");
+    expect(AGENTIC).not.toContain(".agentic-run-action::before {");
   });
 
   test("uses an overflow-safe mobile grid with zoom-safe text and touch targets", () => {
@@ -71,6 +89,54 @@ describe("Agentic composer layout contract", () => {
     expect(attachmentAndSend).toContain("min-height: 44px");
   });
 
+  test("keeps the conversation split without constraining the fixed approval modal", () => {
+    const split = atRuleBody(AGENTIC, "@media (min-width: 1040px)");
+
+    expect(split).toContain("--agentic-semantic-field-width: clamp(");
+    expect(split).toContain("420px");
+    expect(split).toContain("calc(100% - 580px)");
+    expect(split).toContain(
+      "width: calc(100% - var(--agentic-semantic-field-width))",
+    );
+    expect(split).toContain(
+      "margin-left: var(--agentic-semantic-field-width)",
+    );
+    expect(split).not.toContain(
+      "border-left: 1px solid var(--shell-border)",
+    );
+    expect(split).toContain(
+      "right: calc(100% - var(--agentic-semantic-field-width))",
+    );
+    expect(split).not.toContain(".agentic-operation-approval-dock");
+  });
+
+  test("keeps the Agentic reader as the sole product conversation scrollport", () => {
+    expect(ruleBody(PRODUCT_SHELL, ".shell-root--product")).toContain(
+      "overflow: hidden",
+    );
+    expect(ruleBody(PRODUCT_SHELL, ".product-shell")).toContain(
+      "overflow: hidden",
+    );
+    expect(ruleBody(PRODUCT_SHELL, ".product-stage")).toContain(
+      "overflow: hidden",
+    );
+    expect(
+      ruleBody(
+        PRODUCT_SURFACE,
+        ".product-view--workspace .contribution-workspace",
+      ),
+    ).toContain("overflow: hidden");
+    expect(
+      ruleBody(PRODUCT_SURFACE, ".product-view--workspace .workspace-deck"),
+    ).toContain("overflow: hidden");
+    expect(ruleBody(AGENTIC, ".product-shell .agentic-layout")).toContain(
+      "overflow: hidden",
+    );
+    const reader = ruleBody(AGENTIC, ".product-shell .agentic-reader");
+    expect(reader).toContain("height: 100%");
+    expect(reader).toContain("overflow-y: auto");
+  });
+
   test("retains touch-size controls for coarse primary pointers", () => {
     const coarse = atRuleBody(AGENTIC, "@media (pointer: coarse)");
     const attachmentAndSend = ruleBody(
@@ -80,10 +146,15 @@ describe("Agentic composer layout contract", () => {
         ".product-shell .agentic-run-action",
       ].join("\n  "),
     );
+    const approvalActions = ruleBody(
+      coarse,
+      ".agentic-operation-approval__actions > .ui-action",
+    );
 
     expect(coarse).toContain("font-size: 1rem");
     expect(attachmentAndSend).toContain("width: 44px");
     expect(attachmentAndSend).toContain("min-height: 44px");
+    expect(approvalActions).toContain("min-height: 44px");
   });
 });
 

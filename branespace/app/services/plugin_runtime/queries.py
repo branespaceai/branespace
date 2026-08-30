@@ -28,6 +28,10 @@ from .computer_facets import (
     ComputerExecutionHandlerRegistration,
     ComputerProviderRuntimeFacet,
 )
+from .agent_tool_facets import (
+    AgentToolProviderAuthorityDescriptor,
+    AgentToolProviderOptionsResolverReference,
+)
 from .dtos import (
     ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
@@ -65,6 +69,10 @@ class PluginRuntimeLoadingResult:
     provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
+    agent_tool_authorities: tuple[AgentToolProviderAuthorityDescriptor, ...] = ()
+    agent_tool_provider_option_resolvers: tuple[
+        AgentToolProviderOptionsResolverReference, ...
+    ] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
     model_provider_account_catalog_resolvers: tuple[
         ModelProviderAccountCatalogResolverReference, ...

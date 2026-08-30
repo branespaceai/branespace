@@ -11,6 +11,24 @@ namespaced `x-branespace-options` annotation, and the narrowly governed
 `memory.active_generation_pin.v1` runtime facet without creating generic
 execution, metadata inspection, selection, routing, or provider authority.
 
+Amended by ADR-150 on 2026-08-29 to admit the closed inert
+`domain_record_types` manifest family. Each declaration binds one versioned
+record identity to exact brane, relation, lifecycle-event, closed JSON-schema,
+and bounded display/semantic-selection identities. Activation validates that
+data but grants no record, route, runtime handler, UI, or mutation authority.
+
+Amended by ADR-152 on 2026-08-29 to admit the closed inert
+`domain_record_presentations` manifest family. Each declaration describes one
+host-rendered operation over an exact same-manifest domain-record type. It
+contains no frontend code, route, transport, handler, opaque payload, or
+authority.
+
+Amended by ADR-153 on 2026-08-29 to admit the closed inert `view_types`
+manifest family. It binds one installed-plugin view identity to exact verified
+local assets and same-manifest domain-record read or host-presentation scopes;
+the declaration itself executes nothing and grants no browser or mutation
+authority.
+
 ## Context
 
 Plugins compose through the kernel-mediated membrane in ADR-004. Shared names

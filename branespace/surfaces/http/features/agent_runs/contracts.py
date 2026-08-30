@@ -77,6 +77,15 @@ class AgentRunModelAuthorityGrantProjection:
     state: str
     authority_scope_schema_id: str
     authority_scope_digest: str
+    caller_plugin_id: str | None = None
+    capability_name: str | None = None
+    risk_class: str | None = None
+    provider_id: str | None = None
+    provider_plugin_id: str | None = None
+    model_id: str | None = None
+    provider_class: str | None = None
+    data_egress_class: str | None = None
+    connection_type_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +124,20 @@ class AgentRunModelAuthorityEndpoint(Protocol):
         expected_model_provider_plugin_id: str,
         model_id: str,
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_authority_agent_provider_id: str | None = None,
+        expected_conversation_authority_agent_provider_plugin_id: str | None = None,
+        memory_mode: str = "disabled",
+        memory_plugin_id: str | None = None,
+        memory_recall_provider_id: str | None = None,
+        memory_observe_provider_id: str | None = None,
+        memory_scope_id: str | None = None,
+        image_generation_provider_id: str | None = None,
+        image_generation_provider_plugin_id: str | None = None,
+        image_generation_model_id: str | None = None,
+        web_search_provider_id: str | None = None,
+        web_search_provider_plugin_id: str | None = None,
+        web_search_model_id: str | None = None,
+        grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection: ...
 
     def grant(
@@ -126,6 +149,20 @@ class AgentRunModelAuthorityEndpoint(Protocol):
         expected_model_provider_plugin_id: str,
         model_id: str,
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_authority_agent_provider_id: str | None = None,
+        expected_conversation_authority_agent_provider_plugin_id: str | None = None,
+        memory_mode: str = "disabled",
+        memory_plugin_id: str | None = None,
+        memory_recall_provider_id: str | None = None,
+        memory_observe_provider_id: str | None = None,
+        memory_scope_id: str | None = None,
+        image_generation_provider_id: str | None = None,
+        image_generation_provider_plugin_id: str | None = None,
+        image_generation_model_id: str | None = None,
+        web_search_provider_id: str | None = None,
+        web_search_provider_plugin_id: str | None = None,
+        web_search_model_id: str | None = None,
+        grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection: ...
 
     def revoke(
@@ -137,6 +174,20 @@ class AgentRunModelAuthorityEndpoint(Protocol):
         expected_model_provider_plugin_id: str,
         model_id: str,
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_authority_agent_provider_id: str | None = None,
+        expected_conversation_authority_agent_provider_plugin_id: str | None = None,
+        memory_mode: str = "disabled",
+        memory_plugin_id: str | None = None,
+        memory_recall_provider_id: str | None = None,
+        memory_observe_provider_id: str | None = None,
+        memory_scope_id: str | None = None,
+        image_generation_provider_id: str | None = None,
+        image_generation_provider_plugin_id: str | None = None,
+        image_generation_model_id: str | None = None,
+        web_search_provider_id: str | None = None,
+        web_search_provider_plugin_id: str | None = None,
+        web_search_model_id: str | None = None,
+        grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection: ...
 
 

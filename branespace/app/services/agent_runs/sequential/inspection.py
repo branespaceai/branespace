@@ -16,8 +16,10 @@ from uuid import RFC_4122, UUID
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+    SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
 )
 from branespace.app.services.agent_runs.sequential.terminal_computer_scope_integrity import (
     job_metadata_matches_immutable_delegation_scope,
@@ -52,8 +54,8 @@ from branespace.kernel.domain.agents.sequential_inspection_contracts import (
     AgentRunSequentialMoveInspectionItem,
     AgentRunSequentialMovePage,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -62,7 +64,6 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
-    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -243,12 +244,12 @@ def _classify_snapshot(
         or delegation.scope.run_id != run.id
     ):
         raise _InspectionInvalid
-    metadata = validate_sequential_agent_run_job_metadata(job.payload)
+    metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     if (
         metadata["delegation_id"] != delegation.delegation_id
         or metadata["delegation_scope_digest"] != delegation.delegation_scope_digest
         or metadata["invocation_id"] != delegation.scope.invocation_id
-        or metadata["execution_profile"] != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+        or metadata["execution_profile"] != delegation.scope.payload["execution_profile"]
         or not job_metadata_matches_immutable_delegation_scope(
             metadata=metadata,
             delegation=delegation,
@@ -452,6 +453,8 @@ def _move_item(
             SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
             SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
             SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+            SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+            SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
         }
     ):
         raise _InspectionInvalid
@@ -460,8 +463,10 @@ def _move_item(
         SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     }:
         _validate_memory_item(evidence, is_tail=is_tail)
-    else:
+    elif move.move_type == SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE:
         _validate_model_item(evidence, is_tail=is_tail)
+    else:
+        _validate_native_tool_item(evidence, is_tail=is_tail)
     state, validation, reason = _item_state(evidence)
     return AgentRunSequentialMoveInspectionItem(
         {
@@ -530,6 +535,42 @@ def _validate_model_item(item: SequentialMoveInspectionEvidence, *, is_tail: boo
             raise _InspectionInvalid
     elif move.state in {MoveState.RUNNING, MoveState.FAILED}:
         if not is_tail or item.relation_id is not None:
+            raise _InspectionInvalid
+    else:
+        raise _InspectionInvalid
+
+
+def _validate_native_tool_item(
+    item: SequentialMoveInspectionEvidence,
+    *,
+    is_tail: bool,
+) -> None:
+    move = item.move
+    if (
+        move.move_type
+        not in {
+            SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+            SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+        }
+        or item.intent_event_id is None
+        or any(
+            value is not None
+            for value in (
+                item.selection_event_id,
+                item.started_event_id,
+                item.terminal_event_id,
+            )
+        )
+    ):
+        raise _InspectionInvalid
+    if move.state is MoveState.COMPLETED:
+        if item.trace_event_id is None or item.relation_id is None:
+            raise _InspectionInvalid
+    elif move.state is MoveState.FAILED:
+        if not is_tail or item.trace_event_id is None or item.relation_id is not None:
+            raise _InspectionInvalid
+    elif move.state is MoveState.RUNNING:
+        if not is_tail or item.trace_event_id is not None or item.relation_id is not None:
             raise _InspectionInvalid
     else:
         raise _InspectionInvalid

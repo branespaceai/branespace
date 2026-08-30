@@ -27,6 +27,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 from .contract_resolution import (
     ConnectionContractResolutionError,
+    ConnectionContractResolutionUnavailable,
     resolve_activated_connection_type,
     validate_connection_settings_against_schema,
 )
@@ -133,6 +134,8 @@ def resolve_global_default_connection(
             required_names=resolved.required_secret_names,
             allowed_names=resolved.allowed_secret_names,
         )
+    except ConnectionContractResolutionUnavailable:
+        raise ConnectionQueryError("activated connection contracts are unavailable.") from None
     except (ConnectionContractResolutionError, ConnectionValidationError) as exc:
         return unavailable_default_result(
             app_home=app_home,

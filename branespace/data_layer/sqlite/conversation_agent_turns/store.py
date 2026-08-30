@@ -57,6 +57,9 @@ class SQLiteAgentSessionTurnStore:
                 preset_display_name,
                 agent_provider_id,
                 agent_provider_plugin_id,
+                conversation_authority_agent_provider_id,
+                conversation_authority_agent_provider_plugin_id,
+                web_presenter_session_id,
                 model_provider_id,
                 model_provider_plugin_id,
                 model_id,
@@ -83,7 +86,7 @@ class SQLiteAgentSessionTurnStore:
                 terminal_at
             )
             VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'queued', 1, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                 ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL
             )
@@ -98,6 +101,9 @@ class SQLiteAgentSessionTurnStore:
                 selection.preset_display_name,
                 selection.agent_provider_id,
                 selection.agent_provider_plugin_id,
+                record.conversation_authority_agent_provider_id,
+                record.conversation_authority_agent_provider_plugin_id,
+                record.web_presenter_session_id,
                 selection.model_provider_id,
                 selection.model_provider_plugin_id,
                 selection.model_id,
@@ -675,6 +681,9 @@ SELECT
     preset_display_name,
     agent_provider_id,
     agent_provider_plugin_id,
+    conversation_authority_agent_provider_id,
+    conversation_authority_agent_provider_plugin_id,
+    web_presenter_session_id,
     model_provider_id,
     model_provider_plugin_id,
     model_id,
@@ -800,6 +809,11 @@ def _record_from_row(
         attachments=attachments,
         attachment_egress_confirmed=attachment_egress_confirmed,
         execution_profile=row["execution_profile"],
+        conversation_authority_agent_provider_id=row["conversation_authority_agent_provider_id"],
+        conversation_authority_agent_provider_plugin_id=(
+            row["conversation_authority_agent_provider_plugin_id"]
+        ),
+        web_presenter_session_id=row["web_presenter_session_id"],
     )
 
 

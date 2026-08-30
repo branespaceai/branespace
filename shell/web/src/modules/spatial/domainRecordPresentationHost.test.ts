@@ -1,0 +1,479 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { ApiClientError } from "../../bridge/apiClient";
+import type {
+  DomainRecord,
+  DomainRecordMutationResult,
+  DomainRecordOperations,
+  DomainRecordType,
+  DomainRecordTypeCatalog,
+} from "../../contracts/domainRecords";
+import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
+
+const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const RETRY_ACTION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const originalShowModal = Object.getOwnPropertyDescriptor(
+  HTMLDialogElement.prototype,
+  "showModal",
+);
+const originalClose = Object.getOwnPropertyDescriptor(
+  HTMLDialogElement.prototype,
+  "close",
+);
+
+describe("host-owned domain-record presentations", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+    vi.stubGlobal("crypto", { randomUUID: () => ACTION_ID });
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value: function showModal(this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      },
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", {
+      configurable: true,
+      value: function close(this: HTMLDialogElement) {
+        this.removeAttribute("open");
+        this.dispatchEvent(new Event("close"));
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    restoreDescriptor(HTMLDialogElement.prototype, "showModal", originalShowModal);
+    restoreDescriptor(HTMLDialogElement.prototype, "close", originalClose);
+    document.body.replaceChildren();
+  });
+
+  test("renders an inert create component and sends only the typed intent", async () => {
+    const created = mutation("created", 1, "active");
+    const operations = operationsFixture({
+      createDomainRecord: vi.fn().mockResolvedValue(created),
+      readDomainRecord: vi.fn().mockResolvedValue(record()),
+    });
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+
+    const create = button(toolbar, "Create example");
+    create.click();
+    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    expect(dialog?.open).toBe(true);
+    expect(dialog?.textContent).toContain("Add one record.");
+    expect(dialog?.querySelector('input[name="label"]')).not.toBeNull();
+    expect(dialog?.querySelector('select[name="status"]')).not.toBeNull();
+    expect(dialog?.querySelector('textarea[name="tags"]')).not.toBeNull();
+
+    input(dialog, "label").value = "Created";
+    select(dialog, "status").value = "open";
+    textarea(dialog, "tags").value = "alpha\nbeta";
+    submit(dialog);
+    await waitFor(() => operations.createDomainRecord.mock.calls.length === 1);
+
+    expect(operations.createDomainRecord).toHaveBeenCalledWith({
+      declaringPluginId: "ai.example.records",
+      recordTypeId: "example.record.v1",
+      declarationDigest:
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      actionId: ACTION_ID,
+      document: { label: "Created", status: "open", tags: ["alpha", "beta"] },
+    });
+    await waitFor(() => dialog?.textContent?.includes("Record details") === true);
+    expect(dialog?.textContent).toContain("Record details");
+    host.dispose();
+  });
+
+  test("preserves unpresented JSON, fences revision, and requires tombstone confirmation", async () => {
+    const current = record();
+    const next = { ...current, revision: 8, label: "Revised", document: {
+      ...current.document,
+      label: "Revised",
+    } } satisfies DomainRecord;
+    const operations = operationsFixture({
+      readDomainRecord: vi.fn()
+        .mockResolvedValueOnce(current)
+        .mockResolvedValueOnce(next),
+      replaceDomainRecord: vi.fn().mockResolvedValue(
+        mutation("updated", 8, "active"),
+      ),
+      tombstoneDomainRecord: vi.fn().mockResolvedValue(
+        mutation("tombstoned", 9, "tombstoned"),
+      ),
+    });
+    const changed = vi.fn();
+    const { host } = mountedHost(operations, changed);
+    await host.refreshCatalog();
+    await host.openRecord("example.record.v1", RECORD_ID);
+    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+
+    button(dialog, "Update example").click();
+    input(dialog, "label").value = "Revised";
+    submit(dialog);
+    await waitFor(() => operations.replaceDomainRecord.mock.calls.length === 1);
+    expect(operations.replaceDomainRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: RECORD_ID,
+        expectedRevision: 7,
+        document: expect.objectContaining({
+          label: "Revised",
+          opaque: { preserved: true },
+        }),
+      }),
+    );
+
+    await waitFor(() => dialog?.textContent?.includes("Revision 8") === true);
+    button(dialog, "Remove example").click();
+    expect(dialog?.textContent).toContain("logical removal from active results");
+    button(dialog, "Remove record").click();
+    await waitFor(() => operations.tombstoneDomainRecord.mock.calls.length === 1);
+    expect(operations.tombstoneDomainRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ recordId: RECORD_ID, expectedRevision: 8 }),
+    );
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(dialog?.open).toBe(false);
+    host.dispose();
+  });
+
+  test("keeps an uncertain mutation disabled and never retries it", async () => {
+    const createDomainRecord = vi.fn().mockRejectedValue(new Error("503"));
+    const operations = operationsFixture({ createDomainRecord });
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+    button(toolbar, "Create example").click();
+    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    input(dialog, "label").value = "Uncertain";
+    select(dialog, "status").value = "open";
+    submit(dialog);
+    await waitFor(() => dialog?.textContent?.includes("did not retry") === true);
+    expect(createDomainRecord).toHaveBeenCalledTimes(1);
+    expect(dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled)
+      .toBe(true);
+    host.dispose();
+  });
+
+  test("keeps a proven validation rejection editable and uses a fresh action on retry", async () => {
+    const randomUUID = vi.fn()
+      .mockReturnValueOnce(ACTION_ID)
+      .mockReturnValueOnce(RETRY_ACTION_ID);
+    vi.stubGlobal("crypto", { randomUUID });
+    const createDomainRecord = vi.fn()
+      .mockRejectedValueOnce(
+        new ApiClientError("Record values were rejected.", "http", 422),
+      )
+      .mockResolvedValueOnce({
+        ...mutation("created", 1, "active"),
+        actionId: RETRY_ACTION_ID,
+      });
+    const operations = operationsFixture({
+      createDomainRecord,
+      readDomainRecord: vi.fn().mockResolvedValue(record()),
+    });
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+    button(toolbar, "Create example").click();
+    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    input(dialog, "label").value = "Rejected first";
+    select(dialog, "status").value = "open";
+
+    submit(dialog);
+    await waitFor(() => dialog?.textContent?.includes("Review the fields") === true);
+    expect(dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled)
+      .toBe(false);
+    expect(createDomainRecord).toHaveBeenCalledTimes(1);
+
+    input(dialog, "label").value = "Accepted second";
+    submit(dialog);
+    await waitFor(() => createDomainRecord.mock.calls.length === 2);
+    expect(createDomainRecord.mock.calls.map(([options]) => options.actionId)).toEqual([
+      ACTION_ID,
+      RETRY_ACTION_ID,
+    ]);
+    await waitFor(() => dialog?.textContent?.includes("Record details") === true);
+    host.dispose();
+  });
+
+  test("awaitable presentations resolve cancellation, teardown, and abort without a hanging dialog", async () => {
+    const operations = operationsFixture();
+    const { host } = mountedHost(operations);
+    const cancelled = host.presentCreate(reference());
+    await waitFor(() => document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open === true);
+    document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.dispatchEvent(
+      new Event("cancel", { cancelable: true }),
+    );
+    await expect(cancelled).resolves.toBe("cancelled");
+
+    const unavailable = host.presentCreate(reference());
+    await waitFor(() => document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open === true);
+    host.dispose();
+    await expect(unavailable).resolves.toBe("unavailable");
+
+    const deferred = deferredValue<DomainRecordTypeCatalog>();
+    const abortOperations = operationsFixture({
+      listDomainRecordTypes: vi.fn().mockReturnValue(deferred.promise),
+    });
+    const mounted = mountedHost(abortOperations);
+    const controller = new AbortController();
+    const aborted = mounted.host.presentCreate(reference(), undefined, controller.signal);
+    controller.abort();
+    deferred.resolve(catalog());
+    await expect(aborted).resolves.toBe("unavailable");
+    expect(document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open).not.toBe(true);
+    mounted.host.dispose();
+  });
+
+  test("aborts a pending read and maps tombstone not_found to unavailable", async () => {
+    const readOperations = operationsFixture({
+      readDomainRecord: vi.fn().mockImplementation((options: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          options.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+            once: true,
+          });
+        })),
+    });
+    const first = mountedHost(readOperations);
+    const controller = new AbortController();
+    const pending = first.host.presentUpdate(
+      reference(),
+      RECORD_ID,
+      undefined,
+      controller.signal,
+    );
+    await waitFor(() => readOperations.readDomainRecord.mock.calls.length === 1);
+    controller.abort();
+    await expect(pending).resolves.toBe("unavailable");
+    expect(document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open).not.toBe(true);
+    first.host.dispose();
+
+    const tombstoneOperations = operationsFixture({
+      tombstoneDomainRecord: vi.fn().mockResolvedValue(mutation("not_found", 7, "active")),
+    });
+    const second = mountedHost(tombstoneOperations);
+    const outcome = second.host.presentDelete(reference(), RECORD_ID);
+    await waitFor(() => [...document.querySelectorAll("button")].some(
+      (candidate) => candidate.textContent === "Remove record",
+    ));
+    expect(document.body.textContent).toContain(`Identity${RECORD_ID}`);
+    button(document, "Remove record").click();
+    await expect(outcome).resolves.toBe("unavailable");
+    second.host.dispose();
+  });
+});
+
+function reference() {
+  return {
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.record.v1",
+    declarationDigest:
+      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  } as const;
+}
+
+function deferredValue<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function mountedHost(
+  operations: MockedOperations,
+  onRecordsChanged = vi.fn(),
+) {
+  const toolbar = document.createElement("div");
+  const owner = document.createElement("div");
+  document.body.append(toolbar, owner);
+  const host = new DomainRecordPresentationHost({
+    toolbar,
+    overlayOwner: owner,
+    operations: () => operations as unknown as DomainRecordOperations,
+    onRecordsChanged,
+  });
+  return { host, toolbar };
+}
+
+type MockedOperations = {
+  [Method in keyof DomainRecordOperations]: ReturnType<typeof vi.fn>;
+};
+
+function operationsFixture(
+  overrides: Partial<MockedOperations> = {},
+): MockedOperations {
+  return {
+    listDomainRecordTypes: vi.fn().mockResolvedValue(catalog()),
+    queryDomainRecords: vi.fn(),
+    readDomainRecord: vi.fn().mockResolvedValue(record()),
+    createDomainRecord: vi.fn(),
+    replaceDomainRecord: vi.fn(),
+    tombstoneDomainRecord: vi.fn(),
+    ...overrides,
+  };
+}
+
+function catalog(): DomainRecordTypeCatalog {
+  return { schemaVersion: 1, recordTypes: [recordType()] };
+}
+
+function recordType(): DomainRecordType {
+  return {
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.record.v1",
+    declarationDigest:
+      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    recordSchemaId: "example.record.schema.v1",
+    fields: [
+      { fieldId: "label", valueKind: "text", required: true, minLength: 1, maxLength: 160 },
+      { fieldId: "tags", valueKind: "tags", required: false, minLength: 1, maxLength: 32, maxItems: 8 },
+      {
+        fieldId: "status",
+        valueKind: "text",
+        required: true,
+        minLength: 1,
+        maxLength: 16,
+        enumValues: ["open", "closed"],
+      },
+    ],
+    presentations: [
+      {
+        id: "example.create.v1",
+        operation: "create",
+        title: "Create example",
+        description: "Add one record.",
+        fields: [
+          { name: "label", label: "Label", control: "text" },
+          { name: "tags", label: "Tags", control: "tags" },
+          { name: "status", label: "Status", control: "select" },
+        ],
+        actionLabel: "Create record",
+      },
+      {
+        id: "example.read.v1",
+        operation: "read",
+        title: "Record details",
+        description: "Inspect the current record.",
+        fields: [
+          { name: "label", label: "Label", control: "text" },
+          { name: "status", label: "Status", control: "select" },
+        ],
+      },
+      {
+        id: "example.update.v1",
+        operation: "update",
+        title: "Update example",
+        description: "Change this record.",
+        fields: [
+          { name: "label", label: "Label", control: "text" },
+          { name: "tags", label: "Tags", control: "tags" },
+          { name: "status", label: "Status", control: "select" },
+        ],
+        actionLabel: "Save record",
+      },
+      {
+        id: "example.delete.v1",
+        operation: "delete",
+        title: "Remove example",
+        description: "Remove this record from active use.",
+        fields: [],
+        actionLabel: "Remove record",
+        confirmation: "Confirm this record removal.",
+      },
+    ],
+  };
+}
+
+function record(): DomainRecord {
+  return {
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.record.v1",
+    declarationDigest:
+      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    recordId: RECORD_ID,
+    revision: 7,
+    lifecycleState: "active",
+    label: "Example",
+    summary: "open",
+    createdEventSequence: 1,
+    createdAt: "2026-08-29T10:00:00Z",
+    changedEventSequence: 7,
+    changedAt: "2026-08-29T11:00:00Z",
+    corpusRevision: 7,
+    document: {
+      label: "Example",
+      tags: ["alpha"],
+      status: "open",
+      opaque: { preserved: true },
+    },
+  };
+}
+
+function mutation(
+  resultState: DomainRecordMutationResult["resultState"],
+  revision: number,
+  lifecycleState: "active" | "tombstoned",
+): DomainRecordMutationResult {
+  return {
+    schemaVersion: 1,
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.record.v1",
+    declarationDigest:
+      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    actionId: ACTION_ID,
+    resultState,
+    recordId: RECORD_ID,
+    revision,
+    lifecycleState,
+    corpusRevision: revision,
+    replayed: false,
+  };
+}
+
+function button(root: ParentNode | null, label: string): HTMLButtonElement {
+  const candidate = [...(root?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+    .find((item) => item.textContent === label);
+  if (candidate === undefined) throw new Error(`Missing button ${label}.`);
+  return candidate;
+}
+
+function input(root: ParentNode | null, name: string): HTMLInputElement {
+  const candidate = root?.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+  if (candidate === null || candidate === undefined) throw new Error(`Missing input ${name}.`);
+  return candidate;
+}
+
+function textarea(root: ParentNode | null, name: string): HTMLTextAreaElement {
+  const candidate = root?.querySelector<HTMLTextAreaElement>(`textarea[name="${name}"]`);
+  if (candidate === null || candidate === undefined) throw new Error(`Missing textarea ${name}.`);
+  return candidate;
+}
+
+function select(root: ParentNode | null, name: string): HTMLSelectElement {
+  const candidate = root?.querySelector<HTMLSelectElement>(`select[name="${name}"]`);
+  if (candidate === null || candidate === undefined) throw new Error(`Missing select ${name}.`);
+  return candidate;
+}
+
+function submit(root: ParentNode | null): void {
+  const form = root?.querySelector<HTMLFormElement>("form");
+  if (form === null || form === undefined) throw new Error("Missing form.");
+  form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+}
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + 1_000;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error("Timed out waiting for condition.");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+function restoreDescriptor(
+  target: object,
+  key: string,
+  descriptor: PropertyDescriptor | undefined,
+): void {
+  if (descriptor === undefined) Reflect.deleteProperty(target, key);
+  else Object.defineProperty(target, key, descriptor);
+}

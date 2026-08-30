@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+from typing import Annotated, NoReturn
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from branespace.kernel.domain.governance.http_command_authority import (
+    LocalHttpCommandAuthorityDecision,
+)
+from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.features.plugin_views.contracts import (
+    PluginViewEndpoint,
+    PluginViewEndpointInvalid,
+    PluginViewEndpointNotFound,
+    PluginViewEndpointUnavailable,
+)
+from branespace.surfaces.http.features.plugin_views.schemas import (
+    PluginViewAssetReadRequest,
+    PluginViewAssetResponse,
+    PluginViewTypeCatalogResponse,
+)
+from branespace.surfaces.http.transport.request_validation import (
+    parse_bounded_json_body,
+    sanitized_validation_errors,
+)
+
+router = APIRouter(prefix="/api/v1", tags=["plugin-views"])
+
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+MAX_PLUGIN_VIEW_ASSET_REQUEST_BYTES = 16 * 1_024
+
+
+@router.get("/plugin-view-types", response_model=PluginViewTypeCatalogResponse)
+async def get_plugin_view_types(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    try:
+        projection = await run_in_threadpool(require_endpoint(services).list_view_types)
+    except PluginViewEndpointUnavailable:
+        raise_http_error(503, "Plugin view catalog is unavailable.")
+    return JSONResponse(
+        content=PluginViewTypeCatalogResponse.from_projection(projection).model_dump(mode="json"),
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@router.post("/plugin-view-assets/read", response_model=PluginViewAssetResponse)
+async def post_plugin_view_asset_read(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    body = await parse_request(request)
+    try:
+        projection = await run_in_threadpool(
+            require_endpoint(services).read_asset,
+            **body.model_dump(),
+        )
+    except PluginViewEndpointInvalid:
+        raise_http_error(422, "Plugin view asset request is invalid.")
+    except PluginViewEndpointNotFound:
+        raise_http_error(404, "Plugin view asset was not found.")
+    except PluginViewEndpointUnavailable:
+        raise_http_error(503, "Plugin view asset is unavailable.")
+    return JSONResponse(
+        content=PluginViewAssetResponse.from_projection(projection).model_dump(mode="json"),
+        headers=NO_STORE_HEADERS,
+    )
+
+
+async def parse_request(request: Request) -> PluginViewAssetReadRequest:
+    payload = await parse_bounded_json_body(
+        request,
+        maximum_bytes=MAX_PLUGIN_VIEW_ASSET_REQUEST_BYTES,
+        reject_duplicate_keys=True,
+        headers=NO_STORE_HEADERS,
+    )
+    try:
+        return PluginViewAssetReadRequest.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=NO_STORE_HEADERS,
+        ) from exc
+
+
+def require_authority(services: HttpServices, authorization: list[str] | None) -> str:
+    verifier = services.local_http_command_authority_verifier
+    if verifier is None:
+        raise_http_error(503, "Local HTTP command authority verifier was not configured.")
+    if type(authorization) is not list or len(authorization) != 1:
+        raise_http_error(401, "Exactly one Authorization header is required.")
+    try:
+        decision = verifier.verify(authorization_header=authorization[0])
+        if type(decision) is not LocalHttpCommandAuthorityDecision:
+            raise TypeError
+    except Exception:
+        raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
+    if not decision.allowed:
+        raise_http_error(401, decision.reason)
+    if decision.authority_scope is None:
+        raise_http_error(503, "Local HTTP command authority scope was not configured.")
+    return decision.authority_scope
+
+
+def require_endpoint(services: HttpServices) -> PluginViewEndpoint:
+    endpoint = services.plugin_view_endpoint
+    if endpoint is None:
+        raise_http_error(503, "Plugin view service was not configured.")
+    return endpoint
+
+
+def raise_http_error(status_code: int, detail: str) -> NoReturn:
+    raise HTTPException(status_code=status_code, detail=detail, headers=NO_STORE_HEADERS)
+
+
+__all__ = ("router",)

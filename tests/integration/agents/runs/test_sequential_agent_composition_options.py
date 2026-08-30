@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,6 +66,48 @@ _PRIVATE_MARKER = "private-query-failure-e91ac2"
 
 
 class SequentialAgentCompositionOptionsTests(unittest.TestCase):
+    def test_exact_adapter_supported_model_is_composed_even_when_not_in_default_listing(
+        self,
+    ) -> None:
+        exact_model_id = "account-visible-exact-model"
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+            ) as fixture,
+            patch(
+                "branespace.app.services.agent_runs.sequential.composition_options."
+                "list_model_provider_options_from_mounted_runtime",
+                side_effect=lambda **values: _model_options_result(
+                    fixture,
+                    requested_provider_id=values["provider_id"],
+                ),
+            ),
+        ):
+            listed = _model_options_result(
+                fixture,
+                requested_provider_id=MODEL_INFER_PROVIDER_ID,
+            ).options[0]
+            with patch(
+                "branespace.app.services.agent_runs.sequential.composition_options."
+                "resolve_model_provider_option",
+                return_value=replace(listed, model_id=exact_model_id),
+            ) as resolve:
+                result = _query(
+                    fixture,
+                    exact_model_provider_id=MODEL_INFER_PROVIDER_ID,
+                    exact_model_id=exact_model_id,
+                )
+
+            self.assertIs(result.state, SequentialRunCompositionOptionsState.READY)
+            assert result.options is not None
+            self.assertEqual(
+                tuple(option.model_id for option in result.options.model_options),
+                (exact_model_id, RETENTION_MODEL_ID),
+            )
+            self.assertEqual(resolve.call_count, 1)
+
     def test_projection_is_exact_safe_non_authorizing_and_candidate_scoped(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -435,12 +478,26 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
         )
         self.assertIs(wrong_container.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
 
+        incomplete_model = query_sequential_run_composition_options(
+            home=None,
+            plugin_source_roots=(),
+            mounted_runtime=object(),  # type: ignore[arg-type]
+            agent_provider_id="agent.example",
+            exact_model_provider_id="model.provider.example",
+        )
+        self.assertIs(
+            incomplete_model.state,
+            SequentialRunCompositionOptionsState.UNAVAILABLE,
+        )
+
 
 def _query(
     fixture: SequentialRuntimeFixture,
     *,
     agent_provider_id: str = AGENT_PROVIDER_ID,
     memory_scope_candidates: tuple[SequentialRunMemoryScopeCandidate, ...] = (),
+    exact_model_provider_id: str | None = None,
+    exact_model_id: str | None = None,
 ):
     return query_sequential_run_composition_options(
         home=fixture.app_home,
@@ -448,6 +505,8 @@ def _query(
         mounted_runtime=fixture.mounted_runtime,
         agent_provider_id=agent_provider_id,
         memory_scope_candidates=memory_scope_candidates,
+        exact_model_provider_id=exact_model_provider_id,
+        exact_model_id=exact_model_id,
     )
 
 

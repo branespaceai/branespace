@@ -14,6 +14,7 @@ import type {
   PresetCreateInput,
   SequentialCompositionComputerOption,
   SequentialCompositionOptions,
+  SequentialCompositionMemoryMode,
   SequentialCompositionPreset,
   SequentialCompositionPresetCreateInput,
   SequentialCompositionPresetList,
@@ -22,6 +23,30 @@ import type { JsonValue } from "../contracts/pluginSettings";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 65_536;
+const PRESET_ID = /^preset_[0-9a-f]{32}$/;
+const REVISION = /^rev_[0-9a-f]{32}$/;
+const SEQUENTIAL_PRESET_FAMILY_V1 =
+  "agent.run.composition_preset.sequential_trusted_host.v1";
+const SEQUENTIAL_PRESET_FAMILY_V2 =
+  "agent.run.composition_preset.sequential_trusted_host.v2";
+const SEQUENTIAL_PRESET_FAMILY_V3 =
+  "agent.run.composition_preset.sequential_trusted_host.v3";
+const SEQUENTIAL_PRESET_FAMILY_V4 =
+  "agent.run.composition_preset.sequential_trusted_host.v4";
+const SEQUENTIAL_PRESET_PROFILE_V1 = "agent.run.sequential.trusted_host.v1";
+const SEQUENTIAL_PRESET_PROFILE_V2 =
+  "agent.run.sequential.conversation_tools_trusted_host.v2";
+const SEQUENTIAL_PRESET_PROFILE_V3 =
+  "agent.run.sequential.conversation_tools_trusted_host.v3";
+const SEQUENTIAL_PRESET_PROFILE_V4 =
+  "agent.run.sequential.conversation_tools_trusted_host.v4";
+
+export class SequentialPresetCompatibilityError extends TypeError {
+  constructor() {
+    super("Sequential composition preset family or execution profile is unsupported.");
+    this.name = "SequentialPresetCompatibilityError";
+  }
+}
 
 export class OnboardingCommandRejectedError extends Error {
   readonly failureCode: string;
@@ -230,15 +255,7 @@ export function createOnboardingOperations(
     async listSequentialCompositionPresets(
       options: { signal?: AbortSignal } = {},
     ) {
-      return parseSequentialPresetList(
-        await client.get(
-          "/api/v1/agent-run-sequential-composition-presets?limit=100",
-          {
-            signal: options.signal,
-            maxResponseBytes: MAX_RESPONSE_BYTES,
-          },
-        ),
-      );
+      return getSequentialCompositionPresets(client, options);
     },
     async createSequentialCompositionPreset(
       input: SequentialCompositionPresetCreateInput,
@@ -446,6 +463,21 @@ export function createOnboardingOperations(
   });
 }
 
+export async function getSequentialCompositionPresets(
+  client: TrustedRouteClient,
+  options: { signal?: AbortSignal } = {},
+): Promise<SequentialCompositionPresetList> {
+  return parseSequentialPresetList(
+    await client.get(
+      "/api/v1/agent-run-sequential-composition-presets?limit=100",
+      {
+        signal: options.signal,
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+      },
+    ),
+  );
+}
+
 function parseOnboarding(value: unknown): OnboardingSnapshot {
   const source = record(value);
   if (number(source.schema_version) !== 6 || string(source.contribution_id) !== "ai.branespace.shell.onboarding") {
@@ -530,6 +562,9 @@ function onboardingFailureMessage(failureCode: string): string {
   }
   if (failureCode === "runtime_expansion_unavailable") {
     return "Core could not publish the bounded onboarding runtime generation. Verify the exact activated plugin releases, then restart Core as an explicit recovery step.";
+  }
+  if (failureCode === "runtime_composition_unavailable") {
+    return "Core could not assemble the standard Agent runtime composition from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";
   }
   return "Core rejected onboarding. Review the current plugin source, lifecycle, and provider configuration before trying again.";
 }
@@ -651,39 +686,143 @@ function sequentialPresetBody(input: SequentialCompositionPresetCreateInput) {
 function parseSequentialPresetList(
   value: unknown,
 ): SequentialCompositionPresetList {
-  const source = record(value);
+  const source = exactRecord(
+    value,
+    [
+      "family",
+      "execution_profile",
+      "limit",
+      "returned_count",
+      "next_after_preset_id",
+      "default",
+      "presets",
+    ],
+    "Sequential composition preset catalog is invalid.",
+  );
   if (
-    string(source.family) !==
-      "agent.run.composition_preset.sequential_trusted_host.v1" ||
-    string(source.execution_profile) !==
-      "agent.run.sequential.trusted_host.v1"
+    string(source.family) !== SEQUENTIAL_PRESET_FAMILY_V1 ||
+    string(source.execution_profile) !== SEQUENTIAL_PRESET_PROFILE_V1 ||
+    number(source.limit) !== 100 ||
+    source.next_after_preset_id !== null
   ) {
-    throw new TypeError("Sequential composition preset family is invalid.");
+    throw new TypeError(
+      "Sequential composition preset catalog is invalid or truncated.",
+    );
   }
-  const defaultRecord = source.default === null ? null : record(source.default);
-  return {
-    defaultPresetId:
-      defaultRecord === null ? null : string(defaultRecord.preset_id),
-    presets: array(source.presets).map(parseSequentialPreset),
-  };
+  const presets = array(source.presets).map(parseSequentialPreset);
+  if (number(source.returned_count) !== presets.length) {
+    throw new TypeError("Sequential composition preset count is inconsistent.");
+  }
+  if (source.default === null) return { defaultPresetId: null, presets };
+  const defaultRecord = exactRecord(
+    source.default,
+    ["preset_id", "preset_revision", "set_at"],
+    "Sequential composition preset default is invalid.",
+  );
+  const defaultPresetId = patternedString(defaultRecord.preset_id, PRESET_ID);
+  const defaultRevision = patternedString(defaultRecord.preset_revision, REVISION);
+  string(defaultRecord.set_at);
+  const defaultPreset = presets.find(
+    (candidate) => candidate.presetId === defaultPresetId,
+  );
+  if (defaultPreset === undefined || defaultPreset.revision !== defaultRevision) {
+    throw new TypeError(
+      "Sequential composition preset default correlation is invalid.",
+    );
+  }
+  return { defaultPresetId, presets };
 }
 
 function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
-  const source = record(value);
-  const availability = string(source.availability);
-  const memoryMode = string(source.memory_mode);
+  const candidate = record(value);
+  const family = string(candidate.family);
+  const v2 = family === SEQUENTIAL_PRESET_FAMILY_V2;
+  const v3 = family === SEQUENTIAL_PRESET_FAMILY_V3;
+  const v4 = family === SEQUENTIAL_PRESET_FAMILY_V4;
+  const toolAware = v2 || v3 || v4;
+  if (!toolAware && family !== SEQUENTIAL_PRESET_FAMILY_V1) {
+    throw new SequentialPresetCompatibilityError();
+  }
+  const source = exactRecord(
+    value,
+    [
+      "family",
+      "execution_profile",
+      "preset_id",
+      "display_name",
+      "agent_provider_id",
+      "agent_provider_plugin_id",
+      "model_provider_id",
+      "model_provider_plugin_id",
+      "model_id",
+      "memory_mode",
+      "memory_plugin_id",
+      "memory_recall_provider_id",
+      "memory_observe_provider_id",
+      "memory_scope_id",
+      "computer_resource_reference",
+      ...(toolAware
+        ? [
+            "image_generation_provider_id",
+            "image_generation_provider_plugin_id",
+            "image_generation_model_id",
+            "web_search_provider_id",
+            "web_search_provider_plugin_id",
+            "web_search_model_id",
+          ]
+        : []),
+      "revision",
+      "status",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+      "availability",
+      "availability_reason",
+    ],
+    "Sequential composition preset is invalid.",
+  );
+  const availabilityValue = string(source.availability);
+  const memoryModeValue = string(source.memory_mode);
   if (
-    availability !== "available" &&
-    availability !== "unavailable" &&
-    availability !== "indeterminate"
+    availabilityValue !== "available" &&
+    availabilityValue !== "unavailable" &&
+    availabilityValue !== "indeterminate"
   ) {
     throw new TypeError("Sequential composition preset availability is invalid.");
   }
-  if (memoryMode !== "disabled" && memoryMode !== "bound") {
+  const availability: "available" | "unavailable" | "indeterminate" =
+    availabilityValue;
+  if (memoryModeValue !== "disabled" && memoryModeValue !== "bound") {
     throw new TypeError("Sequential composition preset Memory mode is invalid.");
   }
-  return {
-    presetId: string(source.preset_id),
+  const memoryMode: SequentialCompositionMemoryMode = memoryModeValue;
+  const memoryPluginId = nullableString(source.memory_plugin_id);
+  const memoryRecallProviderId = nullableString(source.memory_recall_provider_id);
+  const memoryObserveProviderId = nullableString(source.memory_observe_provider_id);
+  const memoryScopeId = nullableString(source.memory_scope_id);
+  const memoryValues = [
+    memoryPluginId,
+    memoryRecallProviderId,
+    memoryObserveProviderId,
+    memoryScopeId,
+  ];
+  if (
+    (memoryMode === "disabled" && memoryValues.some((item) => item !== null)) ||
+    (memoryMode === "bound" && memoryValues.some((item) => item === null))
+  ) {
+    throw new TypeError("Sequential composition preset Memory binding is invalid.");
+  }
+  const executionProfile = string(source.execution_profile);
+  if (
+    source.status !== "active" ||
+    source.deleted_at !== null
+  ) {
+    throw new TypeError("Sequential composition preset lifecycle is invalid.");
+  }
+  string(source.created_at);
+  string(source.updated_at);
+  const common = {
+    presetId: patternedString(source.preset_id, PRESET_ID),
     displayName: string(source.display_name),
     agentProviderId: string(source.agent_provider_id),
     agentProviderPluginId: string(source.agent_provider_plugin_id),
@@ -691,15 +830,97 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
     modelProviderPluginId: string(source.model_provider_plugin_id),
     modelId: string(source.model_id),
     memoryMode,
-    memoryPluginId: nullableString(source.memory_plugin_id),
-    memoryRecallProviderId: nullableString(source.memory_recall_provider_id),
-    memoryObserveProviderId: nullableString(source.memory_observe_provider_id),
-    memoryScopeId: nullableString(source.memory_scope_id),
+    memoryPluginId,
+    memoryRecallProviderId,
+    memoryObserveProviderId,
+    memoryScopeId,
     computerResourceReference: string(source.computer_resource_reference),
-    revision: string(source.revision),
+    revision: patternedString(source.revision, REVISION),
     availability,
     availabilityReason: nullableString(source.availability_reason),
   };
+  if (!toolAware) {
+    if (executionProfile !== SEQUENTIAL_PRESET_PROFILE_V1) {
+      throw new SequentialPresetCompatibilityError();
+    }
+    return {
+      ...common,
+      family: SEQUENTIAL_PRESET_FAMILY_V1,
+      executionProfile: SEQUENTIAL_PRESET_PROFILE_V1,
+      imageGenerationProviderId: null,
+      imageGenerationProviderPluginId: null,
+      imageGenerationModelId: null,
+      webSearchProviderId: null,
+      webSearchProviderPluginId: null,
+      webSearchModelId: null,
+    };
+  }
+  if (
+    (v2 &&
+      executionProfile !== SEQUENTIAL_PRESET_PROFILE_V2 &&
+      executionProfile !== SEQUENTIAL_PRESET_PROFILE_V3) ||
+    ((v3 || v4) && executionProfile !== SEQUENTIAL_PRESET_PROFILE_V4)
+  ) {
+    throw new SequentialPresetCompatibilityError();
+  }
+  const imageGeneration = parseNullableProviderTriple(source, "image_generation");
+  const webSearch = parseNullableProviderTriple(source, "web_search");
+  const tools = {
+    imageGenerationProviderId: imageGeneration.providerId,
+    imageGenerationProviderPluginId: imageGeneration.providerPluginId,
+    imageGenerationModelId: imageGeneration.modelId,
+    webSearchProviderId: webSearch.providerId,
+    webSearchProviderPluginId: webSearch.providerPluginId,
+    webSearchModelId: webSearch.modelId,
+  };
+  if (v4) {
+    return {
+      ...common,
+      ...tools,
+      family: SEQUENTIAL_PRESET_FAMILY_V4,
+      executionProfile: SEQUENTIAL_PRESET_PROFILE_V4,
+    };
+  }
+  if (v3) {
+    return {
+      ...common,
+      ...tools,
+      family: SEQUENTIAL_PRESET_FAMILY_V3,
+      executionProfile: SEQUENTIAL_PRESET_PROFILE_V4,
+    };
+  }
+  return {
+    ...common,
+    ...tools,
+    family: SEQUENTIAL_PRESET_FAMILY_V2,
+    executionProfile:
+      executionProfile === SEQUENTIAL_PRESET_PROFILE_V2
+        ? SEQUENTIAL_PRESET_PROFILE_V2
+        : SEQUENTIAL_PRESET_PROFILE_V3,
+  };
+}
+
+function parseNullableProviderTriple(
+  source: Record<string, unknown>,
+  prefix: "image_generation" | "web_search",
+): {
+  readonly providerId: string | null;
+  readonly providerPluginId: string | null;
+  readonly modelId: string | null;
+} {
+  const providerId = nullableString(source[`${prefix}_provider_id`]);
+  const providerPluginId = nullableString(
+    source[`${prefix}_provider_plugin_id`],
+  );
+  const modelId = nullableString(source[`${prefix}_model_id`]);
+  const values = [providerId, providerPluginId, modelId];
+  if (
+    values.some((item) => item === null) &&
+    values.some((item) => item !== null)
+  ) {
+    throw new TypeError("Sequential composition provider binding is incomplete.");
+  }
+  return { providerId, providerPluginId, modelId };
 }
 
 function parseSequentialCompositionOptions(
@@ -846,6 +1067,7 @@ function exactRecord(
 }
 function array(value: unknown): unknown[] { if (!Array.isArray(value)) throw new TypeError("Local response list is invalid."); return value; }
 function string(value: unknown): string { if (typeof value !== "string" || !value || value !== value.trim() || value.includes("\0")) throw new TypeError("Local response string is invalid."); return value; }
+function patternedString(value: unknown, pattern: RegExp): string { const candidate = string(value); if (!pattern.test(candidate)) throw new TypeError("Local response identity is invalid."); return candidate; }
 function nullableString(value: unknown): string | null { return value === null ? null : string(value); }
 function nullableDigest(value: unknown): string | null { const candidate = nullableString(value); if (candidate !== null && !/^sha256:[0-9a-f]{64}$/.test(candidate)) throw new TypeError("Local response digest is invalid."); return candidate; }
 function boolean(value: unknown): boolean { if (typeof value !== "boolean") throw new TypeError("Local response boolean is invalid."); return value; }

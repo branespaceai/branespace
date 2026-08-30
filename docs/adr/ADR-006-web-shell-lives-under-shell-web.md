@@ -13,6 +13,12 @@ Clarified on 2026-08-20 to classify first-run onboarding as a bundled trusted
 Shell contribution rather than a backend lifecycle plugin or public frontend
 package.
 
+Amended by ADR-153 on 2026-08-29. An installed plugin may now contribute one
+closed `view_types` declaration and verified local JavaScript/CSS artifact for
+execution only in the host-owned opaque-origin iframe and closed record bridge.
+Those bytes never enter the Shell realm, receive its bearer or transport, or
+become a `bundled-trusted` contribution.
+
 ## Context
 
 The browser experience needs a clear source and authority boundary so it does

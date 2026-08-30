@@ -1,6 +1,9 @@
 import { ApiClientError, fetchJson } from "./apiClient";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 import type {
+  AgentRunAuthorityGrantKind,
+  AgentSessionComputerOperationApprovalQuery,
+  AgentSessionComputerOperationDecisionOutcome,
   AgenticHostOperations,
   AgenticProvider,
   AgenticProviderCatalog,
@@ -17,8 +20,14 @@ import type {
   ModelOnlyRunAuthorityInput,
   ModelOptionCatalog,
 } from "../contracts/agentic";
+import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import {
+  type UnsignedWebShellPresenterProof,
+  type WebShellPresenterProof,
+} from "../presenter/presenterProof";
 import {
   authorityRequestBody,
+  isToolAuthoritySelection,
   parseCompositionPresetCatalog,
   parseModelOnlyRunAuthority,
   validateAuthoritySelection,
@@ -46,7 +55,9 @@ import {
   archiveAgentSession,
   cancelAgentSessionTurn,
   createAgentSession,
+  deleteAgentSessionPermanently,
   getAgentSession,
+  getAgentSessionArtifactContent,
   getAgentSessionTurn,
   listAgentSessions,
   renameAgentSession,
@@ -55,6 +66,7 @@ import {
   submitAgentSessionTurn,
   waitForAgentSessionCorpusRevision,
 } from "./agentSessionClient";
+import { getSequentialCompositionPresets } from "./onboardingClient";
 
 const MAX_GOAL_BYTES = 16_384;
 const MAX_OUTPUT_BLOCKS = 64;
@@ -79,6 +91,30 @@ interface RetainedAttempt {
   state: "dispatching" | "received" | "outcome_unknown";
 }
 
+interface RetainedComputerOperationApproval {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly challengeId: string;
+  readonly approvalId: string;
+  readonly approvalPlanCommitment: string;
+  readonly fingerprint: string;
+  readonly presenterNonce: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly executable: string;
+  readonly arguments: readonly string[];
+  readonly cwd: string;
+  readonly resourceReference: string;
+  readonly principalClass: "current_user";
+}
+
+export interface AgenticPresenterAuthority {
+  currentMetadata(): WebShellPresenterSessionMetadata;
+  sign(
+    unsigned: UnsignedWebShellPresenterProof,
+  ): Promise<WebShellPresenterProof>;
+}
+
 export interface RevocableAgenticHostOperations {
   readonly operations: AgenticHostOperations;
   clear(): void;
@@ -96,8 +132,63 @@ export const agenticRuntimeOperations: AgenticRuntimeOperations = Object.freeze(
 
 export function createAgenticHostOperations(
   client: TrustedRouteClient,
+  presenterAuthority?: AgenticPresenterAuthority,
 ): RevocableAgenticHostOperations {
   const attempts = new Map<string, RetainedAttempt>();
+  let modelOnlyPresetCatalogRequest:
+    | Promise<ModelOnlyCompositionPresetCatalog>
+    | undefined;
+  let sequentialPresetCatalogRequest:
+    | ReturnType<typeof getSequentialCompositionPresets>
+    | undefined;
+  const retainedComputerApprovals = new Map<
+    string,
+    RetainedComputerOperationApproval
+  >();
+  const listSharedModelOnlyCompositionPresets = (
+    signal: AbortSignal | undefined,
+  ): Promise<ModelOnlyCompositionPresetCatalog> => {
+    if (modelOnlyPresetCatalogRequest !== undefined) {
+      return modelOnlyPresetCatalogRequest;
+    }
+    const request = listModelOnlyCompositionPresets(client, signal);
+    modelOnlyPresetCatalogRequest = request;
+    void request.then(
+      () => {
+        if (modelOnlyPresetCatalogRequest === request) {
+          modelOnlyPresetCatalogRequest = undefined;
+        }
+      },
+      () => {
+        if (modelOnlyPresetCatalogRequest === request) {
+          modelOnlyPresetCatalogRequest = undefined;
+        }
+      },
+    );
+    return request;
+  };
+  const listSharedSequentialCompositionPresets = (
+    signal: AbortSignal | undefined,
+  ): ReturnType<typeof getSequentialCompositionPresets> => {
+    if (sequentialPresetCatalogRequest !== undefined) {
+      return sequentialPresetCatalogRequest;
+    }
+    const request = getSequentialCompositionPresets(client, { signal });
+    sequentialPresetCatalogRequest = request;
+    void request.then(
+      () => {
+        if (sequentialPresetCatalogRequest === request) {
+          sequentialPresetCatalogRequest = undefined;
+        }
+      },
+      () => {
+        if (sequentialPresetCatalogRequest === request) {
+          sequentialPresetCatalogRequest = undefined;
+        }
+      },
+    );
+    return request;
+  };
   const sessionWorkspace = Object.freeze({
     waitForAgentSessionCorpusRevision(options) {
       return waitForAgentSessionCorpusRevision(client, options);
@@ -117,6 +208,9 @@ export function createAgenticHostOperations(
     restoreAgentSession(options) {
       return restoreAgentSession(client, options);
     },
+    deleteAgentSessionPermanently(options) {
+      return deleteAgentSessionPermanently(client, options);
+    },
   } satisfies AgenticHostOperations["sessionWorkspace"]);
 
   const operations: AgenticHostOperations = Object.freeze({
@@ -128,7 +222,10 @@ export function createAgenticHostOperations(
           return importLocalArtifact(client, options.input, options.signal);
         },
         listModelOnlyCompositionPresets(options = {}) {
-          return listModelOnlyCompositionPresets(client, options.signal);
+          return listSharedModelOnlyCompositionPresets(options.signal);
+        },
+        listSequentialCompositionPresets(options = {}) {
+          return listSharedSequentialCompositionPresets(options.signal);
         },
         inspectModelOnlyRunAuthority(options) {
           return inspectModelOnlyRunAuthority(
@@ -142,6 +239,7 @@ export function createAgenticHostOperations(
             client,
             "grant",
             options.selection,
+            undefined,
             options.signal,
           );
         },
@@ -150,6 +248,7 @@ export function createAgenticHostOperations(
             client,
             "revoke",
             options.selection,
+            options.grantKind,
             options.signal,
           );
         },
@@ -198,8 +297,37 @@ export function createAgenticHostOperations(
         getAgentSessionTurn(options) {
           return getAgentSessionTurn(client, options);
         },
+        getAgentSessionArtifactContent(options) {
+          return getAgentSessionArtifactContent(client, options);
+        },
         submitAgentSessionTurn(options) {
-          return submitAgentSessionTurn(client, options);
+          let presenterSessionId: string | undefined;
+          if (options.sequentialPresetId !== undefined) {
+            if (presenterAuthority === undefined) {
+              throw new TypeError(
+                "Agent session turn presentation is unavailable.",
+              );
+            }
+            presenterSessionId =
+              presenterAuthority.currentMetadata().presenterSessionId;
+          }
+          return submitAgentSessionTurn(client, presenterSessionId, options);
+        },
+        getAgentSessionComputerOperationApproval(options) {
+          return getAgentSessionComputerOperationApproval(
+            client,
+            presenterAuthority,
+            retainedComputerApprovals,
+            options,
+          );
+        },
+        decideAgentSessionComputerOperation(options) {
+          return decideAgentSessionComputerOperation(
+            client,
+            presenterAuthority,
+            retainedComputerApprovals,
+            options,
+          );
         },
         renameAgentSession(options) {
           return renameAgentSession(client, options);
@@ -209,6 +337,9 @@ export function createAgenticHostOperations(
         },
         restoreAgentSession(options) {
           return restoreAgentSession(client, options);
+        },
+        deleteAgentSessionPermanently(options) {
+          return deleteAgentSessionPermanently(client, options);
         },
         cancelAgentSessionTurn(options) {
           return cancelAgentSessionTurn(client, options);
@@ -228,8 +359,415 @@ export function createAgenticHostOperations(
     operations,
     clear() {
       attempts.clear();
+      retainedComputerApprovals.clear();
     },
   };
+}
+
+async function getAgentSessionComputerOperationApproval(
+  client: TrustedRouteClient,
+  presenterAuthority: AgenticPresenterAuthority | undefined,
+  retained: Map<string, RetainedComputerOperationApproval>,
+  options: { sessionId: string; turnId: string; signal?: AbortSignal },
+): Promise<AgentSessionComputerOperationApprovalQuery> {
+  if (presenterAuthority === undefined) {
+    throw new TypeError("Computer-operation approval presentation is unavailable.");
+  }
+  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
+  const turnId = requireIdentity(options.turnId, "Agent session turn identity");
+  const challengeRecord = requireExactRecord(
+    await client.get(
+      `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}` +
+        `/turns/${encodeURIComponent(turnId)}/sequential-challenge`,
+      { signal: options.signal, maxResponseBytes: 4_096 },
+    ),
+    ["schema_id", "schema_version", "state", "challenge_id"],
+  );
+  if (
+    challengeRecord.schema_id !== "conversation.turn.sequential_challenge.v1" ||
+    challengeRecord.schema_version !== 1
+  ) {
+    throw new TypeError("Agent session sequential challenge is invalid.");
+  }
+  const challengeState = requireString(
+    challengeRecord.state,
+    1,
+    16,
+    "Sequential challenge state",
+  );
+  if (challengeState === "none") {
+    if (challengeRecord.challenge_id !== null) {
+      throw new TypeError("Agent session sequential challenge is inconsistent.");
+    }
+    clearRetainedComputerApprovals(retained, sessionId, turnId);
+    return { state: "none", operation: null };
+  }
+  if (challengeState !== "active") {
+    throw new TypeError("Agent session sequential challenge state is invalid.");
+  }
+  const challengeId = requireIdentity(
+    challengeRecord.challenge_id,
+    "Sequential challenge identity",
+  );
+  const metadata = presenterAuthority.currentMetadata();
+  const projection = parseComputerOperationApprovalQuery(
+    await client.get(
+      `/api/v1/agent-runs/sequential/challenges/${encodeURIComponent(challengeId)}` +
+        "/computer-operation-approval",
+      {
+        signal: options.signal,
+        headers: {
+          "Branespace-Presenter-Session-Id": metadata.presenterSessionId,
+        },
+        acceptedStatuses: [503],
+        maxResponseBytes: 65_536,
+      },
+    ),
+    { sessionId, turnId, challengeId },
+  );
+  clearRetainedComputerApprovals(retained, sessionId, turnId);
+  if (projection.state !== "pending") {
+    return { state: projection.state, operation: null };
+  }
+  if (projection.material === undefined) {
+    throw new TypeError("Pending computer-operation approval material is unavailable.");
+  }
+  retained.set(projection.material.approvalId, projection.material);
+  return {
+    state: "pending",
+    operation: {
+      approvalId: projection.material.approvalId,
+      executable: projection.material.executable,
+      arguments: projection.material.arguments,
+      cwd: projection.material.cwd,
+      resourceReference: projection.material.resourceReference,
+      principalClass: projection.material.principalClass,
+      fingerprint: projection.material.fingerprint,
+      expiresAt: projection.material.expiresAt,
+    },
+  };
+}
+
+async function decideAgentSessionComputerOperation(
+  client: TrustedRouteClient,
+  presenterAuthority: AgenticPresenterAuthority | undefined,
+  retained: Map<string, RetainedComputerOperationApproval>,
+  options: {
+    sessionId: string;
+    turnId: string;
+    approvalId: string;
+    decision: "approve" | "deny";
+    signal?: AbortSignal;
+  },
+): Promise<AgentSessionComputerOperationDecisionOutcome> {
+  if (presenterAuthority === undefined) {
+    throw new TypeError("Computer-operation approval presentation is unavailable.");
+  }
+  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
+  const turnId = requireIdentity(options.turnId, "Agent session turn identity");
+  const approvalId = requireIdentity(options.approvalId, "Computer approval identity");
+  if (options.decision !== "approve" && options.decision !== "deny") {
+    throw new TypeError("Computer-operation decision is invalid.");
+  }
+  const material = retained.get(approvalId);
+  if (
+    material === undefined ||
+    material.sessionId !== sessionId ||
+    material.turnId !== turnId
+  ) {
+    throw new TypeError("Computer-operation approval is no longer current.");
+  }
+  const metadata = presenterAuthority.currentMetadata();
+  const presenterProof = await presenterAuthority.sign({
+    schema_id: "agent.run.web_shell_presenter_proof.v1",
+    schema_version: 1,
+    presenter_session_id: metadata.presenterSessionId,
+    target_kind: "computer_operation",
+    target_id: approvalId,
+    decision: options.decision,
+    target_commitment: material.approvalPlanCommitment,
+    fingerprint: material.fingerprint,
+    actor_id: metadata.actorId,
+    authority_scope: metadata.authorityScope,
+    shell_origin: metadata.shellOrigin,
+    presenter_nonce: material.presenterNonce,
+    issued_at: material.issuedAt,
+    expires_at: material.expiresAt,
+  });
+  const result = parseComputerOperationDecision(
+    await client.post(
+      `/api/v1/agent-runs/sequential/challenges/${encodeURIComponent(material.challengeId)}` +
+        `/computer-operation-approvals/${encodeURIComponent(approvalId)}/decisions`,
+      {
+        signal: options.signal,
+        acceptedStatuses: [409, 410, 503],
+        maxResponseBytes: 16_384,
+        body: {
+          schema_id: "agent.run.computer_operation_approval_decision.v1",
+          schema_version: 1,
+          approval_id: approvalId,
+          approval_plan_commitment: material.approvalPlanCommitment,
+          decision: options.decision,
+          presenter_proof: presenterProof,
+        },
+      },
+    ),
+    approvalId,
+  );
+  retained.delete(approvalId);
+  return result;
+}
+
+function parseComputerOperationApprovalQuery(
+  value: unknown,
+  owner: { sessionId: string; turnId: string; challengeId: string },
+): {
+  state: "pending" | "none" | "unavailable" | "outcome_unknown";
+  material?: RetainedComputerOperationApproval;
+} {
+  const record = requireExactRecord(value, [
+    "schema_id",
+    "schema_version",
+    "state",
+    "approval_id",
+    "packet",
+  ]);
+  if (
+    record.schema_id !== "agent.run.computer_operation_approval_query_result.v1" ||
+    record.schema_version !== 1
+  ) {
+    throw new TypeError("Computer-operation approval query is invalid.");
+  }
+  const state = requireString(record.state, 1, 32, "Computer approval state");
+  if (state === "none" || state === "unavailable" || state === "outcome_unknown") {
+    if (record.approval_id !== null || record.packet !== null) {
+      throw new TypeError("Computer-operation approval query is inconsistent.");
+    }
+    return { state };
+  }
+  if (state !== "pending") {
+    throw new TypeError("Computer-operation approval query state is invalid.");
+  }
+  const approvalId = requireIdentity(record.approval_id, "Computer approval identity");
+  const packet = requireExactRecord(record.packet, [
+    "schema_id",
+    "schema_version",
+    "plan",
+    "approval_plan_commitment",
+    "fingerprint",
+  ]);
+  if (
+    packet.schema_id !== "agent.run.computer_operation_approval_packet.v1" ||
+    packet.schema_version !== 1
+  ) {
+    throw new TypeError("Computer-operation approval packet is invalid.");
+  }
+  const plan = requireExactRecord(packet.plan, [
+    "schema_id",
+    "schema_version",
+    "approval_id",
+    "invocation_id",
+    "job_id",
+    "run_id",
+    "delegation_id",
+    "worker_generation_id",
+    "callback_ordinal",
+    "predicate_ordinal",
+    "approval_requirement",
+    "expected_delegation_revision",
+    "operation_id",
+    "prospective_allowance_ordinal",
+    "operation_request_commitment",
+    "resource_reference",
+    "principal_class",
+    "computer_output_flow_id",
+    "presenter_session_id",
+    "presenter_nonce",
+    "issued_at",
+    "expires_at",
+    "request",
+  ]);
+  if (
+    plan.schema_id !== "agent.run.computer_operation_approval_plan.v1" ||
+    plan.schema_version !== 1 ||
+    plan.approval_requirement !== "per_operation" ||
+    plan.principal_class !== "current_user" ||
+    plan.computer_output_flow_id !==
+      "computer.output_to_agent_bound_model_and_local_operator.v1"
+  ) {
+    throw new TypeError("Computer-operation approval plan is invalid.");
+  }
+  const planApprovalId = requireIdentity(plan.approval_id, "Plan approval identity");
+  if (planApprovalId !== approvalId) {
+    throw new TypeError("Computer-operation approval identities differ.");
+  }
+  for (const [label, candidate] of [
+    ["Agent invocation identity", plan.invocation_id],
+    ["Agent Job identity", plan.job_id],
+    ["Agent Run identity", plan.run_id],
+    ["Computer delegation identity", plan.delegation_id],
+    ["Worker generation identity", plan.worker_generation_id],
+    ["Computer operation identity", plan.operation_id],
+    ["Computer resource identity", plan.resource_reference],
+    ["Presenter session identity", plan.presenter_session_id],
+  ] as const) {
+    requireIdentity(candidate, label);
+  }
+  for (const [label, candidate] of [
+    ["Computer callback ordinal", plan.callback_ordinal],
+    ["Computer predicate ordinal", plan.predicate_ordinal],
+    ["Computer delegation revision", plan.expected_delegation_revision],
+    ["Computer allowance ordinal", plan.prospective_allowance_ordinal],
+  ] as const) {
+    if (requireSequence(candidate, label) < 1) {
+      throw new TypeError(`${label} is invalid.`);
+    }
+  }
+  requireHmacCommitment(
+    plan.operation_request_commitment,
+    "Computer request commitment",
+  );
+  const approvalPlanCommitment = requireHmacCommitment(
+    packet.approval_plan_commitment,
+    "Computer approval plan commitment",
+  );
+  const fingerprint = requireString(
+    packet.fingerprint,
+    16,
+    16,
+    "Computer approval fingerprint",
+  );
+  if (
+    !/^[0-9a-f]{16}$/.test(fingerprint) ||
+    fingerprint !== approvalPlanCommitment.slice("hmac-sha256:".length, 28)
+  ) {
+    throw new TypeError("Computer approval fingerprint is invalid.");
+  }
+  const request = requireExactRecord(plan.request, [
+    "schema_version",
+    "executable",
+    "arguments",
+    "cwd",
+  ]);
+  if (request.schema_version !== 1) {
+    throw new TypeError("Computer execution request version is invalid.");
+  }
+  const argumentsValue = requireArray(
+    request.arguments,
+    "Computer execution arguments",
+  );
+  if (argumentsValue.length > 128) {
+    throw new TypeError("Computer execution argument count is invalid.");
+  }
+  const material: RetainedComputerOperationApproval = {
+    ...owner,
+    approvalId,
+    approvalPlanCommitment,
+    fingerprint,
+    presenterNonce: requireString(
+      plan.presenter_nonce,
+      43,
+      43,
+      "Computer approval presenter nonce",
+    ),
+    issuedAt: requireString(plan.issued_at, 20, 32, "Computer approval issue time"),
+    expiresAt: requireString(
+      plan.expires_at,
+      20,
+      32,
+      "Computer approval expiry time",
+    ),
+    executable: requireComputerRequestText(
+      request.executable,
+      1,
+      8_192,
+      "Computer executable",
+    ),
+    arguments: argumentsValue.map((argument) =>
+      requireComputerRequestText(argument, 0, 8_192, "Computer execution argument"),
+    ),
+    cwd: requireComputerRequestText(
+      request.cwd,
+      1,
+      8_192,
+      "Computer working directory",
+    ),
+    resourceReference: requireIdentity(
+      plan.resource_reference,
+      "Computer resource identity",
+    ),
+    principalClass: "current_user",
+  };
+  return { state: "pending", material };
+}
+
+function parseComputerOperationDecision(
+  value: unknown,
+  expectedApprovalId: string,
+): AgentSessionComputerOperationDecisionOutcome {
+  const record = requireExactRecord(value, [
+    "schema_id",
+    "schema_version",
+    "approval_id",
+    "state",
+  ]);
+  if (
+    record.schema_id !== "agent.run.computer_operation_approval_decision_result.v1" ||
+    record.schema_version !== 1 ||
+    requireIdentity(record.approval_id, "Computer approval identity") !==
+      expectedApprovalId
+  ) {
+    throw new TypeError("Computer-operation decision result is invalid.");
+  }
+  const state = requireString(record.state, 1, 32, "Computer decision state");
+  if (
+    state !== "approved" &&
+    state !== "denied" &&
+    state !== "expired" &&
+    state !== "already_decided" &&
+    state !== "unavailable" &&
+    state !== "outcome_unknown"
+  ) {
+    throw new TypeError("Computer-operation decision state is invalid.");
+  }
+  return { approvalId: expectedApprovalId, state };
+}
+
+function requireHmacCommitment(value: unknown, label: string): string {
+  const commitment = requireString(value, 76, 76, label);
+  if (!/^hmac-sha256:[0-9a-f]{64}$/.test(commitment)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return commitment;
+}
+
+function requireComputerRequestText(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  label: string,
+): string {
+  if (
+    typeof value !== "string" ||
+    value.length < minimum ||
+    value.length > maximum ||
+    value.includes("\0")
+  ) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
+}
+
+function clearRetainedComputerApprovals(
+  retained: Map<string, RetainedComputerOperationApproval>,
+  sessionId: string,
+  turnId: string,
+): void {
+  for (const [approvalId, material] of retained) {
+    if (material.sessionId === sessionId && material.turnId === turnId) {
+      retained.delete(approvalId);
+    }
+  }
 }
 
 async function listModelOnlyCompositionPresets(
@@ -250,7 +788,11 @@ async function inspectModelOnlyRunAuthority(
   signal: AbortSignal | undefined,
 ): Promise<ModelOnlyRunAuthority> {
   const exact = validateAuthoritySelection(selection);
-  const query = new URLSearchParams(authorityRequestBody(exact));
+  const query = new URLSearchParams(
+    Object.entries(authorityRequestBody(exact)).flatMap(([key, value]) =>
+      value === null ? [] : [[key, value]],
+    ),
+  );
   return parseModelOnlyRunAuthority(
     await client.get(`/api/v1/agent-runs/model-authority?${query.toString()}`, {
       signal,
@@ -265,19 +807,42 @@ async function changeModelOnlyRunAuthority(
   client: TrustedRouteClient,
   operation: "grant" | "revoke",
   selection: ModelOnlyRunAuthorityInput,
+  grantKind: AgentRunAuthorityGrantKind | undefined,
   signal: AbortSignal | undefined,
 ): Promise<ModelOnlyRunAuthority> {
   const exact = validateAuthoritySelection(selection);
+  const body = authorityRequestBody(exact);
+  if (operation === "revoke" && isToolAuthoritySelection(exact)) {
+    if (!isAgentRunAuthorityGrantKind(grantKind)) {
+      throw new TypeError("A v2 authorization revoke requires one exact grant kind.");
+    }
+    body.grant_kind = grantKind;
+  } else if (grantKind !== undefined) {
+    throw new TypeError("Legacy authorization requests do not accept a grant kind.");
+  }
   const request = {
     signal,
     maxResponseBytes: 65_536,
-    body: authorityRequestBody(exact),
+    body,
   };
   const value =
     operation === "grant"
       ? await client.put("/api/v1/agent-runs/model-authority", request)
       : await client.delete("/api/v1/agent-runs/model-authority", request);
   return parseModelOnlyRunAuthority(value, exact, operation);
+}
+
+function isAgentRunAuthorityGrantKind(
+  value: unknown,
+): value is AgentRunAuthorityGrantKind {
+  return (
+    value === "leaf_model" ||
+    value === "conversation_history" ||
+    value === "memory_retention" ||
+    value === "memory_embedding" ||
+    value === "image_generation" ||
+    value === "web_search"
+  );
 }
 
 async function listModelOptions(

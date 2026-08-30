@@ -16,3 +16,4 @@ class LocalHttpSecretCommandResult:
     idempotency_failure_reason: str | None
     secret: object | None
     onboarding: object | None = None
+    default_credential: object | None = None

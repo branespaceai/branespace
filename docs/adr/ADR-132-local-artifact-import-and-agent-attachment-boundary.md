@@ -18,6 +18,14 @@ Agent Run and model-inference contract over exact imported artifact versions.
 The import operation and both pre-existing text-only Agent Run profiles remain
 unchanged.
 
+Amended by ADR-144 on 2026-08-26 to admit a separate Agent-authored artifact
+output operation. Local import remains unchanged and does not acquire Agent
+authorship, output provenance, or implicit contextual-use meaning.
+
+Amended by ADR-145 on 2026-08-26. A locally imported file remains an explicit
+composition action, but artifact-authoring conversations no longer require a
+second recipient checkbox after the new exact context grant is active.
+
 ## Context
 
 Human-directed Agent Runs commonly begin with documents, images, source trees,

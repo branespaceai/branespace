@@ -77,6 +77,7 @@ def _build_dependency_fixture(
     memory_recall_items: tuple[str, ...] = (),
     model_behavior: str = "fixed",
     model_output_text: str | None = None,
+    model_output_texts: tuple[str, ...] | None = None,
     with_memory_provider_database: bool = False,
     synchronous_memory_handlers: bool = False,
     with_retention_settings: bool = False,
@@ -88,7 +89,17 @@ def _build_dependency_fixture(
         type(model_output_text) is not str or not model_output_text
     ):
         raise ValueError("fixture model output text is invalid")
-    if model_behavior == "echo_last_input" and model_output_text is not None:
+    if model_output_texts is not None and (
+        type(model_output_texts) is not tuple
+        or not model_output_texts
+        or any(type(value) is not str or not value for value in model_output_texts)
+    ):
+        raise ValueError("fixture model output sequence is invalid")
+    if model_output_text is not None and model_output_texts is not None:
+        raise ValueError("fixture fixed model behavior is ambiguous")
+    if model_behavior == "echo_last_input" and (
+        model_output_text is not None or model_output_texts is not None
+    ):
         raise ValueError("fixture model behavior is ambiguous")
     if type(with_memory_provider_database) is not bool:
         raise TypeError("fixture Memory-provider database flag is invalid")
@@ -130,6 +141,7 @@ def _build_dependency_fixture(
         model_call_log=model_call_log,
         behavior=model_behavior,
         fixed_output_text=model_output_text,
+        fixed_output_texts=model_output_texts,
     )
 
     install_enable_activate_plugin(
@@ -160,7 +172,11 @@ def _build_dependency_fixture(
                 "retention_target": {
                     "provider_id": MODEL_INFER_PROVIDER_ID,
                     "model_id": RETENTION_MODEL_ID,
-                }
+                },
+                "embedding_target": {
+                    "provider_id": MODEL_EMBED_PROVIDER_ID,
+                    "model_id": MODEL_ID,
+                },
             },
             expected_revision=None,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -294,8 +310,11 @@ def _add_model_requirements_to_memory_provider(
         manifest["settings_schema"] = {
             "type": "object",
             "additionalProperties": False,
-            "properties": {"retention_target": model_selector_schema(MODEL_INFER_CAPABILITY_NAME)},
-            "required": ["retention_target"],
+            "properties": {
+                "retention_target": model_selector_schema(MODEL_INFER_CAPABILITY_NAME),
+                "embedding_target": model_selector_schema(MODEL_EMBED_CAPABILITY_NAME),
+            },
+            "required": ["retention_target", "embedding_target"],
         }
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
@@ -323,6 +342,7 @@ def _write_model_provider(
     model_call_log: Path,
     behavior: str = "fixed",
     fixed_output_text: str | None = None,
+    fixed_output_texts: tuple[str, ...] | None = None,
 ) -> None:
     plugin_dir = source_root / "memory_dependency_models"
     plugin_dir.mkdir(parents=True)
@@ -355,14 +375,11 @@ def _write_model_provider(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    runtime_source = (
-        _model_runtime_source(model_call_log, behavior=behavior)
-        if fixed_output_text is None
-        else _model_runtime_source(
-            model_call_log,
-            behavior=behavior,
-            fixed_output_text=fixed_output_text,
-        )
+    runtime_source = _model_runtime_source(
+        model_call_log,
+        behavior=behavior,
+        fixed_output_text=fixed_output_text,
+        fixed_output_texts=fixed_output_texts,
     )
     (plugin_dir / "runtime.py").write_text(runtime_source, encoding="utf-8")
 
@@ -372,19 +389,28 @@ def _model_runtime_source(
     *,
     behavior: str = "fixed",
     fixed_output_text: str | None = None,
+    fixed_output_texts: tuple[str, ...] | None = None,
 ) -> str:
     output_text = "retain" if fixed_output_text is None else fixed_output_text
     output_literal = json.dumps(output_text, ensure_ascii=True)
+    output_sequence_literal = repr(fixed_output_texts)
     return f"""from __future__ import annotations
 
 CALL_LOG = {str(model_call_log)!r}
 BEHAVIOR = {behavior!r}
+OUTPUT_TEXTS = {output_sequence_literal}
 
 
 def handle_model_infer(request):
-    with open(CALL_LOG, "a", encoding="utf-8") as stream:
+    with open(CALL_LOG, "a+", encoding="utf-8") as stream:
+        stream.seek(0)
+        call_ordinal = len(stream.readlines())
         stream.write("model.infer called\\n")
     output_text = {output_literal}
+    if OUTPUT_TEXTS is not None:
+        if call_ordinal >= len(OUTPUT_TEXTS):
+            raise RuntimeError("fixture model output sequence exhausted")
+        output_text = OUTPUT_TEXTS[call_ordinal]
     if BEHAVIOR == "echo_last_input":
         output_text = request.payload["input"][-1]["text"]
     return {{"schema_version": 1, "output": [{{"type": "text", "text": output_text}}]}}

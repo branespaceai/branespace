@@ -21,7 +21,25 @@ import type {
   PluginRegistryOperations,
   PluginRegistrySource,
 } from "../contracts/pluginRegistry";
-import { UiAlert, UiPopoverMenu, UiTooltip } from "./UiPrimitives";
+import {
+  UiAlert,
+  UiLoadingIndicator,
+  UiPopoverMenu,
+  UiTooltip,
+} from "./UiPrimitives";
+import {
+  differingLocalSourceReleaseLabel,
+  hasLocalPluginReleaseDifference,
+  primaryPluginReleaseLabel,
+} from "./pluginReleasePresentation";
+import {
+  checkInstalledPluginRegistryReleases,
+  type PluginUpdateCheckResult,
+} from "./pluginUpdateCheck";
+import {
+  PluginUpdateCheckPanel,
+  pluginUpdateFindings,
+} from "./PluginUpdateCheckPanel";
 
 const PLUGIN_PAGE_SIZE = 48;
 type PluginCatalogView = "all" | "installed" | "available";
@@ -57,6 +75,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     createSignal<PluginCatalogDetail>();
   const [catalogDetailLoading, setCatalogDetailLoading] = createSignal(false);
   const [catalogDetailError, setCatalogDetailError] = createSignal<string>();
+  const [updateCheck, setUpdateCheck] = createSignal<PluginUpdateCheckResult>();
+  const [updateCheckLoading, setUpdateCheckLoading] = createSignal(false);
+  const [updateCheckError, setUpdateCheckError] = createSignal<string>();
   const entries = createMemo(() => props.inventory?.entries ?? []);
   const selectedPlugin = createMemo(() =>
     entries().find((plugin) => plugin.pluginId === selectedPluginId()),
@@ -108,11 +129,20 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const visiblePlugins = createMemo(() =>
     filteredPlugins().slice(0, visibleLimit()),
   );
+  const updateFindings = createMemo(() =>
+    pluginUpdateFindings(entries(), updateCheck()),
+  );
   let detailController: AbortController | undefined;
   let detailSequence = 0;
   let detailFocusOrigin: HTMLElement | undefined;
+  let updateController: AbortController | undefined;
+  let updateSequence = 0;
+  let checkedInventoryIdentity: string | undefined;
 
-  onCleanup(() => detailController?.abort());
+  onCleanup(() => {
+    detailController?.abort();
+    updateController?.abort();
+  });
 
   createEffect(() => {
     if (
@@ -120,6 +150,22 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       selectedPlugin() === undefined
     ) {
       closePluginDetails();
+    }
+  });
+
+  createEffect(() => {
+    const identity = installedInventoryIdentity(entries());
+    if (
+      checkedInventoryIdentity !== undefined &&
+      checkedInventoryIdentity !== identity
+    ) {
+      updateController?.abort();
+      updateController = undefined;
+      updateSequence += 1;
+      checkedInventoryIdentity = undefined;
+      setUpdateCheck(undefined);
+      setUpdateCheckLoading(false);
+      setUpdateCheckError(undefined);
     }
   });
 
@@ -223,6 +269,47 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     }
   }
 
+  async function checkForUpdates(): Promise<void> {
+    const operations = props.registryOperations;
+    if (
+      operations === undefined ||
+      updateCheckLoading() ||
+      installedCount() === 0
+    ) {
+      return;
+    }
+    updateController?.abort();
+    const controller = new AbortController();
+    updateController = controller;
+    const sequence = ++updateSequence;
+    checkedInventoryIdentity = installedInventoryIdentity(entries());
+    setUpdateCheck(undefined);
+    setUpdateCheckError(undefined);
+    setUpdateCheckLoading(true);
+    try {
+      const result = await checkInstalledPluginRegistryReleases({
+        operations,
+        plugins: entries(),
+        signal: controller.signal,
+      });
+      if (sequence === updateSequence && !controller.signal.aborted) {
+        setUpdateCheck(result);
+      }
+    } catch {
+      if (sequence === updateSequence && !controller.signal.aborted) {
+        checkedInventoryIdentity = undefined;
+        setUpdateCheckError(
+          "The registry update check is unavailable. No plugin files were downloaded and no lifecycle state changed.",
+        );
+      }
+    } finally {
+      if (sequence === updateSequence) {
+        setUpdateCheckLoading(false);
+        if (updateController === controller) updateController = undefined;
+      }
+    }
+  }
+
   return (
     <>
       <Show when={!props.authorityAvailable}>
@@ -269,8 +356,11 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           The process-local plugin runtime has not started.
         </UiAlert>
       </Show>
-      <Show when={props.loading && props.inventory === undefined}>
-        <p class="system-empty">Reading Core plugin projections…</p>
+      <Show when={props.loading}>
+        <UiLoadingIndicator
+          class="system-empty"
+          label="Reading Core plugin projections…"
+        />
       </Show>
       <Show
         when={(props.inventory?.entries.length ?? 0) > 0}
@@ -342,6 +432,23 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 : `${filteredPlugins().length} of ${viewPlugins().length}`}
             </span>
           </div>
+          <UiTooltip label={pluginUpdateCheckTooltip(props, installedCount())}>
+            {(descriptionId) => (
+              <button
+                class="system-action system-action--quiet plugin-update-check__button"
+                type="button"
+                aria-describedby={descriptionId}
+                disabled={
+                  props.registryOperations === undefined ||
+                  installedCount() === 0 ||
+                  updateCheckLoading()
+                }
+                onClick={() => void checkForUpdates()}
+              >
+                {updateCheckLoading() ? "Checking…" : "Check for updates"}
+              </button>
+            )}
+          </UiTooltip>
           <UiTooltip label="Installed shows plugins with a Core lifecycle record. Available shows plugins not currently installed from Core's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Restart Core after a changed enable, disable, or activation command to reconcile runtime state.">
             {(descriptionId) => (
               <button
@@ -355,6 +462,26 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             )}
           </UiTooltip>
         </div>
+        <Show when={updateCheckLoading()}>
+          <UiLoadingIndicator
+            class="plugin-update-check__loading"
+            label="Checking enabled registries for installed plugin releases…"
+          />
+        </Show>
+        <Show when={updateCheckError()}>
+          {(message) => <SystemError message={message()} />}
+        </Show>
+        <Show when={updateCheck()} keyed>
+          {(result) => (
+            <PluginUpdateCheckPanel
+              result={result}
+              findings={updateFindings()}
+              onReview={(plugin, origin) =>
+                openPluginDetails(plugin, origin)
+              }
+            />
+          )}
+        </Show>
         <Show
           when={filteredPlugins().length > 0}
           fallback={
@@ -402,7 +529,18 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                       </div>
                     </div>
                     <div class="plugin-card__tools">
-                      <span class="plugin-version">v{plugin.version}</span>
+                      <span class="plugin-card__releases">
+                        <span class="plugin-version">
+                          {primaryPluginReleaseLabel(plugin)}
+                        </span>
+                        <Show when={differingLocalSourceReleaseLabel(plugin)}>
+                          {(label) => (
+                            <span class="plugin-version plugin-version--difference">
+                              {label()}
+                            </span>
+                          )}
+                        </Show>
+                      </span>
                       <UiPopoverMenu
                         class="plugin-card-menu"
                         panelClass="plugin-card-menu__panel"
@@ -685,9 +823,10 @@ function PluginDetailsDialog(props: PluginDetailsDialogProps) {
                 {props.catalogDetail?.item.summary ?? pluginSummary(props.plugin)}
               </p>
               <Show when={props.catalogLoading}>
-                <p class="plugin-detail-dialog__loading" role="status">
-                  Loading publisher information from Core…
-                </p>
+                <UiLoadingIndicator
+                  class="plugin-detail-dialog__loading"
+                  label="Loading publisher information from Core…"
+                />
               </Show>
               <Show when={props.catalogError}>
                 {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
@@ -856,7 +995,36 @@ function domId(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "-");
 }
 
+function installedInventoryIdentity(
+  plugins: readonly PluginLifecycleProjection[],
+): string {
+  return plugins
+    .filter((plugin) => plugin.installed === true)
+    .map(
+      (plugin) =>
+        `${plugin.pluginId}\u0000${plugin.lifecycleVersion ?? ""}\u0000${plugin.lifecycleState ?? ""}\u0000${plugin.sourceVersion ?? ""}\u0000${plugin.sourceManifestDigest ?? ""}`,
+    )
+    .sort()
+    .join("\u0001");
+}
+
+function pluginUpdateCheckTooltip(
+  props: SystemPluginsPanelProps,
+  installedPluginCount: number,
+): string {
+  if (props.registryOperations === undefined) {
+    return "Registry authority is unavailable until the Shell is launched from Core.";
+  }
+  if (installedPluginCount === 0) {
+    return "Install a plugin before checking registries for release differences.";
+  }
+  return "Ask Core to explicitly contact each enabled registry about installed plugin IDs. This does not run automatically, download packages, or change plugin state.";
+}
+
 function pluginSummary(plugin: PluginLifecycleProjection): string {
+  if (hasLocalPluginReleaseDifference(plugin)) {
+    return `Local source release ${plugin.sourceVersion} differs from installed release ${plugin.lifecycleVersion}. Review the exact replacement before applying it.`;
+  }
   if (!plugin.sourceDiscovered && plugin.installed === true) {
     return "Installed release present; its configured source is unavailable.";
   }
@@ -890,12 +1058,7 @@ function pluginLifecycleActions(
 ): readonly PluginLifecycleOperation[] {
   if (plugin.sourceDiscovered && plugin.installed === false) return ["install"];
   if (plugin.installed !== true) return [];
-  if (
-    plugin.sourceDiscovered &&
-    plugin.sourceVersion !== null &&
-    plugin.lifecycleVersion !== null &&
-    plugin.sourceVersion !== plugin.lifecycleVersion
-  ) {
+  if (hasLocalPluginReleaseDifference(plugin)) {
     return ["install"];
   }
   if (plugin.enabled === false) return ["enable"];
@@ -918,10 +1081,9 @@ export function lifecycleOperationLabel(
 ): string {
   if (
     operation === "install" &&
-    plugin.installed === true &&
-    plugin.sourceVersion !== plugin.lifecycleVersion
+    hasLocalPluginReleaseDifference(plugin)
   ) {
-    return "Update";
+    return "Replace release";
   }
   return operation[0]?.toUpperCase() + operation.slice(1);
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import unittest
+from collections.abc import Callable, Mapping
 from typing import Any
 from unittest import mock
 
@@ -37,6 +38,7 @@ from branespace.app.services.agent_runs.sequential.lifecycle import (
 )
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveLifecycleSnapshot,
+    SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
 from branespace.app.services.agent_runs.sequential.memory_callback import (
@@ -56,8 +58,24 @@ from branespace.app.services.agent_runs.sequential.model_callback_contracts impo
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentResolvedModelLayout,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_callback import (
+    SequentialImageGenerationCallback,
+    SequentialNativeToolCallbackIdentity,
+    SequentialNativeToolCallbackUnavailable,
+    SequentialNativeToolEffectCustody,
+    SequentialWebSearchCallback,
+)
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    PreparedSequentialNativeTool,
+)
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionPredicate,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _bind_sequential_agent_activity_sink,
+)
+from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+    SequentialNativeToolBinding,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -90,6 +108,55 @@ _DELEGATION_DIGEST = "sha256:" + ("3" * 64)
 _OTHER_DIGEST = "sha256:" + ("9" * 64)
 _OTHER_RUN_ID = "88888888-8888-4888-8888-888888888888"
 _OTHER_GENERATION_ID = "99999999-9999-4999-8999-999999999999"
+
+
+def _native_tool_binding_payload(
+    role: SequentialMoveRole,
+    *,
+    legacy_image_contract: bool = False,
+) -> dict[str, Any]:
+    capability_name = {
+        SequentialMoveRole.IMAGE_GENERATION: "image.generate",
+        SequentialMoveRole.WEB_SEARCH: "web.search",
+    }[role]
+    payload = {
+        "schema_id": f"agent.run.sequential.{role.value}_binding.v1",
+        "schema_version": 1,
+        "capability_name": capability_name,
+        "provider_id": f"fixture.{role.value}",
+        "provider_plugin_id": "fixture.tools",
+        "model_id": "fixture-model",
+        "activated_manifest_digest": "sha256:" + ("4" * 64),
+        "runtime_artifact_revision": "fixture-tool-revision",
+        "contract_steward_plugin_id": "ai.branespace.core.tools",
+        "contract_id": f"{capability_name}.v1",
+        "contract_digest": "sha256:" + ("5" * 64),
+        "runtime_sidecar_steward_plugin_id": "ai.branespace.core.tools",
+        "runtime_sidecar_contract_id": f"{capability_name}.v1",
+        "runtime_sidecar_contract_digest": "sha256:" + ("5" * 64),
+        "provider_class": "remote",
+        "data_egress_class": "bounded",
+        "connection_type_id": "fixture.connection",
+        "authority_scope_schema_id": f"{capability_name}.authority_scope.v1",
+        "authority_scope_digest": "sha256:" + ("6" * 64),
+    }
+    if role is SequentialMoveRole.IMAGE_GENERATION and not legacy_image_contract:
+        payload.update(
+            {
+                "schema_id": "agent.run.sequential.image_generation_binding.v2",
+                "schema_version": 2,
+                "contract_id": "image.generate.v2",
+                "contract_digest": (
+                    "sha256:1667c849d3ac0ea6fcb2088ebe2fe818fe311e809ca32ddd0b1123d0473653ad"
+                ),
+                "runtime_sidecar_contract_id": "image.generate.v2",
+                "runtime_sidecar_contract_digest": (
+                    "sha256:1667c849d3ac0ea6fcb2088ebe2fe818fe311e809ca32ddd0b1123d0473653ad"
+                ),
+                "authority_scope_schema_id": "image.generate.authority_scope.v2",
+            }
+        )
+    return payload
 
 
 class _FakeSessionPredicate:
@@ -214,6 +281,73 @@ class _FakeComputerCallback:
         self.frozen = True
 
 
+class _FakeNativeToolCallback:
+    def __init__(self, *, role: SequentialMoveRole, next_sequence: int) -> None:
+        self.role = role
+        self.next_sequence = next_sequence
+        self.calls: list[dict[str, str]] = []
+        self.failure_reason: str | None = None
+        self.raise_unexpected = False
+        self.frozen = False
+        self.terminal_move: Move | None = None
+        self.result: dict[str, Any] = (
+            {
+                "schema_id": "agent.run.sequential.image_generation_result.v1",
+                "schema_version": 1,
+                "artifact": {
+                    "display_name": "generated.png",
+                    "media_type": "image/png",
+                    "size_bytes": 8,
+                    "sha256": "sha256:" + ("a" * 64),
+                },
+            }
+            if role is SequentialMoveRole.IMAGE_GENERATION
+            else {
+                "schema_id": "agent.run.sequential.web_search_result.v1",
+                "schema_version": 1,
+                "answer": "Search answer.",
+                "sources": [
+                    {
+                        "source_ordinal": 1,
+                        "title": "Primary source",
+                        "url": "https://example.com/",
+                    }
+                ],
+            }
+        )
+
+    def invoke(self, **payload: str) -> Mapping[str, Any]:
+        self.calls.append(dict(payload))
+        if self.failure_reason == "outcome_unknown":
+            self.terminal_move = self._move(MoveState.RUNNING)
+            raise SequentialMoveOutcomeUnknown("fixture outcome is unknown")
+        if self.raise_unexpected:
+            self.terminal_move = self._move(MoveState.RUNNING)
+            raise MemoryError("fixture callback boundary failed")
+        if self.failure_reason is not None:
+            self.terminal_move = self._move(MoveState.FAILED)
+            raise SequentialNativeToolCallbackUnavailable(self.failure_reason)
+        self.terminal_move = self._move(MoveState.COMPLETED)
+        return self.result
+
+    def freeze(self) -> None:
+        self.frozen = True
+
+    def _move(self, state: MoveState) -> Move:
+        sequence = self.next_sequence
+        self.next_sequence += 1
+        return Move(
+            id=f"12121212-1212-4212-8212-{sequence:012d}",
+            run_id=_RUN_ID,
+            sequence=sequence,
+            move_type=self.role.move_type,
+            state=state,
+            payload={},
+            created_at="2026-08-01T00:00:00Z",
+            updated_at="2026-08-01T00:00:01Z",
+        )
+
+
 class _FakeWorkerSession:
     def __init__(
         self,
@@ -234,9 +368,13 @@ class _ConcreteCollaboratorHarness:
         self._models: dict[int, _FakeModelCallback] = {}
         self._memories: dict[int, _FakeMemoryCallback] = {}
         self._computers: dict[int, _FakeComputerCallback] = {}
+        self._images: dict[int, _FakeNativeToolCallback] = {}
+        self._web_searches: dict[int, _FakeNativeToolCallback] = {}
         self._workers: dict[int, _FakeWorkerSession] = {}
         self._binding_digests: dict[int, str] = {}
         self._authority_digests: dict[int, str] = {}
+        self.image: _FakeNativeToolCallback | None = None
+        self.web: _FakeNativeToolCallback | None = None
 
         def frame_delivery_is_current(
             predicate: InitializedSequentialAgentSessionPredicate,
@@ -273,6 +411,30 @@ class _ConcreteCollaboratorHarness:
 
         def freeze_computer(callback: SequentialAgentComputerCallback) -> None:
             self._computers[id(callback)].freeze()
+
+        def invoke_image(
+            callback: SequentialImageGenerationCallback,
+            *,
+            prompt: str,
+            display_name: str,
+        ) -> Mapping[str, Any]:
+            return self._images[id(callback)].invoke(
+                prompt=prompt,
+                display_name=display_name,
+            )
+
+        def invoke_web(
+            callback: SequentialWebSearchCallback,
+            *,
+            query: str,
+        ) -> Mapping[str, Any]:
+            return self._web_searches[id(callback)].invoke(query=query)
+
+        def freeze_image(callback: SequentialImageGenerationCallback) -> None:
+            self._images[id(callback)].freeze()
+
+        def freeze_web(callback: SequentialWebSearchCallback) -> None:
+            self._web_searches[id(callback)].freeze()
 
         def recall_memory(
             callback: SequentialMemoryRecallCallback,
@@ -312,6 +474,20 @@ class _ConcreteCollaboratorHarness:
             mock.patch.object(SequentialAgentModelCallback, "invoke", invoke_model),
             mock.patch.object(SequentialAgentModelCallback, "freeze", freeze_model),
             mock.patch.object(SequentialAgentComputerCallback, "freeze", freeze_computer),
+            mock.patch.object(SequentialImageGenerationCallback, "invoke", invoke_image),
+            mock.patch.object(SequentialImageGenerationCallback, "freeze", freeze_image),
+            mock.patch.object(SequentialWebSearchCallback, "invoke", invoke_web),
+            mock.patch.object(SequentialWebSearchCallback, "freeze", freeze_web),
+            mock.patch.object(
+                SequentialImageGenerationCallback,
+                "terminal_move",
+                property(lambda callback: self._images[id(callback)].terminal_move),
+            ),
+            mock.patch.object(
+                SequentialWebSearchCallback,
+                "terminal_move",
+                property(lambda callback: self._web_searches[id(callback)].terminal_move),
+            ),
             mock.patch.object(
                 SequentialAgentModelCallback,
                 "terminal_move",
@@ -356,8 +532,11 @@ class _ConcreteCollaboratorHarness:
         self,
         *,
         memory_mode: str,
+        native_roles: tuple[SequentialMoveRole, ...] = (),
+        native_execution_profile: str | None = None,
         original_input: tuple[str, ...] = ("goal",),
         substitution: str | None = None,
+        activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> tuple[
         SequentialAgentWorkerHostSession,
         _FakeSessionPredicate,
@@ -388,17 +567,55 @@ class _ConcreteCollaboratorHarness:
             updated_at="2026-08-01T00:00:00Z",
         )
         binding = object.__new__(SequentialAgentRunBinding)
+        tool_profile = bool(native_roles)
+        selected_execution_profile = native_execution_profile or (
+            "agent.run.sequential.conversation_tools_trusted_host.v4"
+            if tool_profile
+            else "agent.run.sequential.trusted_host.v1"
+        )
+        legacy_image_contract = selected_execution_profile.endswith("_host.v2")
+        image_binding_payload = (
+            _native_tool_binding_payload(
+                SequentialMoveRole.IMAGE_GENERATION,
+                legacy_image_contract=legacy_image_contract,
+            )
+            if SequentialMoveRole.IMAGE_GENERATION in native_roles
+            else None
+        )
+        web_binding_payload = (
+            _native_tool_binding_payload(SequentialMoveRole.WEB_SEARCH)
+            if SequentialMoveRole.WEB_SEARCH in native_roles
+            else None
+        )
+        binding_payload: dict[str, Any] = {
+            "host_generation_id": _HOST_GENERATION_ID,
+            "memory_mode": memory_mode,
+            "computer_binding": {"host_generation_id": _HOST_GENERATION_ID},
+            "agent_provider_id": "fixture.agent",
+            "agent_provider_plugin_id": "fixture.plugin",
+            "execution_profile": selected_execution_profile,
+        }
+        if tool_profile:
+            binding_payload.update(
+                {
+                    "image_generation_binding": image_binding_payload,
+                    "web_search_binding": web_binding_payload,
+                }
+            )
         object.__setattr__(
             binding,
             "payload",
-            {
-                "host_generation_id": _HOST_GENERATION_ID,
-                "memory_mode": memory_mode,
-                "computer_binding": {"host_generation_id": _HOST_GENERATION_ID},
-            },
+            binding_payload,
         )
         authority = object.__new__(SequentialAgentRunAuthorityScope)
-        object.__setattr__(authority, "payload", {"binding_digest": _BINDING_DIGEST})
+        object.__setattr__(
+            authority,
+            "payload",
+            {
+                "schema_id": "agent.run.sequential.authority_scope.v1",
+                "binding_digest": _BINDING_DIGEST,
+            },
+        )
         scope = object.__new__(SequentialRunDelegationScope)
         object.__setattr__(
             scope,
@@ -409,6 +626,7 @@ class _ConcreteCollaboratorHarness:
                 "job_id": _JOB_ID,
                 "run_id": _RUN_ID,
                 "agent_binding_digest": _BINDING_DIGEST,
+                "command_origin": "local.http",
             },
         )
         delegation = object.__new__(SequentialRunDelegation)
@@ -425,9 +643,13 @@ class _ConcreteCollaboratorHarness:
             runtime_artifact_revision="fixture-revision",
             runtime_artifact_paths=("fixture.py",),
             steward_plugin_id="fixture.steward",
-            contract_id="agent.run.sequential.trusted_host.v1",
+            contract_id=(
+                selected_execution_profile
+                if tool_profile
+                else "agent.run.sequential.trusted_host.v1"
+            ),
             contract_digest=_BINDING_DIGEST,
-            execution_profile="agent.run.sequential.trusted_host.v1",
+            execution_profile=binding_payload["execution_profile"],
             facet_id="agent.run.worker_handler.sequential.v1",
             staged_module_name="fixture",
             handler_name="handle",
@@ -546,6 +768,51 @@ class _ConcreteCollaboratorHarness:
         ):
             for field_name, value in values.items():
                 object.__setattr__(target, field_name, value)
+        native_objects: dict[SequentialMoveRole, object] = {}
+        for role, tool_binding_payload in (
+            (SequentialMoveRole.IMAGE_GENERATION, image_binding_payload),
+            (SequentialMoveRole.WEB_SEARCH, web_binding_payload),
+        ):
+            if tool_binding_payload is None:
+                continue
+            callback_type = (
+                SequentialImageGenerationCallback
+                if role is SequentialMoveRole.IMAGE_GENERATION
+                else SequentialWebSearchCallback
+            )
+            callback_object = object.__new__(callback_type)
+            callback_identity = SequentialNativeToolCallbackIdentity(
+                invocation_id=_INVOCATION_ID,
+                job_id=_JOB_ID,
+                run_id=_RUN_ID,
+                agent_provider_id="fixture.agent",
+                agent_provider_plugin_id="fixture.plugin",
+                binding_digest=_BINDING_DIGEST,
+                authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
+                authority_scope_digest=_AUTHORITY_DIGEST,
+                delegation_id=_DELEGATION_ID,
+                delegation_scope_digest=_DELEGATION_DIGEST,
+                delegation_revision_at_admission=1,
+                worker_generation_id=_WORKER_GENERATION_ID,
+                execution_profile=binding_payload["execution_profile"],
+                command_origin="local.http",
+                role=role,
+            )
+            tool_binding = object.__new__(SequentialNativeToolBinding)
+            object.__setattr__(tool_binding, "payload", tool_binding_payload)
+            prepared_tool = object.__new__(PreparedSequentialNativeTool)
+            object.__setattr__(prepared_tool, "binding", tool_binding)
+            callback_custody = object.__new__(SequentialNativeToolEffectCustody)
+            object.__setattr__(callback_custody, "prepared", prepared_tool)
+            for field_name, value in (
+                ("_identity", callback_identity),
+                ("_session", currentness),
+                ("_lifecycle", lifecycle_object),
+                ("_custody", callback_custody),
+                ("_owner_thread_id", thread_id),
+            ):
+                object.__setattr__(callback_object, field_name, value)
+            native_objects[role] = callback_object
         if memory_object is not None:
             memory_identity = object.__new__(SequentialMemoryRecallIdentity)
             for field_name, value in (
@@ -614,18 +881,57 @@ class _ConcreteCollaboratorHarness:
             )
         elif substitution == "memory_original_input" and memory_object is not None:
             object.__setattr__(memory_object, "_original_input", ("different",))
+        elif substitution == "image_missing":
+            native_objects.pop(SequentialMoveRole.IMAGE_GENERATION, None)
+        elif substitution == "image_lifecycle":
+            image_object = native_objects.get(SequentialMoveRole.IMAGE_GENERATION)
+            if image_object is not None:
+                object.__setattr__(
+                    image_object,
+                    "_lifecycle",
+                    object.__new__(SequentialAgentMoveLifecycleOwner),
+                )
+        elif substitution == "image_role":
+            image_object = native_objects.get(SequentialMoveRole.IMAGE_GENERATION)
+            if image_object is not None:
+                identity = object.__getattribute__(image_object, "_identity")
+                object.__setattr__(identity, "role", SequentialMoveRole.WEB_SEARCH)
 
         predicate = _FakeSessionPredicate()
         lifecycle = _FakeLifecycle()
         model = _FakeModelCallback(next_sequence=2 if memory_mode == "bound" else 1)
         computer = _FakeComputerCallback()
         memory = _FakeMemoryCallback() if memory_mode == "bound" else None
+        image = (
+            _FakeNativeToolCallback(
+                role=SequentialMoveRole.IMAGE_GENERATION,
+                next_sequence=1,
+            )
+            if SequentialMoveRole.IMAGE_GENERATION in native_objects
+            else None
+        )
+        web = (
+            _FakeNativeToolCallback(
+                role=SequentialMoveRole.WEB_SEARCH,
+                next_sequence=1,
+            )
+            if SequentialMoveRole.WEB_SEARCH in native_objects
+            else None
+        )
         self._predicates[id(predicate_object)] = predicate
         self._lifecycles[id(lifecycle_object)] = lifecycle
         self._models[id(model_object)] = model
         self._computers[id(computer_object)] = computer
         if memory_object is not None and memory is not None:
             self._memories[id(memory_object)] = memory
+        image_object = native_objects.get(SequentialMoveRole.IMAGE_GENERATION)
+        if image_object is not None and image is not None:
+            self._images[id(image_object)] = image
+        web_object = native_objects.get(SequentialMoveRole.WEB_SEARCH)
+        if web_object is not None and web is not None:
+            self._web_searches[id(web_object)] = web
+        self.image = image
+        self.web = web
         host = SequentialAgentWorkerHostSession(
             run=run,
             session_id=_SESSION_ID,
@@ -649,6 +955,13 @@ class _ConcreteCollaboratorHarness:
                 _FakeMemoryCallback() if substitution == "memory_type" else memory_object
             ),
             computer_callback=(object() if substitution == "computer_type" else computer_object),
+            image_generation_callback=(
+                object()
+                if substitution == "image_type"
+                else native_objects.get(SequentialMoveRole.IMAGE_GENERATION)
+            ),
+            web_search_callback=native_objects.get(SequentialMoveRole.WEB_SEARCH),
+            activity_sink=_bind_sequential_agent_activity_sink(activity_sink),
         )
         return host, predicate, lifecycle, model, memory
 

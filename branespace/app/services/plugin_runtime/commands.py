@@ -307,6 +307,7 @@ def runtime_handler_origin_error(
     provider_handlers: Iterable[ProviderHandlerReference],
     lifecycle_handlers: Iterable[AppLifecycleHookHandlerReference],
     model_provider_option_resolvers: Iterable[ModelProviderOptionsResolverReference] = (),
+    agent_tool_provider_option_resolvers: Iterable[Any] = (),
     model_provider_account_catalog_resolvers: Iterable[
         ModelProviderAccountCatalogResolverReference
     ] = (),
@@ -334,6 +335,12 @@ def runtime_handler_origin_error(
                 resolver_ref.resolver,
                 provenance=provenance,
                 handler_kind="model provider options resolver",
+            )
+        for resolver_ref in agent_tool_provider_option_resolvers:
+            _require_handler_origin(
+                resolver_ref.resolver,
+                provenance=provenance,
+                handler_kind="agent tool provider options resolver",
             )
         for resolver_ref in model_provider_account_catalog_resolvers:
             _require_handler_origin(

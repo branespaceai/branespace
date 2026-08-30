@@ -18,6 +18,7 @@ from branespace.app.runtime.computer_host import (
 from branespace.app.runtime.computer_supervisor import (
     ComputerProviderSupervisorManager,
     ComputerProviderSupervisorProxy,
+    ComputerProviderSupervisorUnavailableError,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
@@ -632,7 +633,27 @@ class _ComputerMountCatalogState:
         self, resource: _MountedComputerResource
     ) -> bool:
         try:
-            return self._recognizes_ready_proxy_locked(resource)
+            if self._recognizes_ready_proxy_locked(resource):
+                return True
+            proxy = resource.ready_proxy
+            recipe = resource.facet.supervisor_launch_recipe
+            if proxy is None or recipe is None or self._supervisor_tainted:
+                return False
+            try:
+                replacement = self._supervisor_manager.restart_readiness(proxy)
+            except ComputerProviderSupervisorUnavailableError:
+                replacement = self._supervisor_manager.launch(
+                    recipe=recipe,
+                    mounted_resource=resource.mounted_resource,
+                    binding=resource.binding,
+                    declaration=resource.initial_declaration,
+                )
+            resource.ready_proxy = replacement
+            if not self._recognizes_ready_proxy_locked(resource):
+                raise ComputerProviderSupervisorUnavailableError
+            return True
+        except ComputerProviderSupervisorUnavailableError:
+            return False
         except BaseException:
             self._supervisor_tainted = True
             return False

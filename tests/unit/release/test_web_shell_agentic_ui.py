@@ -120,26 +120,28 @@ class AgenticUiTests(unittest.TestCase):
         driver = _Driver()
         authority = _Element("authority")
         item = _Element("attachment")
-        consent = _Element("consent")
+        exclusion = _Element("exclusion")
         authority_selector = f"{ACTIVE} .agentic-authority-status"
         item_selector = f"{ACTIVE} .agentic-attachment-item"
-        consent_selector = f"{ACTIVE} .agentic-attachment-consent__text"
+        exclusion_selector = f"{ACTIVE} .agentic-attachment-remove"
         driver.elements = {
             authority_selector: (authority,),
             item_selector: (item,),
-            consent_selector: (consent,),
+            exclusion_selector: (exclusion,),
         }
         driver.text = {
             authority: (
-                "Authorization required. Prior attachments are excluded from that history. "
-                "Leaf-model authorization: active. "
-                "Conversation-history authorization: revoked. "
+                "Authorization required. Eligible completed conversation files are included by default. "
+                "Leaf-model authorization is active. "
+                "Conversation-context authorization is revoked. "
                 "Authorizing does not start a run."
             ),
             item: "current.png 68 bytes",
-            consent: "Use the selected file with the local Ollama provider for this turn.",
         }
         driver.attributes[(item, "title")] = "current.png · image/png · 68 bytes"
+        driver.attributes[(exclusion, "title")] = (
+            "Remove current.png before sending. The imported file remains stored in Branespace."
+        )
         ui = _ui(driver)
 
         self.assertTrue(ui.history_grant_conjunction_visible())

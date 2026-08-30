@@ -28,6 +28,16 @@ failure code through metadata-only failed model facts and a derived
 `provider_failure_code` projection. Exact model authority, terminal state,
 content exclusion, and no-automatic-retry semantics remain unchanged.
 
+Amended by ADR-148 on 2026-08-29 to require independent exact
+`image.generate.authority_scope.v1` and `web.search.authority_scope.v1`
+grants. Neither reuses model authority; each binds the exact provider, model,
+egress class, and connection type and retains metadata-only Move and capability
+provenance with no automatic retry after uncertain dispatch.
+
+ADR-148's 2026-08-29 in-place correction preserves the image v1 scope for
+historical bindings and requires exact `image.generate.authority_scope.v2` for
+current image v2 bindings. Neither image scope substitutes for the other.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad

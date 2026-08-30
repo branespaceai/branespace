@@ -64,6 +64,17 @@ class AgentSessionAttachmentProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionOutputArtifactProjection:
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionTurnProjection:
     turn_id: str
     session_id: str
@@ -78,6 +89,8 @@ class AgentSessionTurnProjection:
     output_message_id: str | None
     output_text_blocks: tuple[str, ...]
     output_content_error: str | None
+    output_artifacts: tuple[AgentSessionOutputArtifactProjection, ...]
+    output_artifacts_error: str | None
     agent_run_invocation_id: str | None
     job_id: str | None
     run_id: str | None
@@ -135,6 +148,13 @@ class AgentSessionMutationProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionDeletionProjection:
+    session_id: str
+    duplicate: bool
+    content_cleanup_pending: bool
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionTurnCancellationProjection:
     turn: AgentSessionTurnProjection
     duplicate: bool
@@ -154,6 +174,25 @@ class AgentSessionActivityProjection:
 @dataclass(frozen=True, slots=True)
 class AgentSessionCorpusRevisionProjection:
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionSequentialChallengeProjection:
+    state: str
+    challenge_id: str | None
+
+    def __post_init__(self) -> None:
+        if self.state not in {"active", "none"} or (self.state == "active") != (
+            self.challenge_id is not None
+        ):
+            raise ValueError("Agent session sequential challenge projection is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentSessionArtifactContentProjection:
+    display_name: str
+    media_type: str
+    content: bytes
 
 
 class AgentSessionEndpoint(Protocol):
@@ -198,6 +237,14 @@ class AgentSessionEndpoint(Protocol):
         idempotency_key: str,
     ) -> AgentSessionMutationProjection: ...
 
+    def delete_permanently(
+        self,
+        *,
+        session_id: str,
+        authority_scope: str,
+        idempotency_key: str,
+    ) -> AgentSessionDeletionProjection: ...
+
     def get(
         self,
         *,
@@ -213,16 +260,35 @@ class AgentSessionEndpoint(Protocol):
         turn_id: str,
     ) -> AgentSessionTurnProjection: ...
 
+    def get_sequential_challenge(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+    ) -> AgentSessionSequentialChallengeProjection: ...
+
+    def read_artifact_content(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        artifact_version_id: str,
+    ) -> AgentSessionArtifactContentProjection: ...
+
     def submit_turn(
         self,
         *,
         session_id: str,
         preset_id: str,
         preset_revision: str,
+        sequential_preset_id: str | None = None,
+        sequential_preset_revision: str | None = None,
         model_id: str | None,
         text_blocks: tuple[str, ...],
         attachments: tuple[AgentSessionAttachmentSelection, ...] = (),
         attachment_egress_confirmed: bool = False,
+        web_presenter_session_id: str | None = None,
+        shell_origin: str | None = None,
         authority_scope: str,
         idempotency_key: str,
     ) -> AgentSessionTurnSubmissionProjection: ...

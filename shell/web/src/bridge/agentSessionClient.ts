@@ -7,8 +7,10 @@ import type {
   AgentSessionCatalog,
   AgentSessionCorpusRevisionObservation,
   AgentSessionCreateOutcome,
+  AgentSessionDeletionOutcome,
   AgentSessionMutationOutcome,
   AgentSessionSelection,
+  AgentSessionOutputArtifact,
   AgentSessionSummary,
   AgentSessionTurn,
   AgentSessionTurnState,
@@ -23,6 +25,7 @@ import {
   requireBoolean,
   requireBoundedText,
   requireExactRecord,
+  requireFreeFormText,
   requireIdentity,
   requireNullableIdentity,
   requireNullableSequence,
@@ -39,6 +42,9 @@ const MAX_TIMESTAMP_LENGTH = 32;
 const MAX_SESSIONS = 100;
 const MAX_TURNS = 100;
 const MAX_CORPUS_REVISION_WAIT_MILLISECONDS = 20_000;
+const MAX_ARTIFACT_CONTENT_BYTES = 16 * 1024 * 1024;
+const MAX_OUTPUT_ARTIFACT_CONTENT_BYTES = 8 * 1024 * 1024;
+const MAX_OUTPUT_ARTIFACT_AGGREGATE_BYTES = 16 * 1024 * 1024;
 const TURN_STATES = new Set<AgentSessionTurnState>([
   "queued",
   "running",
@@ -191,6 +197,45 @@ export async function getAgentSessionTurn(
   return turn;
 }
 
+export async function getAgentSessionArtifactContent(
+  client: TrustedRouteClient,
+  options: {
+    sessionId: string;
+    turnId: string;
+    artifact: ImportedLocalArtifact;
+    signal?: AbortSignal;
+  },
+): Promise<Blob> {
+  const getBinary = client.getBinary;
+  if (getBinary === undefined) {
+    throw new TypeError("Conversation artifact delivery is unavailable.");
+  }
+  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
+  const turnId = requireIdentity(options.turnId, "Agent session turn identity");
+  const artifact = options.artifact;
+  const versionId = requireIdentity(artifact.versionId, "Artifact version identity");
+  if (
+    !Number.isSafeInteger(artifact.contentSizeBytes) ||
+    artifact.contentSizeBytes < 0 ||
+    artifact.contentSizeBytes > MAX_ARTIFACT_CONTENT_BYTES
+  ) {
+    throw new TypeError("Conversation artifact content exceeds the Shell read bound.");
+  }
+  const blob = await getBinary(
+    `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}` +
+      `/turns/${encodeURIComponent(turnId)}` +
+      `/artifacts/${encodeURIComponent(versionId)}/content`,
+    {
+      signal: options.signal,
+      maxResponseBytes: Math.max(1, artifact.contentSizeBytes),
+    },
+  );
+  if (blob.size !== artifact.contentSizeBytes || blob.type !== artifact.mediaType) {
+    throw new TypeError("Conversation artifact content does not match its durable selector.");
+  }
+  return blob;
+}
+
 export async function renameAgentSession(
   client: TrustedRouteClient,
   options: { sessionId: string; title: string; signal?: AbortSignal },
@@ -242,6 +287,45 @@ export async function restoreAgentSession(
     },
   );
   return parseMutation(value, sessionId);
+}
+
+export async function deleteAgentSessionPermanently(
+  client: TrustedRouteClient,
+  options: { sessionId: string; signal?: AbortSignal },
+): Promise<AgentSessionDeletionOutcome> {
+  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
+  const value = await client.postWithoutBody(
+    `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}/delete-permanently`,
+    {
+      signal: options.signal,
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      maxResponseBytes: 262_144,
+    },
+  );
+  const record = requireExactRecord(value, [
+    "session_id",
+    "deleted",
+    "duplicate",
+    "content_cleanup_pending",
+  ]);
+  const responseSessionId = requireIdentity(
+    record.session_id,
+    "Deleted Agent session identity",
+  );
+  if (responseSessionId !== sessionId) {
+    throw new TypeError("Agent session deletion identity does not match the request.");
+  }
+  const deleted = requireBoolean(record.deleted, "Agent session deleted state");
+  if (!deleted) throw new TypeError("Agent session deletion was not confirmed.");
+  return {
+    sessionId,
+    deleted: true,
+    duplicate: requireBoolean(record.duplicate, "Duplicate session deletion result"),
+    contentCleanupPending: requireBoolean(
+      record.content_cleanup_pending,
+      "Agent session content cleanup state",
+    ),
+  };
 }
 
 export async function cancelAgentSessionTurn(
@@ -394,21 +478,24 @@ function parseActivityPayload(
   if (kind === "status") {
     const payload = requireExactRecord(value, ["message"]);
     return {
-      message: requireString(payload.message, 1, 16_384, "Agent activity message"),
+      message: requireFreeFormText(
+        payload.message,
+        16_384,
+        "Agent activity message",
+      ),
     };
   }
   if (kind === "output_text_delta") {
     const payload = requireExactRecord(value, ["text"]);
     return {
-      text: requireString(payload.text, 1, 16_384, "Agent output delta"),
+      text: requireFreeFormText(payload.text, 16_384, "Agent output delta", true),
     };
   }
   if (kind === "reasoning_summary") {
     const payload = requireExactRecord(value, ["summary"]);
     return {
-      summary: requireString(
+      summary: requireFreeFormText(
         payload.summary,
-        1,
         16_384,
         "Agent reasoning summary",
       ),
@@ -416,8 +503,8 @@ function parseActivityPayload(
   }
   const payload = requireExactRecord(value, ["tool_name", "summary"]);
   return {
-    tool_name: requireString(payload.tool_name, 1, 255, "Agent tool name"),
-    summary: requireString(payload.summary, 1, 16_384, "Agent tool summary"),
+    tool_name: requireFreeFormText(payload.tool_name, 255, "Agent tool name"),
+    summary: requireFreeFormText(payload.summary, 16_384, "Agent tool summary"),
   };
 }
 
@@ -461,25 +548,97 @@ function parseMutation(
   };
 }
 
+type AgentSessionTurnSubmitOptions = {
+  sessionId: string;
+  presetId: string;
+  presetRevision: string;
+  sequentialPresetId?: string;
+  sequentialPresetRevision?: string;
+  modelId?: string;
+  goalTextBlocks: readonly string[];
+  attachments?: readonly ImportedLocalArtifact[];
+  attachmentEgressConfirmed?: boolean;
+  signal?: AbortSignal;
+};
+
 export async function submitAgentSessionTurn(
   client: TrustedRouteClient,
-  options: {
-    sessionId: string;
-    presetId: string;
-    presetRevision: string;
-    modelId?: string;
-    goalTextBlocks: readonly string[];
-    attachments?: readonly ImportedLocalArtifact[];
-    attachmentEgressConfirmed?: boolean;
-    signal?: AbortSignal;
-  },
+  presenterSessionId: string | undefined,
+  options: AgentSessionTurnSubmitOptions,
 ): Promise<AgentSessionTurnSubmissionOutcome> {
+  const request = validateAgentSessionTurnRequest(options);
+  const headers: Record<string, string> = {
+    "Idempotency-Key": crypto.randomUUID(),
+  };
+  if (presenterSessionId !== undefined) {
+    headers["Branespace-Presenter-Session-Id"] = requireIdentity(
+      presenterSessionId,
+      "Presenter session identity",
+    );
+  }
+  const value = await client.post(
+    `/api/v1/agent-sessions/${encodeURIComponent(request.sessionId)}/turns`,
+    {
+      signal: options.signal,
+      headers,
+      maxResponseBytes: 2_097_152,
+      body: request.body,
+    },
+  );
+  try {
+    const record = requireExactRecord(value, ["turn", "duplicate"]);
+    return {
+      turn: parseTurn(record.turn, request.sessionId),
+      duplicate: requireBoolean(record.duplicate, "Duplicate turn result"),
+    };
+  } catch (error) {
+    if (error instanceof TypeError) {
+      // Reaching this point proves that Core returned a successful HTTP
+      // response. The projection is unusable, but durable acceptance is no
+      // longer uncertain and the Shell must reconcile instead of implying
+      // that the command may need to be submitted again.
+      throw new ApiClientError(
+        "Core accepted the turn but returned an invalid projection.",
+        "invalid_json",
+        202,
+      );
+    }
+    throw error;
+  }
+}
+
+function validateAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
+  try {
+    return buildAgentSessionTurnRequest(options);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new ApiClientError(error.message, "invalid_request");
+    }
+    throw error;
+  }
+}
+
+function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
   const sessionId = requireIdentity(options.sessionId, "Agent session identity");
   const presetId = requireIdentity(options.presetId, "Run profile identity");
   const presetRevision = requireIdentity(
     options.presetRevision,
     "Run profile revision",
   );
+  const sequentialPresetId =
+    options.sequentialPresetId === undefined
+      ? undefined
+      : requireIdentity(options.sequentialPresetId, "Sequential run profile identity");
+  const sequentialPresetRevision =
+    options.sequentialPresetRevision === undefined
+      ? undefined
+      : requireIdentity(
+          options.sequentialPresetRevision,
+          "Sequential run profile revision",
+        );
+  if ((sequentialPresetId === undefined) !== (sequentialPresetRevision === undefined)) {
+    throw new TypeError("Sequential run profile selection is incomplete.");
+  }
   const modelId =
     options.modelId === undefined
       ? undefined
@@ -491,10 +650,17 @@ export async function submitAgentSessionTurn(
   ) {
     throw new TypeError("Agent session goal is invalid.");
   }
-  const goal = options.goalTextBlocks.map((text) => ({
-    type: "text" as const,
-    text: requireString(text, 1, 16_384, "Agent session goal block"),
-  }));
+  const goal = options.goalTextBlocks.map((value) => {
+    const text = requireBoundedText(
+      value,
+      16_384,
+      "Agent session goal block",
+    );
+    if (text.length < 1 || text.includes("\0")) {
+      throw new TypeError("Agent session goal block is invalid.");
+    }
+    return { type: "text" as const, text };
+  });
   const attachments = (options.attachments ?? []).map((artifact, index) => ({
     position: index + 1,
     artifact_id: requireIdentity(artifact.artifactId, "Attachment artifact identity"),
@@ -524,50 +690,27 @@ export async function submitAgentSessionTurn(
   if ((attachments.length > 0) !== attachmentEgressConfirmed) {
     throw new TypeError("Attachment egress must be confirmed for this turn.");
   }
-  const value = await client.post(
-    `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}/turns`,
-    {
-      signal: options.signal,
-      headers: { "Idempotency-Key": crypto.randomUUID() },
-      maxResponseBytes: 2_097_152,
-      body: {
-        preset_id: presetId,
-        preset_revision: presetRevision,
-        model_id: modelId,
-        goal,
-        attachments: attachments.map((artifact) => ({
-          position: artifact.position,
-          artifact_id: artifact.artifact_id,
-          artifact_version_id: artifact.artifact_version_id,
-          content_object_id: artifact.content_object_id,
-          display_name: artifact.display_name,
-          media_type: artifact.media_type,
-          size_bytes: artifact.content_size_bytes,
-        })),
-        attachment_egress_confirmed: attachmentEgressConfirmed,
-      },
+  return {
+    sessionId,
+    body: {
+      preset_id: presetId,
+      preset_revision: presetRevision,
+      sequential_preset_id: sequentialPresetId,
+      sequential_preset_revision: sequentialPresetRevision,
+      model_id: modelId,
+      goal,
+      attachments: attachments.map((artifact) => ({
+        position: artifact.position,
+        artifact_id: artifact.artifact_id,
+        artifact_version_id: artifact.artifact_version_id,
+        content_object_id: artifact.content_object_id,
+        display_name: artifact.display_name,
+        media_type: artifact.media_type,
+        size_bytes: artifact.content_size_bytes,
+      })),
+      attachment_egress_confirmed: attachmentEgressConfirmed,
     },
-  );
-  try {
-    const record = requireExactRecord(value, ["turn", "duplicate"]);
-    return {
-      turn: parseTurn(record.turn, sessionId),
-      duplicate: requireBoolean(record.duplicate, "Duplicate turn result"),
-    };
-  } catch (error) {
-    if (error instanceof TypeError) {
-      // Reaching this point proves that Core returned a successful HTTP
-      // response. The projection is unusable, but durable acceptance is no
-      // longer uncertain and the Shell must reconcile instead of implying
-      // that the command may need to be submitted again.
-      throw new ApiClientError(
-        "Core accepted the turn but returned an invalid projection.",
-        "invalid_json",
-        202,
-      );
-    }
-    throw error;
-  }
+  };
 }
 
 function parseSummary(value: unknown): AgentSessionSummary {
@@ -624,6 +767,8 @@ function parseTurn(value: unknown, expectedSessionId: string): AgentSessionTurn 
     "output_message_id",
     "output_text_blocks",
     "output_content_error",
+    "output_artifacts",
+    "output_artifacts_error",
     "agent_run_invocation_id",
     "job_id",
     "run_id",
@@ -689,6 +834,16 @@ function parseTurn(value: unknown, expectedSessionId: string): AgentSessionTurn 
       MAX_REASON_BYTES,
       "Output content error",
     ),
+    outputArtifacts: parseOutputArtifacts(
+      record.output_artifacts,
+      sessionId,
+      requireIdentity(record.turn_id, "Agent session turn identity"),
+    ),
+    outputArtifactsError: requireNullableString(
+      record.output_artifacts_error,
+      MAX_REASON_BYTES,
+      "Output artifacts error",
+    ),
     agentRunInvocationId: requireNullableString(
       record.agent_run_invocation_id,
       255,
@@ -741,6 +896,57 @@ function parseAttachments(value: unknown): readonly AgentSessionAttachment[] {
       displayName: requireString(record.display_name, 1, 255, "Attachment name"),
       mediaType: requireString(record.media_type, 1, 127, "Attachment media type"),
       contentSizeBytes: requireSequence(record.size_bytes, "Attachment size"),
+    };
+  });
+}
+
+function parseOutputArtifacts(
+  value: unknown,
+  sessionId: string,
+  turnId: string,
+): readonly AgentSessionOutputArtifact[] {
+  const items = requireArray(value, "Agent session output artifacts");
+  if (items.length > 4) {
+    throw new TypeError("Agent session contains too many output artifacts.");
+  }
+  let aggregateSize = 0;
+  return items.map((value, index) => {
+    const record = requireExactRecord(value, [
+      "position",
+      "artifact_id",
+      "artifact_version_id",
+      "content_object_id",
+      "display_name",
+      "media_type",
+      "size_bytes",
+    ]);
+    const position = requireSequence(record.position, "Output artifact position");
+    const contentSizeBytes = requireSequence(record.size_bytes, "Output artifact size");
+    if (
+      position !== index + 1 ||
+      contentSizeBytes > MAX_OUTPUT_ARTIFACT_CONTENT_BYTES
+    ) {
+      throw new TypeError("Agent session output artifact ordering is invalid.");
+    }
+    aggregateSize += contentSizeBytes;
+    if (aggregateSize > MAX_OUTPUT_ARTIFACT_AGGREGATE_BYTES) {
+      throw new TypeError("Agent session output artifacts exceed their aggregate limit.");
+    }
+    return {
+      position,
+      sessionId,
+      turnId,
+      artifactId: requireIdentity(record.artifact_id, "Output artifact identity"),
+      versionId: requireIdentity(record.artifact_version_id, "Output artifact version"),
+      contentObjectId: requireString(
+        record.content_object_id,
+        64,
+        64,
+        "Output artifact content object",
+      ),
+      displayName: requireString(record.display_name, 1, 255, "Output artifact name"),
+      mediaType: requireString(record.media_type, 1, 127, "Output artifact media type"),
+      contentSizeBytes,
     };
   });
 }

@@ -3,13 +3,13 @@
   --system-panel: rgba(16, 32, 38, 0.82);
   --system-panel-strong: #10232a;
   --system-border: rgba(161, 205, 214, 0.18);
-  --system-text: #eef9fa;
-  --system-muted: #9ab2b8;
-  --system-cyan: #67e8f9;
-  --system-on-accent: #041114;
-  --system-green: #62d49b;
-  --system-amber: #f5bd68;
-  --system-red: #ff8c84;
+  --system-text: var(--shell-text);
+  --system-muted: var(--shell-muted);
+  --system-cyan: var(--shell-link);
+  --system-on-accent: var(--shell-on-accent);
+  --system-green: var(--shell-pass);
+  --system-amber: var(--shell-warn);
+  --system-red: var(--shell-fail);
   --system-plugin-kind-default: #67e8f9;
   --system-plugin-kind-provider: #8fc4ff;
   --system-plugin-kind-core: #b7a7ff;
@@ -143,6 +143,19 @@
   box-shadow: none;
 }
 
+.system-action--danger {
+  color: var(--shell-on-danger);
+  border-color: var(--shell-danger);
+  background: var(--shell-danger);
+  box-shadow: none;
+}
+
+.system-action--danger:hover:not(:disabled) {
+  color: var(--shell-on-danger);
+  border-color: var(--shell-danger);
+  background: var(--shell-danger);
+}
+
 .system-tabs {
   position: relative;
   z-index: 1;
@@ -195,6 +208,136 @@
 
 .system-panel[hidden] {
   display: none;
+}
+
+.system-inventory__scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--system-border);
+  border-radius: 10px;
+  background: var(--system-panel);
+}
+
+.system-inventory__scroll:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--system-cyan) 72%, transparent);
+  outline-offset: 2px;
+}
+
+.system-inventory__table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--system-text);
+  font-size: 0.65rem;
+  text-align: left;
+}
+
+.system-inventory__table th,
+.system-inventory__table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--system-border);
+  vertical-align: middle;
+}
+
+.system-inventory__table thead th {
+  color: var(--system-muted);
+  background: color-mix(
+    in srgb,
+    var(--system-panel-strong) 62%,
+    var(--system-panel)
+  );
+  font-size: 0.56rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.system-inventory__table tbody tr:last-child > :is(th, td) {
+  border-bottom: 0;
+}
+
+.system-inventory__table tbody tr:hover {
+  background: color-mix(in srgb, var(--system-cyan) 4%, transparent);
+}
+
+.system-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.system-health {
+  display: grid;
+  gap: 12px;
+}
+
+.system-health > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.system-health > header h3,
+.system-health > header p,
+.system-health__summary {
+  margin: 0;
+}
+
+.system-health__summary {
+  color: var(--system-muted);
+  font-size: 0.72rem;
+}
+
+.system-health__table {
+  min-width: 480px;
+}
+
+.system-health__table tbody th {
+  color: var(--system-text);
+  font-weight: 700;
+}
+
+.system-health__status-heading,
+.system-health__table td:last-child {
+  text-align: right;
+}
+
+.system-health__status {
+  display: inline-block;
+  min-width: 66px;
+  padding: 3px 7px;
+  border: 1px solid var(--system-border);
+  border-radius: 999px;
+  color: var(--system-muted);
+  background: var(--system-panel-strong);
+  font-size: 0.56rem;
+  text-align: center;
+}
+
+.system-health__status[data-state="pass"] {
+  color: var(--shell-pass);
+  border-color: color-mix(in srgb, var(--shell-pass) 32%, var(--system-border));
+  background: var(--shell-pass-bg);
+}
+
+.system-health__status[data-state="warn"] {
+  color: var(--shell-warn);
+  border-color: color-mix(in srgb, var(--shell-warn) 32%, var(--system-border));
+  background: var(--shell-warn-bg);
+}
+
+.system-health__status[data-state="fail"] {
+  color: var(--shell-fail);
+  border-color: color-mix(in srgb, var(--shell-fail) 32%, var(--system-border));
+  background: var(--shell-fail-bg);
 }
 
 .system-overview-layout {

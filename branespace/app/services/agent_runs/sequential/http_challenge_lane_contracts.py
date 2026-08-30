@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from threading import Event, Lock
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     HTTP_OWNER_UNAVAILABLE,
@@ -31,6 +32,9 @@ from branespace.app.services.agent_runs.sequential.http_response_construction_re
 from branespace.app.services.agent_runs.sequential.http_response_construction_transport_destination import (
     _SequentialHttpResponseConstructionLaneProducer,
 )
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _SequentialAgentActivitySink,
+)
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandResult,
 )
@@ -45,6 +49,9 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionResult,
     SequentialRunPrepareRequest,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    ContextualModelInferenceRequest,
+)
 
 if TYPE_CHECKING:
     from branespace.app.services.agent_runs.sequential.http_challenge_lane import (
@@ -58,6 +65,13 @@ class SequentialHttpChallengeOwner(Protocol):
     def prepare(
         self,
         request: SequentialRunPrepareRequest,
+    ) -> SequentialHttpChallengePreparationResult: ...
+
+    def prepare_conversation(
+        self,
+        request: SequentialRunPrepareRequest,
+        *,
+        artifact_inputs: tuple[Mapping[str, Any], ...] = (),
     ) -> SequentialHttpChallengePreparationResult: ...
 
     def prepare_response_construction(
@@ -93,6 +107,7 @@ class SequentialHttpChallengeOwner(Protocol):
         command: SequentialHttpStartCommand,
         *,
         live_control: SequentialHttpLiveControlPublication,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> AgentRunSequentialCommandResult: ...
 
     def preflight_response_construction_start(
@@ -121,6 +136,39 @@ class SequentialHttpChallengeOwnerFactory(Protocol):
     """Thread-safe non-retaining factory invoked only on the lane thread."""
 
     def create_owner(self) -> SequentialHttpChallengeOwner: ...
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialHttpConversationPreparation:
+    """Process-local marker for the sole session-owned preparation route."""
+
+    request: SequentialRunPrepareRequest = field(repr=False)
+    artifact_inputs: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        if type(self.request) is not SequentialRunPrepareRequest:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        if type(self.artifact_inputs) is not tuple:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        if not self.artifact_inputs:
+            return
+        try:
+            contextual = ContextualModelInferenceRequest.from_payload(
+                {
+                    "schema_version": 1,
+                    "input": [
+                        {"type": "text", "text": "Core-owned artifact custody."},
+                        *self.artifact_inputs,
+                    ],
+                    "generation": {},
+                    "metadata": {},
+                }
+            )
+        except Exception:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE) from None
+        if len(contextual.artifact_inputs) != len(self.artifact_inputs):
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        object.__setattr__(self, "artifact_inputs", contextual.artifact_inputs)
 
 
 class _SequentialHttpChallengeManagerPort(Protocol):
@@ -231,6 +279,11 @@ class _ResponseConstructionInitialApprovalClassificationEnvelope:
 class _StartEnvelope:
     preflight: SequentialHttpStartPreflight
     reply: _TypedReply[AgentRunSequentialCommandResult]
+    activity_sink: _SequentialAgentActivitySink | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
 
 
 @dataclass(frozen=True, slots=True)

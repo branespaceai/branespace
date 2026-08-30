@@ -7,6 +7,7 @@ import type {
   PermissionGrantAuditEntry,
   PermissionGrantAuditResponse,
 } from "../contracts/permissionGrantAudit";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 export function PermissionGrantAuditPanel() {
   const [snapshot, setSnapshot] = createSignal<PermissionGrantAuditResponse>();
@@ -71,10 +72,11 @@ export function PermissionGrantAuditPanel() {
         )}
       </Show>
 
-      <Show when={!error() && loading() && !snapshot()}>
-        <div class="status-message" aria-live="polite">
-          Reading permission audit.
-        </div>
+      <Show when={!error() && loading()}>
+        <UiLoadingIndicator
+          class="status-message"
+          label="Reading permission audit…"
+        />
       </Show>
 
       <Show when={!error() && snapshot()}>

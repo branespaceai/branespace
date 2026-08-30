@@ -149,17 +149,30 @@ class HistoryAttachmentScenarioTests(unittest.TestCase):
     def test_conjunction_and_negative_paths_fail_without_silent_fallback(self) -> None:
         marker = "BRANE-" + ("a" * 32)
         failed = _transcript(
-            ("completed", "completed", "completed", "completed", "failed", "failed")
+            (
+                "completed",
+                "completed",
+                "completed",
+                "completed",
+                "completed",
+                "failed",
+                "failed",
+            )
         )
         ui = MagicMock(spec=AgenticUi)
         ui.wait_session.return_value = SESSION_ID
-        ui.send_disabled.side_effect = [True, True, True, True, False]
-        ui.submit.side_effect = [0, 1, 2, 3, 4, 5]
+        ui.send_disabled.side_effect = [True, True, True, False]
+        ui.submit.side_effect = [0, 1, 2, 3, 4, 5, 6]
         ui.wait_latest_state.side_effect = _state_result
-        ui.latest_output.side_effect = [marker, marker, marker, "UNAVAILABLE"]
+        ui.latest_output.side_effect = [
+            marker,
+            marker,
+            marker,
+            "image.png",
+            "UNAVAILABLE",
+        ]
         ui.history_grant_conjunction_visible.return_value = True
         ui.history_revoke_separation_visible.return_value = True
-        ui.attachment_consent_visible.return_value = True
         ui.attachment_contract_visible.return_value = True
         ui.turn_attachment_names.side_effect = [
             ("image.png",),
@@ -193,10 +206,13 @@ class HistoryAttachmentScenarioTests(unittest.TestCase):
             )
 
         self.assertEqual(ui.authorize.call_count, 3)
-        self.assertEqual(ui.submit.call_count, 6)
-        self.assertEqual(ui.confirm_attachments.call_count, 3)
+        self.assertEqual(ui.submit.call_count, 7)
+        ui.set_transcript_artifact_context.assert_called_once_with(
+            display_name="image.png",
+            include=False,
+        )
         corrupt.assert_called_once_with()
-        self.assertEqual(observations["prior_attachment_history_count"], 0)
+        self.assertEqual(observations["prior_attachment_reuse_count"], 1)
         self.assertEqual(observations["silent_attachment_fallback_count"], 0)
         encoded = canonical_json_bytes(observations)
         self.assertNotIn(marker.encode(), encoded)

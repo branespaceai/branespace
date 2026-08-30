@@ -680,6 +680,7 @@ def _build_sequential_response_construction_memory_runtime_owners(
                 memory_observe_binding_digest=observe_participant.binding.digest,
                 memory_observe_authority_scope_digest=(observe_participant.authority_scope.digest),
                 memory_scope_digest=observe_participant.binding.payload["memory_scope_digest"],
+                execution_profile=binding.payload["execution_profile"],
             ),
             pair_currentness=currentness,
             presealed_envelope=envelope,

@@ -35,7 +35,16 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_JOB_TYPE
+from branespace.kernel.domain.agents.agent_run_facts import (
+    agent_run_job_metadata_payload_for_initiator,
+)
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_JOB_TYPE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
@@ -60,6 +69,43 @@ from tools.repository_paths import REPOSITORY_ROOT
 
 
 class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
+    def test_historical_conversation_jobs_remain_metadata_inspectable(self) -> None:
+        profiles = (
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_home(Path(tmpdir))
+            for profile in profiles:
+                with closing(connect_existing_database(database_path(home))) as connection:
+                    job = SQLiteRuntimeStore(connection).create_job(
+                        job_type=AGENT_RUN_JOB_TYPE,
+                        payload=agent_run_job_metadata_payload_for_initiator(
+                            agent_run_invocation_id=str(uuid4()),
+                            initiator=AgentRunInitiator.for_local_operator(
+                                command_origin="local.http"
+                            ),
+                            agent_provider_id="ai.example.agent.default",
+                            agent_provider_plugin_id="ai.example.agent",
+                            execution_profile=profile,
+                            binding_digest="sha256:" + ("1" * 64),
+                            agent_authority_scope_digest="sha256:" + ("2" * 64),
+                        ),
+                    )
+                path = database_path(home)
+                before = _sha256(path)
+
+                dispatched = inspect_agent_run_by_profile(home, job.id)
+
+                self.assertEqual(_sha256(path), before)
+                self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.LEGACY)
+                self.assertEqual(dispatched.execution_profile, profile)
+                self.assertIsNone(dispatched.reason_code)
+                self.assertIsNotNone(dispatched.legacy_inspection)
+                self.assertIsNone(dispatched.sequential_inspection)
+
     def test_legacy_profile_preserves_existing_inspection_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home, invocation = _invoke_legacy(Path(tmpdir), behavior="success")

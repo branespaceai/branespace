@@ -70,6 +70,7 @@ from branespace.app.services.agent_runs.sequential.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
     SequentialAgentRunTerminalizer,
+    _closure_payload,
     _require_known_terminal_snapshot,
     _SequentialTerminalStructuralInvalid,
 )
@@ -282,6 +283,62 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 ),
                 cancellation=False,
             )
+
+    def test_native_tool_failed_tail_maps_its_trace_without_becoming_retryable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            _, _, claim = _arrange_initialized(Path(temporary))
+        completed = _completed_record(
+            sequence=1,
+            role=SequentialMoveRole.IMAGE_GENERATION,
+        )
+        assert completed.terminal is not None
+        failed = replace(
+            completed,
+            move=replace(completed.move, state=MoveState.FAILED),
+            terminal=replace(completed.terminal, relation_id=None),
+        )
+        snapshot = SequentialMoveLifecycleSnapshot(
+            callback_attempt_count=1,
+            callback_return_count=1,
+            records=(failed,),
+            poisoned=True,
+            outcome_unknown=False,
+            cancellation_revoked=False,
+        )
+
+        _require_known_terminal_snapshot(snapshot, cancellation=False)
+        metadata = validate_sequential_agent_run_job_metadata(claim.job.payload)
+        closure = _closure_payload(
+            metadata=metadata,
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            delegation=claim.delegation,
+            snapshot=snapshot,
+            terminal_kind="failed",
+            reason_code="image_generation_failed",
+            recorded_at="2026-08-01T12:00:03Z",
+        )
+
+        self.assertIsNone(closure["tail_terminal_event_id"])
+        self.assertEqual(
+            closure["tail_trace_event_id"],
+            failed.terminal.terminal_event_ids[0],
+        )
+        self.assertIsNone(closure["tail_relation_id"])
+
+        running = replace(
+            failed,
+            move=replace(failed.move, state=MoveState.RUNNING),
+            terminal=None,
+        )
+        unknown = replace(
+            snapshot,
+            callback_return_count=0,
+            records=(running,),
+            outcome_unknown=True,
+        )
+        with self.assertRaises(_SequentialTerminalStructuralInvalid):
+            _require_known_terminal_snapshot(unknown, cancellation=False)
 
     def test_expiry_then_revocation_then_cancellation_has_one_legal_revision_history(
         self,

@@ -34,6 +34,8 @@ CORE_MODELS_PLUGIN_ID = "ai.branespace.core.models"
 MODEL_EMBED_CAPABILITY = "model.embed"
 MODEL_INFER_CAPABILITY = "model.infer"
 MEMORY_CAPABILITIES = (
+    "memory.item.forget",
+    "memory.items.query",
     "memory.observe",
     "memory.recall",
     "memory.revectorize",
@@ -91,11 +93,13 @@ CORE_CONVERSATION_TURN_RELATION_TYPES = (
     "core.conversation.turn.executed_as_agent_run",
     "core.message.generated_by_agent_run",
     "core.conversation.turn.input_artifact_version",
+    "core.conversation.turn.generated_artifact_version",
 )
 CORE_CONVERSATION_EVENT_TYPES = (
     "kernel.conversation.session.renamed",
     "kernel.conversation.session.archived",
     "kernel.conversation.session.restored",
+    "kernel.conversation.session.deleted",
     "kernel.conversation.turn.accepted",
     "kernel.conversation.turn.dispatch_started",
     "kernel.conversation.turn.cancellation_requested",
@@ -109,6 +113,7 @@ CORE_CONVERSATION_PROJECTIONS = (
     "conversation_agent_turns",
     "conversation_agent_sessions",
     "conversation_agent_turn_attachments",
+    "conversation_agent_session_content_deletions",
 )
 CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
     "core.model_invocation.delegated_model_inference"
@@ -557,6 +562,8 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 "memory.observe.v1",
                 "memory.recall.v1",
                 "memory.revectorize.v1",
+                "memory.items.query.v1",
+                "memory.item.forget.v1",
             ),
         )
         self.assertEqual(manifest.brane_types, ())
@@ -566,7 +573,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(manifest.streams, ())
         self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
-        self.assertEqual(contract_catalog.package_count(), 3)
+        self.assertEqual(contract_catalog.package_count(), 5)
         for capability_name in MEMORY_CAPABILITIES:
             with self.subTest(capability_name=capability_name):
                 self.assertEqual(capability_catalog.providers_for(capability_name), ())
@@ -833,7 +840,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             ],
         )
         self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 3)
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 14)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 15)
         self.assertEqual(
             contract_catalog.count_for_kind(PluginContractKind.EVENT_TYPE),
             len(CORE_CONVERSATION_EVENT_TYPES),

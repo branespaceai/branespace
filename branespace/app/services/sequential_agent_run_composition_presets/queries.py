@@ -16,13 +16,19 @@ from branespace.kernel.domain.agents.composition_presets import (
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+    SequentialAgentRunCompositionPresetDocumentV2,
+    SequentialAgentRunCompositionPresetDocumentV3,
+    SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetRecord,
+    sequential_preset_execution_profile,
+    sequential_preset_family,
 )
 
 from .dtos import (
     SequentialAgentRunCompositionPresetDefaultResult,
     SequentialAgentRunCompositionPresetListResult,
     SequentialAgentRunCompositionPresetResult,
+    SequentialAgentRunCompositionPresetResultV2,
 )
 
 
@@ -101,11 +107,11 @@ def list_sequential_agent_run_composition_presets(
 
 def preset_result(
     record: SequentialAgentRunCompositionPresetRecord,
-) -> SequentialAgentRunCompositionPresetResult:
+) -> SequentialAgentRunCompositionPresetResult | SequentialAgentRunCompositionPresetResultV2:
     document = record.document
-    return SequentialAgentRunCompositionPresetResult(
-        family=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
-        execution_profile=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
+    common = dict(
+        family=sequential_preset_family(document),
+        execution_profile=sequential_preset_execution_profile(document),
         preset_id=record.preset_id,
         display_name=document.display_name,
         agent_provider_id=document.agent_provider_id,
@@ -125,6 +131,21 @@ def preset_result(
         updated_at=record.updated_at,
         deleted_at=record.deleted_at,
     )
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocumentV2,
+        SequentialAgentRunCompositionPresetDocumentV3,
+        SequentialAgentRunCompositionPresetDocumentV4,
+    }:
+        return SequentialAgentRunCompositionPresetResultV2(
+            **common,
+            image_generation_provider_id=document.image_generation_provider_id,
+            image_generation_provider_plugin_id=(document.image_generation_provider_plugin_id),
+            image_generation_model_id=document.image_generation_model_id,
+            web_search_provider_id=document.web_search_provider_id,
+            web_search_provider_plugin_id=document.web_search_provider_plugin_id,
+            web_search_model_id=document.web_search_model_id,
+        )
+    return SequentialAgentRunCompositionPresetResult(**common)
 
 
 def default_result(

@@ -9,7 +9,10 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 
+import { bindUiTooltips, setUiTooltip } from "./tooltipOverlay";
+
 export type UiAlertSeverity = "error" | "info" | "success" | "warning";
+export type UiLoadingIndicatorVariant = "circular" | "linear";
 
 interface UiAlertProps {
   readonly severity?: UiAlertSeverity;
@@ -56,16 +59,33 @@ export function UiAlert(props: UiAlertProps) {
   );
 }
 
+interface UiLoadingIndicatorProps {
+  readonly label: string;
+  readonly variant?: UiLoadingIndicatorVariant;
+  readonly class?: string;
+}
+
+export function UiLoadingIndicator(props: UiLoadingIndicatorProps) {
+  const variant = () => props.variant ?? "circular";
+  return (
+    <div
+      class={`ui-loading-indicator ui-loading-indicator--${variant()}${props.class ? ` ${props.class}` : ""}`}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <span class="ui-loading-indicator__graphic" aria-hidden="true">
+        <span class="ui-loading-indicator__bar" />
+      </span>
+      <span class="ui-loading-indicator__label">{props.label}</span>
+    </div>
+  );
+}
+
 interface UiTooltipProps {
   readonly label: string;
   readonly children: (descriptionId: string) => JSX.Element;
   readonly enterDelayMs?: number;
-}
-
-interface TooltipPosition {
-  readonly left: number;
-  readonly top: number;
-  readonly placement: "bottom" | "top";
 }
 
 interface UiPopoverMenuProps {
@@ -83,116 +103,31 @@ interface PopoverPosition {
 }
 
 const UI_POPOVER_OPEN_EVENT = "branespace:ui-popover-open";
-const UI_TOOLTIP_OPEN_EVENT = "branespace:ui-tooltip-open";
 
 export function UiTooltip(props: UiTooltipProps) {
   const descriptionId = `ui-tooltip-${createUniqueId()}`;
-  const [open, setOpen] = createSignal(false);
-  const [overlayMount, setOverlayMount] = createSignal<HTMLElement>();
-  const [position, setPosition] = createSignal<TooltipPosition>({
-    left: -10_000,
-    top: -10_000,
-    placement: "top",
-  });
   let anchor: HTMLSpanElement | undefined;
-  let tooltip: HTMLSpanElement | undefined;
-  let showTimer: number | undefined;
-  let hideTimer: number | undefined;
-  let animationFrame: number | undefined;
-
-  const clearTimers = () => {
-    if (showTimer !== undefined) window.clearTimeout(showTimer);
-    if (hideTimer !== undefined) window.clearTimeout(hideTimer);
-    showTimer = undefined;
-    hideTimer = undefined;
-  };
-
-  const positionTooltip = () => {
-    if (!open() || anchor === undefined || tooltip === undefined) return;
-    const anchorRect = anchor.getBoundingClientRect();
-    const tooltipRect = tooltip.getBoundingClientRect();
-    const viewportPadding = 8;
-    const gap = 7;
-    const fitsAbove = anchorRect.top - tooltipRect.height - gap >= viewportPadding;
-    const placement = fitsAbove ? "top" : "bottom";
-    const desiredLeft =
-      anchorRect.left + anchorRect.width / 2 - tooltipRect.width / 2;
-    const maximumLeft = Math.max(
-      viewportPadding,
-      window.innerWidth - tooltipRect.width - viewportPadding,
-    );
-    setPosition({
-      left: Math.min(Math.max(viewportPadding, desiredLeft), maximumLeft),
-      top:
-        placement === "top"
-          ? anchorRect.top - tooltipRect.height - gap
-          : anchorRect.bottom + gap,
-      placement,
-    });
-  };
-
-  const reveal = (delay: number) => {
-    clearTimers();
-    if (anchor !== undefined) {
-      setOverlayMount(
-        (anchor.closest("dialog") as HTMLDialogElement | null) ?? document.body,
-      );
-    }
-    showTimer = window.setTimeout(() => {
-      document.dispatchEvent(
-        new CustomEvent<string>(UI_TOOLTIP_OPEN_EVENT, {
-          detail: descriptionId,
-        }),
-      );
-      setOpen(true);
-      animationFrame = window.requestAnimationFrame(positionTooltip);
-    }, delay);
-  };
-
-  const conceal = () => {
-    clearTimers();
-    hideTimer = window.setTimeout(() => setOpen(false), 70);
-  };
 
   createEffect(() => {
-    if (!open()) return;
-    const reposition = () => positionTooltip();
-    const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    document.addEventListener("keydown", dismissOnEscape);
-    onCleanup(() => {
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
-      document.removeEventListener("keydown", dismissOnEscape);
+    const currentAnchor = anchor;
+    if (currentAnchor === undefined) return;
+    setUiTooltip(currentAnchor, props.label, {
+      describedElement: tooltipDescriptionTarget(currentAnchor, descriptionId),
     });
-  });
-
-  onCleanup(() => {
-    clearTimers();
-    if (animationFrame !== undefined) window.cancelAnimationFrame(animationFrame);
   });
 
   onMount(() => {
-    if (anchor === undefined) return;
-    setOverlayMount(
-      (anchor.closest("dialog") as HTMLDialogElement | null) ?? document.body,
-    );
-    const dismissOtherTooltip = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== descriptionId) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener(UI_TOOLTIP_OPEN_EVENT, dismissOtherTooltip);
-    onCleanup(() => {
-      document.removeEventListener(UI_TOOLTIP_OPEN_EVENT, dismissOtherTooltip);
+    const currentAnchor = anchor;
+    if (currentAnchor === undefined) return;
+    setUiTooltip(currentAnchor, props.label, {
+      describedElement: tooltipDescriptionTarget(currentAnchor, descriptionId),
     });
+    const binding = bindUiTooltips(currentAnchor, {
+      enterDelayMs: () => props.enterDelayMs ?? 320,
+      tooltipId: descriptionId,
+    });
+    onCleanup(() => binding.dispose());
   });
-
-  const theme = () =>
-    anchor?.closest<HTMLElement>(".product-shell")?.dataset.theme ?? "dark";
 
   return (
     <span
@@ -200,38 +135,24 @@ export function UiTooltip(props: UiTooltipProps) {
       ref={(element) => {
         anchor = element;
       }}
-      onPointerEnter={() => reveal(props.enterDelayMs ?? 320)}
-      onPointerLeave={conceal}
-      onPointerDown={() => setOpen(false)}
-      onFocusIn={() => reveal(0)}
-      onFocusOut={conceal}
     >
       {props.children(descriptionId)}
-      <Show when={overlayMount()}>
-        {(mount) => (
-          <Portal mount={mount()}>
-            <span
-              id={descriptionId}
-              class="ui-tooltip"
-              classList={{ "ui-tooltip--visible": open() }}
-              data-placement={position().placement}
-              data-theme={theme()}
-              role="tooltip"
-              aria-hidden={!open()}
-              ref={(element) => {
-                tooltip = element;
-              }}
-              style={{
-                left: `${position().left}px`,
-                top: `${position().top}px`,
-              }}
-            >
-              {props.label}
-            </span>
-          </Portal>
-        )}
-      </Show>
     </span>
+  );
+}
+
+function tooltipDescriptionTarget(
+  anchor: HTMLElement,
+  descriptionId: string,
+): HTMLElement {
+  return (
+    Array.from(
+      anchor.querySelectorAll<HTMLElement>("[aria-describedby]"),
+    ).find((element) =>
+      (element.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .includes(descriptionId),
+    ) ?? anchor
   );
 }
 
@@ -299,6 +220,47 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
   const schedulePosition = () => {
     if (animationFrame !== undefined) window.cancelAnimationFrame(animationFrame);
     animationFrame = window.requestAnimationFrame(positionMenu);
+  };
+
+  const focusFirstMenuItem = (currentPanel: HTMLDivElement) => {
+    queueMicrotask(() => {
+      if (!open() || panel !== currentPanel) return;
+      enabledPopoverMenuItems(currentPanel)[0]?.focus();
+    });
+  };
+
+  const navigateMenu = (event: KeyboardEvent) => {
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    const currentPanel = panel;
+    if (currentPanel === undefined) return;
+    const items = enabledPopoverMenuItems(currentPanel);
+    if (items.length === 0) return;
+    const activeElement = document.activeElement;
+    const currentIndex = items.findIndex(
+      (item) => item === activeElement || item.contains(activeElement),
+    );
+    let nextIndex: number;
+    if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = items.length - 1;
+    } else if (event.key === "ArrowUp") {
+      nextIndex = currentIndex < 0
+        ? items.length - 1
+        : (currentIndex - 1 + items.length) % items.length;
+    } else {
+      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    items[nextIndex]?.focus();
   };
 
   const reveal = () => {
@@ -403,6 +365,7 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
             ref={(element) => {
               panel = element;
               schedulePosition();
+              focusFirstMenuItem(element);
             }}
             style={{
               left: `${position().left}px`,
@@ -412,12 +375,23 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
               const action = (event.target as Element).closest("button");
               if (action instanceof HTMLButtonElement && !action.disabled) dismiss();
             }}
+            onKeyDown={navigateMenu}
           >
             {props.children(() => dismiss())}
           </div>
         </Portal>
       </Show>
     </span>
+  );
+}
+
+function enabledPopoverMenuItems(panel: HTMLElement): HTMLElement[] {
+  return Array.from(
+    panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  ).filter(
+    (item) =>
+      item.closest("[hidden]") === null &&
+      !item.matches(':disabled, [aria-disabled="true"]'),
   );
 }
 

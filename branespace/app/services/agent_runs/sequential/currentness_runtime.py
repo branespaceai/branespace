@@ -19,6 +19,10 @@ from branespace.app.services.models.inference.bound_invocations import (
     _inspect_current_inference_child,
     _PresealedModelInferenceChild,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    PreparedSequentialNativeTool,
+    prepare_sequential_native_tool,
+)
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
@@ -282,6 +286,49 @@ def _inspect_sequential_model_runtime_currentness(
     return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
 
 
+def _inspect_sequential_native_tool_runtime_currentness(
+    *,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    binding: SequentialAgentRunBinding,
+    prepared: PreparedSequentialNativeTool | None,
+    binding_field: str,
+) -> SequentialExecutionCurrentnessResult:
+    """Re-resolve one closed optional native-tool route and exact authority."""
+
+    try:
+        sealed = binding.payload.get(binding_field)
+        if sealed is None:
+            return (
+                SEQUENTIAL_EXECUTION_CURRENT
+                if prepared is None
+                else SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            )
+        if type(prepared) is not PreparedSequentialNativeTool or prepared.binding.payload != sealed:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        fresh = prepare_sequential_native_tool(
+            home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            capability_name=sealed["capability_name"],
+            provider_id=sealed["provider_id"],
+            provider_plugin_id=sealed["provider_plugin_id"],
+            model_id=sealed["model_id"],
+        )
+    except Exception:
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+    if fresh is None:
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+    if (
+        fresh.binding.payload != sealed
+        or fresh.authority_scope.schema_id != sealed["authority_scope_schema_id"]
+        or fresh.authority_scope.digest != sealed["authority_scope_digest"]
+    ):
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+    return SEQUENTIAL_EXECUTION_CURRENT
+
+
 def _one_exact_provider(
     *,
     registry: ActiveCapabilityRegistry,
@@ -355,6 +402,8 @@ def _one_exact_facet(
         for candidate in runtime.agent_run_sequential_worker_facets
         if getattr(candidate, "provider_id", None) == recipe.provider_id
         and getattr(candidate, "provider_plugin_id", None) == recipe.provider_plugin_id
+        and getattr(candidate, "runtime_requirement", None) is not None
+        and candidate.runtime_requirement.execution_profile == recipe.execution_profile
     )
     if len(matches) != 1 or type(matches[0]) is not AgentRunSequentialWorkerRuntimeFacet:
         raise _SequentialRuntimeIdentityDrift
@@ -384,6 +433,8 @@ def _one_exact_load_result(
                 facet
                 for facet in result.agent_run_sequential_worker_facets
                 if getattr(facet, "provider_id", None) == recipe.provider_id
+                and getattr(facet, "runtime_requirement", None) is not None
+                and facet.runtime_requirement.execution_profile == recipe.execution_profile
             )
         )
         != 1

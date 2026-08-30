@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -53,6 +53,10 @@ from branespace.app.services.agent_runs.sequential.http_command_projections impo
 from branespace.app.services.agent_runs.sequential.http_start_preflight import (
     SequentialHttpStartDurablePreflightReader,
     revalidate_sequential_http_start_durable_preflight,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _bind_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
@@ -127,10 +131,13 @@ class SequentialHttpAgentRunCommandCoordinator:
         command: SequentialHttpStartCommand,
         verified_authority_scope: str,
         idempotency_key: str,
+        activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> AgentRunSequentialCommandResult:
         """Execute one HTTP start; only a fresh reservation reaches the owner."""
 
         try:
+            if activity_sink is not None and not callable(activity_sink):
+                raise TypeError
             exact_key = _validated_start_idempotency_key(command, idempotency_key)
             raw_input = self._start_preflight_reader.preflight_start(
                 command,
@@ -167,12 +174,14 @@ class SequentialHttpAgentRunCommandCoordinator:
             )
         if not reservation.is_fresh:
             return self._project_nonfresh(reservation, command_input=value)
+        bound_activity_sink = _bind_sequential_agent_activity_sink(activity_sink)
         result = self._perform_fresh_start(
             command=command,
             verified_authority_scope=verified_authority_scope,
             idempotency_key=exact_key,
             durable_input=value,
             reservation=reservation,
+            activity_sink=bound_activity_sink,
         )
         return self._finalize_start(reservation, result)
 
@@ -278,6 +287,7 @@ class SequentialHttpAgentRunCommandCoordinator:
         idempotency_key: str,
         durable_input: SequentialHttpStartIdempotencyInput,
         reservation: SequentialHttpIdempotencyReservationEvidence,
+        activity_sink: _SequentialAgentActivitySink | None,
     ) -> AgentRunSequentialCommandResult:
         try:
             preflight = self._custody.preflight_start(
@@ -298,7 +308,14 @@ class SequentialHttpAgentRunCommandCoordinator:
             return _classified_or_unknown(durable_input, evidence)
         value = durable_input
         try:
-            raw = self._custody.start_run(preflight=preflight, reservation=reservation)
+            if activity_sink is None:
+                raw = self._custody.start_run(preflight=preflight, reservation=reservation)
+            else:
+                raw = self._custody.start_run(
+                    preflight=preflight,
+                    reservation=reservation,
+                    activity_sink=activity_sink,
+                )
         except SequentialHttpChallengeStartError as exc:
             purpose = (
                 SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION

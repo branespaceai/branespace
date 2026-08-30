@@ -8,6 +8,7 @@ import {
   sequentialModelKey,
 } from "./SystemProfilePresentation";
 import type { RunFamily } from "./SystemRunProfilesPanel";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 export function SystemRunProfileEditor(props: {
   readonly family: RunFamily;
@@ -23,16 +24,38 @@ export function SystemRunProfileEditor(props: {
 }) {
   const controller = props.controller;
   const disabled = () =>
-    !props.operationsAvailable || controller.busyPresetId() !== undefined;
+    !props.operationsAvailable ||
+    controller.providersLoading() ||
+    controller.presetsLoading() ||
+    controller.busyPresetId() !== undefined;
+  const optionLoadingLabel = () => {
+    if (controller.busyPresetId() === "composition-options") {
+      return "Fetching available inference models…";
+    }
+    if (controller.busyPresetId() === "sequential-options") {
+      return "Loading compatible Agent, model, Memory, and computer options…";
+    }
+    return undefined;
+  };
 
   return (
     <form
       class="profile-editor-form"
+      aria-busy={optionLoadingLabel() !== undefined}
       onSubmit={(event) => {
         event.preventDefault();
         props.onSubmit();
       }}
     >
+      <Show when={optionLoadingLabel()}>
+        {(label) => (
+          <UiLoadingIndicator
+            class="system-empty"
+            label={label()}
+            variant="linear"
+          />
+        )}
+      </Show>
       <div class="profile-editor-fields profile-editor-fields--identity">
         <label class="profile-editor-fields__wide">
           <span>Profile name</span>
@@ -99,6 +122,9 @@ export function SystemRunProfileEditor(props: {
               }
             }}
           >
+            <option value="" disabled>
+              Choose an Agent engine
+            </option>
             <For each={controller.agenticProviders()?.agentProviders ?? []}>
               {(provider) => (
                 <option value={provider.providerId}>

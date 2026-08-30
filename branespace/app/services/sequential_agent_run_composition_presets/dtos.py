@@ -32,6 +32,21 @@ class SequentialAgentRunCompositionPresetResult:
 
 
 @dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetResultV2(SequentialAgentRunCompositionPresetResult):
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+
+
+SequentialAgentRunCompositionPresetAnyResult = (
+    SequentialAgentRunCompositionPresetResult | SequentialAgentRunCompositionPresetResultV2
+)
+
+
+@dataclass(frozen=True, slots=True)
 class SequentialAgentRunCompositionPresetMutationResult:
     preset: SequentialAgentRunCompositionPresetResult
     changed: bool
@@ -58,7 +73,7 @@ class SequentialAgentRunCompositionPresetListResult:
     returned_count: int
     next_after_preset_id: str | None
     default: SequentialAgentRunCompositionPresetDefaultResult | None
-    presets: tuple[SequentialAgentRunCompositionPresetResult, ...]
+    presets: tuple[SequentialAgentRunCompositionPresetAnyResult, ...]
 
 
 @dataclass(frozen=True, slots=True)

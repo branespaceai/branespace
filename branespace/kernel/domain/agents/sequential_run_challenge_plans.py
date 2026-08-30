@@ -11,6 +11,12 @@ from typing import Any, final
 
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V1,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V2,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID_V1,
 )
 from branespace.kernel.domain.agents.sequential_computer_execution_authority import (
     SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
@@ -33,6 +39,19 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
     text,
     uuid,
 )
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
@@ -50,6 +69,7 @@ from branespace.kernel.domain.agents.sequential_run_challenge_primitives import 
     SEQUENTIAL_RUN_MAX_PREPARE_RESULT_BYTES,
     SEQUENTIAL_RUN_PLAN_COMMITMENT_PROTOCOL,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID,
     SEQUENTIAL_RUN_PREPARE_RESULT_SCHEMA_ID,
     SEQUENTIAL_RUN_PRINCIPAL_CLASS,
     SequentialRunApprovalDecisionValue,
@@ -108,7 +128,7 @@ __all__ = (
     "validate_sequential_run_prepare_request_payload",
 )
 
-_PREPARE_REQUEST_FIELDS = frozenset(
+_PREPARE_REQUEST_V1_FIELDS = frozenset(
     {
         "schema_id",
         "schema_version",
@@ -128,6 +148,19 @@ _PREPARE_REQUEST_FIELDS = frozenset(
         "request",
     }
 )
+_TOOL_PREPARE_FIELDS = frozenset(
+    {
+        "image_generation_provider_id",
+        "image_generation_provider_plugin_id",
+        "image_generation_model_id",
+        "web_search_provider_id",
+        "web_search_provider_plugin_id",
+        "web_search_model_id",
+    }
+)
+_PREPARE_REQUEST_V2_FIELDS = _PREPARE_REQUEST_V1_FIELDS | _TOOL_PREPARE_FIELDS
+# Private compatibility alias used by the frozen response-construction validator.
+_PREPARE_REQUEST_FIELDS = _PREPARE_REQUEST_V1_FIELDS
 _DISPLAYED_PLAN_FIELDS = frozenset(
     {
         "schema_id",
@@ -437,16 +470,33 @@ class SequentialRunApprovalDecision:
 
 
 def validate_sequential_run_prepare_request_payload(value: Any) -> Mapping[str, Any]:
+    snapshot = strict_json_snapshot(value, "sequential Run prepare request")
+    if not isinstance(snapshot, Mapping):
+        raise SequentialRunChallengeValidationError(
+            "sequential Run prepare request must be an object."
+        )
+    schema_id = snapshot.get("schema_id")
+    if schema_id == SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID:
+        fields = _PREPARE_REQUEST_V1_FIELDS
+    elif schema_id == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID:
+        fields = _PREPARE_REQUEST_V2_FIELDS
+    else:
+        raise SequentialRunChallengeValidationError(
+            "sequential Run prepare request schema is unsupported."
+        )
     payload = exact_object(
-        strict_json_snapshot(value, "sequential Run prepare request"),
-        _PREPARE_REQUEST_FIELDS,
+        snapshot,
+        fields,
         "sequential Run prepare request",
     )
-    schema(payload, SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID)
+    schema(payload, schema_id)
     for field_name in ("agent_provider_id", "model_provider_id", "model_id"):
         text(field_name, payload[field_name])
     optional_uuid("presenter_session_id", payload["presenter_session_id"])
     _validate_memory_group(payload, fields=_MEMORY_PREPARE_FIELDS)
+    if schema_id == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID:
+        _validate_optional_tool_provider_group(payload, prefix="image_generation")
+        _validate_optional_tool_provider_group(payload, prefix="web_search")
     uuid("resource_reference", payload["resource_reference"])
     payload["computer_cwd"] = text(
         "computer_cwd",
@@ -467,12 +517,42 @@ def validate_sequential_run_prepare_request_payload(value: Any) -> Mapping[str, 
         maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
     )
     payload["request"] = _validate_agent_request(payload["request"])
+    request_metadata = payload["request"].get("metadata", {})
+    operation_workspace = request_metadata.get("branespace.operation_workspace.v1")
+    if (
+        operation_workspace is not None
+        and operation_workspace["working_directory"] != payload["computer_cwd"]
+    ):
+        raise SequentialRunChallengeValidationError(
+            "operation workspace and approved computer working directory differ."
+        )
     canonical_limit(
         payload,
         maximum=SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
         label="prepare request",
     )
     return freeze(payload)
+
+
+def _validate_optional_tool_provider_group(
+    payload: Mapping[str, Any],
+    *,
+    prefix: str,
+) -> None:
+    fields = (
+        f"{prefix}_provider_id",
+        f"{prefix}_provider_plugin_id",
+        f"{prefix}_model_id",
+    )
+    values = tuple(payload[field_name] for field_name in fields)
+    if all(value is None for value in values):
+        return
+    if any(value is None for value in values):
+        raise SequentialRunChallengeValidationError(
+            f"{prefix} provider selection must be wholly null or wholly populated."
+        )
+    for field_name, value in zip(fields, values, strict=True):
+        text(field_name, value)
 
 
 def validate_sequential_run_displayed_plan_payload(value: Any) -> Mapping[str, Any]:
@@ -557,8 +637,85 @@ def validate_sequential_run_displayed_plan_payload(value: Any) -> Mapping[str, A
         raise SequentialRunChallengeValidationError(
             "challenge_expires_at must be exactly 300 seconds after issued_at."
         )
-    literal("request_schema_id", payload["request_schema_id"], AGENT_RUN_REQUEST_SCHEMA_ID)
+    if payload["request_schema_id"] not in {
+        AGENT_RUN_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID_V1,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V1,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V2,
+    }:
+        raise SequentialRunChallengeValidationError("request_schema_id is unsupported.")
     payload["request"] = _validate_agent_request(payload["request"])
+    request_has_attachments = "attachments" in payload["request"]
+    conversation = bool(payload["request"].get("metadata"))
+    execution_profile = payload["execution_profile"]
+    expected_request_schema = {
+        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE: AGENT_RUN_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE: (
+            AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TRUSTED_HOST_EXECUTION_PROFILE: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID_V1
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V1
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID_V1
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V1
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID_V1
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V1
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID_V2
+        ),
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE: (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID
+        ),
+    }.get(execution_profile)
+    contextual_profiles = {
+        AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
+    }
+    conversation_profiles = {
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    }
+    custody_contextual = (
+        execution_profile
+        == AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+    )
+    if (
+        expected_request_schema is None
+        or payload["request_schema_id"] != expected_request_schema
+        or conversation != (execution_profile in conversation_profiles)
+        or request_has_attachments != (execution_profile in contextual_profiles)
+        or (custody_contextual and request_has_attachments)
+    ):
+        raise SequentialRunChallengeValidationError(
+            "request, request_schema_id, and execution_profile differ."
+        )
     envelope = {
         "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
         "digest_protocol": SEQUENTIAL_RUN_PLAN_COMMITMENT_PROTOCOL,

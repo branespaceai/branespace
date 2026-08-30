@@ -6,6 +6,10 @@ Date: 2026-07-10
 
 Accepted
 
+Amended by ADR-144 on 2026-08-26 to add two distinct single-Move conversation
+artifact profiles with a separately versioned provider/public result. The
+existing profiles and their text-only result retain their exact meaning.
+
 Accepted on 2026-07-10.
 
 Amended in place on 2026-07-14 to add honest direct local-operator CLI and HTTP

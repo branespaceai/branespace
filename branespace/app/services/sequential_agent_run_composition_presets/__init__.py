@@ -10,8 +10,13 @@ from .commands import (
     SequentialAgentRunCompositionPresetCommandUnavailable,
     clear_default_sequential_agent_run_composition_preset,
     create_sequential_agent_run_composition_preset,
+    create_sequential_agent_run_composition_preset_v3,
+    create_sequential_agent_run_composition_preset_v4,
     delete_sequential_agent_run_composition_preset,
     replace_sequential_agent_run_composition_preset,
+    replace_sequential_agent_run_composition_preset_v3,
+    replace_sequential_agent_run_composition_preset_v4,
+    replace_sequential_agent_run_composition_preset_family_v4,
     set_default_sequential_agent_run_composition_preset,
 )
 from .dtos import (
@@ -24,6 +29,7 @@ from .dtos import (
     SequentialAgentRunCompositionPresetListResult,
     SequentialAgentRunCompositionPresetMutationResult,
     SequentialAgentRunCompositionPresetResult,
+    SequentialAgentRunCompositionPresetResultV2,
 )
 from .queries import (
     SequentialAgentRunCompositionPresetQueryError,
@@ -48,12 +54,18 @@ __all__ = [
     "SequentialAgentRunCompositionPresetQueryError",
     "SequentialAgentRunCompositionPresetQueryNotFound",
     "SequentialAgentRunCompositionPresetResult",
+    "SequentialAgentRunCompositionPresetResultV2",
     "clear_default_sequential_agent_run_composition_preset",
     "create_sequential_agent_run_composition_preset",
+    "create_sequential_agent_run_composition_preset_v3",
+    "create_sequential_agent_run_composition_preset_v4",
     "delete_sequential_agent_run_composition_preset",
     "get_sequential_agent_run_composition_preset",
     "inspect_sequential_agent_run_composition_preset_availability",
     "list_sequential_agent_run_composition_presets",
     "replace_sequential_agent_run_composition_preset",
+    "replace_sequential_agent_run_composition_preset_v3",
+    "replace_sequential_agent_run_composition_preset_v4",
+    "replace_sequential_agent_run_composition_preset_family_v4",
     "set_default_sequential_agent_run_composition_preset",
 ]

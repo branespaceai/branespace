@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
   AgenticHostOperations,
   AgenticViewOperations,
+  ModelProviderAccountCatalog,
 } from "../contracts/agentic";
 import type {
   PluginRegistryList,
@@ -13,8 +14,10 @@ import type {
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
+  OnboardingProviderPreparationResult,
   OnboardingSnapshot,
 } from "../contracts/onboarding";
+import { OnboardingCommandRejectedError } from "../bridge/onboardingClient";
 import { OnboardingWizard } from "./OnboardingWizard";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -42,6 +45,122 @@ describe("OnboardingWizard mixed-provider composition", () => {
     for (const dispose of activeDisposers.splice(0)) dispose();
     vi.unstubAllGlobals();
     document.body.replaceChildren();
+  });
+
+  test("shows an accessible loading indicator while Core onboarding state is inspected", async () => {
+    const inspection = deferred<OnboardingSnapshot>();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <OnboardingWizard
+          operations={onboardingOperations({
+            inspectOnboarding: vi.fn(() => inspection.promise),
+          })}
+          agenticHost={undefined}
+          registryOperations={registryOperations()}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(
+      () =>
+        host.querySelector<HTMLElement>(".onboarding__activity")?.textContent ===
+        "Loading onboarding state from Core…",
+    );
+    expect(
+      host
+        .querySelector<HTMLElement>(".onboarding__activity")
+        ?.classList.contains("ui-loading-indicator--linear"),
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("true");
+
+    inspection.resolve(onboardingSnapshot());
+    await waitFor(() => host.textContent?.includes("Next: Inference"));
+    expect(host.querySelector(".onboarding__activity")).toBeNull();
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("false");
+  });
+
+  test("shows provider-specific progress while models are being fetched", async () => {
+    const discovery = deferred<ModelProviderAccountCatalog>();
+    const accountModels = vi
+      .fn<AgenticViewOperations["listProviderAccountModels"]>()
+      .mockReturnValue(discovery.promise);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <OnboardingWizard
+          operations={onboardingOperations({
+            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
+          })}
+          agenticHost={agenticHost({
+            listProviderAccountModels: accountModels,
+          })}
+          registryOperations={registryOperations()}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.textContent?.includes("Next: Inference"));
+    buttonByLabel(host, "Next: Inference").click();
+    await waitFor(() => accountModels.mock.calls.length === 1);
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__activity")?.textContent,
+    ).toBe("Fetching inference models from OpenAI…");
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("true");
+
+    discovery.resolve({
+      state: "ready",
+      reason: null,
+      requestedProviderId: "ai.branespace.provider.openai.default",
+      providerId: "ai.branespace.provider.openai.default",
+      providerPluginId: "ai.branespace.provider.openai",
+      capabilityName: "model.infer",
+      providerClass: "cloud_api",
+      dataEgressClass: "external_provider",
+      connectionTypeId: "ai.branespace.provider.openai.connection.account",
+      providerArtifactDigest: `sha256:${"b".repeat(64)}`,
+      models: [
+        {
+          modelId: "gpt-5.6",
+          classification: "recommended",
+          ownedBy: "openai",
+          createdAt: 1,
+        },
+      ],
+    });
+    await waitFor(
+      () => labeledControl(host, "Inference model ID").tagName === "SELECT",
+    );
+    expect(host.querySelector(".onboarding__activity")).toBeNull();
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
+        "aria-busy",
+      ),
+    ).toBe("false");
   });
 
   test("gates provider setup, then permits an explicit session-only local-source path", async () => {
@@ -121,9 +240,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
         "embed_preset_00000000000000000000000000000001",
       restartRequired: false,
     };
+    const application = deferred<OnboardingApplyResult>();
     const applyOnboarding = vi
       .fn<OnboardingOperations["applyOnboarding"]>()
-      .mockResolvedValue(applyResult);
+      .mockReturnValue(application.promise);
     const operations = onboardingOperations({
       inspectOnboarding,
       applyOnboarding,
@@ -152,6 +272,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
     advanceWizard(host); buttonByLabel(host, "Finish setup").click();
 
     await waitFor(() => applyOnboarding.mock.calls.length === 1);
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__activity")?.textContent,
+    ).toBe("Core is validating and applying the onboarding plan…");
+    expect(buttonByLabel(host, "Close").disabled).toBe(true);
     expect(applyOnboarding).toHaveBeenCalledWith({
       inference: {
         providerKey: "openai",
@@ -167,12 +291,84 @@ describe("OnboardingWizard mixed-provider composition", () => {
       },
       signal: expect.any(AbortSignal),
     });
+    application.resolve(applyResult);
+    await waitFor(() =>
+      host.textContent?.includes(
+        "Inference and embedding defaults are compiled and ready",
+      ),
+    );
+    expect(host.querySelector(".onboarding__activity")).toBeNull();
     expect(host.textContent).toContain(
       "Inference and embedding defaults are compiled and ready",
     );
     await waitFor(() => onConfigured.mock.calls.length === 1);
     expect(onConfigured).toHaveBeenCalledOnce();
     expect(onConfigured).toHaveBeenCalledWith(applyResult);
+  });
+
+  test("keeps a typed application rejection visible after authoritative state becomes configured", async () => {
+    const configured: OnboardingSnapshot = {
+      ...onboardingSnapshot(),
+      state: "configured",
+      hasDefaultPreset: true,
+      hasDefaultEmbeddingPreset: true,
+      readinessState: "ready",
+    };
+    const inspectOnboarding = vi
+      .fn<OnboardingOperations["inspectOnboarding"]>()
+      .mockResolvedValueOnce(onboardingSnapshot())
+      .mockResolvedValueOnce(configured);
+    const applyOnboarding = vi
+      .fn<OnboardingOperations["applyOnboarding"]>()
+      .mockRejectedValue(
+        new OnboardingCommandRejectedError("runtime_composition_unavailable", [
+          "inference_preset:preset_00000000000000000000000000000001",
+        ]),
+      );
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <OnboardingWizard
+          operations={onboardingOperations({
+            inspectOnboarding,
+            applyOnboarding,
+          })}
+          agenticHost={undefined}
+          registryOperations={registryOperations()}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.textContent?.includes("Embedding provider"));
+    const onboardingDialog = host.querySelector<HTMLDialogElement>(
+      "dialog.onboarding",
+    );
+    if (onboardingDialog === null) throw new Error("Missing onboarding dialog.");
+    onboardingDialog.close = vi.fn(() => {
+      onboardingDialog.removeAttribute("open");
+      queueMicrotask(() => onboardingDialog.dispatchEvent(new Event("close")));
+    });
+    setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
+    advanceWizard(host);
+    buttonByLabel(host, "Finish setup").click();
+
+    await waitFor(() => inspectOnboarding.mock.calls.length === 2);
+    await waitFor(() =>
+      host.textContent?.includes(
+        "Core could not assemble the standard Agent runtime composition",
+      ),
+    );
+    await Promise.resolve();
+    expect(applyOnboarding).toHaveBeenCalledOnce();
+    expect(onboardingDialog.hidden).toBe(false);
+    expect(onboardingDialog.open).toBe(true);
+    expect(host.textContent).not.toContain("inference_preset:preset_");
   });
 
   test("presents a discovered agentic engine as included in setup, not as an unresolved prerequisite", async () => {
@@ -621,14 +817,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
       .fn<OnboardingOperations["inspectOnboarding"]>()
       .mockResolvedValueOnce(withoutOpenAiConnection)
       .mockResolvedValue(withOpenAiConnection);
+    const preparation = deferred<OnboardingProviderPreparationResult>();
     const prepareProvider = vi
       .fn<OnboardingOperations["prepareProvider"]>()
-      .mockResolvedValue({
-        state: "prepared",
-        providerKey: "openai",
-        completedSteps: [],
-        restartRequired: false,
-      });
+      .mockReturnValue(preparation.promise);
     const accountModels = vi.fn<AgenticViewOperations["listProviderAccountModels"]>(
       async (providerId) => ({
         state: "ready",
@@ -702,6 +894,16 @@ describe("OnboardingWizard mixed-provider composition", () => {
     discovery.click();
 
     await waitFor(() => prepareProvider.mock.calls.length === 1);
+    expect(
+      host.querySelector<HTMLElement>(".onboarding__activity")?.textContent,
+    ).toBe("Preparing OpenAI for inference…");
+    expect(buttonByLabel(host, "Close").disabled).toBe(true);
+    preparation.resolve({
+      state: "prepared",
+      providerKey: "openai",
+      completedSteps: [],
+      restartRequired: false,
+    });
     await waitFor(() => accountModels.mock.calls.length === 1);
     expect(prepareProvider).toHaveBeenCalledWith({
       providerKey: "openai",
@@ -1389,6 +1591,7 @@ function agenticHost(
       renameAgentSession: vi.fn(),
       archiveAgentSession: vi.fn(),
       restoreAgentSession: vi.fn(),
+      deleteAgentSessionPermanently: vi.fn(),
     },
     bindAgenticView: () => view,
   };
@@ -1492,6 +1695,18 @@ function jsonResponse(value: unknown): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T | PromiseLike<T>) => void;
+} {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 async function waitFor(assertion: () => boolean | undefined): Promise<void> {
   for (let attempt = 0; attempt < 75; attempt += 1) {
     if (assertion()) return;

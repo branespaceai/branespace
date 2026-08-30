@@ -15,8 +15,10 @@ from typing import Any, Protocol
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+    SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     SequentialMoveLifecycleSnapshot,
     SequentialMoveRole,
 )
@@ -98,6 +100,8 @@ SEQUENTIAL_FAILURE_REASONS = frozenset(
         "computer_operation_approval_denied",
         "computer_operation_approval_expired",
         "computer_resource_unavailable",
+        "image_generation_failed",
+        "web_search_failed",
     }
 )
 SEQUENTIAL_CANCELLATION_REASONS = frozenset(
@@ -568,6 +572,8 @@ _SEQUENTIAL_MOVE_TYPES = frozenset(
         SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
         SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
         SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+        SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+        SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     }
 )
 
@@ -732,8 +738,14 @@ def _closure_payload(
         None,
         SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
         SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+        SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+        SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     }:
         raise _SequentialTerminalStructuralInvalid
+    native_tool_tail = tail_type in {
+        SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+        SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+    }
     return AgentRunSequentialTerminalClosure(
         {
             "schema_id": SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID,
@@ -758,8 +770,14 @@ def _closure_payload(
             "tail_intent_event_id": (
                 None if failed_record is None else failed_record.intent.intent_event_id
             ),
-            "tail_terminal_event_id": terminal_ids[0] if terminal_ids else None,
-            "tail_trace_event_id": terminal_ids[1] if len(terminal_ids) > 1 else None,
+            "tail_terminal_event_id": (
+                None if native_tool_tail or not terminal_ids else terminal_ids[0]
+            ),
+            "tail_trace_event_id": (
+                terminal_ids[0]
+                if native_tool_tail and terminal_ids
+                else (terminal_ids[1] if len(terminal_ids) > 1 else None)
+            ),
             "tail_relation_id": None,
             "reason_code": reason_code,
             "worker_termination_proven": True,

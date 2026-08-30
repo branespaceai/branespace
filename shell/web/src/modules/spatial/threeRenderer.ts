@@ -37,7 +37,10 @@ export interface SpatialRendererPrimary {
   readonly cardElement: HTMLElement;
 }
 
-export interface SpatialRendererSatellite extends SemanticSatelliteInput {}
+export interface SpatialRendererSatellite extends SemanticSatelliteInput {
+  /** Ordinary-reader semantic card used only as a transition origin. */
+  readonly readerElement?: HTMLElement;
+}
 
 export interface SpatialRendererRelation extends SemanticRelationInput {}
 
@@ -73,6 +76,8 @@ export interface SpatialRendererCallbacks {
 export interface ThreeSpatialRenderer {
   readonly backend: SpatialRendererBackend;
   syncProjection(projection: SpatialRendererProjection): void;
+  /** Snapshot current reader geometry immediately before spatial entry. */
+  captureReaderTransition(): void;
   setMode(mode: SpatialRendererMode): void;
   setInteraction(interaction: SpatialRendererInteraction): void;
   focus(objectId: string): boolean;
@@ -149,6 +154,7 @@ export async function mountThreeSpatialRenderer(
   let drawing = false;
   let frame: number | undefined;
   let lastFrameTime: number | undefined;
+  let preserveReaderEntryFrame = false;
   let anchorsDirty = true;
   let projection: SpatialRendererProjection = {
     readerRoot: container,
@@ -304,11 +310,18 @@ export async function mountThreeSpatialRenderer(
     if (disposed || drawing) return;
     frame = undefined;
     drawing = true;
+    const seedFrame = !immediate && preserveReaderEntryFrame;
+    preserveReaderEntryFrame = false;
     const dt = immediate
       ? MAX_FRAME_DELTA_SECONDS
-      : lastFrameTime === undefined
-        ? 1 / 60
-        : Math.min(MAX_FRAME_DELTA_SECONDS, Math.max(0, (time - lastFrameTime) / 1000));
+      : seedFrame
+        ? 0
+        : lastFrameTime === undefined
+          ? 1 / 60
+          : Math.min(
+            MAX_FRAME_DELTA_SECONDS,
+            Math.max(0, (time - lastFrameTime) / 1000),
+          );
     lastFrameTime = time;
 
     const conversationMoving = conversation.update(dt, immediate);
@@ -350,8 +363,28 @@ export async function mountThreeSpatialRenderer(
     }
   }
 
+  function captureReaderTransition(): void {
+    if (disposed || mode !== "reader") return;
+    conversation.setReaderSeeds(
+      coordinates.createSeeds(projection.primary, projection.readerRoot),
+    );
+    const satelliteSources = (projection.satellites ?? []).flatMap((item) =>
+      item.readerElement === undefined
+        ? []
+        : [{
+          id: item.id,
+          role: item.role ?? ("neutral" as const),
+          element: item.readerElement,
+        }]
+    );
+    particles.setReaderEntrySeeds(
+      coordinates.createSeeds(satelliteSources, container),
+    );
+  }
+
   function setMode(nextMode: SpatialRendererMode): void {
     if (disposed || mode === nextMode) return;
+    preserveReaderEntryFrame = mode === "reader" && nextMode !== "reader";
     mode = nextMode;
     conversation.setMode(nextMode);
     particles.setMode(nextMode);
@@ -375,8 +408,8 @@ export async function mountThreeSpatialRenderer(
   function resize(): void {
     if (disposed) return;
     const rect = container.getBoundingClientRect();
-    const width = Math.max(1, Math.floor(rect.width));
-    const height = Math.max(1, Math.floor(rect.height));
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
@@ -485,6 +518,7 @@ export async function mountThreeSpatialRenderer(
   return {
     backend,
     syncProjection,
+    captureReaderTransition,
     setMode,
     setInteraction,
     focus(objectId) {

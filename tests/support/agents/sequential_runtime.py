@@ -173,6 +173,7 @@ def sequential_runtime_fixture(
     memory_observe_calls_retention: bool = False,
     model_echo_last_input: bool = False,
     model_output_text: str | None = None,
+    model_output_texts: tuple[str, ...] | None = None,
     computer_allowance: int = 1,
     computer_approval_requirement: str = "run_delegated",
     delegation_lifetime_seconds: int = 300,
@@ -204,7 +205,15 @@ def sequential_runtime_fixture(
         type(model_output_text) is not str or not model_output_text
     ):
         raise ValueError("sequential runtime fixture model output text is invalid")
-    if model_echo_last_input and model_output_text is not None:
+    if model_output_texts is not None and (
+        type(model_output_texts) is not tuple
+        or not model_output_texts
+        or any(type(value) is not str or not value for value in model_output_texts)
+    ):
+        raise ValueError("sequential runtime fixture model output sequence is invalid")
+    if model_output_text is not None and model_output_texts is not None:
+        raise ValueError("sequential runtime fixture model behavior is ambiguous")
+    if model_echo_last_input and (model_output_text is not None or model_output_texts is not None):
         raise ValueError("sequential runtime fixture model behavior is ambiguous")
     if type(computer_allowance) is not int or not 1 <= computer_allowance <= 16:
         raise ValueError("sequential runtime fixture computer allowance is invalid")
@@ -241,6 +250,7 @@ def sequential_runtime_fixture(
         memory_recall_items=memory_recall_items,
         model_behavior="echo_last_input" if model_echo_last_input else "fixed",
         model_output_text=model_output_text,
+        model_output_texts=model_output_texts,
         with_memory_provider_database=memory_mode == "bound",
         synchronous_memory_handlers=memory_mode == "bound",
         with_retention_settings=memory_mode == "bound",

@@ -7,6 +7,10 @@ from typing import Any
 
 from branespace.app.services.models.inference import prepare_model_inference_provider_invocation
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunArtifactProviderResult,
+    AgentRunArtifactResponse,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunResponse,
@@ -23,6 +27,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
     AgentRunContractValidationError,
+    agent_run_execution_profile_authors_artifacts,
     agent_run_execution_profile_is_contextual,
     agent_run_execution_profile_uses_conversation_history,
 )
@@ -470,10 +475,14 @@ def _invoke_prepared_agent_run(
         snapshot.conversation_history_message_ids if model_terminal_event is not None else ()
     )
 
-    provider_result: AgentRunProviderResult | None = None
+    provider_result: AgentRunProviderResult | AgentRunArtifactProviderResult | None = None
     if not provider_failed:
         try:
-            provider_result = AgentRunProviderResult.from_payload(provider_return)
+            provider_result = (
+                AgentRunArtifactProviderResult.from_payload(provider_return)
+                if agent_run_execution_profile_authors_artifacts(preparation.execution_profile)
+                else AgentRunProviderResult.from_payload(provider_return)
+            )
         except AgentRunContractValidationError:
             provider_result = None
 
@@ -613,12 +622,21 @@ def _invoke_prepared_agent_run(
             model_input_message_ids=model_input_message_ids,
         )
 
-    response = AgentRunResponse.from_result(
-        job_id=lifecycle.job_id,
-        run_id=lifecycle.run_id,
-        move_id=lifecycle.move_id,
-        provider_result=provider_result,
-    )
+    if type(provider_result) is AgentRunArtifactProviderResult:
+        response = AgentRunArtifactResponse.from_result(
+            job_id=lifecycle.job_id,
+            run_id=lifecycle.run_id,
+            move_id=lifecycle.move_id,
+            provider_result=provider_result,
+        )
+    else:
+        assert type(provider_result) is AgentRunProviderResult
+        response = AgentRunResponse.from_result(
+            job_id=lifecycle.job_id,
+            run_id=lifecycle.run_id,
+            move_id=lifecycle.move_id,
+            provider_result=provider_result,
+        )
     return invocation_result(
         app_home=app_home,
         decision=decision,

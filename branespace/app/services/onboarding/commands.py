@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,13 @@ from branespace.app.services.agent_run_composition_presets import (
     create_agent_run_composition_preset,
     list_agent_run_composition_presets,
     set_default_agent_run_composition_preset,
+)
+from branespace.app.services.agent_runs.sequential.composition_option_values import (
+    SequentialRunCompositionOptionsState,
+    SequentialRunMemoryScopeCandidate,
+)
+from branespace.app.services.agent_runs.sequential.composition_options import (
+    query_sequential_run_composition_options,
 )
 from branespace.app.services.connections import (
     ConnectionCommandError,
@@ -42,16 +50,48 @@ from branespace.app.services.plugin_management.lifecycle import (
     install_plugin,
     list_plugins,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_management.settings import (
+    PluginSettingsCommandError,
+    PluginSettingsQueryError,
+    replace_plugin_settings,
+)
+from branespace.app.services.plugin_management.settings.commands import (
+    PluginSettingsContractResolutionError,
+)
+from branespace.app.services.plugin_runtime.mount import (
+    MountedPluginRuntime,
+    mount_plugin_runtime,
+)
 from branespace.app.services.plugin_runtime.onboarding_expansion import (
+    ONBOARDING_RUNTIME_PLUGIN_IDS,
     OnboardingRuntimeExpansionError,
     expand_mounted_onboarding_runtime,
     load_ephemeral_onboarding_runtime,
 )
 from branespace.app.services.secrets import SecretCommandError
+from branespace.app.services.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetCommandError,
+    SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
+    SequentialAgentRunCompositionPresetQueryError,
+    SequentialAgentRunCompositionPresetQueryNotFound,
+    create_sequential_agent_run_composition_preset_v4,
+    get_sequential_agent_run_composition_preset,
+    list_sequential_agent_run_composition_presets,
+    replace_sequential_agent_run_composition_preset_family_v4,
+    replace_sequential_agent_run_composition_preset_v4,
+    set_default_sequential_agent_run_composition_preset,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.commands import (
+    replace_sequential_agent_run_composition_preset_family_v3,
+)
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetValidationError,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -66,6 +106,10 @@ from branespace.kernel.domain.models.embedding_presets import (
 )
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
+from .agent_tool_selection import (
+    StandardAgentToolSelectionAmbiguous,
+    resolve_standard_agent_tool_selections,
+)
 from .dtos import (
     OnboardingApplyResult,
     OnboardingConnectionPlanResult,
@@ -77,11 +121,21 @@ from .dtos import (
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
+    DEFAULT_MEMORY_SCOPE_ID,
+    LOCAL_MEMORY_OBSERVE_PROVIDER_ID,
+    LOCAL_MEMORY_PLUGIN_ID,
+    LOCAL_MEMORY_RECALL_PROVIDER_ID,
     ONBOARDING_FOUNDATIONS,
     ONBOARDING_SOURCE_ONLY_PLUGIN_IDS,
+    SEQUENTIAL_AGENT_PROVIDER_ID,
     OnboardingProviderDefinition,
     onboarding_provider_definition,
 )
+from .standard_memory_settings import (
+    build_standard_memory_settings,
+    inspect_standard_memory_settings_currentness,
+)
+from .standard_sequential_preset_identity import standard_sequential_preset_id
 
 APPLY_ONBOARDING_COMMAND = "kernel.onboarding.apply"
 PREPARE_ONBOARDING_PROVIDER_COMMAND = "kernel.onboarding.provider.prepare"
@@ -208,6 +262,11 @@ def apply_onboarding(
             for plugin_id in prepared.plan.required_plugin_ids
             if plugin_id not in ONBOARDING_SOURCE_ONLY_PLUGIN_IDS
         )
+        expandable_plugin_ids = tuple(
+            plugin_id
+            for plugin_id in runtime_plugin_ids
+            if plugin_id in ONBOARDING_RUNTIME_PLUGIN_IDS
+        )
         for plugin_id in runtime_plugin_ids:
             changed = _ensure_plugin_enabled(
                 home=home,
@@ -230,25 +289,38 @@ def apply_onboarding(
             completed.append(f"plugin:{plugin_id}:activated")
             restart_required = restart_required or changed
 
-        if mounted_runtime is not None or expand_runtime_generation:
+        runtime_loaded_plugin_ids = _mounted_runtime_loaded_plugin_ids(mounted_runtime)
+        ephemeral_runtime: MountedPluginRuntime | None = None
+        ephemeral_runtime_loading_result = None
+        if (mounted_runtime is not None or expand_runtime_generation) and expandable_plugin_ids:
             expansion = (
                 expand_mounted_onboarding_runtime(
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted_runtime,
-                    required_plugin_ids=runtime_plugin_ids,
+                    required_plugin_ids=expandable_plugin_ids,
                 )
                 if mounted_runtime is not None
                 else load_ephemeral_onboarding_runtime(
                     home=home,
                     plugin_source_roots=roots,
-                    required_plugin_ids=runtime_plugin_ids,
+                    required_plugin_ids=expandable_plugin_ids,
                 )
             )
             completed.extend(
                 f"runtime:{plugin_id}:loaded" for plugin_id in expansion.expanded_plugin_ids
             )
-            restart_required = False
+            if mounted_runtime is not None:
+                runtime_loaded_plugin_ids = _mounted_runtime_loaded_plugin_ids(mounted_runtime)
+            else:
+                runtime_loaded_plugin_ids = expansion.loaded_plugin_ids
+                ephemeral_runtime_loading_result = expansion.loading_result
+        runtime_missing = any(
+            plugin_id not in runtime_loaded_plugin_ids for plugin_id in runtime_plugin_ids
+        )
+        restart_required = (
+            runtime_missing if mounted_runtime is not None else restart_required or runtime_missing
+        )
 
         for connection in prepared.connections:
             if _should_reuse_default(home=home, roots=roots, connection=connection):
@@ -282,9 +354,43 @@ def apply_onboarding(
             actor_id=actor_id,
         )
         completed.append(f"embedding_preset:{embedding_preset_id}")
+        if mounted_runtime is None and ephemeral_runtime_loading_result is not None:
+            ephemeral_runtime = mount_plugin_runtime(
+                home=home,
+                loading_result=ephemeral_runtime_loading_result,
+                source_roots=roots,
+            )
+        composition_runtime = mounted_runtime or ephemeral_runtime
+        try:
+            if composition_runtime is not None and all(
+                plugin_id in runtime_loaded_plugin_ids for plugin_id in runtime_plugin_ids
+            ):
+                memory_settings_revision = _ensure_standard_memory_settings(
+                    home=home,
+                    roots=roots,
+                    plan=prepared.plan,
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                    mounted_runtime=composition_runtime,
+                )
+                completed.append(f"memory_settings:{memory_settings_revision}")
+                sequential_preset_id = _ensure_standard_sequential_preset(
+                    home=home,
+                    roots=roots,
+                    plan=prepared.plan,
+                    inference_preset_id=inference_preset_id,
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                    mounted_runtime=composition_runtime,
+                )
+                completed.append(f"sequential_preset:{sequential_preset_id}")
+        finally:
+            if ephemeral_runtime is not None:
+                asyncio.run(ephemeral_runtime.stop())
     except (
         AgentRunCompositionPresetCommandOutcomeUnknown,
         ModelEmbeddingTargetPresetCommandOutcomeUnknown,
+        SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
     ) as exc:
         raise OnboardingCommandOutcomeUnknown(
             "onboarding outcome is unknown; refetch authoritative state before another command.",
@@ -308,8 +414,13 @@ def apply_onboarding(
         PluginActivationCommandError,
         PluginInstallError,
         PluginLifecycleChangeError,
+        PluginSettingsCommandError,
+        PluginSettingsContractResolutionError,
+        PluginSettingsQueryError,
         SecretCommandError,
         OnboardingRuntimeExpansionError,
+        SequentialAgentRunCompositionPresetCommandError,
+        SequentialAgentRunCompositionPresetQueryError,
     ) as exc:
         raise OnboardingCommandError(
             str(exc),
@@ -552,6 +663,20 @@ def _prepare_onboarding(
         ),
     )
     return _PreparedOnboarding(plan=plan, connections=connections)
+
+
+def _mounted_runtime_loaded_plugin_ids(
+    mounted_runtime: MountedPluginRuntime | None,
+) -> frozenset[str]:
+    if mounted_runtime is None:
+        return frozenset()
+    loading_result = getattr(mounted_runtime, "loading_result", None)
+    plugin_results = getattr(loading_result, "plugin_results", ())
+    return frozenset(
+        result.plugin_id
+        for result in plugin_results
+        if getattr(getattr(result, "state", None), "value", None) == "loaded"
+    )
 
 
 def _connection_plans(
@@ -831,7 +956,11 @@ def _ensure_inference_preset(
             command_origin=command_origin,
             actor_id=actor_id,
         ).preset
-    if listing.default is None or listing.default.preset_id != preset.preset_id:
+    if (
+        listing.default is None
+        or listing.default.preset_id != preset.preset_id
+        or listing.default.preset_revision != preset.revision
+    ):
         set_default_agent_run_composition_preset(
             home=home,
             preset_id=preset.preset_id,
@@ -881,6 +1010,222 @@ def _ensure_embedding_preset(
             actor_id=actor_id,
         )
     return preset.preset_id
+
+
+def _ensure_standard_memory_settings(
+    *,
+    home: Path | None,
+    roots: tuple[Path, ...],
+    plan: OnboardingPlanResult,
+    command_origin: str | None,
+    actor_id: str | None,
+    mounted_runtime: MountedPluginRuntime,
+) -> str:
+    desired = build_standard_memory_settings(
+        inference_provider_id=plan.inference_preset.model_provider_id,
+        inference_model_id=plan.inference_preset.model_id,
+        embedding_provider_id=plan.embedding_preset.embedding_provider_id,
+        embedding_model_id=plan.embedding_preset.embedding_model_id,
+    )
+    currentness = inspect_standard_memory_settings_currentness(
+        home=home,
+        plugin_source_roots=roots,
+    )
+    current = currentness.snapshot
+    if currentness.state == "current" and current is not None and dict(current.settings) == desired:
+        return current.revision
+    return replace_plugin_settings(
+        home=home,
+        plugin_source_roots=roots,
+        plugin_id=LOCAL_MEMORY_PLUGIN_ID,
+        settings=desired,
+        expected_revision=None if current is None else current.revision,
+        command_origin=command_origin,
+        actor_id=actor_id,
+        runtime_snapshot=mounted_runtime.loading_result,
+    ).revision
+
+
+def _ensure_standard_sequential_preset(
+    *,
+    home: Path | None,
+    roots: tuple[Path, ...],
+    plan: OnboardingPlanResult,
+    inference_preset_id: str,
+    command_origin: str | None,
+    actor_id: str | None,
+    mounted_runtime: MountedPluginRuntime,
+) -> str:
+    result = query_sequential_run_composition_options(
+        home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted_runtime,
+        agent_provider_id=SEQUENTIAL_AGENT_PROVIDER_ID,
+        memory_scope_candidates=(
+            SequentialRunMemoryScopeCandidate(
+                memory_recall_provider_id=LOCAL_MEMORY_RECALL_PROVIDER_ID,
+                memory_observe_provider_id=LOCAL_MEMORY_OBSERVE_PROVIDER_ID,
+                memory_scope_id=DEFAULT_MEMORY_SCOPE_ID,
+            ),
+        ),
+        exact_model_provider_id=plan.inference_preset.model_provider_id,
+        exact_model_id=plan.inference_preset.model_id,
+    )
+    options = result.options
+    if result.state is not SequentialRunCompositionOptionsState.READY or options is None:
+        raise OnboardingCommandError(
+            "standard agent runtime composition is not available.",
+            failure_code="runtime_composition_unavailable",
+        )
+    model = next(
+        (
+            option
+            for option in options.model_options
+            if option.model_provider_id == plan.inference_preset.model_provider_id
+            and option.model_id == plan.inference_preset.model_id
+        ),
+        None,
+    )
+    memory = next(
+        (
+            option
+            for option in options.memory_bound_options
+            if option.memory_plugin_id == LOCAL_MEMORY_PLUGIN_ID
+            and option.memory_recall_provider_id == LOCAL_MEMORY_RECALL_PROVIDER_ID
+            and option.memory_observe_provider_id == LOCAL_MEMORY_OBSERVE_PROVIDER_ID
+            and option.memory_scope_id == DEFAULT_MEMORY_SCOPE_ID
+        ),
+        None,
+    )
+    computer = options.computer_options[0] if options.computer_options else None
+    if model is None or memory is None or computer is None:
+        raise OnboardingCommandError(
+            "standard agent runtime composition is not available.",
+            failure_code="runtime_composition_unavailable",
+        )
+
+    tool_selections = _standard_agent_tool_selections(
+        home=home,
+        roots=roots,
+        plan=plan,
+        model_id=model.model_id,
+        mounted_runtime=mounted_runtime,
+    )
+
+    managed_preset_id = standard_sequential_preset_id(inference_preset_id)
+    desired = {
+        "display_name": f"Standard agent — {model.model_id}",
+        "agent_provider_id": SEQUENTIAL_AGENT_PROVIDER_ID,
+        "agent_provider_plugin_id": AGENT_PLUGIN_ID,
+        "model_provider_id": model.model_provider_id,
+        "model_provider_plugin_id": plan.inference_preset.model_provider_plugin_id,
+        "model_id": model.model_id,
+        "memory_mode": "bound",
+        "memory_plugin_id": memory.memory_plugin_id,
+        "memory_recall_provider_id": memory.memory_recall_provider_id,
+        "memory_observe_provider_id": memory.memory_observe_provider_id,
+        "memory_scope_id": memory.memory_scope_id,
+        "computer_resource_reference": computer.resource_reference,
+        **tool_selections,
+    }
+    listing = list_sequential_agent_run_composition_presets(home=home, limit=1)
+    try:
+        preset = get_sequential_agent_run_composition_preset(
+            home=home,
+            preset_id=managed_preset_id,
+        )
+    except SequentialAgentRunCompositionPresetQueryNotFound:
+        preset = create_sequential_agent_run_composition_preset_v4(
+            home=home,
+            **desired,
+            command_origin=command_origin,
+            actor_id=actor_id,
+            preset_id_factory=lambda: managed_preset_id,
+        ).preset
+    else:
+        if preset.status != "active" or preset.family not in {
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+        }:
+            raise OnboardingCommandError(
+                "the managed standard sequential preset identity is unavailable.",
+                failure_code="managed_sequential_preset_unavailable",
+            )
+        if preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+            if (
+                listing.default is None
+                or listing.default.preset_id != preset.preset_id
+                or listing.default.preset_revision != preset.revision
+            ):
+                raise OnboardingCommandError(
+                    "the historical managed sequential preset is not the current default.",
+                    failure_code="managed_sequential_preset_unavailable",
+                )
+            if preset.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2:
+                preset = replace_sequential_agent_run_composition_preset_family_v3(
+                    home=home,
+                    preset_id=managed_preset_id,
+                    inference_preset_id=inference_preset_id,
+                    expected_revision=preset.revision,
+                    **desired,
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                ).preset
+            preset = replace_sequential_agent_run_composition_preset_family_v4(
+                home=home,
+                preset_id=managed_preset_id,
+                inference_preset_id=inference_preset_id,
+                expected_revision=preset.revision,
+                **desired,
+                command_origin=command_origin,
+                actor_id=actor_id,
+            ).preset
+        elif any(getattr(preset, field_name) != value for field_name, value in desired.items()):
+            preset = replace_sequential_agent_run_composition_preset_v4(
+                home=home,
+                preset_id=managed_preset_id,
+                expected_revision=preset.revision,
+                **desired,
+                command_origin=command_origin,
+                actor_id=actor_id,
+            ).preset
+    if (
+        listing.default is None
+        or listing.default.preset_id != preset.preset_id
+        or listing.default.preset_revision != preset.revision
+    ):
+        set_default_sequential_agent_run_composition_preset(
+            home=home,
+            preset_id=preset.preset_id,
+            expected_revision=preset.revision,
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return preset.preset_id
+
+
+def _standard_agent_tool_selections(
+    *,
+    home: Path | None,
+    roots: tuple[Path, ...],
+    plan: OnboardingPlanResult,
+    model_id: str,
+    mounted_runtime: MountedPluginRuntime,
+) -> dict[str, str | None]:
+    try:
+        return resolve_standard_agent_tool_selections(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            model_provider_plugin_id=plan.inference_preset.model_provider_plugin_id,
+            model_id=model_id,
+        )
+    except StandardAgentToolSelectionAmbiguous as exc:
+        raise OnboardingCommandError(
+            "standard agent tool composition is ambiguous.",
+            failure_code="runtime_composition_unavailable",
+        ) from exc
 
 
 def _require_onboarding_command(

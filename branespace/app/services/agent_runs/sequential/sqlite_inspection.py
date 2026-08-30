@@ -14,8 +14,10 @@ from branespace.app.services.agent_runs.sequential.inspection import (
 )
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+    SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
 )
 from branespace.app.services.agent_runs.sequential.memory_callback_contracts import (
     SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
@@ -65,11 +67,15 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_observation_claim_payload,
     validate_agent_run_sequential_observation_terminal_payload,
 )
+from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+    SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
+    SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
+)
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
-    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import Job, JobState, MoveState, RunState
 from branespace.kernel.domain.memory.memory_operation_invocations import (
@@ -96,6 +102,8 @@ _VOCABULARY = SQLiteSequentialInspectionVocabulary(
     memory_recall_capability_name=MEMORY_RECALL_CAPABILITY_NAME,
     model_move_type=SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     computer_move_type=SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    image_generation_move_type=SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+    web_search_move_type=SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     memory_intent_event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     memory_outcome_event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
     model_selection_event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -108,10 +116,12 @@ _VOCABULARY = SQLiteSequentialInspectionVocabulary(
     ),
     computer_intent_event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     computer_terminal_event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    native_tool_intent_event_type=SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
     invocation_trace_event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     memory_relation_type=SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
     model_relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
     computer_relation_type=SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+    native_tool_relation_type=SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
     failure_closure_event_type=SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
     cancellation_closure_event_type=SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
     observation_claim_event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
@@ -172,7 +182,7 @@ def sequential_inspection_snapshot_from_sqlite_rows(
 ) -> SequentialInspectionSnapshot:
     if type(rows) is not SQLiteSequentialInspectionRows or not rows.outer_shape_valid:
         raise SequentialInspectionStructuralInvalid("full Move prefix shape is invalid.")
-    metadata = validate_sequential_agent_run_job_metadata(rows.job.payload)
+    metadata = validate_recorded_sequential_agent_run_job_metadata(rows.job.payload)
     page = tuple(
         _move_evidence(bundle, metadata=metadata, delegation=rows.delegation)
         for bundle in rows.page
@@ -262,7 +272,7 @@ def validate_sequential_inspection_move_chunk(
         or any(type(row) is not SQLiteSequentialMoveFactRows for row in rows)
     ):
         raise SequentialInspectionStructuralInvalid("sequential Move validation chunk is invalid.")
-    metadata = validate_sequential_agent_run_job_metadata(job.payload)
+    metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     for bundle in rows:
         _move_evidence(bundle, metadata=metadata, delegation=delegation)
 
@@ -332,6 +342,18 @@ def _move_evidence(
         selection = started = trace = None
         intent = intents[0]
         terminal = None if not terminals else terminals[0]
+        relation = _sole_relation(bundle.relations)
+    elif move.move_type in {
+        SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+        SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+    }:
+        intents = _events_of_type(events, (SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,))
+        traces = _events_of_type(events, (CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,))
+        if len(intents) != 1 or len(traces) > 1:
+            raise SequentialInspectionStructuralInvalid("native-tool Move fact count is invalid.")
+        selection = started = terminal = None
+        intent = intents[0]
+        trace = None if not traces else traces[0]
         relation = _sole_relation(bundle.relations)
     else:
         raise SequentialInspectionStructuralInvalid("Move type is not admitted by this profile.")

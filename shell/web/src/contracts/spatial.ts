@@ -6,6 +6,9 @@ export const AGENTIC_SPATIAL_EXTENSION_TARGET =
 export const SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID =
   "spatial.semantic_neighborhood.v1";
 
+export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_SCHEMA_ID =
+  "spatial.semantic_record_neighborhood.v1";
+
 /**
  * The first bounded semantic ranking provider. This is deliberately not a
  * model-embedding provider: Core owns the exact semantic-provider binding and
@@ -19,6 +22,9 @@ export const SPATIAL_LOCAL_LEXICAL_PLUGIN_ID =
 
 export const SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY =
   "spatial.semantic_neighborhood.rank";
+
+export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY =
+  "spatial.semantic_record_neighborhood.rank";
 
 export type SpatialSemanticRole = "user" | "assistant" | "neutral";
 
@@ -84,6 +90,65 @@ export interface SpatialSemanticNeighborhood {
   readonly edges: readonly SpatialSemanticNeighborhoodEdge[];
 }
 
+export interface SpatialSemanticRecordNode {
+  readonly recordTypeId: string;
+  readonly recordId: string;
+  readonly revision: number;
+  readonly versionBraneId: string;
+  readonly label: string;
+  readonly summary: string;
+  readonly updatedAt: string;
+  readonly sourceEventSequence: number;
+}
+
+export interface SpatialSemanticRecordEdge {
+  readonly sourceBraneId: string;
+  readonly targetRecordTypeId: string;
+  readonly targetRecordId: string;
+  readonly targetRevision: number;
+  readonly kind: "semantic_similarity";
+  readonly score: number;
+  readonly rank: number;
+}
+
+/**
+ * Core-owned heterogeneous semantic projection. The current joined record
+ * catalog remains the sole source of plugin identity, declaration digest, and
+ * inert presentation metadata; this disposable response carries no authority.
+ */
+export interface SpatialSemanticRecordNeighborhood {
+  readonly schemaId: typeof SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_SCHEMA_ID;
+  readonly state: "ready" | "empty";
+  readonly focusSessionId: string;
+  readonly focusTurnId: string | null;
+  readonly conversationWatermark: number;
+  readonly domainRecordCorpusWatermark: number;
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly providerCapabilityName: typeof SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY;
+  readonly truncated: boolean;
+  readonly records: readonly SpatialSemanticRecordNode[];
+  readonly edges: readonly SpatialSemanticRecordEdge[];
+}
+
+export interface SpatialSemanticRecordOperations {
+  querySpatialSemanticRecordNeighborhood(
+    options: SpatialSemanticRecordQueryOptions,
+  ): Promise<SpatialSemanticRecordNeighborhood>;
+}
+
+export interface SpatialSemanticRecordQueryOptions {
+  readonly focusSessionId: string;
+  readonly focusTurnId?: string;
+  readonly maxNeighbors: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface SpatialSemanticFocus {
+  readonly sessionId: string;
+  readonly turnId?: string;
+}
+
 /**
  * Shell-local freshness for the last validated Core projection. A retained
  * projection is stale whenever this is not `current`; presentation modules
@@ -110,6 +175,7 @@ export interface AgenticSpatialSurfaceV1 {
   getItems(): readonly SpatialSemanticItem[];
   getSemanticNeighborhood(): SpatialSemanticNeighborhood | null;
   getSemanticNeighborhoodFreshness(): SpatialSemanticNeighborhoodFreshness;
+  getSemanticFocus?(): SpatialSemanticFocus | undefined;
   /** Resolves true only after the exact canonical message is rendered and focused. */
   navigateToTarget(target: SpatialSemanticNavigationTarget): Promise<boolean>;
   subscribe(listener: () => void): Disposable;

@@ -13,10 +13,14 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunInitiator,
     validate_agent_run_initiator_payload,
 )
+from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+    SequentialNativeToolBinding,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+    AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
     COMPUTER_POSIX_CONTRACT_DIGEST,
     COMPUTER_POSIX_CONTRACT_ID,
@@ -24,9 +28,13 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     COMPUTER_WINDOWS_CONTRACT_ID,
     CORE_COMPUTER_CONTRACT_STEWARD_PLUGIN_ID,
     CORE_MODELS_CONTRACT_STEWARD_PLUGIN_ID,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
     MODEL_INFER_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_ID,
     AgentRunSequentialRuntimeRequirementDescriptor,
+    agent_run_sequential_contract_digest,
+    agent_run_sequential_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -104,6 +112,8 @@ _BINDING_FIELDS = frozenset(
         "runtime_requirement_digest",
     }
 )
+_TOOL_BINDING_FIELDS = frozenset({"image_generation_binding", "web_search_binding"})
+_V2_BINDING_FIELDS = _BINDING_FIELDS | _TOOL_BINDING_FIELDS
 _MEMORY_FIELDS = (
     "memory_plugin_id",
     "memory_scope_id",
@@ -239,6 +249,16 @@ class SequentialAgentRunBinding:
     def computer_binding_digest(self) -> str:
         return sequential_computer_binding_digest(self.computer_binding)
 
+    @property
+    def image_generation_binding(self) -> SequentialNativeToolBinding | None:
+        payload = self.payload.get("image_generation_binding")
+        return None if payload is None else SequentialNativeToolBinding(payload)
+
+    @property
+    def web_search_binding(self) -> SequentialNativeToolBinding | None:
+        payload = self.payload.get("web_search_binding")
+        return None if payload is None else SequentialNativeToolBinding(payload)
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialAgentRunAuthorityScope:
@@ -258,12 +278,23 @@ class SequentialAgentRunAuthorityScope:
 
 def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     exact = _json_object(payload, "sequential agent binding")
-    _require_exact_fields(exact, _BINDING_FIELDS, "sequential agent binding")
+    profile = exact.get("execution_profile")
+    tool_profile = profile in {
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    }
+    binding_fields = _V2_BINDING_FIELDS if tool_profile else _BINDING_FIELDS
+    _require_exact_fields(exact, binding_fields, "sequential agent binding")
     _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID)
-    _require_literal(
-        "execution_profile",
-        exact["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    if profile not in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES:
+        raise SequentialAgentSessionMetadataValidationError("execution_profile is unsupported.")
+    contextual = agent_run_sequential_execution_profile_is_contextual(profile)
+    agent_contract_digest = agent_run_sequential_contract_digest(profile)
+    model_contract_id = (
+        MODEL_INFER_CONTEXTUAL_CONTRACT_ID if contextual else MODEL_INFER_CONTRACT_ID
+    )
+    model_contract_digest = (
+        MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST if contextual else MODEL_INFER_CONTRACT_DIGEST
     )
     _require_literal(
         "capability_name", exact["capability_name"], SEQUENTIAL_AGENT_RUN_CAPABILITY_NAME
@@ -271,7 +302,7 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     _require_version(exact["schema_version"])
     _require_uuid("host_generation_id", exact["host_generation_id"])
     for field_name in (
-        _BINDING_FIELDS
+        binding_fields
         - _BINDING_DIGEST_FIELDS
         - {
             "schema_id",
@@ -283,6 +314,7 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
             *_MEMORY_FIELDS,
             "computer_binding",
             "computer_output_flow_id",
+            *_TOOL_BINDING_FIELDS,
         }
     ):
         _require_text(field_name, exact[field_name])
@@ -297,29 +329,29 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
         payload=exact,
         prefix="agent_contract",
         steward=AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-        digest=AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+        contract_id=profile,
+        digest=agent_contract_digest,
     )
     _require_contract_identity(
         payload=exact,
         prefix="agent_runtime_sidecar",
         steward=AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-        digest=AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+        contract_id=profile,
+        digest=agent_contract_digest,
     )
     _require_contract_identity(
         payload=exact,
         prefix="model_contract",
         steward=CORE_MODELS_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=MODEL_INFER_CONTRACT_ID,
-        digest=MODEL_INFER_CONTRACT_DIGEST,
+        contract_id=model_contract_id,
+        digest=model_contract_digest,
     )
     _require_contract_identity(
         payload=exact,
         prefix="model_runtime_sidecar",
         steward=CORE_MODELS_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=MODEL_INFER_CONTRACT_ID,
-        digest=MODEL_INFER_CONTRACT_DIGEST,
+        contract_id=model_contract_id,
+        digest=model_contract_digest,
     )
     _require_literal(
         "model_authority_scope_schema_id",
@@ -360,6 +392,24 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
             _require_literal(field_name, exact[field_name], expected)
     else:
         raise SequentialAgentSessionMetadataValidationError("memory_mode is unsupported.")
+    if tool_profile:
+        for field_name, capability_name in (
+            ("image_generation_binding", "image.generate"),
+            ("web_search_binding", "web.search"),
+        ):
+            value = exact[field_name]
+            if value is None:
+                continue
+            try:
+                tool_binding = SequentialNativeToolBinding(value)
+            except ValueError as exc:
+                raise SequentialAgentSessionMetadataValidationError(
+                    f"{field_name} is invalid."
+                ) from exc
+            if tool_binding.payload["capability_name"] != capability_name:
+                raise SequentialAgentSessionMetadataValidationError(
+                    f"{field_name} capability is invalid."
+                )
     computer = validate_sequential_computer_binding(exact["computer_binding"])
     if computer["host_generation_id"] != exact["host_generation_id"]:
         raise SequentialAgentSessionMetadataValidationError(
@@ -373,6 +423,7 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     expected_requirement_digest = AgentRunSequentialRuntimeRequirementDescriptor(
         provider_id=exact["agent_provider_id"],
         provider_plugin_id=exact["agent_provider_plugin_id"],
+        execution_profile=profile,
     ).digest
     if exact["runtime_requirement_digest"] != expected_requirement_digest:
         raise SequentialAgentSessionMetadataValidationError(
@@ -479,7 +530,7 @@ def sequential_agent_run_authority_scope(
             "schema_id": SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
             "schema_version": 1,
             "initiator": initiator.payload,
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            "execution_profile": binding.payload["execution_profile"],
             "binding_digest": binding.digest,
             "plan_commitment": plan_commitment,
             "computer_output_flow_id": SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
@@ -506,11 +557,8 @@ def validate_sequential_agent_run_authority_scope(payload: Any) -> Mapping[str, 
         raise SequentialAgentSessionMetadataValidationError(
             "sequential agent authority initiator must be local operator."
         )
-    _require_literal(
-        "execution_profile",
-        exact["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    )
+    if exact["execution_profile"] not in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES:
+        raise SequentialAgentSessionMetadataValidationError("execution_profile is unsupported.")
     _require_sha256("binding_digest", exact["binding_digest"])
     _require_hmac_sha256("plan_commitment", exact["plan_commitment"])
     _require_literal(
@@ -556,6 +604,7 @@ def sequential_agent_run_job_metadata(
         )
     if (
         authority_scope.payload["initiator"] != initiator.payload
+        or authority_scope.payload["execution_profile"] != binding.payload["execution_profile"]
         or authority_scope.payload["binding_digest"] != binding.digest
         or authority_scope.payload["plan_commitment"] != plan_commitment
     ):
@@ -569,7 +618,7 @@ def sequential_agent_run_job_metadata(
         "initiator": initiator.payload,
         "agent_provider_id": binding.payload["agent_provider_id"],
         "agent_provider_plugin_id": binding.payload["agent_provider_plugin_id"],
-        "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+        "execution_profile": binding.payload["execution_profile"],
         "binding": binding.payload,
         "binding_digest": binding.digest,
         "authority_scope_schema_id": SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
@@ -592,11 +641,8 @@ def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any
         _require_text(field_name, exact[field_name])
     _require_uuid("invocation_id", exact["invocation_id"])
     _require_uuid("delegation_id", exact["delegation_id"])
-    _require_literal(
-        "execution_profile",
-        exact["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    )
+    if exact["execution_profile"] not in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES:
+        raise SequentialAgentSessionMetadataValidationError("execution_profile is unsupported.")
     _require_literal(
         "authority_scope_schema_id",
         exact["authority_scope_schema_id"],
@@ -615,6 +661,7 @@ def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any
     if (
         exact["agent_provider_id"] != binding.payload["agent_provider_id"]
         or exact["agent_provider_plugin_id"] != binding.payload["agent_provider_plugin_id"]
+        or exact["execution_profile"] != binding.payload["execution_profile"]
     ):
         raise SequentialAgentSessionMetadataValidationError(
             "Job agent provider does not match its binding."

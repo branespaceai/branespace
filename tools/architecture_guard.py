@@ -37,6 +37,8 @@ PLUGIN_AUTHOR_API_LEAVES: Final = frozenset(
         "branespace.plugin_api.contracts.models.embed_v1",
         "branespace.plugin_api.contracts.models.infer_contextual_v1",
         "branespace.plugin_api.contracts.models.infer_v1",
+        "branespace.plugin_api.contracts.tools.image_generate_v1",
+        "branespace.plugin_api.contracts.tools.web_search_v1",
         "branespace.plugin_api.runtime.computer.execution_v1",
         "branespace.plugin_api.runtime.provider_failure_v1",
     }
@@ -438,7 +440,7 @@ def inspect_plugin_runtime_import_boundaries(
                 add_finding(
                     artifact_relative_path,
                     f"{detail} {module_name} on line {line_number}; "
-                    "production plugins may import only the six exact "
+                    "production plugins may import only the eight exact "
                     "versioned plugin_api leaves",
                 )
 

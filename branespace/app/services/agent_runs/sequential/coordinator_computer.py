@@ -173,6 +173,7 @@ def _computer_identity(
         computer_binding_digest=claim.binding.computer_binding_digest,
         worker_generation_id=prepared.worker.worker_generation_id,
         computer_plan=prepared.computer_plan,
+        execution_profile=binding["execution_profile"],
     )
 
 

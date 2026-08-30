@@ -5,6 +5,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -41,12 +42,19 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOptionInspection,
 )
 from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugin_runtime import (
+    ProviderContractSidecarResult,
+    load_plugin_runtime_providers,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.runtime.store import read_jobs
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
 from tests.support.agents.memory_aware_coordination import (
     _MODEL_OUTPUT_SENTINEL,
@@ -255,6 +263,46 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                 dependency.authority_scope.payload["model"]["model_id"],
                 RETENTION_MODEL_ID,
             )
+            self.assertFalse(model_call_log.exists())
+
+    def test_retention_dependency_selects_v1_when_provider_has_contextual_sidecar(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture, model_call_log = _retention_fixture(Path(tmpdir))
+            baseline = next(
+                sidecar
+                for sidecar in fixture.runtime.provider_contract_sidecars
+                if sidecar.provider_id == MODEL_INFER_PROVIDER_ID
+            )
+            contextual = ProviderContractSidecarResult(
+                provider_id=baseline.provider_id,
+                provider_plugin_id=baseline.provider_plugin_id,
+                capability_name=baseline.capability_name,
+                activated_manifest_digest=baseline.activated_manifest_digest,
+                runtime_artifact_revision=baseline.runtime_artifact_revision,
+                steward_plugin_id=baseline.steward_plugin_id,
+                contract_id=MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+                contract_digest=MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+            )
+            runtime = replace(
+                fixture.runtime,
+                provider_contract_sidecars=(
+                    *fixture.runtime.provider_contract_sidecars,
+                    contextual,
+                ),
+            )
+
+            dependency = retention_dependencies._resolve_memory_retention_dependency_from_settings(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                runtime_snapshot=runtime,
+                memory_observe_provider_id=_provider_id(1, "observe"),
+            )
+
+            self.assertIsNotNone(dependency)
+            assert dependency is not None
+            self.assertEqual(dependency.provider_contract, baseline)
             self.assertFalse(model_call_log.exists())
 
     def test_trusted_retention_option_rejection_fails_before_model_call(self) -> None:

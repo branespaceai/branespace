@@ -10,6 +10,7 @@ from typing import Any, final
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_MAX_PROVIDER_RESULT_BYTES,
     AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
+    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_INTENT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID,
@@ -18,6 +19,7 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_OBSERVATION_TERMINAL_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     CANCELLATION_REASONS,
     FAILURE_REASONS,
     AgentRunSequentialContractValidationError,
@@ -38,6 +40,10 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
     timestamp,
     uuid,
     validate_text_blocks,
+)
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_REQUEST_SCHEMA_ID
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 
 AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = 16
@@ -80,6 +86,22 @@ _MOVE_METADATA_VARIANT_FIELDS = {
             "computer_provider_plugin_id",
             "resource_reference",
             "allowance_ordinal",
+        }
+    ),
+    "image_generation": frozenset(
+        {
+            "image_generation_provider_id",
+            "image_generation_provider_plugin_id",
+            "image_generation_model_id",
+            "image_generation_authority_scope_digest",
+        }
+    ),
+    "web_search": frozenset(
+        {
+            "web_search_provider_id",
+            "web_search_provider_plugin_id",
+            "web_search_model_id",
+            "web_search_authority_scope_digest",
         }
     ),
 }
@@ -325,7 +347,7 @@ def validate_agent_run_sequential_move_metadata_payload(payload: Any) -> Mapping
         text("model_provider_plugin_id", value["model_provider_plugin_id"])
         text("model_id", value["model_id"])
         sha256("model_authority_scope_digest", value["model_authority_scope_digest"])
-    else:
+    elif role == "computer_execution":
         text("computer_provider_id", value["computer_provider_id"])
         text("computer_provider_plugin_id", value["computer_provider_plugin_id"])
         uuid("resource_reference", value["resource_reference"])
@@ -334,6 +356,25 @@ def validate_agent_run_sequential_move_metadata_payload(payload: Any) -> Mapping
             value["allowance_ordinal"],
             minimum=1,
             maximum=AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
+        )
+    elif role == "image_generation":
+        text("image_generation_provider_id", value["image_generation_provider_id"])
+        text(
+            "image_generation_provider_plugin_id",
+            value["image_generation_provider_plugin_id"],
+        )
+        text("image_generation_model_id", value["image_generation_model_id"])
+        sha256(
+            "image_generation_authority_scope_digest",
+            value["image_generation_authority_scope_digest"],
+        )
+    else:
+        text("web_search_provider_id", value["web_search_provider_id"])
+        text("web_search_provider_plugin_id", value["web_search_provider_plugin_id"])
+        text("web_search_model_id", value["web_search_model_id"])
+        sha256(
+            "web_search_authority_scope_digest",
+            value["web_search_authority_scope_digest"],
         )
     return freeze(value)
 
@@ -398,7 +439,11 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
     ):
         text(field_name, value[field_name])
     sha256("model_authority_scope_digest", value["model_authority_scope_digest"])
-    literal("request_schema_id", value["request_schema_id"], "model.infer.request.v1")
+    if value["request_schema_id"] not in {
+        MODEL_INFER_REQUEST_SCHEMA_ID,
+        MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    }:
+        raise AgentRunSequentialContractValidationError("request_schema_id is unsupported.")
     literal("response_schema_id", value["response_schema_id"], "model.infer.response.v1")
     durable_flags(value)
     return freeze(value)
@@ -446,6 +491,8 @@ def validate_agent_run_sequential_terminal_closure_payload(payload: Any) -> Mapp
             {
                 AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
                 AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+                AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+                AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
             },
         )
         if tail_intent is None:
@@ -461,6 +508,13 @@ def validate_agent_run_sequential_terminal_closure_payload(payload: Any) -> Mapp
         ):
             raise AgentRunSequentialContractValidationError(
                 "model failed tail trace requires a terminal event."
+            )
+        if tail_type in {
+            AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+            AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+        } and (tail_terminal is not None or tail_trace is None):
+            raise AgentRunSequentialContractValidationError(
+                "native-tool failed tail requires exactly its invocation trace."
             )
         ids = tuple(
             item for item in (tail_id, tail_intent, tail_terminal, tail_trace) if item is not None

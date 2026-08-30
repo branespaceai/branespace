@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import tempfile
@@ -12,8 +13,19 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import create_server_app
+from branespace.app.services.onboarding import apply_onboarding
+from branespace.app.services.plugin_management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.plugin_runtime import (
+    expand_mounted_onboarding_runtime,
+    load_and_mount_plugin_runtime,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.secrets.local_http import RecordingSecretVault
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
@@ -23,6 +35,13 @@ OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_INFERENCE_PROVIDER_ID = "ai.branespace.provider.openai.default"
 LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
+LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
+LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
+TOOLS_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
+BRAVE_PLUGIN_ID = "ai.branespace.search.brave"
+BRAVE_PROVIDER_ID = "ai.branespace.search.brave.web_search"
+BRAVE_TARGET_ID = "brave-llm-context-v1"
+BRAVE_CONNECTION_TYPE_ID = "ai.branespace.search.brave.connection.account"
 MODEL_ID = "granite3.2:latest"
 MODEL_DIGEST = "d" * 64
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -31,6 +50,276 @@ EXTERNAL_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT.parent / "branespace_plugins"
 
 
 class FirstRunRuntimeExpansionTests(unittest.TestCase):
+    def test_memory_already_mounted_generation_mounts_new_computer_foundation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = ensure_home(root / ".branespace")
+            initialize_database(home)
+            source_roots = stage_first_run_bundle_catalogs(root / "verified-release-bundle")
+
+            def admit(plugin_id: str) -> None:
+                install_plugin(
+                    home=home,
+                    plugin_id=plugin_id,
+                    plugin_source_roots=source_roots,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                enable_plugin(
+                    home=home,
+                    plugin_id=plugin_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                activation = activate_plugin(
+                    home=home,
+                    plugin_id=plugin_id,
+                    plugin_source_roots=source_roots,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                self.assertTrue(activation.activated, activation.failure_detail)
+
+            admit(OLLAMA_PLUGIN_ID)
+            admit(LOCAL_MEMORY_PLUGIN_ID)
+            mounted = load_and_mount_plugin_runtime(
+                home=home,
+                plugin_source_roots=source_roots,
+            )
+            try:
+                current = mounted.loading_result
+                self.assertTrue(current.memory_active_generation_pin_resolvers)
+                self.assertFalse(current.computer_provider_runtime_facets)
+                self.assertEqual(
+                    mounted.computer_resources.inspection_records(
+                        durable_quarantined_physical_resource_lock_ids=()
+                    ),
+                    (),
+                )
+
+                admit(LOCAL_COMPUTER_PLUGIN_ID)
+                expanded = expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(LOCAL_COMPUTER_PLUGIN_ID,),
+                )
+
+                self.assertTrue(expanded.changed)
+                self.assertEqual(
+                    expanded.expanded_plugin_ids,
+                    (LOCAL_COMPUTER_PLUGIN_ID,),
+                )
+                self.assertTrue(mounted.loading_result.memory_active_generation_pin_resolvers)
+                self.assertEqual(
+                    len(mounted.loading_result.computer_provider_runtime_facets),
+                    1,
+                )
+                resources = mounted.computer_resources.inspection_records(
+                    durable_quarantined_physical_resource_lock_ids=()
+                )
+                self.assertEqual(len(resources), 1)
+                self.assertTrue(resources[0].execution_ready)
+            finally:
+                asyncio.run(mounted.stop())
+
+    def test_preloaded_brave_route_survives_ollama_onboarding_and_restart(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory, ollama_fixture() as ollama_url:
+            root = Path(directory)
+            home = ensure_home(root / ".branespace")
+            initialize_database(home)
+            bundle_root = root / "verified-release-bundle"
+            source_roots = (
+                *stage_first_run_bundle_catalogs(bundle_root),
+                stage_brave_search_catalog(bundle_root),
+            )
+            install_plugin(
+                home=home,
+                plugin_id=BRAVE_PLUGIN_ID,
+                plugin_source_roots=source_roots,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            enable_plugin(
+                home=home,
+                plugin_id=BRAVE_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            activation = activate_plugin(
+                home=home,
+                plugin_id=BRAVE_PLUGIN_ID,
+                plugin_source_roots=source_roots,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            self.assertTrue(activation.activated, activation.failure_detail)
+            vault = RecordingSecretVault()
+
+            with (
+                patch(
+                    "branespace.app.server.application.main."
+                    "generate_local_http_command_authority_token",
+                    return_value="local-secret",
+                ),
+                patch(
+                    "branespace.app.server.features.secrets.composition."
+                    "default_secret_vault_registry",
+                    return_value=vault,
+                ),
+                patch(
+                    "branespace.app.services.agent_tools.provider_options."
+                    "default_secret_vault_registry",
+                    return_value=vault,
+                ),
+            ):
+                app = create_server_app(
+                    app_home=home,
+                    plugin_source_roots=source_roots,
+                    reconcile_standard_agentic_foundation_on_start=True,
+                )
+                with TestClient(app) as client:
+                    before = runtime_document(client)
+                    self.assertEqual(loaded_plugin_ids(before), {BRAVE_PLUGIN_ID})
+                    brave_identity = activated_runtime_identity(before, BRAVE_PLUGIN_ID)
+
+                    configured = client.put(
+                        "/api/v1/connections/default-credential",
+                        headers={
+                            **AUTHORIZATION,
+                            "Idempotency-Key": "brave-first-run-credential-1",
+                        },
+                        json={
+                            "connection_type_id": BRAVE_CONNECTION_TYPE_ID,
+                            "requirement_name": "api_key",
+                            "secret_value": "brave-first-run-test-key",
+                        },
+                    )
+                    self.assertEqual(configured.status_code, 200, configured.text)
+                    self.assertTrue(configured.json()["configured"])
+                    self.assertNotIn("brave-first-run-test-key", configured.text)
+
+                    prepared = client.post(
+                        "/api/v1/onboarding/prepare-provider",
+                        headers=AUTHORIZATION,
+                        json={
+                            "provider_key": "ollama",
+                            "settings": {"base_url": ollama_url},
+                            "secret_values": {},
+                        },
+                    )
+                    self.assertEqual(prepared.status_code, 200, prepared.text)
+                    self.assertFalse(prepared.json()["restart_required"])
+
+                    expanded = runtime_document(client)
+                    self.assertEqual(
+                        loaded_plugin_ids(expanded),
+                        {BRAVE_PLUGIN_ID, OLLAMA_PLUGIN_ID},
+                    )
+                    self.assertEqual(
+                        activated_runtime_identity(expanded, BRAVE_PLUGIN_ID),
+                        brave_identity,
+                    )
+
+                    applied = client.post(
+                        "/api/v1/onboarding/apply",
+                        headers=AUTHORIZATION,
+                        json={
+                            "inference": {
+                                "provider_key": "ollama",
+                                "model_id": MODEL_ID,
+                                "settings": {},
+                                "secret_values": {},
+                            },
+                            "embedding": {
+                                "provider_key": "ollama",
+                                "model_id": MODEL_ID,
+                                "settings": {},
+                                "secret_values": {},
+                            },
+                        },
+                    )
+                    self.assertEqual(applied.status_code, 200, applied.text)
+                    self.assertFalse(applied.json()["restart_required"])
+
+                    default_before_restart = default_sequential_preset(client)
+                    assert_independent_brave_ollama_composition(
+                        self,
+                        default_before_restart,
+                    )
+
+                restarted_app = create_server_app(
+                    app_home=home,
+                    plugin_source_roots=source_roots,
+                    reconcile_standard_agentic_foundation_on_start=True,
+                )
+                with TestClient(restarted_app) as client:
+                    restarted_runtime = runtime_document(client)
+                    self.assertIn(BRAVE_PLUGIN_ID, loaded_plugin_ids(restarted_runtime))
+                    self.assertEqual(
+                        activated_runtime_identity(restarted_runtime, BRAVE_PLUGIN_ID),
+                        brave_identity,
+                    )
+                    default_after_restart = default_sequential_preset(client)
+                    assert_independent_brave_ollama_composition(
+                        self,
+                        default_after_restart,
+                    )
+                    self.assertEqual(
+                        default_after_restart["preset_id"],
+                        default_before_restart["preset_id"],
+                    )
+                    self.assertNotEqual(
+                        default_after_restart["revision"],
+                        default_before_restart["revision"],
+                    )
+                    self.assertNotEqual(
+                        default_after_restart["computer_resource_reference"],
+                        default_before_restart["computer_resource_reference"],
+                    )
+
+    def test_stopped_cli_apply_completes_standard_configuration_before_restart(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory, ollama_fixture() as ollama_url:
+            root = Path(directory)
+            home = ensure_home(root / ".branespace")
+            initialize_database(home)
+            source_roots = stage_first_run_bundle_catalogs(root / "verified-release-bundle")
+
+            applied = apply_onboarding(
+                home=home,
+                plugin_source_roots=source_roots,
+                inference_provider_key="ollama",
+                inference_model_id=MODEL_ID,
+                inference_settings={"base_url": ollama_url},
+                inference_secret_values={},
+                embedding_provider_key="ollama",
+                embedding_model_id=MODEL_ID,
+                embedding_settings={"base_url": ollama_url},
+                embedding_secret_values={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                expand_runtime_generation=True,
+            )
+
+            self.assertTrue(applied.restart_required)
+            self.assertTrue(
+                any(step.startswith("memory_settings:") for step in applied.completed_steps)
+            )
+            self.assertTrue(
+                any(step.startswith("sequential_preset:") for step in applied.completed_steps)
+            )
+
+            with patch(
+                "branespace.app.server.application.main."
+                "generate_local_http_command_authority_token",
+                return_value="local-secret",
+            ):
+                restarted_app = create_server_app(
+                    app_home=home,
+                    plugin_source_roots=source_roots,
+                )
+            with TestClient(restarted_app) as client:
+                status = client.get("/api/v1/onboarding", headers=AUTHORIZATION)
+                self.assertEqual(status.status_code, 200, status.text)
+                self.assertEqual(status.json()["readiness_state"], "ready")
+
     def test_blank_http_node_prepares_openai_and_lists_models_without_restart(
         self,
     ) -> None:
@@ -194,6 +483,14 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     f"runtime:{LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID}:loaded",
                     applied.json()["completed_steps"],
                 )
+                self.assertIn(
+                    f"runtime:{LOCAL_MEMORY_PLUGIN_ID}:loaded",
+                    applied.json()["completed_steps"],
+                )
+                self.assertIn(
+                    f"runtime:{LOCAL_COMPUTER_PLUGIN_ID}:loaded",
+                    applied.json()["completed_steps"],
+                )
 
                 presets = client.get(
                     "/api/v1/agent-run-composition-presets?limit=100",
@@ -216,11 +513,23 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         OLLAMA_PLUGIN_ID,
                         "ai.branespace.core.agentic_engine",
                         LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID,
+                        LOCAL_MEMORY_PLUGIN_ID,
+                        LOCAL_COMPUTER_PLUGIN_ID,
                     },
                 )
 
                 catalog = client.get("/api/v1/plugins", headers=AUTHORIZATION)
                 self.assertEqual(catalog.status_code, 200, catalog.text)
+                tools_steward = next(
+                    entry
+                    for entry in catalog.json()["entries"]
+                    if entry["plugin_id"] == TOOLS_STEWARD_PLUGIN_ID
+                )
+                self.assertTrue(tools_steward["source_discovered"])
+                self.assertFalse(tools_steward["installed"])
+                self.assertFalse(tools_steward["enabled"])
+                self.assertFalse(tools_steward["activated"])
+                self.assertFalse(tools_steward["runtime_loaded"])
                 spatial = next(
                     entry
                     for entry in catalog.json()["entries"]
@@ -238,6 +547,75 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     ).resolve(),
                 )
 
+            with patch(
+                "branespace.app.server.application.main."
+                "generate_local_http_command_authority_token",
+                return_value="local-secret",
+            ):
+                restarted_app = create_server_app(
+                    app_home=home,
+                    plugin_source_roots=source_roots,
+                )
+            with TestClient(restarted_app) as client:
+                before_reapply = client.get("/api/v1/onboarding", headers=AUTHORIZATION)
+                self.assertEqual(before_reapply.status_code, 200, before_reapply.text)
+                self.assertEqual(
+                    before_reapply.json()["readiness_state"],
+                    "ready",
+                )
+
+                reapplied = client.post(
+                    "/api/v1/onboarding/apply",
+                    headers=AUTHORIZATION,
+                    json={
+                        "inference": {
+                            "provider_key": "ollama",
+                            "model_id": MODEL_ID,
+                            "settings": {},
+                            "secret_values": {},
+                        },
+                        "embedding": {
+                            "provider_key": "ollama",
+                            "model_id": MODEL_ID,
+                            "settings": {},
+                            "secret_values": {},
+                        },
+                    },
+                )
+                self.assertEqual(reapplied.status_code, 200, reapplied.text)
+                self.assertFalse(reapplied.json()["restart_required"])
+                self.assertTrue(
+                    any(
+                        step.startswith("memory_settings:")
+                        for step in reapplied.json()["completed_steps"]
+                    )
+                )
+                self.assertTrue(
+                    any(
+                        step.startswith("sequential_preset:")
+                        for step in reapplied.json()["completed_steps"]
+                    )
+                )
+
+                after_repair = client.get("/api/v1/onboarding", headers=AUTHORIZATION)
+                self.assertEqual(after_repair.status_code, 200, after_repair.text)
+                self.assertEqual(after_repair.json()["readiness_state"], "ready")
+
+                sequential = client.get(
+                    "/api/v1/agent-run-sequential-composition-presets?limit=100",
+                    headers=AUTHORIZATION,
+                )
+                self.assertEqual(sequential.status_code, 200, sequential.text)
+                self.assertIsNotNone(sequential.json()["default"])
+                default_id = sequential.json()["default"]["preset_id"]
+                default = next(
+                    preset
+                    for preset in sequential.json()["presets"]
+                    if preset["preset_id"] == default_id
+                )
+                self.assertEqual(default["memory_mode"], "bound")
+                self.assertEqual(default["memory_scope_id"], "default")
+
 
 def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
     """Stage the exact catalog topology consumed from a verified operator bundle."""
@@ -249,6 +627,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
         "core.agent_runtime",
         "core.memory",
         "core.computer_resources",
+        "core.tools",
         "core.spatial_semantics",
     ):
         stage_manifest_plugin(CORE_PLUGIN_SOURCE_ROOT / directory, core / directory)
@@ -265,6 +644,15 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
             EXTERNAL_PLUGIN_SOURCE_ROOT / "spatial.local_lexical",
             catalogs / "spatial_local_lexical/spatial.local_lexical",
         ),
+        (
+            EXTERNAL_PLUGIN_SOURCE_ROOT / "memory",
+            catalogs / "memory/memory",
+        ),
+        (
+            EXTERNAL_PLUGIN_SOURCE_ROOT
+            / "agentic_computer_resource_local/plugins/provider.computer.local_macos",
+            catalogs / "computer/provider.computer.local_macos",
+        ),
     )
     for source, destination in external:
         stage_manifest_plugin(source, destination)
@@ -273,7 +661,18 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
         catalogs / "ollama_provider",
         catalogs / "agentic_engine",
         catalogs / "spatial_local_lexical",
+        catalogs / "memory",
+        catalogs / "computer",
     )
+
+
+def stage_brave_search_catalog(bundle_root: Path) -> Path:
+    source_root = bundle_root / "catalogs/brave_search"
+    stage_manifest_plugin(
+        EXTERNAL_PLUGIN_SOURCE_ROOT / "search.brave",
+        source_root / "search.brave",
+    )
+    return source_root
 
 
 def stage_manifest_plugin(source: Path, destination: Path) -> None:
@@ -288,6 +687,76 @@ def stage_manifest_plugin(source: Path, destination: Path) -> None:
         destination_path = destination / relative
         destination_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         shutil.copyfile(source_path, destination_path)
+
+
+def runtime_document(client: TestClient) -> dict[str, object]:
+    response = client.get("/api/v1/plugins/runtime", headers=AUTHORIZATION)
+    if response.status_code != 200:
+        raise AssertionError(response.text)
+    document = response.json()
+    if type(document) is not dict:
+        raise AssertionError("runtime projection is not an object")
+    return document
+
+
+def loaded_plugin_ids(document: dict[str, object]) -> set[str]:
+    results = document.get("plugin_results")
+    if type(results) is not list:
+        raise AssertionError("runtime projection has no plugin results")
+    return {
+        item["plugin_id"]
+        for item in results
+        if type(item) is dict and item.get("state") == "loaded"
+    }
+
+
+def activated_runtime_identity(
+    document: dict[str, object],
+    plugin_id: str,
+) -> dict[str, object]:
+    identities = document.get("activated_plugins")
+    if type(identities) is not list:
+        raise AssertionError("runtime projection has no activated identities")
+    matches = [
+        item for item in identities if type(item) is dict and item.get("plugin_id") == plugin_id
+    ]
+    if len(matches) != 1:
+        raise AssertionError("runtime projection has no exact activated identity")
+    return matches[0]
+
+
+def default_sequential_preset(client: TestClient) -> dict[str, object]:
+    response = client.get(
+        "/api/v1/agent-run-sequential-composition-presets?limit=100",
+        headers=AUTHORIZATION,
+    )
+    if response.status_code != 200:
+        raise AssertionError(response.text)
+    document = response.json()
+    default = document.get("default")
+    presets = document.get("presets")
+    if type(default) is not dict or type(presets) is not list:
+        raise AssertionError("sequential preset projection is incomplete")
+    matches = [
+        item
+        for item in presets
+        if type(item) is dict and item.get("preset_id") == default.get("preset_id")
+    ]
+    if len(matches) != 1:
+        raise AssertionError("sequential default is unavailable")
+    return matches[0]
+
+
+def assert_independent_brave_ollama_composition(
+    test_case: unittest.TestCase,
+    preset: dict[str, object],
+) -> None:
+    test_case.assertEqual(preset["model_provider_plugin_id"], OLLAMA_PLUGIN_ID)
+    test_case.assertEqual(preset["model_provider_id"], OLLAMA_INFERENCE_PROVIDER_ID)
+    test_case.assertEqual(preset["model_id"], MODEL_ID)
+    test_case.assertEqual(preset["web_search_provider_plugin_id"], BRAVE_PLUGIN_ID)
+    test_case.assertEqual(preset["web_search_provider_id"], BRAVE_PROVIDER_ID)
+    test_case.assertEqual(preset["web_search_model_id"], BRAVE_TARGET_ID)
 
 
 def provider(document: dict[str, object], provider_key: str) -> dict[str, object]:

@@ -62,6 +62,8 @@ class SQLiteSequentialInspectionVocabulary:
     memory_recall_capability_name: str
     model_move_type: str
     computer_move_type: str
+    image_generation_move_type: str
+    web_search_move_type: str
     memory_intent_event_type: str
     memory_outcome_event_type: str
     model_selection_event_type: str
@@ -70,10 +72,12 @@ class SQLiteSequentialInspectionVocabulary:
     model_terminal_event_types: tuple[str, ...]
     computer_intent_event_type: str
     computer_terminal_event_type: str
+    native_tool_intent_event_type: str
     invocation_trace_event_type: str
     memory_relation_type: str
     model_relation_type: str
     computer_relation_type: str
+    native_tool_relation_type: str
     failure_closure_event_type: str
     cancellation_closure_event_type: str
     observation_claim_event_type: str
@@ -85,6 +89,8 @@ class SQLiteSequentialInspectionVocabulary:
             self.memory_recall_capability_name,
             self.model_move_type,
             self.computer_move_type,
+            self.image_generation_move_type,
+            self.web_search_move_type,
             self.memory_intent_event_type,
             self.memory_outcome_event_type,
             self.model_selection_event_type,
@@ -93,10 +99,12 @@ class SQLiteSequentialInspectionVocabulary:
             *self.model_terminal_event_types,
             self.computer_intent_event_type,
             self.computer_terminal_event_type,
+            self.native_tool_intent_event_type,
             self.invocation_trace_event_type,
             self.memory_relation_type,
             self.model_relation_type,
             self.computer_relation_type,
+            self.native_tool_relation_type,
             self.failure_closure_event_type,
             self.cancellation_closure_event_type,
             self.observation_claim_event_type,
@@ -499,6 +507,27 @@ class SQLiteSequentialInspectionReader:
                     )
             relation_types = (vocabulary.computer_relation_type,)
             prior_recall = None
+        elif move.move_type in {
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
+        }:
+            intents = _events_for_json_identity(
+                connection,
+                event_types=(vocabulary.native_tool_intent_event_type,),
+                json_field="move_id",
+                value=move.id,
+                limit=2,
+            )
+            traces = _events_for_json_identity(
+                connection,
+                event_types=(vocabulary.invocation_trace_event_type,),
+                json_field="invocation_id",
+                value=move.id,
+                limit=2,
+            )
+            events = (*intents, *traces)
+            relation_types = (vocabulary.native_tool_relation_type,)
+            prior_recall = None
         else:
             raise SQLiteSequentialInspectionStructuralError(
                 "sequential Move type is not admitted in this slice."
@@ -568,6 +597,8 @@ def _move_aggregate(
                COALESCE(SUM(move_type = ?), 0) AS memory_moves,
                COALESCE(SUM(move_type = ?), 0) AS model_moves,
                COALESCE(SUM(move_type = ?), 0) AS computer_moves,
+               COALESCE(SUM(move_type = ?), 0) AS image_generation_moves,
+               COALESCE(SUM(move_type = ?), 0) AS web_search_moves,
                COALESCE(SUM(move_type = ? AND state = 'completed'), 0)
                    AS completed_memory_moves,
                COALESCE(SUM(move_type = ? AND state = 'running'), 0)
@@ -578,7 +609,13 @@ def _move_aggregate(
                    AS running_computer_moves,
                COALESCE(SUM(move_type = ? AND state = 'failed'), 0)
                    AS failed_computer_moves,
-               COALESCE(SUM(move_type NOT IN (?, ?, ?)), 0) AS foreign_moves
+               COALESCE(SUM(move_type IN (?, ?) AND state = 'completed'), 0)
+                   AS completed_native_tool_moves,
+               COALESCE(SUM(move_type IN (?, ?) AND state = 'running'), 0)
+                   AS running_native_tool_moves,
+               COALESCE(SUM(move_type IN (?, ?) AND state = 'failed'), 0)
+                   AS failed_native_tool_moves,
+               COALESCE(SUM(move_type NOT IN (?, ?, ?, ?, ?)), 0) AS foreign_moves
         FROM moves
         WHERE run_id = ?
         """,
@@ -588,14 +625,24 @@ def _move_aggregate(
             vocabulary.memory_move_type,
             vocabulary.model_move_type,
             vocabulary.computer_move_type,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
             vocabulary.memory_move_type,
             vocabulary.memory_move_type,
             vocabulary.computer_move_type,
             vocabulary.computer_move_type,
             vocabulary.computer_move_type,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
             vocabulary.memory_move_type,
             vocabulary.model_move_type,
             vocabulary.computer_move_type,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
             run_id,
         ),
     ).fetchone()
@@ -900,6 +947,48 @@ def _outer_shape_is_valid(
             invocation_id,
         ),
     ).fetchone()
+    native_intents = connection.execute(
+        """
+        SELECT COUNT(*) AS intents,
+               COUNT(DISTINCT CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.move_id') END) AS intent_moves,
+               COALESCE(SUM(NOT EXISTS (
+                    SELECT 1 FROM moves
+                    WHERE moves.id = CASE WHEN json_valid(events.payload_json)
+                        THEN json_extract(events.payload_json, '$.move_id') END
+                      AND moves.run_id = ? AND moves.move_type IN (?, ?)
+               )), 0) AS foreign_rows
+        FROM events
+        WHERE event_type = ?
+          AND CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.invocation_id') END = ?
+        """,
+        (
+            run_id,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
+            vocabulary.native_tool_intent_event_type,
+            invocation_id,
+        ),
+    ).fetchone()
+    native_traces = connection.execute(
+        """
+        SELECT COUNT(*) AS traces,
+               COUNT(DISTINCT moves.id) AS trace_moves,
+               COALESCE(SUM(moves.move_type NOT IN (?, ?)), 0) AS foreign_rows
+        FROM events
+        JOIN moves ON moves.run_id = ?
+          AND moves.id = CASE WHEN json_valid(events.payload_json)
+              THEN json_extract(events.payload_json, '$.invocation_id') END
+        WHERE events.event_type = ?
+        """,
+        (
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
+            run_id,
+            vocabulary.invocation_trace_event_type,
+        ),
+    ).fetchone()
     computer_operations = connection.execute(
         """
         SELECT COUNT(*) AS total,
@@ -928,11 +1017,12 @@ def _outer_shape_is_valid(
                     (relations.relation_type = ? AND moves.move_type != ?)
                     OR (relations.relation_type = ? AND moves.move_type != ?)
                     OR (relations.relation_type = ? AND moves.move_type != ?)
+                    OR (relations.relation_type = ? AND moves.move_type NOT IN (?, ?))
                ), 0) AS wrong_role
         FROM relations
         JOIN relation_participants AS anchors ON anchors.relation_id = relations.id
         JOIN moves ON anchors.target_type = 'move' AND anchors.target_id = moves.id
-        WHERE moves.run_id = ? AND relations.relation_type IN (?, ?, ?)
+        WHERE moves.run_id = ? AND relations.relation_type IN (?, ?, ?, ?)
         """,
         (
             vocabulary.memory_relation_type,
@@ -941,15 +1031,23 @@ def _outer_shape_is_valid(
             vocabulary.model_move_type,
             vocabulary.computer_relation_type,
             vocabulary.computer_move_type,
+            vocabulary.native_tool_relation_type,
+            vocabulary.image_generation_move_type,
+            vocabulary.web_search_move_type,
             run_id,
             vocabulary.memory_relation_type,
             vocabulary.model_relation_type,
             vocabulary.computer_relation_type,
+            vocabulary.native_tool_relation_type,
         ),
     ).fetchone()
     model_count = aggregate["model_moves"]
     memory_count = aggregate["memory_moves"]
     computer_count = aggregate["computer_moves"]
+    native_tool_count = aggregate["image_generation_moves"] + aggregate["web_search_moves"]
+    terminal_native_tool_count = (
+        aggregate["completed_native_tool_moves"] + aggregate["failed_native_tool_moves"]
+    )
     completed_count = aggregate["completed"]
     memory_outcomes = memory["outcomes"]
     memory_outcome_valid = (
@@ -971,6 +1069,12 @@ def _outer_shape_is_valid(
         and computer["intent_moves"] == computer_count
         and computer["terminal_moves"] == aggregate["completed_computer_moves"]
         and computer["foreign_rows"] == 0
+        and native_intents["intents"] == native_tool_count
+        and native_intents["intent_moves"] == native_tool_count
+        and native_intents["foreign_rows"] == 0
+        and native_traces["traces"] == terminal_native_tool_count
+        and native_traces["trace_moves"] == terminal_native_tool_count
+        and native_traces["foreign_rows"] == 0
         and computer_operations["total"] == computer_count
         and computer_operations["distinct_operations"] == computer_count
         and computer_operations["distinct_moves"] == computer_count

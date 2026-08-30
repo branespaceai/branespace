@@ -27,6 +27,8 @@ let originalCrypto: Crypto;
 
 describe("trusted Web Shell bootstrap", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-02T10:00:00Z"));
     originalCrypto = globalThis.crypto;
     Object.defineProperty(globalThis, "crypto", {
       configurable: true,
@@ -40,6 +42,7 @@ describe("trusted Web Shell bootstrap", () => {
       configurable: true,
       value: originalCrypto,
     });
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -110,6 +113,7 @@ describe("trusted Web Shell bootstrap", () => {
       "clearDefaultCompositionPreset",
       "clearDefaultEmbeddingTargetPreset",
       "clearDefaultSequentialCompositionPreset",
+      "configureDefaultConnectionCredential",
       "createCompositionPreset",
       "createEmbeddingTargetPreset",
       "createSequentialCompositionPreset",
@@ -120,6 +124,8 @@ describe("trusted Web Shell bootstrap", () => {
       "disablePlugin",
       "enablePlugin",
       "fetchPermissionPromptability",
+      "forgetMemoryItem",
+      "inspectDefaultConnectionCredential",
       "inspectOnboarding",
       "inspectPluginRegistry",
       "installPlugin",
@@ -135,6 +141,7 @@ describe("trusted Web Shell bootstrap", () => {
       "preflightSystemProviderProbe",
       "prepareProvider",
       "probePluginRegistry",
+      "queryMemoryItems",
       "recoverPermissionGate",
       "replaceCompositionPreset",
       "replaceEmbeddingTargetPreset",

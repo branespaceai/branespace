@@ -6,25 +6,29 @@ import { describe, expect, test } from "vitest";
 const CORE = css("system-core.css");
 const PLUGINS = css("system-plugins.css");
 const PROFILES = css("system-profiles.css");
+const PRODUCT_SHELL = css("product-shell.css");
 const THEMES = css("themes.css");
 const UI_PRIMITIVES = css("ui-primitives.css");
 
 describe("System settings semantic theme contract", () => {
   test("keeps the shared portaled tooltip readable above every theme", () => {
     const tooltip = ruleBody(UI_PRIMITIVES, ".ui-tooltip");
-    const lightTooltip = ruleBody(
-      UI_PRIMITIVES,
-      '.ui-tooltip[data-theme="light"]',
-    );
+    const dark = ruleBody(THEMES, '[data-theme="dark"]');
+    const light = ruleBody(THEMES, '[data-theme="light"]');
+    const windows98 = ruleBody(THEMES, '[data-theme="windows98"]');
 
     expect(tooltip).toContain("position: fixed");
     expect(Number(property(tooltip, "z-index"))).toBeGreaterThanOrEqual(10_000);
-    expect(tooltip).toContain("color: #edf7fa");
-    expect(tooltip).toContain("background: rgba(26, 37, 43, 0.98)");
-    expect(lightTooltip).toContain("color: #f6fbfc");
-    expect(lightTooltip).toContain("background: rgba(34, 43, 48, 0.96)");
-    expect(contrastRatio("#edf7fa", "#1a252b")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#f6fbfc", "#222b30")).toBeGreaterThanOrEqual(4.5);
+    expect(tooltip).toContain("color: var(--shell-tooltip-text)");
+    expect(tooltip).toContain("background: var(--shell-tooltip-bg)");
+    for (const block of [dark, light, windows98]) {
+      expect(
+        contrastRatio(
+          property(block, "--shell-tooltip-text"),
+          property(block, "--shell-tooltip-bg"),
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   test("gives every light-theme plugin kind a visible semantic foreground", () => {
@@ -70,9 +74,9 @@ describe("System settings semantic theme contract", () => {
     expect(
       ruleBody(PROFILES, '.profile-status[data-availability="unavailable"]'),
     ).toContain("var(--shell-fail)");
-    expect(
-      ruleBody(PROFILES, ".system-action--danger:hover:not(:disabled)"),
-    ).toContain("var(--shell-fail-bg)");
+    const danger = ruleBody(CORE, ".system-action--danger");
+    expect(danger).toContain("color: var(--shell-on-danger)");
+    expect(danger).toContain("background: var(--shell-danger)");
 
     expect(`${CORE}\n${PLUGINS}\n${PROFILES}`).not.toMatch(
       /#(?:e8cfaa|ffc5c0|b9f1d3)\b/i,
@@ -85,6 +89,43 @@ describe("System settings semantic theme contract", () => {
     expect(disabled).toContain("border-color: var(--shell-disabled-border)");
     expect(disabled).toContain("background: var(--shell-disabled-bg)");
     expect(disabled).toContain("opacity: 1");
+  });
+
+  test("keeps quiet inventory actions readable in the light theme", () => {
+    const quiet = ruleBody(CORE, ".system-action--quiet");
+    expect(quiet).toContain("color: var(--system-text");
+    expect(THEMES).toContain(
+      '.system-action:not(.system-action--danger):not(.system-action--quiet)',
+    );
+    expect(THEMES).toContain(
+      '.system-action--quiet:not(.system-action--danger)',
+    );
+    expect(THEMES).not.toContain(
+      '.system-action:not(.system-action--danger) {\n  color: var(--system-on-accent',
+    );
+  });
+
+  test("styles nested System disclosure controls with semantic theme tokens", () => {
+    expect(PRODUCT_SHELL).toMatch(
+      /\.system-menu__submenu-options > button,\n\.system-menu__submenu-options > \.system-menu__link \{[^}]*color: var\(--shell-menu-text\)/,
+    );
+    expect(
+      ruleBody(
+        PRODUCT_SHELL,
+        ".system-menu__submenu-options > button:hover:not(:disabled),\n.system-menu__submenu-options > .system-menu__link:hover",
+      ),
+    ).toContain("background: var(--shell-menu-hover-bg)");
+    expect(ruleBody(PRODUCT_SHELL, ".system-menu__about-copy")).toContain(
+      "color: var(--shell-menu-muted)",
+    );
+  });
+
+  test("uses one semantic inventory surface for System tables", () => {
+    const scroll = ruleBody(CORE, ".system-inventory__scroll");
+    const table = ruleBody(CORE, ".system-inventory__table");
+    expect(scroll).toContain("border: 1px solid var(--system-border)");
+    expect(scroll).toContain("background: var(--system-panel)");
+    expect(table).toContain("color: var(--system-text)");
   });
 });
 

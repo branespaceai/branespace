@@ -9,6 +9,34 @@ const CSS = readFileSync(
 );
 
 describe("spatial reader CSS contract", () => {
+  test("inherits readable reader, status, and control roles from the Shell theme", () => {
+    const enhancement = ruleBody(".spatial-enhancement");
+    const primary = ruleBody(".spatial-control--primary");
+    const disabled = ruleBody(".spatial-control:disabled");
+    const lightReader = ruleBody(
+      '.product-shell[data-theme="light"] .spatial-enhancement:not(.spatial-enhancement--full)',
+    );
+
+    expect(enhancement).toContain("--spatial-text: var(--shell-text)");
+    expect(enhancement).toContain("--spatial-muted: var(--shell-muted)");
+    expect(enhancement).toContain("--spatial-cyan: var(--shell-link)");
+    expect(enhancement).toContain(
+      "--spatial-reader-question: var(--shell-link)",
+    );
+    expect(enhancement).toContain(
+      "--spatial-reader-response: var(--shell-pass)",
+    );
+    expect(primary).toContain("color: var(--shell-on-accent)");
+    expect(primary).toContain("background: var(--shell-accent)");
+    expect(disabled).toContain("color: var(--shell-disabled-text)");
+    expect(disabled).toContain("border-color: var(--shell-disabled-border)");
+    expect(disabled).toContain("background: var(--shell-disabled-bg)");
+    expect(disabled).toContain("opacity: 1");
+    expect(lightReader).toContain(
+      "--spatial-reader-summary: var(--shell-muted)",
+    );
+  });
+
   test("keeps Related out of the ordinary conversation reader", () => {
     expect(
       ruleBody(
@@ -41,12 +69,15 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("stacks the transparent depth-tested GPU layer above CSS3D cards", () => {
+    const fullField = ruleBody(".spatial-enhancement--full .spatial-field");
     expect(ruleBody(".spatial-three-canvas")).toContain("z-index: 2");
     expect(ruleBody(".spatial-three-canvas")).toContain("pointer-events: none");
     expect(ruleBody(".spatial-field")).toContain("pointer-events: none");
-    expect(
-      ruleBody(".spatial-enhancement--full .spatial-field"),
-    ).toContain("pointer-events: auto");
+    expect(fullField).toContain("inset: 0");
+    expect(fullField).toContain("pointer-events: auto");
+    expect(mediaBody("@media (max-width: 900px)")).not.toContain(
+      ".spatial-enhancement--full .spatial-field",
+    );
     expect(ruleBody(".spatial-css3d-host")).toContain("z-index: 1");
   });
 
@@ -97,6 +128,76 @@ describe("spatial reader CSS contract", () => {
     expect(CSS).toContain(
       '.product-shell[data-theme="windows98"] .spatial-enhancement:not(.spatial-enhancement--full) .spatial-reader-semantic-card',
     );
+  });
+
+  test("presents a dedicated semantic grid on wide product workspaces", () => {
+    const heading = ruleBody(".spatial-heading");
+    const gridRoot = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)',
+    );
+    const gridToolbar = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-toolbar',
+    );
+    const gridAtmosphere = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-atmosphere',
+    );
+    const gridPrimary = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-control--primary',
+    );
+
+    expect(CSS).toContain("@media (min-width: 1040px)");
+    expect(CSS).toContain(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)',
+    );
+    expect(CSS).toContain(
+      '.spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card',
+    );
+    expect(CSS).toContain(
+      "grid-template-columns: repeat(auto-fit, minmax(185px, 1fr))",
+    );
+    expect(CSS).toContain("grid-template-rows: auto minmax(0, 1fr)");
+    expect(CSS).toContain("overflow-y: auto");
+    expect(CSS).toContain("--spatial-reader-preview-scale: 1.04");
+    expect(gridRoot).toContain("background: transparent");
+    expect(gridAtmosphere).toContain("mask-image: linear-gradient(");
+    expect(gridAtmosphere).toContain("transparent 100%");
+    expect(gridToolbar).toContain(
+      "grid-template-columns: auto minmax(0, 1fr) auto",
+    );
+    expect(gridToolbar).toContain("border: 0");
+    expect(gridToolbar).toContain("background: transparent");
+    expect(gridToolbar).toContain("box-shadow: none");
+    expect(gridToolbar).toContain("backdrop-filter: none");
+    expect(gridToolbar).not.toContain("border-bottom");
+    expect(heading).toContain("position: absolute");
+    expect(heading).toContain("clip-path: inset(50%)");
+    expect(CSS).not.toContain(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-heading {',
+    );
+    expect(gridPrimary).toContain("grid-column: 1");
+    expect(gridPrimary).toContain("justify-self: start");
+    expect(CSS).not.toContain(".spatial-reader-semantic-empty");
+  });
+
+  test("keeps the detached inspector out of the ordinary reader", () => {
+    expect(
+      ruleBody(
+        ".spatial-enhancement:not(.spatial-enhancement--full) .spatial-inspector",
+      ),
+    ).toContain("display: none");
+  });
+
+  test("presents the ordinary-reader perspective control as an icon only", () => {
+    const control = ruleBody(
+      ".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control",
+    );
+    const icon = ruleBody(
+      ".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary::before",
+    );
+
+    expect(control).toContain("width: 36px");
+    expect(control).toContain("font-size: 0");
+    expect(icon).toContain('content: "\\25C8"');
   });
 
   test("disables the attached preview transition for reduced motion", () => {

@@ -181,6 +181,33 @@ class LocalObjectStore:
             return False
         return True
 
+    def delete(self, object_id: ObjectId) -> bool:
+        """Remove one exact local object without following filesystem links."""
+
+        try:
+            with _open_object_parent_for_read(self._root, object_id) as custody:
+                parent_descriptor = custody.prefix_descriptor
+                descriptor = _open_object_file_at(parent_descriptor, object_id)
+                try:
+                    _validate_object_file_custody(
+                        custody,
+                        object_id.value,
+                        descriptor,
+                    )
+                    os.unlink(object_id.value, dir_fd=parent_descriptor)
+                    deleted = os.fstat(descriptor)
+                    if deleted.st_nlink != 0:
+                        raise ObjectStoreIntegrityError(
+                            "stored object custody changed during deletion."
+                        )
+                    _fsync_directory_descriptor(parent_descriptor)
+                    _validate_object_parent_custody(custody)
+                finally:
+                    os.close(descriptor)
+        except ObjectNotFoundError:
+            return False
+        return True
+
 
 @contextmanager
 def _open_object_parent_for_read(

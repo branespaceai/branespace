@@ -15,6 +15,16 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory import (
     _memory_provider_database_validation as _database_validation,
 )
+from branespace.kernel.domain.memory.memory_management import (
+    MEMORY_ITEM_FORGET_CAPABILITY_NAME,
+    MEMORY_ITEM_FORGET_CONTRACT_DIGEST,
+    MEMORY_ITEM_FORGET_CONTRACT_ID,
+    MEMORY_ITEM_FORGET_CONTRACT_STEWARD_PLUGIN_ID,
+    MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
+    MEMORY_ITEMS_QUERY_CONTRACT_DIGEST,
+    MEMORY_ITEMS_QUERY_CONTRACT_ID,
+    MEMORY_ITEMS_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
+)
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -103,6 +113,18 @@ class MemoryProviderDatabaseMode(StrEnum):
 
 _MEMORY_PROVIDER_DATABASE_MODE_BY_CONTRACT = MappingProxyType(
     {
+        (
+            MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
+            MEMORY_ITEMS_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
+            MEMORY_ITEMS_QUERY_CONTRACT_ID,
+            MEMORY_ITEMS_QUERY_CONTRACT_DIGEST,
+        ): MemoryProviderDatabaseMode.READ,
+        (
+            MEMORY_ITEM_FORGET_CAPABILITY_NAME,
+            MEMORY_ITEM_FORGET_CONTRACT_STEWARD_PLUGIN_ID,
+            MEMORY_ITEM_FORGET_CONTRACT_ID,
+            MEMORY_ITEM_FORGET_CONTRACT_DIGEST,
+        ): MemoryProviderDatabaseMode.WRITE,
         (
             MEMORY_RECALL_CAPABILITY_NAME,
             MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,

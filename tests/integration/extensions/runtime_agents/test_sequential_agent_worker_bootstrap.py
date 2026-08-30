@@ -18,6 +18,8 @@ from branespace.app.runtime.plugin_runtime_artifacts import (
     stage_plugin_runtime_artifacts,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_CONTRACT_DIGEST,
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -30,6 +32,31 @@ MANIFEST_DIGEST = "sha256:" + "a" * 64
 
 
 class SequentialAgentWorkerBootstrapTests(unittest.TestCase):
+    def test_clean_child_preserves_contextual_profile_identity(self) -> None:
+        with TemporaryDirectory() as temporary:
+            app_home, recipe = stage_recipe(
+                Path(temporary),
+                {"sequential.py": "def handle(request, context):\n    return None\n"},
+                execution_profile=(AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE),
+            )
+
+            session = launch_agent_run_sequential_worker(
+                app_home=app_home,
+                recipe=recipe,
+            )
+
+            self.assertTrue(session.is_ready)
+            self.assertEqual(
+                session.launch_identity[2:6],
+                (
+                    AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
+                    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_CONTRACT_DIGEST,
+                    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                ),
+            )
+            session.close()
+
     def test_clean_child_proves_exact_identity_without_invoking_or_importing_in_parent(
         self,
     ) -> None:
@@ -193,6 +220,7 @@ def stage_recipe(
     *,
     module_name: str = "sequential",
     handler_name: str = "handle",
+    execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 ) -> tuple[Path, AgentRunSequentialWorkerLaunchRecipe]:
     source_root = root / "source"
     source_root.mkdir()
@@ -217,5 +245,6 @@ def stage_recipe(
         runtime_artifact_paths=artifact_paths,
         staged_module_name=module_name,
         handler_name=handler_name,
+        execution_profile=execution_profile,
     )
     return app_home, recipe

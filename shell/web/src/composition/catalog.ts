@@ -1,6 +1,7 @@
 import type {
   FrontendModuleDescriptor,
   FrontendModuleLoader,
+  FrontendViewPlacement,
   ResolvedFrontendViewDescriptor,
 } from "./contracts";
 
@@ -34,14 +35,20 @@ export class FrontendModuleCatalog {
     );
   }
 
-  listViews(): readonly ResolvedFrontendViewDescriptor[] {
+  listViews(
+    placement: FrontendViewPlacement = "workspace",
+  ): readonly ResolvedFrontendViewDescriptor[] {
     return [...this.#entries.values()]
       .flatMap((entry) =>
-        entry.descriptor.views.map((view) => ({
-          ...structuredClone(view),
-          moduleId: entry.descriptor.id,
-          moduleTitle: entry.descriptor.title,
-        })),
+        entry.descriptor.views
+          .filter(
+            (view) => (view.placement ?? "workspace") === placement,
+          )
+          .map((view) => ({
+            ...structuredClone(view),
+            moduleId: entry.descriptor.id,
+            moduleTitle: entry.descriptor.title,
+          })),
       )
       .sort(
         (left, right) =>
@@ -107,7 +114,10 @@ function validateDescriptor(
       viewIds.has(view.id) ||
       view.title.trim().length === 0 ||
       view.description.trim().length === 0 ||
-      !IDENTITY.test(view.hostId)
+      !IDENTITY.test(view.hostId) ||
+      (view.placement !== undefined &&
+        view.placement !== "workspace" &&
+        view.placement !== "system.module")
     ) {
       throw new TypeError("Bundled frontend view descriptor is invalid.");
     }

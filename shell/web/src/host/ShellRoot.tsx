@@ -4,6 +4,7 @@ import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
 import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
+import { createBundledSystemModules } from "../bootstrap/bundledSystemModules";
 import type { KernelStatus } from "../contracts/status";
 import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
@@ -11,6 +12,7 @@ import { PermissionDecisionPanel } from "./PermissionDecisionPanel";
 import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";
 import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 import { ProductSurfaceHost } from "./SurfaceHost";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 interface ShellRootProps {
   bootstrap: ShellBootstrapResult;
@@ -49,6 +51,10 @@ interface ShellApplicationProps {
 }
 
 function ProductShell(props: ShellApplicationProps) {
+  const systemModules = createBundledSystemModules({
+    memoryManager: () => props.commands,
+    defaultConnectionCredentials: () => props.commands,
+  });
   return (
     <div class="shell-root shell-root--product">
       <main class="shell-main">
@@ -58,6 +64,10 @@ function ProductShell(props: ShellApplicationProps) {
           pluginSettings={props.commands}
           pluginRegistries={props.commands}
           agenticHost={props.commands}
+          domainRecords={props.commands}
+          pluginViews={props.commands}
+          spatialSemanticRecords={props.commands}
+          systemModules={systemModules}
         />
         <OverlayHost />
       </main>
@@ -142,10 +152,11 @@ function DeveloperConsole(props: ShellApplicationProps) {
             )}
           </Show>
 
-          <Show when={!error() && loading() && !status()}>
-            <div class="status-message" aria-live="polite">
-              Checking status
-            </div>
+          <Show when={!error() && loading()}>
+            <UiLoadingIndicator
+              class="status-message"
+              label="Checking local node status…"
+            />
           </Show>
 
           <Show when={!error() && status()}>

@@ -148,6 +148,22 @@ class AgentRunRequest:
     def from_payload(cls, payload: Any) -> AgentRunRequest:
         return cls(payload)
 
+    @classmethod
+    def from_sequential_payload(cls, payload: Any) -> AgentRunRequest:
+        """Construct the exact request admitted by the sequential envelope."""
+
+        from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+            validate_sequential_agent_run_request_payload,
+        )
+
+        instance = object.__new__(cls)
+        object.__setattr__(
+            instance,
+            "payload",
+            validate_sequential_agent_run_request_payload(payload),
+        )
+        return instance
+
     @property
     def text_goals(self) -> tuple[str, ...]:
         return tuple(block["text"] for block in self.payload["goal"])

@@ -4,6 +4,7 @@ import { ApiClientError } from "../bridge/apiClient";
 import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type { PermissionPromptabilityResponse } from "../contracts/permissionPromptability";
 import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";
+import { UiLoadingIndicator } from "./UiPrimitives";
 interface PermissionPromptabilityPanelProps {
   commands: TrustedCommandOperations | undefined;
 }
@@ -187,10 +188,11 @@ export function PermissionPromptabilityPanel(
         </div>
       </Show>
 
-      <Show when={authorityAvailable() && !error() && loading() && !snapshot()}>
-        <div class="status-message" aria-live="polite">
-          Reading permission promptability.
-        </div>
+      <Show when={authorityAvailable() && !error() && loading()}>
+        <UiLoadingIndicator
+          class="status-message"
+          label="Reading permission promptability…"
+        />
       </Show>
 
       <Show when={authorityAvailable() && !error() && snapshot()}>
@@ -211,9 +213,10 @@ export function PermissionPromptabilityPanel(
               </div>
             </Show>
             <Show when={recoveryLoading()}>
-              <div class="status-message" aria-live="polite">
-                Enabling system gate permission.
-              </div>
+              <UiLoadingIndicator
+                class="status-message"
+                label="Enabling system gate permission…"
+              />
             </Show>
             <Show when={recoveryError()}>
               {(message) => (

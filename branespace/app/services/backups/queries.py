@@ -49,6 +49,12 @@ _SQLITE_SIDECAR_SUFFIXES = ("-journal", "-shm", "-wal")
 _READ_CHUNK_BYTES = 1_048_576
 _MAX_RELATIVE_PATH_BYTES = 4096
 _MAX_RELATIVE_PATH_DEPTH = 128
+# These process-lifecycle roots are recognized only while inspecting a stopped
+# source home.  They are deliberately absent from offline snapshot v1's
+# included/excluded/recreated manifest policy so existing v1 snapshots retain
+# their exact bytes and remain verifiable.  Their owning runtime recreates them
+# lazily when they are next needed.
+_SOURCE_ONLY_OPTIONAL_HOME_ROOTS = ("agent-session-workspaces",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +182,13 @@ def _scan_source_home(app_home: Path) -> _TreeScan:
         )
     _validate_directory_custody(home_status)
     root_names = _direct_entry_names(home)
-    allowed = frozenset((*INCLUDED_HOME_ROOTS, *EXCLUDED_HOME_ROOTS))
+    allowed = frozenset(
+        (
+            *INCLUDED_HOME_ROOTS,
+            *EXCLUDED_HOME_ROOTS,
+            *_SOURCE_ONLY_OPTIONAL_HOME_ROOTS,
+        )
+    )
     unexpected = tuple(name for name in root_names if name not in allowed)
     if unexpected:
         raise NodeSnapshotError("Branespace home contains an unclassified root entry.")
@@ -206,6 +218,14 @@ def _scan_source_home(app_home: Path) -> _TreeScan:
                 fingerprint=_fingerprint(status),
             )
         )
+    for root_name in _SOURCE_ONLY_OPTIONAL_HOME_ROOTS:
+        if root_name not in root_names:
+            continue
+        status = _require_regular_directory_status(
+            home / root_name,
+            message="optional transient home root must be a regular directory.",
+        )
+        _validate_directory_custody(status)
 
     final_root_names = _direct_entry_names(home)
     try:

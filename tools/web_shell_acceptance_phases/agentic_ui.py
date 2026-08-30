@@ -274,16 +274,16 @@ class AgenticUi:
     def history_revoke_separation_visible(self) -> bool:
         value = self.authority_status()
         return (
-            "Leaf-model authorization: active." in value
-            and "Conversation-history authorization: revoked." in value
+            "Leaf-model authorization is active." in value
+            and "Conversation-context authorization is revoked." in value
         )
 
     def history_grant_conjunction_visible(self) -> bool:
         value = self.authority_status()
         return (
-            "Leaf-model authorization:" in value
-            and "Conversation-history authorization:" in value
-            and "Prior attachments are excluded from that history." in value
+            "Leaf-model authorization is " in value
+            and "Conversation-context authorization is " in value
+            and "Eligible completed conversation files are included by default." in value
             and "Authorizing does not start a run." in value
         )
 
@@ -312,12 +312,45 @@ class AgenticUi:
             for element in self.driver.find_css_all(f"{_ACTIVE} .agentic-turn-attachment__name")
         )
 
-    def attachment_consent_visible(self) -> bool:
-        consent = self._require(
-            f"{_ACTIVE} .agentic-attachment-consent",
-            label="attachment confirmation",
+    def set_transcript_artifact_context(
+        self,
+        *,
+        display_name: str,
+        include: bool,
+    ) -> None:
+        action = "include" if include else "exclude"
+        expected_label = (
+            f"Use in next prompt: {display_name}"
+            if include
+            else f"Don’t use in next prompt: {display_name}"
         )
-        return not self._boolean_property(consent, "hidden")
+        matching = tuple(
+            button
+            for button in self.driver.find_css_all(
+                f"{_ACTIVE} button[data-artifact-context-action='{action}']"
+            )
+            if self.driver.element_attribute(button, "aria-label") == expected_label
+        )
+        if not matching:
+            raise WebShellAcceptanceError(
+                f"transcript artifact context action was unavailable for {display_name}"
+            )
+        self.driver.click(matching[-1])
+        opposite = "exclude" if include else "include"
+        self._wait(
+            lambda: any(
+                self.driver.element_attribute(button, "aria-label")
+                == (
+                    f"Don’t use in next prompt: {display_name}"
+                    if include
+                    else f"Use in next prompt: {display_name}"
+                )
+                for button in self.driver.find_css_all(
+                    f"{_ACTIVE} button[data-artifact-context-action='{opposite}']"
+                )
+            ),
+            label="transcript artifact context update",
+        )
 
     def attachment_contract_visible(
         self,
@@ -340,27 +373,23 @@ class AgenticUi:
             self.driver.element_attribute(element, "title") == expected
             for element in self.driver.find_css_all(f"{_ACTIVE} .agentic-attachment-item")
         )
-        consent = self._text_or_none(f"{_ACTIVE} .agentic-attachment-consent__text")
+        exclusion = self._optional(f"{_ACTIVE} .agentic-attachment-remove")
         return (
             exact_metadata
-            and consent is not None
-            and destination in consent
-            and consent.endswith("for this turn.")
+            and exclusion is not None
+            and "before sending" in (self.driver.element_attribute(exclusion, "title") or "")
+            and "remains stored" in (self.driver.element_attribute(exclusion, "title") or "")
         )
-
-    def confirm_attachments(self) -> None:
-        control = self._require(
-            f"{_ACTIVE} .agentic-attachment-consent__input",
-            label="attachment confirmation checkbox",
-        )
-        if not self._boolean_property(control, "checked"):
-            self.driver.click(control)
-        if not self._boolean_property(control, "checked"):
-            raise WebShellAcceptanceError("Agentic attachment confirmation failed")
 
     def navigate_away_and_back(self) -> None:
         self.driver.click(self._require("[aria-label='Open System menu']", label="System menu"))
-        self.driver.click(self._button("System Settings", selector=".system-menu button"))
+        self.driver.click(
+            self._require(
+                ".system-menu__settings > summary",
+                label="Settings submenu",
+            )
+        )
+        self.driver.click(self._button("All settings", selector=".system-menu button"))
         self._wait(
             lambda: self._optional(".system-surface") is not None,
             label="System settings navigation",

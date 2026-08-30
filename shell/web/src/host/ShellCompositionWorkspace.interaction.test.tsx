@@ -3,7 +3,10 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { FrontendModuleCatalog } from "../composition/catalog";
-import type { FrontendContributionModule } from "../composition/contracts";
+import type {
+  FrontendContributionModule,
+  FrontendViewSnapshot,
+} from "../composition/contracts";
 import { ExtensionRegistry } from "../composition/extensionRegistry";
 import {
   FrontendHostRegistry,
@@ -16,10 +19,17 @@ import { FrontendViewManager } from "../composition/viewManager";
 import type {
   AgenticHostOperations,
   AgenticViewOperations,
+  AgentSessionCatalog,
   AgentSessionSummary,
+  AgentSessionTurn,
   AgentSessionWorkspaceOperations,
   AgentSessionView,
 } from "../contracts/agentic";
+import type { DomainRecordOperations } from "../contracts/domainRecords";
+import type {
+  PluginViewOperations,
+  PluginViewTypeDescriptor,
+} from "../contracts/pluginViews";
 import type { SpatialSemanticNeighborhood } from "../contracts/spatial";
 import {
   ShellCompositionWorkspace,
@@ -84,6 +94,14 @@ describe("Shell contribution workspace", () => {
         session: { ...spatialAgentSession().summary, sessionId },
         duplicate: false,
       })),
+      deleteAgentSessionPermanently: vi.fn<
+        AgentSessionWorkspaceOperations["deleteAgentSessionPermanently"]
+      >(async ({ sessionId }) => ({
+          sessionId,
+          deleted: true,
+          duplicate: false,
+          contentCleanupPending: false,
+        })),
     };
   });
 
@@ -93,6 +111,156 @@ describe("Shell contribution workspace", () => {
     }
     vi.unstubAllGlobals();
     document.body.replaceChildren();
+  });
+
+  test("shows shared progress while restoring durable workspaces", async () => {
+    const catalog = deferred<AgentSessionCatalog>();
+    sessionWorkspace.listAgentSessions = vi.fn(() => catalog.promise);
+
+    const { host } = renderWorkspace(agenticHost());
+    const loading = await waitForElement<HTMLElement>(
+      host,
+      ".workspace-empty .ui-loading-indicator",
+    );
+
+    expect(host.querySelector(".workspace-empty")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect(loading.getAttribute("role")).toBe("status");
+    expect(loading.classList.contains("ui-loading-indicator--circular")).toBe(
+      true,
+    );
+    expect(loading.textContent).toContain("Restoring workspaces…");
+
+    catalog.resolve({ sessions: [spatialAgentSession().summary] });
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    expect(host.querySelector(".workspace-empty")).toBeNull();
+  });
+
+  test("shows shared progress while a workspace module loads", () => {
+    const snapshot: FrontendViewSnapshot = {
+      instance: {
+        id: "loading-workspace-view",
+        moduleId: "ai.test.loading",
+        contributionId: "workspace",
+        hostId: nativeDomHost.id,
+        title: "Loading workspace",
+        state: {},
+        createdAt: 1,
+      },
+      state: "loading",
+      active: true,
+    };
+    const views = {
+      attachView: vi.fn(),
+      detachView: vi.fn(async () => undefined),
+    } as unknown as FrontendViewManager;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <WorkspaceViewPane
+          viewId={snapshot.instance.id}
+          snapshot={snapshot}
+          views={views}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    const pane = host.querySelector(".workspace-pane");
+    const loading = pane?.querySelector<HTMLElement>(".ui-loading-indicator");
+    expect(pane?.getAttribute("aria-busy")).toBe("true");
+    expect(loading?.getAttribute("role")).toBe("status");
+    expect(loading?.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(loading?.textContent).toContain("Loading bundled workspace…");
+  });
+
+  test("always opens the view-type picker and reads no installed code before exact-release consent", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = installedViewDescriptor();
+    const pluginViews = {
+      listPluginViewTypes: vi.fn<PluginViewOperations["listPluginViewTypes"]>(
+        async () => ({ schemaVersion: 1, viewTypes: [view] }),
+      ),
+      readPluginViewAsset: vi.fn<PluginViewOperations["readPluginViewAsset"]>(),
+    } satisfies PluginViewOperations;
+    const domainRecords = emptyDomainRecordOperations();
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={agenticHost()}
+          domainRecords={domainRecords}
+          pluginViews={pluginViews}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    const picker = host.querySelector<HTMLDetailsElement>(".workspace-view-menu");
+    expect(picker).not.toBeNull();
+    expect(picker?.open).toBe(false);
+    viewMenuSummary(host)?.click();
+    await waitFor(() => pluginViews.listPluginViewTypes.mock.calls.length === 1);
+    await waitFor(() =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+        .some((button) => button.querySelector("strong")?.textContent === view.title),
+    );
+    const exactChoice = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((button) => button.querySelector("strong")?.textContent === view.title);
+    expect(exactChoice).not.toBeUndefined();
+    exactChoice?.click();
+
+    const consent = await waitForElement<HTMLElement>(host, ".plugin-view-consent");
+    expect(consent.textContent).toContain(view.declaringPluginId);
+    expect(consent.textContent).toContain(view.manifestDigest);
+    expect(consent.textContent).toContain(view.runtimeArtifactRevision);
+    expect(consent.textContent).toContain(view.assets[0]?.contentDigest);
+    expect(consent.textContent).toContain(view.recordAccess[0]?.recordTypeId);
+    expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
+    expect(host.querySelectorAll("[role='tab']")).toHaveLength(2);
+    expect(host.querySelector(".workspace-plugin-pane")?.hasAttribute("hidden")).toBe(
+      false,
+    );
+    expect(
+      host
+        .querySelector(".agentic-workspace")
+        ?.closest(".workspace-pane")
+        ?.hasAttribute("hidden"),
+    ).toBe(true);
+
+    const options = host.querySelector<HTMLButtonElement>(
+      'button[aria-label^="View options for "]',
+    );
+    expect(options).not.toBeNull();
+    options?.click();
+    const optionsLabel = options?.getAttribute("aria-label");
+    const panel = Array.from(
+      document.body.querySelectorAll<HTMLElement>(
+        ".workspace-tab-menu__items[role='menu']",
+      ),
+    ).find((candidate) => candidate.getAttribute("aria-label") === optionsLabel);
+    const close = Array.from(
+      panel?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent?.trim() === "Close view");
+    expect(close).not.toBeUndefined();
+    close?.click();
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
+    expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
   });
 
   test("mounts lazy independent Agentic views with keyboard tabs and close handoff", async () => {
@@ -107,10 +275,10 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
     expect(host.textContent).toContain("Spatial: loaded");
     expect(host.textContent).toContain("accessible DOM fallback");
-    expect(host.querySelector("[role='menuitem']")).toBeNull();
-    const addView = queryButton(host, "+ View");
-    expect(addView).toBeDefined();
-    addView?.click();
+    expect(host.querySelector(".workspace-view-menu")?.hasAttribute("open")).toBe(
+      false,
+    );
+    chooseViewType(host, "Conversation");
 
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 2);
     await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 2);
@@ -125,17 +293,17 @@ describe("Shell contribution workspace", () => {
       host.querySelectorAll<HTMLButtonElement>("[role='tab']"),
     );
     expect(tabs).toHaveLength(2);
-    expect(
-      host.querySelector(".workspace-tab-info")?.textContent,
-    ).toContain("1 durable turn");
     expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
     tabs[1]?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
 
+    const firstSessionMenu = openSessionOptions(host);
+    expect(firstSessionMenu.panel.querySelector(".workspace-tab-info")?.textContent)
+      .toContain("1 durable turn");
     const closeButtons = Array.from(
-      host.querySelectorAll<HTMLButtonElement>(".workspace-tab-menu__items button"),
+      firstSessionMenu.panel.querySelectorAll<HTMLButtonElement>("button"),
     ).filter(
       (button) => button.textContent?.trim() === "Close",
     );
@@ -209,12 +377,10 @@ describe("Shell contribution workspace", () => {
       return { session: restored, duplicate: false };
     });
 
-    const { host } = renderWorkspace(agenticHost());
+    const { host, requestUtility } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
     const archive = Array.from(
-      host.querySelectorAll<HTMLButtonElement>(
-        ".workspace-tab-menu__items button",
-      ),
+      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
     ).find((button) => button.textContent?.trim() === "Archive");
 
     expect(archive?.getAttribute("aria-label")).toContain("preserve its history");
@@ -232,33 +398,35 @@ describe("Shell contribution workspace", () => {
       ),
     );
     expect(host.querySelectorAll("[role='tab']")).toHaveLength(0);
-    expect(host.textContent).toContain("Archived 1");
+    expect(host.querySelector(".workspace-archived-sessions")).toBeNull();
     expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledTimes(1);
     expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledWith({
       sessionId: active.sessionId,
       signal: expect.any(AbortSignal),
     });
 
-    const archivedMenu = host.querySelector<HTMLDetailsElement>(
-      ".workspace-archived-sessions",
+    requestUtility("open-archive");
+    const archiveDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".workspace-archive-dialog[open]",
     );
-    expect(archivedMenu?.querySelector("summary")?.getAttribute("aria-label")).toBe(
-      "Archived sessions, 1",
-    );
-    archivedMenu?.querySelector<HTMLElement>("summary")?.click();
     await waitFor(
       () =>
         vi.mocked(sessionWorkspace.listAgentSessions).mock.calls.length >= 2 &&
-        archivedMenu?.querySelector<HTMLButtonElement>(
-          "button[aria-label^='Restore archived session']",
+        archiveDialog.querySelector<HTMLButtonElement>(
+          "button[aria-label^='Restore and open archived session']",
         )?.disabled === false,
     );
-    const restore = archivedMenu?.querySelector<HTMLButtonElement>(
-      "button[aria-label^='Restore archived session Spatial durable session, ID ']",
+    const restore = archiveDialog.querySelector<HTMLButtonElement>(
+      "button[aria-label^='Restore and open archived session Spatial durable session, ID ']",
     );
-    expect(archivedMenu?.querySelectorAll("button")).toHaveLength(1);
+    expect(
+      archiveDialog.querySelectorAll(
+        "button[aria-label^='Restore and open archived session']",
+      ),
+    ).toHaveLength(1);
     expect(restore?.type).toBe("button");
-    expect(restore?.textContent).toContain("Restore");
+    expect(restore?.textContent?.trim()).toBe("Restore and open");
     expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(0);
     expect(host.querySelectorAll("[role='tab']")).toHaveLength(0);
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
@@ -278,13 +446,184 @@ describe("Shell contribution workspace", () => {
       sessionId: active.sessionId,
       signal: expect.any(AbortSignal),
     });
-    expect(host.textContent).toContain("Archived 0");
     expect(host.querySelector("[role='tab']")?.textContent).toContain(
       active.title,
     );
     expect(document.activeElement).toBe(host.querySelector("[role='tab']"));
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       active.sessionId,
+    );
+
+    const closeRestoredView = Array.from(
+      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "Close");
+    closeRestoredView?.click();
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 0);
+    expect(sessionWorkspace.restoreAgentSession).toHaveBeenCalledTimes(1);
+    expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      document.body
+        .querySelector(".workspace-toast")
+        ?.textContent?.includes(
+          "View closed. The durable session remains available.",
+        ),
+    );
+  });
+
+  test("opens archived sessions in a dedicated non-mutating restore window", async () => {
+    const active = spatialAgentSession().summary;
+    const archived: AgentSessionSummary = {
+      ...secondaryAgentSession().summary,
+      archived: true,
+      revision: 2,
+    };
+    const archivedInventory = deferred<AgentSessionCatalog>();
+    let catalogRequestCount = 0;
+    sessionWorkspace.listAgentSessions = vi.fn(async () => {
+      catalogRequestCount += 1;
+      return catalogRequestCount === 1
+        ? { sessions: [active] }
+        : archivedInventory.promise;
+    });
+    sessionWorkspace.createAgentSession = vi.fn();
+
+    const onArchiveDialogClose = vi.fn();
+    const { host, requestUtility } = renderWorkspace(agenticHost(), {
+      onArchiveDialogClose,
+    });
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+
+    expect(host.querySelector(".workspace-archived-sessions")).toBeNull();
+    requestUtility("open-archive");
+
+    const dialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".workspace-archive-dialog[open]",
+    );
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.textContent).toContain("Archived conversations");
+    expect(dialog.textContent).toContain(
+      "permanently delete it from this Branespace home",
+    );
+    const loading = await waitForElement<HTMLElement>(
+      dialog,
+      ".workspace-archive-dialog__status.ui-loading-indicator",
+    );
+    expect(
+      dialog
+        .querySelector(".workspace-archive-dialog__body")
+        ?.getAttribute("aria-busy"),
+    ).toBe("true");
+    expect(loading.getAttribute("role")).toBe("status");
+    expect(loading.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(loading.textContent).toContain(
+      "Refreshing archived conversations…",
+    );
+
+    archivedInventory.resolve({ sessions: [active, archived] });
+    await waitFor(() => dialog.textContent?.includes(archived.title));
+    expect(dialog.textContent).toContain(archived.title);
+    expect(dialog.querySelector(".ui-loading-indicator")).toBeNull();
+    expect(queryButton(dialog, "Restore and open")).toBeDefined();
+    expect(sessionWorkspace.restoreAgentSession).not.toHaveBeenCalled();
+
+    dialog
+      .querySelector<HTMLButtonElement>(
+        "button[aria-label='Close archived conversations']",
+      )
+      ?.click();
+    await waitFor(() => dialog.open === false);
+    expect(onArchiveDialogClose).toHaveBeenCalledTimes(1);
+    expect(sessionWorkspace.restoreAgentSession).not.toHaveBeenCalled();
+    expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
+  });
+
+  test("permanently deletes only after explicit archive-window confirmation", async () => {
+    const active = spatialAgentSession().summary;
+    const archived: AgentSessionSummary = {
+      ...secondaryAgentSession().summary,
+      archived: true,
+      revision: 2,
+    };
+    let catalog: AgentSessionSummary[] = [active, archived];
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: catalog,
+    }));
+    sessionWorkspace.deleteAgentSessionPermanently = vi.fn<
+      AgentSessionWorkspaceOperations["deleteAgentSessionPermanently"]
+    >(
+      async ({ sessionId }) => {
+        catalog = catalog.filter((summary) => summary.sessionId !== sessionId);
+        return {
+          sessionId,
+          deleted: true,
+          duplicate: false,
+          contentCleanupPending: false,
+        };
+      },
+    );
+
+    const { host, requestUtility } = renderWorkspace(agenticHost());
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    requestUtility("open-archive");
+    const dialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".workspace-archive-dialog[open]",
+    );
+    const requestDelete = await waitForElement<HTMLButtonElement>(
+      dialog,
+      "button[aria-label^='Delete archived session permanently']",
+    );
+    expect(
+      queryButton(dialog, "Restore and open")?.classList.contains(
+        "ui-action--primary",
+      ),
+    ).toBe(true);
+    expect(requestDelete.classList.contains("ui-action--danger")).toBe(true);
+    requestDelete.click();
+
+    const confirmation = await waitForElement<HTMLElement>(
+      dialog,
+      ".workspace-archive-dialog__confirmation[role='alertdialog']",
+    );
+    expect(confirmation.textContent).toContain(
+      `Delete “${archived.title}” permanently?`,
+    );
+    expect(confirmation.textContent).toContain("It cannot be undone.");
+    expect(confirmation.textContent).toContain(
+      "backups, and external-provider copies are not erased",
+    );
+    expect(sessionWorkspace.deleteAgentSessionPermanently).not.toHaveBeenCalled();
+
+    queryButton(confirmation, "Cancel")?.click();
+    expect(dialog.querySelector("[role='alertdialog']")).toBeNull();
+    expect(sessionWorkspace.deleteAgentSessionPermanently).not.toHaveBeenCalled();
+
+    requestDelete.click();
+    const confirmed = await waitForElement<HTMLElement>(
+      dialog,
+      ".workspace-archive-dialog__confirmation[role='alertdialog']",
+    );
+    const confirmDelete = queryButton(confirmed, "Delete permanently");
+    expect(confirmDelete?.classList.contains("ui-action--danger")).toBe(true);
+    confirmDelete?.click();
+
+    await waitFor(
+      () =>
+        vi.mocked(sessionWorkspace.deleteAgentSessionPermanently).mock.calls
+          .length === 1,
+    );
+    expect(sessionWorkspace.deleteAgentSessionPermanently).toHaveBeenCalledWith({
+      sessionId: archived.sessionId,
+      signal: expect.any(AbortSignal),
+    });
+    await waitFor(() => !dialog.textContent?.includes(archived.title));
+    expect(sessionWorkspace.restoreAgentSession).not.toHaveBeenCalled();
+    expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
+      "permanently deleted from this Branespace home",
     );
   });
 
@@ -310,22 +649,23 @@ describe("Shell contribution workspace", () => {
       throw new Error("Restore outcome is uncertain.");
     });
 
-    const { host } = renderWorkspace(agenticHost());
+    const { host, requestUtility } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
-    const archivedMenu = host.querySelector<HTMLDetailsElement>(
-      ".workspace-archived-sessions",
+    requestUtility("open-archive");
+    const archiveDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".workspace-archive-dialog[open]",
     );
-    archivedMenu?.querySelector<HTMLElement>("summary")?.click();
     await waitFor(
       () =>
-        archivedMenu?.querySelectorAll<HTMLButtonElement>(
-          `button[aria-label^='Restore archived session ${duplicateTitle}, ID ']`,
+        archiveDialog.querySelectorAll<HTMLButtonElement>(
+          `button[aria-label^='Restore and open archived session ${duplicateTitle}, ID ']`,
         ).length === 2,
     );
     const restoreButtons = Array.from(
-      archivedMenu?.querySelectorAll<HTMLButtonElement>(
-        `button[aria-label^='Restore archived session ${duplicateTitle}, ID ']`,
-      ) ?? [],
+      archiveDialog.querySelectorAll<HTMLButtonElement>(
+        `button[aria-label^='Restore and open archived session ${duplicateTitle}, ID ']`,
+      ),
     );
 
     expect(restoreButtons).toHaveLength(2);
@@ -333,9 +673,9 @@ describe("Shell contribution workspace", () => {
       new Set(restoreButtons.map((button) => button.getAttribute("aria-label")))
         .size,
     ).toBe(2);
-    expect(new Set(restoreButtons.map((button) => button.textContent)).size).toBe(
-      2,
-    );
+    expect(
+      archiveDialog.querySelectorAll(".workspace-archive-dialog__item"),
+    ).toHaveLength(2);
     restoreButtons[1]?.click();
 
     await waitFor(
@@ -367,24 +707,24 @@ describe("Shell contribution workspace", () => {
       agenticViewOperationsForSessions([active, spatialAgentSession()]),
     );
 
-    const { host } = renderWorkspace(agenticHost());
+    const { host, requestUtility } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
-    const archivedMenu = host.querySelector<HTMLDetailsElement>(
-      ".workspace-archived-sessions",
+    requestUtility("open-archive");
+    const archiveDialog = await waitForElement<HTMLDialogElement>(
+      host,
+      ".workspace-archive-dialog[open]",
     );
-    const archivedToggle = archivedMenu?.querySelector<HTMLElement>("summary");
-    archivedToggle?.click();
     await waitFor(
       () =>
-        archivedMenu?.querySelector<HTMLButtonElement>(
-          "button[aria-label^='Restore archived session']",
+        archiveDialog.querySelector<HTMLButtonElement>(
+          "button[aria-label^='Restore and open archived session']",
         )?.disabled === false,
     );
-    archivedMenu
-      ?.querySelector<HTMLButtonElement>(
-        "button[aria-label^='Restore archived session Spatial durable session, ID ']",
-      )
-      ?.click();
+    const restore = archiveDialog.querySelector<HTMLButtonElement>(
+      "button[aria-label^='Restore and open archived session Spatial durable session, ID ']",
+    );
+    restore?.focus();
+    restore?.click();
 
     await waitFor(() =>
       document.body
@@ -405,9 +745,12 @@ describe("Shell contribution workspace", () => {
     expect(host.querySelector("[role='tab']")?.textContent).toContain(
       active.summary.title,
     );
-    expect(host.textContent).toContain("Archived 1");
-    expect(archivedMenu?.open).toBe(false);
-    expect(document.activeElement).toBe(archivedToggle);
+    expect(archiveDialog.open).toBe(true);
+    expect(document.activeElement).toBe(
+      archiveDialog.querySelector(
+        "button[aria-label^='Restore and open archived session Spatial durable session, ID ']",
+      ),
+    );
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       active.summary.sessionId,
     );
@@ -439,7 +782,6 @@ describe("Shell contribution workspace", () => {
       active.summary.title,
     );
     expect(host.textContent).not.toContain("Restoring session…");
-    expect(host.textContent).toContain("Archived 1");
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       active.summary.sessionId,
     );
@@ -704,14 +1046,31 @@ describe("Shell contribution workspace", () => {
     }
   });
 
-  test("renames a tab through Core and keeps the browser title as a projection", async () => {
-    vi.stubGlobal("prompt", vi.fn(() => "Renamed durable session"));
+  test("renames a tab, remeasures overflow, and keeps the browser title as a projection", async () => {
+    const renamedTitle =
+      "Renamed durable session with a substantially longer title";
+    vi.stubGlobal("prompt", vi.fn(() => renamedTitle));
     const { host } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    const tabList = host.querySelector<HTMLDivElement>(".workspace-tab-list");
+    if (tabList === null) throw new Error("Missing workspace tab scrollport.");
+    let contentWidth = 240;
+    Object.defineProperties(tabList, {
+      clientWidth: { configurable: true, value: 320 },
+      scrollWidth: {
+        configurable: true,
+        get: () => contentWidth,
+      },
+    });
+    window.dispatchEvent(new Event("resize"));
+    expect(
+      host.querySelector('button[aria-label="Scroll workspace tabs right"]'),
+    ).toBeNull();
     const rename = Array.from(
-      host.querySelectorAll<HTMLButtonElement>(".workspace-tab-menu__items button"),
+      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
     ).find((button) => button.textContent?.trim() === "Rename");
 
+    contentWidth = 640;
     rename?.click();
 
     await waitFor(
@@ -719,11 +1078,16 @@ describe("Shell contribution workspace", () => {
     );
     expect(sessionWorkspace.renameAgentSession).toHaveBeenCalledWith({
       sessionId: spatialAgentSession().summary.sessionId,
-      title: "Renamed durable session",
+      title: renamedTitle,
     });
     expect(host.querySelector("[role='tab']")?.textContent).toContain(
-      "Renamed durable session",
+      renamedTitle,
     );
+    const forward = await waitForElement<HTMLButtonElement>(
+      host,
+      'button[aria-label="Scroll workspace tabs right"]',
+    );
+    expect(forward.disabled).toBe(false);
   });
 
   test("opens a fresh default view when the product chrome requests one", async () => {
@@ -789,7 +1153,7 @@ describe("Shell contribution workspace", () => {
       await flushMicrotasks();
       expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
 
-      queryButton(host, "+ View")?.click();
+      chooseViewType(host, "Conversation");
       expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
         "Creating a view…",
       );
@@ -838,9 +1202,7 @@ describe("Shell contribution workspace", () => {
       await vi.advanceTimersByTimeAsync(0);
       await flushMicrotasks();
       const archive = Array.from(
-        host.querySelectorAll<HTMLButtonElement>(
-          ".workspace-tab-menu__items button",
-        ),
+        openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
       ).find((button) => button.textContent?.trim() === "Archive");
 
       archive?.click();
@@ -855,7 +1217,6 @@ describe("Shell contribution workspace", () => {
       expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
         "reconciling with Core",
       );
-      expect(host.textContent).toContain("Archived 1");
       expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -882,16 +1243,16 @@ describe("Shell contribution workspace", () => {
       host.remove();
     });
 
-    await waitFor(() => queryButton(tabsMount, "+ View") !== undefined);
+    await waitFor(() => viewMenuSummary(tabsMount) !== undefined);
     expect(host.textContent).toContain(
-      "Open Branespace from a fresh launch link to create a view.",
+      "For this development launch, restart Core and open the newly printed trusted URL to create a view.",
     );
 
-    queryButton(tabsMount, "+ View")?.click();
+    chooseViewType(tabsMount, "Conversation");
 
     await waitFor(() =>
       document.body.querySelector(".workspace-toast")?.textContent?.includes(
-        "This page is read-only. Reopen Branespace from the fresh launch link printed by the local node.",
+        "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
       ),
     );
     expect(tabsMount.querySelector("[role='tab']")).toBeNull();
@@ -999,6 +1360,136 @@ describe("Shell contribution workspace", () => {
     expect(field?.textContent).toContain("Durable spatial lifecycle evidence.");
     expect(canvas.isConnected).toBe(true);
     expect(field?.firstElementChild).toBe(canvas);
+  });
+
+  test("keeps many product tabs scrollable and opens session actions outside the scrollport", async () => {
+    const sessions = Array.from({ length: 8 }, (_, index) =>
+      numberedAgentSession(index + 1),
+    );
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: sessions.map((session) => session.summary),
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    bindAgenticView.mockImplementation(() =>
+      agenticViewOperationsForSessions(sessions),
+    );
+
+    const host = document.createElement("div");
+    const tabsMount = document.createElement("nav");
+    tabsMount.className = "product-toolbar-tabs";
+    document.body.append(tabsMount, host);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={agenticHost()}
+          compactControls
+          tabMount={tabsMount}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      tabsMount.remove();
+      host.remove();
+    });
+
+    await waitFor(() => tabsMount.querySelectorAll("[role='tab']").length === 8);
+    const tabList = tabsMount.querySelector<HTMLDivElement>(
+      ".workspace-tab-list",
+    );
+    if (tabList === null) throw new Error("Missing workspace tab scrollport.");
+    let scrollLeft = 0;
+    Object.defineProperties(tabList, {
+      clientWidth: { configurable: true, value: 320 },
+      scrollWidth: { configurable: true, value: 1_200 },
+      scrollLeft: {
+        configurable: true,
+        get: () => scrollLeft,
+        set: (value: number) => {
+          scrollLeft = value;
+        },
+      },
+    });
+    const scrollBy = vi.fn(({ left = 0 }: ScrollToOptions) => {
+      scrollLeft = Math.min(880, Math.max(0, scrollLeft + left));
+      tabList.dispatchEvent(new Event("scroll"));
+    });
+    Object.defineProperty(tabList, "scrollBy", {
+      configurable: true,
+      value: scrollBy,
+    });
+    window.dispatchEvent(new Event("resize"));
+
+    const backward = await waitForElement<HTMLButtonElement>(
+      tabsMount,
+      'button[aria-label="Scroll workspace tabs left"]',
+    );
+    const forward = await waitForElement<HTMLButtonElement>(
+      tabsMount,
+      'button[aria-label="Scroll workspace tabs right"]',
+    );
+    expect(tabList.contains(backward)).toBe(false);
+    expect(tabList.contains(forward)).toBe(false);
+    expect(backward.disabled).toBe(true);
+    expect(forward.disabled).toBe(false);
+
+    forward.click();
+    expect(scrollBy).toHaveBeenCalledWith(
+      expect.objectContaining({ left: expect.any(Number) }),
+    );
+    expect(backward.disabled).toBe(false);
+    scrollLeft = 880;
+    tabList.dispatchEvent(new Event("scroll"));
+    expect(forward.disabled).toBe(true);
+
+    const tabs = Array.from(
+      tabsMount.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+    );
+    const finalTab = tabs.at(-1);
+    if (finalTab === undefined) throw new Error("Missing final workspace tab.");
+    const reveal = vi.fn();
+    Object.defineProperty(finalTab, "scrollIntoView", {
+      configurable: true,
+      value: reveal,
+    });
+    tabs[0]?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    expect(finalTab.getAttribute("aria-selected")).toBe("true");
+    expect(reveal).toHaveBeenCalledWith(
+      expect.objectContaining({ block: "nearest", inline: "nearest" }),
+    );
+
+    const { trigger, panel } = openSessionOptions(tabsMount, 7);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.getAttribute("role")).toBe("menu");
+    expect(tabList.contains(panel)).toBe(false);
+    expect(document.body.contains(panel)).toBe(true);
+    const menuItems = Array.from(
+      panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    );
+    await waitFor(() => document.activeElement === menuItems[0]);
+    expect(menuItems[0]?.textContent?.trim()).toBe("Close");
+    menuItems[0]?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(document.activeElement?.textContent?.trim()).toBe("Rename");
+
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(document.body.contains(panel)).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
   });
 
   test("degrades retained semantic navigation on corpus-monitor loss and recovers only after a catalog fence", async () => {
@@ -1373,9 +1864,15 @@ describe("Shell contribution workspace", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const [request, setRequest] = createSignal<
-      { id: number; command: "toggle-spatial" | "toggle-safe-mode" } | undefined
+      | {
+          id: number;
+          command: "toggle-spatial" | "toggle-safe-mode" | "open-archive";
+        }
+      | undefined
     >();
     const states: Array<{
+      archiveDialogOpen: boolean;
+      archivedSessionCount: number;
       busy: boolean;
       safeMode: boolean;
       spatialEnabled: boolean;
@@ -1400,11 +1897,25 @@ describe("Shell contribution workspace", () => {
     expect(queryButton(host, "Enable spatial")).toBeUndefined();
     expect(queryButton(host, "Enter safe mode")).toBeUndefined();
 
-    setRequest({ id: 1, command: "toggle-spatial" });
+    setRequest({ id: 1, command: "open-archive" });
+    await waitFor(() =>
+      host.querySelector<HTMLDialogElement>(".workspace-archive-dialog")?.open,
+    );
+    expect(states.at(-1)).toMatchObject({
+      archiveDialogOpen: true,
+      archivedSessionCount: 0,
+    });
+    host
+      .querySelector<HTMLButtonElement>(
+        "button[aria-label='Close archived conversations']",
+      )
+      ?.click();
+
+    setRequest({ id: 2, command: "toggle-spatial" });
     await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
     expect(states.at(-1)).toMatchObject({ spatialEnabled: true, safeMode: false });
 
-    setRequest({ id: 2, command: "toggle-safe-mode" });
+    setRequest({ id: 3, command: "toggle-safe-mode" });
     await waitFor(() => host.textContent?.includes("Feature modules paused"));
     expect(states.at(-1)).toMatchObject({ spatialEnabled: false, safeMode: true });
   });
@@ -1424,8 +1935,11 @@ describe("Shell contribution workspace", () => {
     const composer = host.querySelector<HTMLElement>(".agentic-composer");
     const unavailable = queryButton(host, "Spatial unavailable");
     expect(unavailable?.disabled).toBe(true);
-    expect(unavailable?.getAttribute("aria-label")).toContain(
-      "3D spatial mode unavailable",
+    expect(unavailable?.getAttribute("aria-label")).toBe(
+      "Semantic 3D spatial perspective",
+    );
+    expect(unavailable?.getAttribute("data-ui-tooltip")).toBe(
+      "Semantic 3D spatial perspective",
     );
     expect(unavailable?.getAttribute("aria-pressed")).toBe("false");
     unavailable?.click();
@@ -1444,6 +1958,128 @@ describe("Shell contribution workspace", () => {
     expect(reader?.inert).not.toBe(true);
     expect(composer?.hidden).toBe(false);
     expect(composer?.inert).not.toBe(true);
+  });
+
+  test("keeps a background computer approval discoverable until its exact view is activated", async () => {
+    const base = spatialAgentSession();
+    const runningTurn: AgentSessionTurn = {
+      ...base.turns[0]!,
+      state: "running",
+      revision: 4,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    const runningSession: AgentSessionView = {
+      ...base,
+      summary: {
+        ...base.summary,
+        latestTurnState: "running",
+        activeTurnId: runningTurn.turnId,
+        activeTurnState: "running",
+        revision: 2,
+      },
+      turns: [runningTurn],
+    };
+    const foregroundSession = secondaryAgentSession();
+    const approval = deferred<
+      Awaited<
+        ReturnType<
+          NonNullable<
+            AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+          >
+        >
+      >
+    >();
+    const operations = agenticViewOperationsForSessions([
+      runningSession,
+      foregroundSession,
+    ]);
+    const getApproval = vi.fn<
+      NonNullable<
+        AgenticViewOperations["getAgentSessionComputerOperationApproval"]
+      >
+    >(({ sessionId }) =>
+      sessionId === runningSession.summary.sessionId
+        ? approval.promise
+        : Promise.resolve({ state: "none", operation: null }),
+    );
+    operations.getAgentSessionComputerOperationApproval = getApproval;
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [runningSession.summary, foregroundSession.summary],
+    }));
+    bindAgenticView.mockImplementation(() => operations);
+    window.history.replaceState(
+      {},
+      "",
+      `/?session=${runningSession.summary.sessionId}`,
+    );
+    const { host } = renderWorkspace(agenticHost());
+
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    await waitFor(() =>
+      getApproval.mock.calls.some(
+        ([request]) => request.sessionId === runningSession.summary.sessionId,
+      ),
+    );
+    const tabs = Array.from(
+      host.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+    );
+    const runningTab = tabs.find((tab) =>
+      tab.textContent?.includes(runningSession.summary.title),
+    );
+    const foregroundTab = tabs.find((tab) =>
+      tab.textContent?.includes(foregroundSession.summary.title),
+    );
+    if (runningTab === undefined || foregroundTab === undefined) {
+      throw new Error("Expected both durable workspace tabs.");
+    }
+    foregroundTab.focus();
+    foregroundTab.click();
+    await waitFor(() => foregroundTab.getAttribute("aria-selected") === "true");
+    const revealPendingTab = vi.fn();
+    Object.defineProperty(runningTab, "scrollIntoView", {
+      configurable: true,
+      value: revealPendingTab,
+    });
+
+    approval.resolve({
+      state: "pending",
+      operation: {
+        approvalId: "7aaaaaaa-0000-4000-8000-000000000007",
+        executable: "/usr/bin/env",
+        arguments: ["lp", "summary.pdf"],
+        cwd: "/tmp/branespace-work/outputs",
+        resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+        principalClass: "current_user",
+        fingerprint: "aaaaaaaaaaaaaaaa",
+        expiresAt: "2026-08-27T10:05:00Z",
+      },
+    });
+
+    await waitFor(() =>
+      runningTab.classList.contains("workspace-tab--attention"),
+    );
+    expect(runningTab.getAttribute("aria-label")).toContain("approval needed");
+    expect(runningTab.querySelector(".workspace-tab__attention")?.textContent)
+      .toBe("Approval");
+    expect(runningTab.textContent).not.toContain("/usr/bin/env");
+    expect(runningTab.getAttribute("aria-selected")).toBe("false");
+    expect(revealPendingTab).toHaveBeenCalledWith(
+      expect.objectContaining({ block: "nearest", inline: "nearest" }),
+    );
+    expect(document.activeElement).toBe(foregroundTab);
+
+    runningTab.click();
+    const panel = await waitForElement<HTMLElement>(
+      host,
+      '[role="tabpanel"]:not([hidden]) .agentic-operation-approval:not([hidden])',
+    );
+    await waitFor(() => document.activeElement === panel);
+    expect(panel.textContent).toContain('"/usr/bin/env" "lp" "summary.pdf"');
+    expect(runningTab.classList).toContain("workspace-tab--attention");
   });
 
   test("repeated spatial load and disposal does not recreate the Agentic view", async () => {
@@ -1474,17 +2110,74 @@ function agenticHost(): AgenticHostOperations {
   return { sessionWorkspace, bindAgenticView };
 }
 
+function installedViewDescriptor(): PluginViewTypeDescriptor {
+  return {
+    declaringPluginId: "ai.example.records",
+    pluginName: "Example records",
+    pluginVersion: "1.0.0",
+    viewTypeId: "example.records.view.v1",
+    title: "Example records",
+    description: "Browse local example records.",
+    declarationDigest: `sha256:${"a".repeat(64)}`,
+    manifestDigest: `sha256:${"b".repeat(64)}`,
+    activationLifecycleRevision: 7,
+    runtimeArtifactRevision: `sha256:${"c".repeat(64)}`,
+    assets: [
+      {
+        role: "script",
+        path: "web/example.js",
+        sizeBytes: 32,
+        contentDigest: `sha256:${"d".repeat(64)}`,
+      },
+    ],
+    recordAccess: [
+      {
+        recordTypeId: "example.record.v1",
+        declarationDigest: `sha256:${"e".repeat(64)}`,
+        operations: ["query", "read", "present_create"],
+      },
+    ],
+  };
+}
+
+function emptyDomainRecordOperations(): DomainRecordOperations {
+  return {
+    listDomainRecordTypes: vi.fn(async () => ({
+      schemaVersion: 1,
+      recordTypes: [],
+    })),
+    queryDomainRecords: vi.fn(),
+    readDomainRecord: vi.fn(),
+    createDomainRecord: vi.fn(),
+    replaceDomainRecord: vi.fn(),
+    tombstoneDomainRecord: vi.fn(),
+  } as unknown as DomainRecordOperations;
+}
+
 function renderWorkspace(
   agenticHost: AgenticHostOperations,
-  options: { spatialEnabledByDefault?: boolean } = {},
+  options: {
+    onArchiveDialogClose?: () => void;
+    spatialEnabledByDefault?: boolean;
+  } = {},
 ) {
   const host = document.createElement("div");
+  const [utilityRequest, setUtilityRequest] = createSignal<
+    | {
+        id: number;
+        command: "toggle-spatial" | "toggle-safe-mode" | "open-archive";
+      }
+    | undefined
+  >();
+  let utilityRequestId = 0;
   document.body.append(host);
   const disposeSolid = render(
     () => (
       <ShellCompositionWorkspace
         agenticHost={agenticHost}
+        onArchiveDialogClose={options.onArchiveDialogClose}
         spatialEnabledByDefault={options.spatialEnabledByDefault}
+        utilityRequest={utilityRequest()}
       />
     ),
     host,
@@ -1494,7 +2187,14 @@ function renderWorkspace(
     host.remove();
   };
   activeDisposers.push(dispose);
-  return { host, dispose };
+  return {
+    host,
+    dispose,
+    requestUtility(command: "toggle-spatial" | "toggle-safe-mode" | "open-archive") {
+      utilityRequestId += 1;
+      setUtilityRequest({ id: utilityRequestId, command });
+    },
+  };
 }
 
 function agenticViewOperations(): AgenticViewOperations {
@@ -1551,7 +2251,7 @@ function agenticViewOperations(): AgenticViewOperations {
           kind: "conversation_history",
           state: "active",
           authorityScopeSchemaId:
-            "agent.run.conversation_history_egress_authority_scope.v1",
+            "agent.run.conversation_context_egress_authority_scope.v2",
           authorityScopeDigest: `sha256:${"3".repeat(64)}`,
         },
       ],
@@ -1696,6 +2396,8 @@ function spatialAgentSession(): AgentSessionView {
         outputMessageId: "4aaaaaaa-0000-4000-8000-000000000004",
         outputTextBlocks: ["Durable spatial lifecycle evidence."],
         outputContentError: null,
+        outputArtifacts: [],
+        outputArtifactsError: null,
         agentRunInvocationId: "agent-invocation-spatial-1",
         jobId: "job-spatial-1",
         runId: "run-spatial-1",
@@ -1740,6 +2442,35 @@ function secondaryAgentSession(): AgentSessionView {
       jobId: "job-spatial-2",
       runId: "run-spatial-2",
       moveId: "move-spatial-2",
+    })),
+  };
+}
+
+function numberedAgentSession(index: number): AgentSessionView {
+  const base = spatialAgentSession();
+  const serial = index.toString(16).padStart(12, "0");
+  const sessionId = `10000000-0000-4000-8000-${serial}`;
+  const turnId = `20000000-0000-4000-8000-${serial}`;
+  return {
+    ...base,
+    summary: {
+      ...base.summary,
+      sessionId,
+      title: `Overflow conversation ${index}`,
+      latestTurnId: turnId,
+      revision: index,
+    },
+    turns: base.turns.map((turn) => ({
+      ...turn,
+      sessionId,
+      turnId,
+      submittedMessageId: `30000000-0000-4000-8000-${serial}`,
+      submittedTextBlocks: [`Overflow prompt ${index}.`],
+      outputMessageId: `40000000-0000-4000-8000-${serial}`,
+      outputTextBlocks: [`Overflow response ${index}.`],
+      jobId: `job-overflow-${index}`,
+      runId: `run-overflow-${index}`,
+      moveId: `move-overflow-${index}`,
     })),
   };
 }
@@ -1828,6 +2559,42 @@ function queryButton(root: ParentNode, label: string) {
   );
 }
 
+function viewMenuSummary(root: ParentNode): HTMLElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLElement>("summary")).find(
+    (summary) => summary.textContent?.replace(/\s+/gu, " ").trim() === "+ View",
+  );
+}
+
+function chooseViewType(root: ParentNode, title: string): void {
+  const summary = viewMenuSummary(root);
+  if (summary === undefined) throw new Error("Missing + View menu.");
+  summary.click();
+  const item = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[role='menuitem']"),
+  ).find((button) => button.querySelector("strong")?.textContent === title);
+  if (item === undefined) throw new Error(`Missing ${title} view type.`);
+  item.click();
+}
+
+function openSessionOptions(
+  root: ParentNode,
+  index = 0,
+): { trigger: HTMLButtonElement; panel: HTMLElement } {
+  const trigger = root.querySelectorAll<HTMLButtonElement>(
+    'button[aria-label^="Session options for "]',
+  )[index];
+  if (trigger === undefined) throw new Error(`Missing session menu ${index}.`);
+  trigger.click();
+  const label = trigger.getAttribute("aria-label");
+  const panel = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      ".workspace-tab-menu__items[role='menu']",
+    ),
+  ).find((candidate) => candidate.getAttribute("aria-label") === label);
+  if (panel === undefined) throw new Error(`Missing portaled session menu ${index}.`);
+  return { trigger, panel };
+}
+
 async function waitForElement<T extends Element>(
   root: ParentNode,
   selector: string,
@@ -1843,6 +2610,25 @@ function jsonResponse(value: unknown): Response {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+} {
+  let resolve: ((value: T) => void) | undefined;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return {
+    promise,
+    resolve(value) {
+      if (resolve === undefined) {
+        throw new Error("Deferred promise is unavailable.");
+      }
+      resolve(value);
+    },
+  };
 }
 
 async function waitUntilAborted(signal: AbortSignal): Promise<void> {

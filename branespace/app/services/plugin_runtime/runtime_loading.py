@@ -33,6 +33,9 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
 from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
+from branespace.kernel.domain.extensions.runtime_artifacts import (
+    validate_runtime_artifact_plugin_id,
+)
 from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceCompositeValidationError,
     ModelInferenceDownstreamProviderRequirementDescriptor,
@@ -110,9 +113,13 @@ def load_plugin_runtime_providers(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    included_plugin_ids: Iterable[str] | None = None,
 ) -> PluginRuntimeLoadingResult:
+    """Load activated runtimes, optionally narrowed by a host-owned pre-import set."""
+
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
+    included = _included_plugin_ids(included_plugin_ids)
     discovery = discover_source_plugins(source_roots)
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
     activation_statuses, activation_error = activation_statuses_for_home(app_home)
@@ -126,6 +133,10 @@ def load_plugin_runtime_providers(
         )
     else:
         activated_plugins = ()
+    if included is not None:
+        activated_plugins = tuple(
+            activated for activated in activated_plugins if activated.plugin_id in included
+        )
 
     active_plugins = tuple(
         active_plugin_descriptor_from_activated_manifest(activated)
@@ -136,6 +147,8 @@ def load_plugin_runtime_providers(
     contributions: list[RuntimeContribution] = []
 
     for source_record in discovery.records:
+        if included is not None and source_record.manifest.id not in included:
+            continue
         activated = activated_by_plugin_id.get(source_record.manifest.id)
         if activated is None:
             plugin_results.append(
@@ -228,6 +241,18 @@ def load_plugin_runtime_providers(
         if contribution.plugin_result.plugin_id in loaded_plugin_ids
         for resolver in contribution.model_provider_account_catalog_resolvers
     )
+    agent_tool_authorities = tuple(
+        authority
+        for result in plugin_results
+        if result.plugin_id in loaded_plugin_ids
+        for authority in result.agent_tool_authorities
+    )
+    agent_tool_provider_option_resolvers = tuple(
+        resolver
+        for result in plugin_results
+        if result.plugin_id in loaded_plugin_ids
+        for resolver in result.agent_tool_provider_option_resolvers
+    )
 
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
@@ -249,6 +274,8 @@ def load_plugin_runtime_providers(
         provider_contract_sidecars=provider_contract_sidecars,
         model_inference_authorities=model_inference_authorities,
         model_embedding_authorities=model_embedding_authorities,
+        agent_tool_authorities=agent_tool_authorities,
+        agent_tool_provider_option_resolvers=agent_tool_provider_option_resolvers,
         model_provider_option_resolvers=model_provider_option_resolvers,
         model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
         model_inference_downstream_requirements=model_inference_downstream_requirements,
@@ -268,6 +295,15 @@ def load_plugin_runtime_providers(
             for facet in result.agent_run_sequential_worker_facets
         ),
     )
+
+
+def _included_plugin_ids(plugin_ids: Iterable[str] | None) -> frozenset[str] | None:
+    if plugin_ids is None:
+        return None
+    if isinstance(plugin_ids, str | bytes):
+        raise ValueError("included plugin ids are invalid.")
+    values = tuple(plugin_ids)
+    return frozenset(validate_runtime_artifact_plugin_id(plugin_id) for plugin_id in values)
 
 
 def load_runtime_contribution(

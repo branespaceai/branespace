@@ -160,6 +160,7 @@ class SequentialModelMoveFacts:
         request = _host_authored_request(
             child=custody.child,
             text_inputs=layout.text_inputs,
+            artifact_inputs=custody.artifact_inputs,
             max_output_tokens=generation.get("max_output_tokens"),
         )
         prepared = _prepared_child_invocation(
@@ -560,7 +561,10 @@ class SequentialModelMoveFacts:
         if raw_result.invocation_state == "outcome_unknown":
             raise SequentialMoveOutcomeUnknown("sequential model provider outcome is uncertain.")
         result, terminal_reason = validate_model_result(raw_result)
-        state, response, _trace_state = _validated_provider_response(result=result)
+        state, response, _trace_state = _validated_provider_response(
+            result=result,
+            request_schema_id=self._event_context.request_schema_id,
+        )
         if state == "outcome_unknown":
             raise SequentialMoveOutcomeUnknown("sequential model provider outcome is uncertain.")
         if state == "response_invalid" and result.invocation_state != "response_invalid":

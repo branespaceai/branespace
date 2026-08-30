@@ -29,11 +29,7 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.substrate.branes import (
-    BraneValidationError,
-    RelationParticipant,
-    RelationTargetType,
-)
+from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 from branespace.kernel.services.branes.service import BraneRegistryService
@@ -44,13 +40,16 @@ from branespace.kernel.services.plugins.contract_catalog import (
 )
 
 from .dtos import ArtifactImportResult
+from .publication import (
+    CORE_ARTIFACT_BRANE_TYPE,
+    CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+    CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+    CORE_ARTIFACT_VERSION_BRANE_TYPE,
+    record_artifact_graph_in_current_transaction,
+)
 
 ARTIFACT_IMPORT_COMMAND = "kernel.artifacts.import"
 CORE_ARTIFACTS_PLUGIN_ID = "ai.branespace.core.artifacts"
-CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
-CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
-CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE = "core.artifact.has_version"
-CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.artifact.has_content_object"
 MAX_ARTIFACT_CONTENT_BYTES = 16 * 1024 * 1024
 MAX_ARTIFACT_DISPLAY_NAME_UTF8_BYTES = 255
 MAX_ARTIFACT_MEDIA_TYPE_ASCII_BYTES = 127
@@ -112,52 +111,10 @@ def import_artifact(
                 transactions=transactions,
             )
             with transactions.transaction() as scope:
-                artifact = registry.create_brane_in_current_transaction(
+                graph = record_artifact_graph_in_current_transaction(
+                    registry=registry,
                     scope=scope,
-                    brane_type=CORE_ARTIFACT_BRANE_TYPE,
-                    actor_id=actor_id,
-                )
-                version = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=CORE_ARTIFACT_VERSION_BRANE_TYPE,
-                    actor_id=actor_id,
-                )
-                artifact_version = registry.create_relation_in_current_transaction(
-                    scope=scope,
-                    relation_type=CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
-                    participants=(
-                        RelationParticipant(
-                            role="artifact",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=artifact.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="version",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=version.id,
-                            position=2,
-                        ),
-                    ),
-                    actor_id=actor_id,
-                )
-                version_content = registry.create_relation_in_current_transaction(
-                    scope=scope,
-                    relation_type=CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                    participants=(
-                        RelationParticipant(
-                            role="version",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=version.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="content",
-                            target_type=RelationTargetType.OBJECT,
-                            target_id=stored_object.object_id.value,
-                            position=2,
-                        ),
-                    ),
+                    stored_object=stored_object,
                     actor_id=actor_id,
                 )
     except _ARTIFACT_OPERATION_ERRORS:
@@ -167,12 +124,12 @@ def import_artifact(
         app_home=app_home,
         command_name=ARTIFACT_IMPORT_COMMAND,
         command_origin=normalized_origin,
-        artifact_id=artifact.id,
-        version_id=version.id,
+        artifact_id=graph.artifact.id,
+        version_id=graph.version.id,
         content_object_id=stored_object.object_id.value,
         content_size_bytes=stored_object.size_bytes,
-        artifact_version_relation_id=artifact_version.id,
-        version_content_relation_id=version_content.id,
+        artifact_version_relation_id=graph.artifact_version_relation.id,
+        version_content_relation_id=graph.version_content_relation.id,
         display_name=normalized_name,
         media_type=normalized_media_type,
     )

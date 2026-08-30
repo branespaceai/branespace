@@ -3,12 +3,13 @@ import { For, Show } from "solid-js";
 import type { ActivatedSettingsCatalog } from "../contracts/pluginSystem";
 import type { PluginSettingsSnapshot } from "../contracts/pluginSettings";
 import { PluginIcon } from "./SystemPluginsPanel";
-import { UiTooltip } from "./UiPrimitives";
+import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 interface SystemPluginSettingsPanelProps {
   authorityAvailable: boolean;
   catalog: ActivatedSettingsCatalog | undefined;
   catalogError: string | undefined;
+  catalogLoading: boolean;
   loading: boolean;
   saving: boolean;
   error: string | undefined;
@@ -74,42 +75,52 @@ export function SystemPluginSettingsPanel(
       <Show when={!props.authorityAvailable}>
         <SystemError message="Command authority is unavailable. Settings remain read-only until the Shell is launched from Core." />
       </Show>
+      <Show when={props.loading}>
+        <UiLoadingIndicator
+          class="system-empty"
+          label="Reading plugin settings from Core…"
+        />
+      </Show>
+      <Show when={!props.loading && props.catalogLoading}>
+        <UiLoadingIndicator
+          class="system-empty"
+          label="Refreshing activated settings schemas from Core…"
+          variant="linear"
+        />
+      </Show>
       <Show
         when={(props.catalog?.schemas.length ?? 0) > 0}
         fallback={
-          <p class="system-empty">
-            No activated plugin currently declares a settings schema.
-          </p>
+          <Show when={!props.loading && !props.catalogLoading}>
+            <p class="system-empty">
+              No activated plugin currently declares a settings schema.
+            </p>
+          </Show>
         }
       >
         <div class="settings-workbench">
           <nav class="settings-plugin-list" aria-label="Plugins with settings">
             <For each={props.catalog?.schemas ?? []}>
               {(schema) => (
-                <UiTooltip label={schema.pluginId}>
-                  {(descriptionId) => (
-                    <button
-                      class={
-                        props.selectedPluginId === schema.pluginId
-                          ? "settings-plugin-list__item settings-plugin-list__item--active"
-                          : "settings-plugin-list__item"
-                      }
-                      type="button"
-                      disabled={props.saving}
-                      aria-label={`${pluginDisplayName(schema.pluginId)} settings`}
-                      aria-describedby={descriptionId}
-                      aria-current={
-                        props.selectedPluginId === schema.pluginId
-                          ? "true"
-                          : undefined
-                      }
-                      onClick={() => props.onSelect(schema.pluginId)}
-                    >
-                      <PluginIcon pluginId={schema.pluginId} />
-                      <strong>{pluginDisplayName(schema.pluginId)}</strong>
-                    </button>
-                  )}
-                </UiTooltip>
+                <button
+                  class={
+                    props.selectedPluginId === schema.pluginId
+                      ? "settings-plugin-list__item settings-plugin-list__item--active"
+                      : "settings-plugin-list__item"
+                  }
+                  type="button"
+                  disabled={props.saving}
+                  aria-label={`${pluginDisplayName(schema.pluginId)} settings`}
+                  aria-current={
+                    props.selectedPluginId === schema.pluginId
+                      ? "true"
+                      : undefined
+                  }
+                  onClick={() => props.onSelect(schema.pluginId)}
+                >
+                  <PluginIcon pluginId={schema.pluginId} />
+                  <strong>{pluginDisplayName(schema.pluginId)}</strong>
+                </button>
               )}
             </For>
           </nav>
@@ -118,7 +129,16 @@ export function SystemPluginSettingsPanel(
             aria-label="Selected plugin settings"
           >
             <header class="settings-document__header">
-              <h4>{pluginDisplayName(props.selectedPluginId)}</h4>
+              <div class="settings-document__identity">
+                <h4>{pluginDisplayName(props.selectedPluginId)}</h4>
+                <Show when={props.selectedPluginId}>
+                  {(pluginId) => (
+                    <small class="settings-document__plugin-id">
+                      {pluginId()}
+                    </small>
+                  )}
+                </Show>
+              </div>
               <div
                 class="settings-document__controls"
                 aria-label="Settings document controls"

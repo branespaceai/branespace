@@ -23,6 +23,16 @@ from branespace.app.services.model_embedding_target_presets import (
     list_model_embedding_target_presets,
 )
 from branespace.app.services.plugin_management.lifecycle import PluginListEntry, list_plugins
+from branespace.app.services.plugin_management.settings import (
+    PluginSettingsQueryError,
+)
+from branespace.app.services.plugin_management.settings.commands import (
+    PluginSettingsContractResolutionError,
+)
+from branespace.app.services.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetQueryError,
+    list_sequential_agent_run_composition_presets,
+)
 
 from .dtos import (
     OnboardingDefaultSelectionResult,
@@ -34,10 +44,15 @@ from .dtos import (
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
+    LOCAL_MEMORY_PLUGIN_ID,
     ONBOARDING_FOUNDATIONS,
     ONBOARDING_PROVIDERS,
     RUNTIME_READINESS,
     OnboardingFoundationDefinition,
+)
+from .standard_memory_settings import (
+    StandardMemorySettingsState,
+    inspect_standard_memory_settings_currentness,
 )
 
 ONBOARDING_CONTRIBUTION_ID = "ai.branespace.shell.onboarding"
@@ -55,9 +70,10 @@ def inspect_onboarding(
     runtime_loaded_plugin_ids: Iterable[str] = (),
     executable_lookup: Callable[[str], str | None] = shutil.which,
 ) -> OnboardingResult:
+    roots = tuple(Path(root) for root in plugin_source_roots)
     plugin_result = list_plugins(
         home=home,
-        plugin_source_roots=plugin_source_roots,
+        plugin_source_roots=roots,
         runtime_loaded_plugin_ids=runtime_loaded_plugin_ids,
     )
     by_plugin_id = {entry.plugin_id: entry for entry in plugin_result.entries}
@@ -65,6 +81,17 @@ def inspect_onboarding(
         connections = list_connections(home=home).connections
         presets = list_agent_run_composition_presets(home=home, limit=1)
         embedding_presets = list_model_embedding_target_presets(home=home, limit=1)
+        sequential_presets = list_sequential_agent_run_composition_presets(
+            home=home,
+            limit=1,
+        )
+        memory_plugin = by_plugin_id.get(LOCAL_MEMORY_PLUGIN_ID)
+        memory_settings_state: StandardMemorySettingsState = "missing"
+        if memory_plugin is not None and memory_plugin.activated:
+            memory_settings_state = inspect_standard_memory_settings_currentness(
+                home=home,
+                plugin_source_roots=roots,
+            ).state
         default_inference = (
             None
             if presets.default is None
@@ -89,6 +116,9 @@ def inspect_onboarding(
         ConnectionQueryError,
         AgentRunCompositionPresetQueryError,
         ModelEmbeddingTargetPresetQueryError,
+        PluginSettingsContractResolutionError,
+        PluginSettingsQueryError,
+        SequentialAgentRunCompositionPresetQueryError,
     ) as exc:
         raise OnboardingQueryError("onboarding status is temporarily unavailable.") from exc
 
@@ -101,7 +131,7 @@ def inspect_onboarding(
         try:
             default = resolve_global_default_connection(
                 home=home,
-                plugin_source_roots=plugin_source_roots,
+                plugin_source_roots=roots,
                 connection_type_id=provider.connection_type_id,
             )
             default_available = default.available
@@ -146,6 +176,8 @@ def inspect_onboarding(
         activation_available=plugin_result.activation_error is None,
         default_inference=default_inference,
         default_embedding=default_embedding,
+        memory_settings_state=memory_settings_state,
+        has_default_sequential=sequential_presets.default is not None,
     )
     return OnboardingResult(
         schema_version=6,
@@ -175,6 +207,8 @@ def _onboarding_readiness(
     activation_available: bool,
     default_inference: OnboardingDefaultSelectionResult | None,
     default_embedding: OnboardingDefaultSelectionResult | None,
+    memory_settings_state: StandardMemorySettingsState,
+    has_default_sequential: bool,
 ) -> tuple[
     Literal["ready", "repair_required", "indeterminate"],
     tuple[OnboardingReadinessBlockerResult, ...],
@@ -211,6 +245,37 @@ def _onboarding_readiness(
             and not entry.runtime_loaded
         ):
             restart_required = True
+    blocked_plugin_ids = {blocker.plugin_id for blocker in blockers}
+    if LOCAL_MEMORY_PLUGIN_ID not in blocked_plugin_ids:
+        settings_blocker_code = {
+            "missing": "plugin_settings_missing",
+            "stale": "plugin_settings_release_stale",
+        }.get(memory_settings_state)
+        if settings_blocker_code is not None:
+            blockers.append(
+                OnboardingReadinessBlockerResult(
+                    plugin_id=LOCAL_MEMORY_PLUGIN_ID,
+                    phase="runtime",
+                    code=settings_blocker_code,
+                )
+            )
+    standard_runtime_plugin_ids = {
+        foundation.plugin_id
+        for foundation in ONBOARDING_FOUNDATIONS
+        if foundation.readiness_requirement == RUNTIME_READINESS
+    }
+    if (
+        not has_default_sequential
+        and memory_settings_state == "current"
+        and not blocked_plugin_ids.intersection(standard_runtime_plugin_ids)
+    ):
+        blockers.append(
+            OnboardingReadinessBlockerResult(
+                plugin_id=AGENT_PLUGIN_ID,
+                phase="runtime",
+                code="sequential_default_missing",
+            )
+        )
     return (
         "ready" if not blockers else "repair_required",
         tuple(blockers),

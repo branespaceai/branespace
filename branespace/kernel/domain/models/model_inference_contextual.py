@@ -114,7 +114,7 @@ def validate_contextual_model_infer_request_payload(payload: Any) -> Mapping[str
                 raise ContextualModelInferenceContractValidationError(
                     "request text block fields are invalid."
                 )
-            _non_empty_text(block["text"], "request text block")
+            _non_empty_free_text(block["text"], "request text block")
             has_text = True
             continue
         if block_type != "artifact" or set(block) != _ARTIFACT_BLOCK_FIELDS:
@@ -230,6 +230,16 @@ def _bounded_text(value: Any, field_name: str, maximum_bytes: int) -> str:
     if len(result.encode("utf-8")) > maximum_bytes:
         raise ContextualModelInferenceContractValidationError(f"{field_name} is too long.")
     return result
+
+
+def _non_empty_free_text(value: Any, field_name: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+    ):
+        raise ContextualModelInferenceContractValidationError(f"{field_name} is invalid.")
+    return value
 
 
 def _non_empty_text(value: Any, field_name: str) -> str:

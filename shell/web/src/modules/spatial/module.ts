@@ -4,6 +4,7 @@ import type {
   FrontendContributionModule,
   FrontendModuleRuntime,
 } from "../../composition/contracts";
+import { setUiTooltip } from "../../host/tooltipOverlay";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
@@ -15,8 +16,14 @@ import {
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
+  type SpatialSemanticRecordNeighborhood,
+  type SpatialSemanticRecordNode,
+  type SpatialSemanticRecordOperations,
 } from "../../contracts/spatial";
+import type { DomainRecordOperations } from "../../contracts/domainRecords";
 import "./spatial.css";
+import "./domain-records.css";
+import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 import {
   mountThreeSpatialRenderer,
   type SpatialRendererInteraction,
@@ -45,10 +52,27 @@ const MAX_SUMMARY_LENGTH = 280;
 const MAX_NEIGHBORHOOD_FOCUS_NODES = 16;
 const MAX_NEIGHBORHOOD_NODES = 40;
 const MAX_NEIGHBORHOOD_EDGES = 24;
+const MAX_DOMAIN_RECORD_NEIGHBORS = 12;
+const DOMAIN_RECORD_QUERY_DEADLINE_MS = 8_500;
+const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 
-export function createSpatialModule(): FrontendContributionModule {
+interface SpatialModuleOptions {
+  readonly domainRecords?: () => DomainRecordOperations | undefined;
+  readonly semanticRecords?: () => SpatialSemanticRecordOperations | undefined;
+  readonly catalogRevision?: () => number;
+}
+
+interface DomainRecordSpatialTarget {
+  readonly id: string;
+  readonly node: SpatialSemanticRecordNode;
+  readonly typeLabel: string;
+}
+
+export function createSpatialModule(
+  options: SpatialModuleOptions = {},
+): FrontendContributionModule {
   return {
     apiVersion: 1,
     activate(context): FrontendModuleRuntime {
@@ -62,6 +86,7 @@ export function createSpatialModule(): FrontendContributionModule {
             container,
             surface,
             extensionContext,
+            options,
           );
           controller.mount();
           return controller;
@@ -95,8 +120,16 @@ class SpatialFallbackController implements Disposable {
   readonly #root = element("section", "spatial-enhancement");
   readonly #atmosphere = element("div", "spatial-atmosphere");
   readonly #toolbar = element("div", "spatial-toolbar");
-  readonly #heading = element("h3", "spatial-heading", "Semantic space");
+  readonly #heading = element(
+    "h3",
+    "spatial-heading",
+    SPATIAL_PERSPECTIVE_LABEL,
+  );
   readonly #mode = button("Enter spatial", "spatial-control spatial-control--primary");
+  readonly #rendererLoading = loadingIndicator(
+    "Checking 3D spatial mode availability…",
+    "spatial-renderer-loading",
+  );
   readonly #layout = button("Layout: helix", "spatial-control");
   readonly #rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
   readonly #rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
@@ -134,11 +167,22 @@ class SpatialFallbackController implements Disposable {
   readonly #itemById = new Map<string, SpatialSemanticItem>();
   readonly #cardById = new Map<string, HTMLButtonElement>();
   readonly #readerSemanticCardById = new Map<string, HTMLButtonElement>();
+  readonly #readerDomainRecordCardById = new Map<string, HTMLButtonElement>();
   readonly #relatedButtonById = new Map<string, HTMLButtonElement>();
+  readonly #relatedDomainRecordButtonById = new Map<string, HTMLButtonElement>();
   readonly #satelliteById = new Map<string, SpatialSemanticNeighborhoodNode>();
+  readonly #domainRecordTargetById = new Map<string, DomainRecordSpatialTarget>();
   #items: readonly SpatialSemanticItem[] = [];
   #neighborhood: SpatialSemanticNeighborhood | null = null;
   #neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
+  #domainRecordNeighborhood: SpatialSemanticRecordNeighborhood | null = null;
+  #domainRecordFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
+  #domainRecordQueryKey: string | undefined;
+  #domainRecordQuerySequence = 0;
+  #domainRecordRequest: AbortController | undefined;
+  #domainRecordHost: DomainRecordPresentationHost | undefined;
+  #domainRecordCatalogRevision: number | undefined;
+  #domainRecordCatalogRefresh: Promise<void> | undefined;
   #layoutMode: SpatialLayout = "helix";
   #fullSpatial = false;
   #selectedId: string | undefined;
@@ -163,6 +207,7 @@ class SpatialFallbackController implements Disposable {
     readonly container: HTMLElement,
     readonly surface: AgenticSpatialSurfaceV1,
     readonly context: ExtensionMountContext<AgenticSpatialSurfaceV1>,
+    readonly options: SpatialModuleOptions,
   ) {
     this.#reducedMotion = typeof window === "undefined"
       ? undefined
@@ -177,6 +222,8 @@ class SpatialFallbackController implements Disposable {
     }
     this.#root.setAttribute("aria-label", "Spatial presentation enhancement");
     this.#heading.tabIndex = -1;
+    this.#mode.setAttribute("aria-label", SPATIAL_PERSPECTIVE_LABEL);
+    setUiTooltip(this.#mode, SPATIAL_PERSPECTIVE_LABEL);
     this.updateModeControl(false);
     this.#layout.hidden = true;
     this.#rotateLeft.hidden = true;
@@ -186,6 +233,7 @@ class SpatialFallbackController implements Disposable {
     this.#toolbar.append(
       this.#heading,
       this.#mode,
+      this.#rendererLoading,
       this.#layout,
       this.#rotateLeft,
       this.#rotateRight,
@@ -196,8 +244,9 @@ class SpatialFallbackController implements Disposable {
     this.#field.setAttribute("aria-label", "Semantic cards");
     this.#readerSemanticLayer.setAttribute(
       "aria-label",
-      "Related semantic conversations",
+      "Semantic neighborhood",
     );
+    this.#readerSemanticLayer.setAttribute("role", "region");
     this.#readerSemanticLayer.hidden = true;
     this.#field.append(this.#readerSemanticLayer);
     this.#inspector.hidden = true;
@@ -221,6 +270,13 @@ class SpatialFallbackController implements Disposable {
       this.#live,
     );
     this.container.append(this.#root);
+    this.#domainRecordHost = new DomainRecordPresentationHost({
+      toolbar: this.#toolbar,
+      overlayOwner: this.#root,
+      operations: () => this.options.domainRecords?.(),
+      onRecordsChanged: () => this.invalidateDomainRecordProjection(),
+    });
+    this.ensureDomainRecordCatalog();
     void mountThreeSpatialRenderer(this.#field, {
       onSatelliteHover: (satelliteId) => this.previewSatellite(satelliteId),
       onSatelliteSelect: ({ satelliteId }) =>
@@ -229,7 +285,11 @@ class SpatialFallbackController implements Disposable {
       onSemanticProjectionStatus: ({ omittedSatelliteIds }) => {
         if (this.#disposed) return;
         this.#gpuOmittedSemanticIds = new Set(
-          omittedSatelliteIds.filter((id) => this.#satelliteById.has(id)),
+          omittedSatelliteIds.filter(
+            (id) =>
+              this.#satelliteById.has(id) ||
+              this.#domainRecordTargetById.has(id),
+          ),
         );
         if (this.#fullSpatial && this.#gpuOmittedSemanticIds.size > 0) {
           this.exitFullSpatial(false);
@@ -353,6 +413,10 @@ class SpatialFallbackController implements Disposable {
       this.#onReducedMotionChange,
     );
     this.#abort.abort();
+    this.#domainRecordRequest?.abort();
+    this.#domainRecordRequest = undefined;
+    this.#domainRecordHost?.dispose();
+    this.#domainRecordHost = undefined;
     this.#surfaceSubscription.dispose();
     this.#resizeObserver?.disconnect();
     this.#threeRenderer?.dispose();
@@ -363,7 +427,10 @@ class SpatialFallbackController implements Disposable {
     this.#itemById.clear();
     this.#cardById.clear();
     this.#readerSemanticCardById.clear();
+    this.#readerDomainRecordCardById.clear();
     this.#relatedButtonById.clear();
+    this.#relatedDomainRecordButtonById.clear();
+    this.#domainRecordTargetById.clear();
     this.#gpuOmittedSemanticIds.clear();
     this.#root.remove();
   }
@@ -394,6 +461,7 @@ class SpatialFallbackController implements Disposable {
       this.#neighborhoodFreshness = "unavailable";
     }
     this.#root.dataset.semanticProjectionState = this.#neighborhoodFreshness;
+    this.#root.dataset.domainRecordProjectionState = this.#domainRecordFreshness;
     this.#itemById.clear();
     for (const item of items) {
       this.#itemById.set(item.id, item);
@@ -406,17 +474,16 @@ class SpatialFallbackController implements Disposable {
       this.#hoveredId = undefined;
     }
     this.rebuildSatelliteIndex();
+    this.rebuildDomainRecordIndex();
     if (
       this.#selectedSatelliteId !== undefined &&
-      (!this.#satelliteById.has(this.#selectedSatelliteId) ||
-        this.#neighborhoodFreshness !== "current")
+      !this.satelliteIsCurrent(this.#selectedSatelliteId)
     ) {
       this.#selectedSatelliteId = undefined;
     }
     if (
       this.#hoveredSatelliteId !== undefined &&
-      (!this.#satelliteById.has(this.#hoveredSatelliteId) ||
-        this.#neighborhoodFreshness !== "current")
+      !this.satelliteIsCurrent(this.#hoveredSatelliteId)
     ) {
       this.#hoveredSatelliteId = undefined;
     }
@@ -427,6 +494,7 @@ class SpatialFallbackController implements Disposable {
     this.updateStatus();
     this.announceNeighborhoodFreshness(previousFreshness);
     this.scheduleLayout();
+    this.ensureDomainRecordCatalog();
   }
 
   private observeReaderGeometry(): void {
@@ -465,6 +533,176 @@ class SpatialFallbackController implements Disposable {
     }
   }
 
+  private ensureDomainRecordCatalog(): void {
+    if (this.#disposed) return;
+    const operations = this.options.domainRecords?.();
+    const revision = this.options.catalogRevision?.() ?? 0;
+    if (operations === undefined) {
+      this.#domainRecordCatalogRevision = undefined;
+      this.#domainRecordCatalogRefresh = undefined;
+      this.#domainRecordHost?.releaseCatalog();
+      this.clearDomainRecordProjection();
+      return;
+    }
+    if (
+      this.#domainRecordCatalogRevision === revision ||
+      this.#domainRecordCatalogRefresh !== undefined
+    ) {
+      if (this.#domainRecordHost?.catalog() !== undefined) {
+        this.refreshDomainRecordProjection();
+      }
+      return;
+    }
+    this.#domainRecordCatalogRevision = revision;
+    const refresh = this.#domainRecordHost?.refreshCatalog() ?? Promise.resolve();
+    this.#domainRecordCatalogRefresh = refresh;
+    void refresh.finally(() => {
+      if (this.#domainRecordCatalogRefresh !== refresh || this.#disposed) return;
+      this.#domainRecordCatalogRefresh = undefined;
+      this.#domainRecordQueryKey = undefined;
+      this.rebuildDomainRecordIndex();
+      this.rebuildCards();
+      this.refreshDomainRecordProjection();
+    });
+  }
+
+  private invalidateDomainRecordProjection(): void {
+    this.#domainRecordQueryKey = undefined;
+    this.refreshDomainRecordProjection();
+  }
+
+  private clearDomainRecordProjection(): void {
+    this.#domainRecordQuerySequence += 1;
+    this.#domainRecordRequest?.abort();
+    this.#domainRecordRequest = undefined;
+    if (
+      this.#domainRecordNeighborhood === null &&
+      this.#domainRecordFreshness === "unavailable" &&
+      this.#domainRecordTargetById.size === 0
+    ) return;
+    this.#domainRecordNeighborhood = null;
+    this.#domainRecordFreshness = "unavailable";
+    this.#domainRecordQueryKey = undefined;
+    this.rebuildDomainRecordIndex();
+    this.rebuildCards();
+    this.renderInspector();
+    this.syncRendererProjection();
+    this.syncRendererInteraction();
+    this.updateStatus();
+    this.scheduleLayout();
+  }
+
+  private refreshDomainRecordProjection(): void {
+    const operations = this.options.semanticRecords?.();
+    const focus = this.surface.getSemanticFocus?.();
+    const catalog = this.#domainRecordHost?.catalog();
+    if (
+      operations === undefined ||
+      focus === undefined ||
+      catalog === undefined ||
+      this.#disposed
+    ) {
+      this.clearDomainRecordProjection();
+      return;
+    }
+    const catalogFence = catalog.recordTypes
+      .map((item) => `${item.recordTypeId}:${item.declarationDigest}`)
+      .sort()
+      .join("|");
+    const queryKey = `${focus.sessionId}:${focus.turnId ?? ""}:${catalogFence}`;
+    if (queryKey === this.#domainRecordQueryKey) return;
+    this.#domainRecordQueryKey = queryKey;
+    this.#domainRecordFreshness = "refreshing";
+    this.#root.dataset.domainRecordProjectionState = "refreshing";
+    const sequence = ++this.#domainRecordQuerySequence;
+    this.#domainRecordRequest?.abort();
+    const request = new AbortController();
+    this.#domainRecordRequest = request;
+    const timeout = window.setTimeout(
+      () => request.abort(),
+      DOMAIN_RECORD_QUERY_DEADLINE_MS,
+    );
+    void operations.querySpatialSemanticRecordNeighborhood({
+      focusSessionId: focus.sessionId,
+      ...(focus.turnId === undefined ? {} : { focusTurnId: focus.turnId }),
+      maxNeighbors: MAX_DOMAIN_RECORD_NEIGHBORS,
+      signal: request.signal,
+    }).then((projection) => {
+      if (
+        this.#disposed ||
+        request.signal.aborted ||
+        sequence !== this.#domainRecordQuerySequence ||
+        operations !== this.options.semanticRecords?.()
+      ) return;
+      this.#domainRecordNeighborhood = projection;
+      this.#domainRecordFreshness = "current";
+      this.refresh();
+    }).catch(() => {
+      if (
+        this.#disposed ||
+        sequence !== this.#domainRecordQuerySequence
+      ) return;
+      // One bounded read only. Preserve a previous result as visibly stale;
+      // the same focus key is not retried automatically.
+      this.#domainRecordFreshness = this.#domainRecordNeighborhood === null
+        ? "unavailable"
+        : "degraded";
+      this.refresh();
+    }).finally(() => {
+      window.clearTimeout(timeout);
+      if (this.#domainRecordRequest === request) {
+        this.#domainRecordRequest = undefined;
+      }
+    });
+  }
+
+  private rebuildDomainRecordIndex(): void {
+    this.#domainRecordTargetById.clear();
+    const neighborhood = this.#domainRecordNeighborhood;
+    const host = this.#domainRecordHost;
+    if (neighborhood === null || host === undefined) return;
+    const primaryBraneIds = new Set(
+      this.#items
+        .map((item) => item.braneId)
+        .filter((braneId): braneId is string => braneId !== undefined),
+    );
+    const related = new Set(
+      neighborhood.edges
+        .filter((edge) => primaryBraneIds.has(edge.sourceBraneId))
+        .map((edge) => domainRecordTargetIdentity(
+          edge.targetRecordTypeId,
+          edge.targetRecordId,
+          edge.targetRevision,
+        )),
+    );
+    for (const node of neighborhood.records) {
+      const identity = domainRecordTargetIdentity(
+        node.recordTypeId,
+        node.recordId,
+        node.revision,
+      );
+      const recordType = host.recordType(node.recordTypeId);
+      const read = recordType?.presentations.find(
+        (candidate) => candidate.operation === "read",
+      );
+      if (!related.has(identity) || recordType === undefined || read === undefined) {
+        continue;
+      }
+      this.#domainRecordTargetById.set(identity, {
+        id: identity,
+        node,
+        typeLabel: read.title,
+      });
+    }
+  }
+
+  private satelliteIsCurrent(id: string): boolean {
+    return (
+      (this.#satelliteById.has(id) && this.#neighborhoodFreshness === "current") ||
+      (this.#domainRecordTargetById.has(id) && this.#domainRecordFreshness === "current")
+    );
+  }
+
   private rebuildCards(): void {
     const retainedIds = new Set(this.#items.map((item) => item.id));
     for (const [itemId, card] of this.#cardById) {
@@ -473,7 +711,6 @@ class SpatialFallbackController implements Disposable {
         this.#cardById.delete(itemId);
       }
     }
-    this.updateRelatedControl();
     this.#items.forEach((item, index) => {
       let card = this.#cardById.get(item.id);
       if (card === undefined) {
@@ -542,6 +779,110 @@ class SpatialFallbackController implements Disposable {
       relatedCursor = alternative.nextSibling;
     }
     this.rebuildReaderSemanticCards();
+    this.rebuildDomainRecordCards();
+    this.updateRelatedControl();
+  }
+
+  private rebuildDomainRecordCards(): void {
+    const retainedIds = new Set(this.#domainRecordTargetById.keys());
+    for (const [identity, card] of this.#readerDomainRecordCardById) {
+      if (retainedIds.has(identity)) continue;
+      card.remove();
+      this.#readerDomainRecordCardById.delete(identity);
+    }
+    for (const [identity, control] of this.#relatedDomainRecordButtonById) {
+      if (retainedIds.has(identity)) continue;
+      control.remove();
+      this.#relatedDomainRecordButtonById.delete(identity);
+    }
+    for (const target of this.#domainRecordTargetById.values()) {
+      let card = this.#readerDomainRecordCardById.get(target.id);
+      if (card === undefined) {
+        card = button("", "spatial-reader-semantic-card spatial-reader-domain-record-card");
+        card.append(
+          element("span", "spatial-reader-semantic-card__type"),
+          element("strong", "spatial-reader-semantic-card__title"),
+          element("span", "spatial-reader-semantic-card__summary"),
+          semanticCardDetails(),
+        );
+        card.addEventListener("mouseenter", () => {
+          this.setReaderClusterExpanded(card?.dataset.spatialAnchorId);
+          this.previewSatellite(target.id);
+        }, { signal: this.#abort.signal });
+        card.addEventListener("mouseleave", (event) => {
+          if (
+            this.readerAnchorForTarget(event.relatedTarget) ===
+              card?.dataset.spatialAnchorId
+          ) return;
+          this.setReaderClusterExpanded();
+          this.previewSatellite(undefined);
+        }, { signal: this.#abort.signal });
+        card.addEventListener("focus", () => {
+          this.setReaderClusterExpanded(card?.dataset.spatialAnchorId);
+          this.previewSatellite(target.id);
+        }, { signal: this.#abort.signal });
+        card.addEventListener("blur", (event) => {
+          if (
+            this.readerAnchorForTarget(event.relatedTarget) ===
+              card?.dataset.spatialAnchorId
+          ) return;
+          this.setReaderClusterExpanded();
+          this.previewSatellite(undefined);
+        }, { signal: this.#abort.signal });
+        card.addEventListener(
+          "click",
+          () => void this.selectDomainRecord(target.id, card),
+          { signal: this.#abort.signal },
+        );
+        this.#readerDomainRecordCardById.set(target.id, card);
+        this.#readerSemanticLayer.append(card);
+      }
+      card.hidden = true;
+      card.dataset.spatialDomainRecordId = target.node.recordId;
+      card.dataset.spatialDomainRecordTypeId = target.node.recordTypeId;
+      card.dataset.spatialRole = "neutral";
+      card.disabled = this.#domainRecordFreshness !== "current";
+      requireElementPart(
+        card,
+        ".spatial-reader-semantic-card__type",
+      ).textContent = target.typeLabel;
+      requireElementPart(
+        card,
+        ".spatial-reader-semantic-card__title",
+      ).textContent = target.node.label;
+      requireElementPart(
+        card,
+        ".spatial-reader-semantic-card__summary",
+      ).textContent = target.node.summary;
+      const provider = semanticProviderLabel(
+        this.#domainRecordNeighborhood?.providerPluginId ?? "Core",
+      );
+      setSemanticCardDetail(card, "role", "record");
+      setSemanticCardDetail(card, "session", `r${target.node.revision}`);
+      setSemanticCardDetail(card, "provider", provider);
+      card.setAttribute(
+        "aria-label",
+        `Open record: ${target.node.label}. ${target.typeLabel}; revision ` +
+          `${target.node.revision}; provider ${provider}.`,
+      );
+
+      let alternative = this.#relatedDomainRecordButtonById.get(target.id);
+      if (alternative === undefined) {
+        alternative = button("", "spatial-alternative__item");
+        alternative.append(element("strong"), element("span"));
+        alternative.addEventListener(
+          "click",
+          () => void this.selectDomainRecord(target.id, alternative),
+          { signal: this.#abort.signal },
+        );
+        this.#relatedDomainRecordButtonById.set(target.id, alternative);
+      }
+      requireElementPart(alternative, "strong").textContent = target.node.label;
+      requireElementPart(alternative, "span").textContent = target.node.summary;
+      alternative.setAttribute("aria-label", `Open record: ${target.node.label}`);
+      alternative.disabled = this.#domainRecordFreshness !== "current";
+      this.#alternativeList.append(alternative);
+    }
   }
 
   private rebuildReaderSemanticCards(): void {
@@ -644,32 +985,56 @@ class SpatialFallbackController implements Disposable {
   }
 
   private updateRelatedControl(): void {
-    const relatedCount = this.#satelliteById.size;
+    const relatedCount =
+      this.#satelliteById.size + this.#domainRecordTargetById.size;
     this.#alternative.hidden = relatedCount === 0;
     if (relatedCount === 0) {
       this.#alternative.open = false;
     }
     this.#alternativeCount.textContent = String(relatedCount);
-    this.#alternative.dataset.projectionState = this.#neighborhoodFreshness;
+    const freshness = this.combinedSemanticFreshness();
+    const relatedKind = this.#domainRecordTargetById.size > 0
+      ? "semantic object"
+      : "semantic conversation";
+    const pausedAction = this.#domainRecordTargetById.size > 0
+      ? "actions paused"
+      : "navigation paused";
+    this.#alternative.dataset.projectionState = freshness;
     this.#alternativeLabel.textContent =
-      this.#neighborhoodFreshness === "current"
+      freshness === "current"
         ? "Related"
-        : this.#neighborhoodFreshness === "refreshing"
+        : freshness === "refreshing"
           ? "Related · updating"
           : "Related · stale";
     this.#alternativeSummary.setAttribute(
       "aria-label",
-      this.#neighborhoodFreshness === "current"
-        ? `Related semantic conversation${relatedCount === 1 ? "" : "s"}, ${relatedCount}`
-        : this.#neighborhoodFreshness === "refreshing"
-          ? `Related semantic conversations updating, ${relatedCount} stale result${relatedCount === 1 ? "" : "s"}; navigation paused`
-          : `Related semantic conversations stale, ${relatedCount} result${relatedCount === 1 ? "" : "s"}; navigation paused`,
+      freshness === "current"
+        ? `Related ${relatedKind}${relatedCount === 1 ? "" : "s"}, ${relatedCount}`
+        : freshness === "refreshing"
+          ? `Related ${relatedKind}s updating, ${relatedCount} stale result${relatedCount === 1 ? "" : "s"}; ${pausedAction}`
+          : `Related ${relatedKind}s stale, ${relatedCount} result${relatedCount === 1 ? "" : "s"}; ${pausedAction}`,
     );
     this.updateReaderNavigationMode();
   }
 
   private updateReaderNavigationMode(): void {
     this.#root.dataset.readerSemanticNavigation = "semantic-cards";
+  }
+
+  private combinedSemanticFreshness(): SpatialSemanticNeighborhoodFreshness {
+    if (
+      this.#neighborhoodFreshness === "refreshing" ||
+      this.#domainRecordFreshness === "refreshing"
+    ) return "refreshing";
+    if (
+      this.#neighborhoodFreshness === "degraded" ||
+      this.#domainRecordFreshness === "degraded"
+    ) return "degraded";
+    if (
+      this.#neighborhoodFreshness === "current" ||
+      this.#domainRecordFreshness === "current"
+    ) return "current";
+    return "unavailable";
   }
 
   private readerAnchorForTarget(target: EventTarget | null): string | undefined {
@@ -680,7 +1045,10 @@ class SpatialFallbackController implements Disposable {
   }
 
   private setReaderClusterExpanded(anchorId?: string): void {
-    for (const card of this.#readerSemanticCardById.values()) {
+    for (const card of [
+      ...this.#readerSemanticCardById.values(),
+      ...this.#readerDomainRecordCardById.values(),
+    ]) {
       card.dataset.spatialClusterExpanded = String(
         anchorId !== undefined && card.dataset.spatialAnchorId === anchorId,
       );
@@ -765,18 +1133,33 @@ class SpatialFallbackController implements Disposable {
     // Retain an invalidated projection only in the explicitly stale Related
     // list. Semantic particles are eligible presentation targets only while
     // the exact Core projection is current.
-    const satellites: SpatialRendererSatellite[] =
-      this.#neighborhoodFreshness === "current"
-        ? [...this.#satelliteById.values()].map((node) => ({
+    const satellites: SpatialRendererSatellite[] = [];
+    if (this.#neighborhoodFreshness === "current") {
+      satellites.push(...[...this.#satelliteById.values()].map((node) => ({
             id: node.braneId,
             type:
               node.role === "user" ? "Related question" : "Related response",
             title: node.title,
             summary: node.summary,
+            role: node.role,
             accent: accentForRole(node.role),
             sessionId: node.sessionId,
-          }))
-        : [];
+            readerElement: this.#readerSemanticCardById.get(node.braneId),
+          })));
+    }
+    if (this.#domainRecordFreshness === "current") {
+      satellites.push(...[...this.#domainRecordTargetById.values()].map(
+        (target) => ({
+          id: target.id,
+          type: target.typeLabel,
+          title: target.node.label,
+          summary: target.node.summary,
+          role: "neutral" as const,
+          accent: accentForRole("neutral"),
+          readerElement: this.#readerDomainRecordCardById.get(target.id),
+        }),
+      ));
+    }
     const relations: SpatialRendererRelation[] = [];
     for (
       const edge of this.#neighborhoodFreshness === "current"
@@ -794,6 +1177,27 @@ class SpatialFallbackController implements Disposable {
           similarity: edge.score,
           rank: edge.rank,
         });
+      }
+    }
+    if (this.#domainRecordFreshness === "current") {
+      for (const edge of this.#domainRecordNeighborhood?.edges ?? []) {
+        const sourcePrimary = primaryIdByBraneId.get(edge.sourceBraneId);
+        const targetIdentity = domainRecordTargetIdentity(
+          edge.targetRecordTypeId,
+          edge.targetRecordId,
+          edge.targetRevision,
+        );
+        if (
+          sourcePrimary !== undefined &&
+          this.#domainRecordTargetById.has(targetIdentity)
+        ) {
+          relations.push({
+            anchorId: sourcePrimary,
+            satelliteId: targetIdentity,
+            similarity: edge.score,
+            rank: edge.rank,
+          });
+        }
       }
     }
     const projection: SpatialRendererProjection = {
@@ -818,12 +1222,13 @@ class SpatialFallbackController implements Disposable {
   }
 
   private previewSatellite(satelliteId: string | undefined): void {
-    if (this.#neighborhoodFreshness !== "current") {
+    if (satelliteId !== undefined && !this.satelliteIsCurrent(satelliteId)) {
       satelliteId = undefined;
     }
     if (
       satelliteId !== undefined &&
-      !this.#satelliteById.has(satelliteId)
+      !this.#satelliteById.has(satelliteId) &&
+      !this.#domainRecordTargetById.has(satelliteId)
     ) {
       return;
     }
@@ -839,6 +1244,13 @@ class SpatialFallbackController implements Disposable {
   }
 
   private async selectSatellite(satelliteId: string): Promise<void> {
+    if (this.#domainRecordTargetById.has(satelliteId)) {
+      await this.selectDomainRecord(
+        satelliteId,
+        this.#readerDomainRecordCardById.get(satelliteId),
+      );
+      return;
+    }
     if (this.#neighborhoodFreshness !== "current") {
       this.announce("Related conversations are stale; navigation is paused.");
       return;
@@ -876,6 +1288,38 @@ class SpatialFallbackController implements Disposable {
         ? `Opened related session: ${node.title}.`
         : `Could not open the exact related message: ${node.title}.`,
     );
+  }
+
+  private async selectDomainRecord(
+    identity: string,
+    trigger?: HTMLElement,
+  ): Promise<void> {
+    if (this.#domainRecordFreshness !== "current") {
+      this.announce("Related records are stale; record actions are paused.");
+      return;
+    }
+    const target = this.#domainRecordTargetById.get(identity);
+    const host = this.#domainRecordHost;
+    if (target === undefined || host === undefined) return;
+    this.#selectedId = undefined;
+    this.#selectedSatelliteId = identity;
+    this.renderInspector();
+    this.updateCardStates();
+    this.syncRendererInteraction();
+    this.#threeRenderer?.focus(identity);
+    this.#alternative.open = false;
+    const opened = await host.openRecord(
+      target.node.recordTypeId,
+      target.node.recordId,
+      trigger,
+    );
+    if (!this.#disposed) {
+      this.announce(
+        opened
+          ? `Opened record: ${target.node.label}.`
+          : `Could not open the current record: ${target.node.label}.`,
+      );
+    }
   }
 
   private toggleMode(): void {
@@ -926,7 +1370,13 @@ class SpatialFallbackController implements Disposable {
       composerAriaHidden: this.surface.composerRoot.getAttribute("aria-hidden"),
       focused,
     };
+    renderer.captureReaderTransition();
     this.#fullSpatial = true;
+    this.#root.classList.add("spatial-enhancement--full");
+    // The full scene owns a different viewport from the reader grid. Resize
+    // synchronously while the measured reader elements still exist so both
+    // layers begin in one coordinate system on the first animation frame.
+    renderer.resize();
     this.hideReaderSemanticFallback();
     this.surface.readerRoot.hidden = true;
     this.surface.readerRoot.inert = true;
@@ -934,9 +1384,9 @@ class SpatialFallbackController implements Disposable {
     this.surface.composerRoot.hidden = true;
     this.surface.composerRoot.inert = true;
     this.surface.composerRoot.setAttribute("aria-hidden", "true");
-    this.#root.classList.add("spatial-enhancement--full");
     renderer.setMode(this.#layoutMode);
     this.setCardsHidden(false);
+    this.renderInspector();
     this.updateModeControl(true);
     this.#layout.hidden = false;
     this.#rotateLeft.hidden = true;
@@ -975,6 +1425,9 @@ class SpatialFallbackController implements Disposable {
     this.#root.classList.remove("spatial-enhancement--full");
     this.#threeRenderer?.setMode("reader");
     this.setCardsHidden(true);
+    this.#hoveredId = undefined;
+    this.#hoveredSatelliteId = undefined;
+    this.renderInspector();
     this.updateModeControl(false);
     this.#layout.hidden = true;
     this.#rotateLeft.hidden = true;
@@ -1012,58 +1465,56 @@ class SpatialFallbackController implements Disposable {
   }
 
   private updateModeControl(fullSpatial: boolean): void {
+    const rendererPending =
+      !fullSpatial &&
+      !this.#rendererSettled &&
+      this.#reducedMotion?.matches !== true;
+    this.#rendererLoading.hidden = !rendererPending;
+    this.#toolbar.setAttribute("aria-busy", String(rendererPending));
     if (!fullSpatial && this.#reducedMotion?.matches === true) {
       this.#mode.textContent = "Spatial unavailable";
-      this.#mode.setAttribute(
-        "aria-label",
-        "3D spatial mode unavailable because reduced motion is requested; the linear reader remains available",
-      );
       this.#mode.setAttribute("aria-pressed", "false");
-      this.#mode.title =
-        "Reduced motion keeps Spatial in the linear reader.";
+      this.#mode.setAttribute(
+        "aria-description",
+        "Unavailable because reduced motion is requested; the linear reader remains available.",
+      );
       this.#mode.disabled = true;
       return;
     }
     if (!fullSpatial && !this.#rendererSettled) {
       this.#mode.textContent = "Checking spatial";
-      this.#mode.setAttribute(
-        "aria-label",
-        "Checking 3D spatial mode availability",
-      );
       this.#mode.setAttribute("aria-pressed", "false");
-      this.#mode.title = "Checking WebGL or WebGPU acceleration";
+      this.#mode.setAttribute(
+        "aria-description",
+        "Checking WebGL or WebGPU acceleration availability.",
+      );
       this.#mode.disabled = true;
       return;
     }
     if (!fullSpatial && this.#threeRenderer === undefined) {
       this.#mode.textContent = "Spatial unavailable";
-      this.#mode.setAttribute(
-        "aria-label",
-        "3D spatial mode unavailable because WebGL or WebGPU acceleration is unavailable; reader semantic artifacts remain available",
-      );
       this.#mode.setAttribute("aria-pressed", "false");
-      this.#mode.title =
-        "3D spatial mode requires WebGL or WebGPU acceleration. Reader semantic artifacts remain available.";
+      this.#mode.setAttribute(
+        "aria-description",
+        "Unavailable because WebGL or WebGPU acceleration is unavailable; reader semantic artifacts remain available.",
+      );
       this.#mode.disabled = true;
       return;
     }
     if (!fullSpatial && this.#gpuOmittedSemanticIds.size > 0) {
       this.#mode.textContent = "Spatial unavailable";
-      this.#mode.setAttribute(
-        "aria-label",
-        "3D spatial mode unavailable because labeled semantic projection could not initialize; reader semantic artifacts remain available",
-      );
       this.#mode.setAttribute("aria-pressed", "false");
-      this.#mode.title =
-        "3D spatial mode requires labeled semantic rendering. Reader semantic artifacts remain available.";
+      this.#mode.setAttribute(
+        "aria-description",
+        "Unavailable because labeled semantic projection could not initialize; reader semantic artifacts remain available.",
+      );
       this.#mode.disabled = true;
       return;
     }
     const label = fullSpatial ? "Exit spatial" : "Enter spatial";
     this.#mode.textContent = label;
-    this.#mode.setAttribute("aria-label", `${label} mode`);
     this.#mode.setAttribute("aria-pressed", fullSpatial ? "true" : "false");
-    this.#mode.title = `${label} mode`;
+    this.#mode.removeAttribute("aria-description");
     this.#mode.disabled = false;
   }
 
@@ -1118,16 +1569,24 @@ class SpatialFallbackController implements Disposable {
   }
 
   private renderInspector(): void {
+    this.#inspector.replaceChildren();
+    if (!this.#fullSpatial) {
+      this.#inspector.hidden = true;
+      this.updateCardStates();
+      return;
+    }
     const primaryId = this.#selectedId ?? this.#hoveredId;
-    // Reader satellite previews stay attached to the satellite itself. The
-    // detached inspector is reserved for explicit selections and primary
-    // spatial objects, so pointer exploration never summons a remote panel.
     const satelliteId = this.#selectedSatelliteId;
     const item = this.#itemById.get(primaryId ?? "");
     const satellite = this.#satelliteById.get(satelliteId ?? "");
-    this.#inspector.replaceChildren();
-    this.#inspector.hidden = item === undefined && satellite === undefined;
-    if (item === undefined && satellite === undefined) {
+    const recordTarget = this.#domainRecordTargetById.get(satelliteId ?? "");
+    this.#inspector.hidden =
+      item === undefined && satellite === undefined && recordTarget === undefined;
+    if (
+      item === undefined &&
+      satellite === undefined &&
+      recordTarget === undefined
+    ) {
       this.updateCardStates();
       return;
     }
@@ -1157,6 +1616,23 @@ class SpatialFallbackController implements Disposable {
           ["Provider", this.#neighborhood?.providerPluginId ?? "Core"],
         ]),
       );
+    } else if (recordTarget !== undefined) {
+      const state = this.#selectedSatelliteId === recordTarget.id
+        ? "Record selected"
+        : "Record preview";
+      this.#inspector.append(
+        element("p", "spatial-inspector__eyebrow", state),
+        element("h4", "", recordTarget.node.label),
+        element("p", "spatial-inspector__summary", recordTarget.node.summary),
+        facts([
+          ["Type", recordTarget.typeLabel],
+          ["Revision", String(recordTarget.node.revision)],
+          [
+            "Provider",
+            this.#domainRecordNeighborhood?.providerPluginId ?? "Core",
+          ],
+        ]),
+      );
     }
     this.updateCardStates();
   }
@@ -1172,6 +1648,11 @@ class SpatialFallbackController implements Disposable {
     for (const [braneId, card] of this.#readerSemanticCardById) {
       card.dataset.spatialPreviewed = String(
         braneId === this.#hoveredSatelliteId,
+      );
+    }
+    for (const [identity, card] of this.#readerDomainRecordCardById) {
+      card.dataset.spatialPreviewed = String(
+        identity === this.#hoveredSatelliteId,
       );
     }
     this.syncRendererInteraction();
@@ -1198,7 +1679,10 @@ class SpatialFallbackController implements Disposable {
           : this.#gpuOmittedSemanticIds.size > 0
             ? `${this.#threeRenderer.backend} · labeled semantic DOM fallback`
             : this.#threeRenderer.backend;
-    const objectCount = this.#items.length + this.#satelliteById.size;
+    const objectCount =
+      this.#items.length +
+      this.#satelliteById.size +
+      this.#domainRecordTargetById.size;
     const semanticState =
       this.#neighborhoodFreshness === "current"
         ? "semantic neighborhood current"
@@ -1278,8 +1762,9 @@ class SpatialFallbackController implements Disposable {
 
   private readerSemanticFallbackEligible(): boolean {
     return !this.#fullSpatial &&
-      this.#neighborhoodFreshness === "current" &&
-      this.#satelliteById.size > 0;
+      ((this.#neighborhoodFreshness === "current" && this.#satelliteById.size > 0) ||
+        (this.#domainRecordFreshness === "current" &&
+          this.#domainRecordTargetById.size > 0));
   }
 
   private hideReaderSemanticFallback(): void {
@@ -1288,14 +1773,15 @@ class SpatialFallbackController implements Disposable {
     for (const card of this.#readerSemanticCardById.values()) {
       card.hidden = true;
     }
+    for (const card of this.#readerDomainRecordCardById.values()) {
+      card.hidden = true;
+    }
   }
 
   private layoutReaderSemanticFallback(): void {
     this.hideReaderSemanticFallback();
     this.#readerSemanticLayer.dataset.projectionState =
-      this.#neighborhoodFreshness;
-    if (!this.readerSemanticFallbackEligible()) return;
-
+      this.combinedSemanticFreshness();
     const fieldRect = this.#field.getBoundingClientRect();
     const readerRect = this.surface.readerRoot.getBoundingClientRect();
     if (
@@ -1306,6 +1792,10 @@ class SpatialFallbackController implements Disposable {
     ) {
       return;
     }
+    const dedicatedGrid = !this.#fullSpatial &&
+      fieldRect.right <= readerRect.left + 1;
+    this.#root.dataset.readerLayout = dedicatedGrid ? "grid" : "ambient";
+    if (!this.readerSemanticFallbackEligible()) return;
 
     const itemByBraneId = new Map<string, SpatialSemanticItem>();
     const occupied: SemanticScreenRect[] = [];
@@ -1333,17 +1823,30 @@ class SpatialFallbackController implements Disposable {
     appendVisibleScreenRect(occupied, this.#alternative.getBoundingClientRect());
 
     const placed: SemanticScreenRect[] = [];
-    const eligibleRelations = (this.#neighborhood?.edges ?? []).flatMap(
-      (edge) => {
+    const eligibleRelations: Array<{
+      readonly anchorId: string;
+      readonly satelliteId: string;
+      readonly similarity: number;
+      readonly rank: number;
+      readonly edge: { readonly score: number };
+      readonly item: SpatialSemanticItem;
+      readonly card: HTMLButtonElement;
+      readonly anchorRect: DOMRect;
+    }> = [];
+    if (this.#neighborhoodFreshness === "current") {
+      for (const edge of this.#neighborhood?.edges ?? []) {
         const item = itemByBraneId.get(edge.sourceBraneId);
         const node = this.#satelliteById.get(edge.targetBraneId);
         const card = this.#readerSemanticCardById.get(edge.targetBraneId);
         if (item === undefined || node === undefined || card === undefined) {
-          return [];
+          continue;
         }
         const anchorRect = item.element.getBoundingClientRect();
-        if (!screenRectsOverlapVertically(anchorRect, readerRect)) return [];
-        return [{
+        if (
+          !dedicatedGrid &&
+          !screenRectsOverlapVertically(anchorRect, readerRect)
+        ) continue;
+        eligibleRelations.push({
           anchorId: edge.sourceBraneId,
           satelliteId: edge.targetBraneId,
           similarity: edge.score,
@@ -1352,13 +1855,90 @@ class SpatialFallbackController implements Disposable {
           item,
           card,
           anchorRect,
-        }];
-      },
-    );
+        });
+      }
+    }
+    if (this.#domainRecordFreshness === "current") {
+      for (const edge of this.#domainRecordNeighborhood?.edges ?? []) {
+        const item = itemByBraneId.get(edge.sourceBraneId);
+        const identity = domainRecordTargetIdentity(
+          edge.targetRecordTypeId,
+          edge.targetRecordId,
+          edge.targetRevision,
+        );
+        const target = this.#domainRecordTargetById.get(identity);
+        const card = this.#readerDomainRecordCardById.get(identity);
+        if (item === undefined || target === undefined || card === undefined) {
+          continue;
+        }
+        const anchorRect = item.element.getBoundingClientRect();
+        if (
+          !dedicatedGrid &&
+          !screenRectsOverlapVertically(anchorRect, readerRect)
+        ) continue;
+        eligibleRelations.push({
+          anchorId: edge.sourceBraneId,
+          satelliteId: identity,
+          similarity: edge.score,
+          rank: edge.rank,
+          edge: { score: edge.score },
+          item,
+          card,
+          anchorRect,
+        });
+      }
+    }
     const readerCandidatePool = selectReaderSemanticRelations(
       eligibleRelations,
       MAX_READER_SEMANTIC_SATELLITES,
     );
+    if (dedicatedGrid) {
+      readerCandidatePool.forEach((candidate) => {
+        const { edge, card } = candidate;
+        const presentation = readerArtifactPresentation(0, 1, edge.score);
+        card.style.left = "";
+        card.style.top = "";
+        card.style.width = "";
+        card.style.height = "";
+        // Edge rank is validated as a contiguous array order, and cards are
+        // mounted from that same order. Keep visual and keyboard traversal in
+        // DOM order rather than using CSS `order` to create a second sequence.
+        card.style.order = "";
+        card.dataset.spatialAnchorId = candidate.anchorId;
+        card.dataset.spatialClusterIndex = "0";
+        card.dataset.spatialClusterCount = "1";
+        card.dataset.spatialClusterExpanded = "false";
+        card.dataset.spatialDepthBand = presentation.band;
+        card.style.setProperty("--spatial-reader-depth", "0px");
+        card.style.setProperty("--spatial-reader-scale", "1");
+        card.style.setProperty(
+          "--spatial-reader-opacity",
+          String(presentation.opacity),
+        );
+        card.style.setProperty("--spatial-reader-stack-order", "1");
+        card.style.setProperty("--spatial-reader-collapsed-x", "0px");
+        card.style.setProperty("--spatial-reader-collapsed-y", "0px");
+        card.style.setProperty(
+          "--spatial-reader-collapsed-rotation",
+          "0deg",
+        );
+        card.style.setProperty("--spatial-reader-expanded-x", "0px");
+        card.style.setProperty("--spatial-reader-expanded-y", "0px");
+        card.style.setProperty(
+          "--spatial-reader-expanded-rotation",
+          "0deg",
+        );
+        card.hidden = false;
+      });
+      this.#readerSemanticLayer.hidden = readerCandidatePool.length === 0;
+      return;
+    }
+    for (const card of [
+      ...this.#readerSemanticCardById.values(),
+      ...this.#readerDomainRecordCardById.values(),
+    ]) {
+      card.style.order = "";
+    }
     const candidatesByAnchor = new Map<
       string,
       Array<(typeof readerCandidatePool)[number]>
@@ -1622,6 +2202,14 @@ function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV1 {
     throw new TypeError("Agentic spatial surface contract is invalid.");
   }
   return value as AgenticSpatialSurfaceV1;
+}
+
+function domainRecordTargetIdentity(
+  recordTypeId: string,
+  recordId: string,
+  revision: number,
+): string {
+  return `domain-record:${recordTypeId}:${recordId}:${revision}`;
 }
 
 function validateItems(value: readonly SpatialSemanticItem[]): readonly SpatialSemanticItem[] {
@@ -2008,6 +2596,24 @@ function button(label: string, className: string): HTMLButtonElement {
   value.type = "button";
   value.className = className;
   value.textContent = label;
+  return value;
+}
+
+function loadingIndicator(label: string, className: string): HTMLDivElement {
+  const value = element(
+    "div",
+    `ui-loading-indicator ui-loading-indicator--circular ${className}`,
+  );
+  value.setAttribute("role", "status");
+  value.setAttribute("aria-live", "polite");
+  value.setAttribute("aria-atomic", "true");
+  const graphic = element("span", "ui-loading-indicator__graphic");
+  graphic.setAttribute("aria-hidden", "true");
+  graphic.append(element("span", "ui-loading-indicator__bar"));
+  value.append(
+    graphic,
+    element("span", "ui-loading-indicator__label", label),
+  );
   return value;
 }
 

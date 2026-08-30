@@ -20,6 +20,11 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractInstanceValidationError,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.memory.memory_management import (
+    MEMORY_ITEM_FORGET_REQUIRED_RISK_CLASS,
+    MEMORY_ITEMS_QUERY_REQUIRED_RISK_CLASS,
+    MEMORY_MANAGEMENT_MAX_SAFE_INTEGER,
+)
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_REQUIRED_RISK_CLASS,
     MEMORY_RECALL_REQUIRED_RISK_CLASS,
@@ -46,6 +51,18 @@ MODEL_INFER_CONTRACT_DIGEST = (
 )
 
 EXPECTED_PACKAGE_IDENTITIES = {
+    (CORE_MEMORY_PLUGIN_ID, "memory.item.forget.v1"): (
+        "memory.item.forget",
+        "memory.item.forget.semantics.v1",
+        "memory.item.forget.request.v1",
+        "memory.item.forget.response.v1",
+    ),
+    (CORE_MEMORY_PLUGIN_ID, "memory.items.query.v1"): (
+        "memory.items.query",
+        "memory.items.query.semantics.v1",
+        "memory.items.query.request.v1",
+        "memory.items.query.response.v1",
+    ),
     (CORE_MEMORY_PLUGIN_ID, "memory.observe.v1"): (
         "memory.observe",
         "memory.observe.semantics.v1",
@@ -88,6 +105,18 @@ EXPECTED_CATALOG_ORDER = tuple(EXPECTED_PACKAGE_IDENTITIES)
 
 # Literal ADR-117 digests, intentionally not derived from the packages under test.
 EXPECTED_NEW_PACKAGE_DIGESTS = {
+    "memory.item.forget.v1": {
+        "semantic_profile": "sha256:cb4c2e5788cf8472c7ff31f5cbf1764209b4f05edbcf82ea4a48dbd12ce92240",
+        "request_schema": "sha256:412f4869448758af04fd99e487fdd14532978b32c1ed48ec83d470ac13964712",
+        "response_schema": "sha256:a887e4ce97e8f30afcb15b13c8844f0782dc469916915f96be6d235de2d1e32e",
+        "package": "sha256:bc10f9fbff875ecbf0bd5f0a0c6e20139a9a8120d1e7cf713ada172fae7d2f41",
+    },
+    "memory.items.query.v1": {
+        "semantic_profile": "sha256:e01dfbb409127136d463fd2879d57ee54d658ad6bc71efbe6d7167fee6ed192a",
+        "request_schema": "sha256:d47b14011735e8e78c6b9e579a958634e4f2602c2768c2552c01234456c8d0f9",
+        "response_schema": "sha256:c329ee881285925b18670bf69fc4c625c30105d250ffbd073c0e01fab2fc6895",
+        "package": "sha256:9500ce73effefa0c0189a49e807a33385eb7590ec630b0432184398eedb6d09e",
+    },
     "model.embed.v1": {
         "semantic_profile": "sha256:21c9dee6d4bc6331298de6c1956a18b6ea738705f5dbecfedc4ea79ce59f83d8",
         "request_schema": "sha256:91ba9aa6cfd50ad48b65cf76bc383d19c7344261c4d5b98b70a04740091de509",
@@ -183,6 +212,39 @@ def _memory_revectorize_response() -> dict[str, Any]:
     return {"schema_version": 1, "outcome": "activated"}
 
 
+def _memory_items_query_request() -> dict[str, Any]:
+    return {"schema_version": 1, "limit": 25, "search": "preferred color"}
+
+
+def _memory_items_query_response() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "items": [
+            {
+                "memory_id": "memory.one",
+                "memory_scope_id": "scope.one",
+                "revision": 1,
+                "retained_sequence": 1,
+                "text": "The preferred color is blue.",
+            }
+        ],
+    }
+
+
+def _memory_item_forget_request() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "action_id": "00000000-0000-0000-0000-000000000001",
+        "memory_id": "memory.one",
+        "memory_scope_id": "scope.one",
+        "expected_revision": 1,
+    }
+
+
+def _memory_item_forget_response() -> dict[str, Any]:
+    return {"schema_version": 1, "outcome": "forgotten"}
+
+
 VALID_EXCHANGE_FACTORIES = {
     "model.embed.v1": (_model_embed_request, _model_embed_response),
     "memory.observe.v1": (_memory_observe_request, _memory_observe_response),
@@ -190,6 +252,14 @@ VALID_EXCHANGE_FACTORIES = {
     "memory.revectorize.v1": (
         _memory_revectorize_request,
         _memory_revectorize_response,
+    ),
+    "memory.items.query.v1": (
+        _memory_items_query_request,
+        _memory_items_query_response,
+    ),
+    "memory.item.forget.v1": (
+        _memory_item_forget_request,
+        _memory_item_forget_response,
     ),
 }
 
@@ -227,6 +297,38 @@ EXPECTED_TOP_LEVEL_FIELDS = {
     },
     "memory.revectorize.v1": {
         "request": ({"schema_version"}, {"schema_version"}),
+        "response": (
+            {"schema_version", "outcome"},
+            {"schema_version", "outcome"},
+        ),
+    },
+    "memory.items.query.v1": {
+        "request": (
+            {"schema_version", "limit", "search", "cursor"},
+            {"schema_version", "limit"},
+        ),
+        "response": (
+            {"schema_version", "items", "next_cursor"},
+            {"schema_version", "items"},
+        ),
+    },
+    "memory.item.forget.v1": {
+        "request": (
+            {
+                "schema_version",
+                "action_id",
+                "memory_id",
+                "memory_scope_id",
+                "expected_revision",
+            },
+            {
+                "schema_version",
+                "action_id",
+                "memory_id",
+                "memory_scope_id",
+                "expected_revision",
+            },
+        ),
         "response": (
             {"schema_version", "outcome"},
             {"schema_version", "outcome"},
@@ -352,7 +454,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         core_memory = self.records_by_id[CORE_MEMORY_PLUGIN_ID].manifest
         core_models = self.records_by_id[CORE_MODELS_PLUGIN_ID].manifest
 
-        self.assertEqual(core_memory.version, "0.1.0")
+        self.assertEqual(core_memory.version, "0.1.2")
         self.assertEqual(core_models.version, "0.1.3")
         self.assertEqual(
             tuple(package.contract_id for package in core_memory.capabilities.contracts),
@@ -360,6 +462,8 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
                 "memory.observe.v1",
                 "memory.recall.v1",
                 "memory.revectorize.v1",
+                "memory.items.query.v1",
+                "memory.item.forget.v1",
             ),
         )
         self.assertEqual(
@@ -427,6 +531,74 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
                 )
                 self.assertEqual(package.contract_digest, expected["package"])
 
+    def test_memory_management_packages_pin_cross_language_integer_and_uuid_rules(
+        self,
+    ) -> None:
+        query = self._package("memory.items.query.v1")
+        item_properties = query.response_schema["properties"]["items"]["items"]["properties"]
+        self.assertEqual(
+            item_properties["revision"]["maximum"],
+            MEMORY_MANAGEMENT_MAX_SAFE_INTEGER,
+        )
+        self.assertEqual(
+            item_properties["retained_sequence"]["maximum"],
+            MEMORY_MANAGEMENT_MAX_SAFE_INTEGER,
+        )
+
+        forget = self._package("memory.item.forget.v1")
+        forget_properties = forget.request_schema["properties"]
+        self.assertEqual(
+            forget_properties["expected_revision"]["maximum"],
+            MEMORY_MANAGEMENT_MAX_SAFE_INTEGER,
+        )
+        self.assertEqual(
+            forget_properties["action_id"],
+            {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": True,
+            },
+        )
+        self.assertIn(
+            "action_id is a canonical lowercase hyphenated UUID string",
+            forget.semantic_profile_document,
+        )
+
+        query_payload = _memory_items_query_response()
+        query_payload["items"][0]["revision"] = MEMORY_MANAGEMENT_MAX_SAFE_INTEGER
+        query_payload["items"][0]["retained_sequence"] = MEMORY_MANAGEMENT_MAX_SAFE_INTEGER
+        validate_capability_contract_instance(
+            query.response_schema,
+            query_payload,
+            budget=VALIDATION_BUDGET,
+        )
+        for field_name in ("revision", "retained_sequence"):
+            with self.subTest(contract="query", field_name=field_name):
+                invalid_query = deepcopy(query_payload)
+                invalid_query["items"][0][field_name] = MEMORY_MANAGEMENT_MAX_SAFE_INTEGER + 1
+                with self.assertRaises(CapabilityContractInstanceValidationError):
+                    validate_capability_contract_instance(
+                        query.response_schema,
+                        invalid_query,
+                        budget=VALIDATION_BUDGET,
+                    )
+
+        forget_payload = _memory_item_forget_request()
+        forget_payload["expected_revision"] = MEMORY_MANAGEMENT_MAX_SAFE_INTEGER
+        validate_capability_contract_instance(
+            forget.request_schema,
+            forget_payload,
+            budget=VALIDATION_BUDGET,
+        )
+        forget_payload["expected_revision"] = MEMORY_MANAGEMENT_MAX_SAFE_INTEGER + 1
+        with self.assertRaises(CapabilityContractInstanceValidationError):
+            validate_capability_contract_instance(
+                forget.request_schema,
+                forget_payload,
+                budget=VALIDATION_BUDGET,
+            )
+
     def test_stewards_are_provider_requirement_and_runtime_free(self) -> None:
         self.assertEqual(
             set(self.records_by_id).intersection(STEWARD_PLUGIN_IDS),
@@ -452,6 +624,8 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
             "memory.observe",
             "memory.recall",
             "memory.revectorize",
+            "memory.items.query",
+            "memory.item.forget",
         ):
             with self.subTest(capability_name=capability_name):
                 self.assertEqual(capability_catalog.providers_for(capability_name), ())
@@ -464,8 +638,10 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
                 MEMORY_OBSERVE_REQUIRED_RISK_CLASS,
                 MEMORY_RECALL_REQUIRED_RISK_CLASS,
                 MEMORY_REVECTORIZE_REQUIRED_RISK_CLASS,
+                MEMORY_ITEMS_QUERY_REQUIRED_RISK_CLASS,
+                MEMORY_ITEM_FORGET_REQUIRED_RISK_CLASS,
             ),
-            (RiskClass.HIGH,) * 4,
+            (RiskClass.HIGH,) * 6,
         )
 
     def test_contract_steward_directories_contain_plugin_json_only(self) -> None:

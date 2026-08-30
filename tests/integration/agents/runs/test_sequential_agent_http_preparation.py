@@ -86,6 +86,59 @@ _MEMORY_OBSERVE_PROVIDER_ID = _provider_id(1, "observe")
 
 
 class SequentialAgentHttpPreparationTests(unittest.TestCase):
+    def test_web_preparation_follows_rotation_and_owner_keeps_request_root(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+                goal_text=_PRIVATE_GOAL,
+            ) as fixture,
+            _web_presenter(fixture) as presenter,
+        ):
+            root_session_id = presenter.session.presenter_session_id
+            successor = presenter.registry.reissue_from_active_session(
+                presenter_session_id=root_session_id,
+                shell_origin=_SHELL_ORIGIN,
+                actor_id=SEQUENTIAL_RUN_ACTOR_ID,
+                authority_scope=_authority_scope(fixture),
+                host_generation_id=(fixture.mounted_runtime.computer_resources.host_generation_id),
+            )
+
+            result = _prepare_disabled(
+                fixture,
+                authority_scope=_authority_scope(fixture),
+                shell_origin=_SHELL_ORIGIN,
+                registry=presenter.registry,
+                presenter_session_id=root_session_id,
+                approval_requirement="per_operation",
+            )
+
+            self.assertIs(result.state, SequentialRunInitialChallengePreparationState.PREPARED)
+            prepared = result.prepared
+            assert prepared is not None
+            try:
+                self.assertEqual(
+                    prepared.prepare_result.plan.payload["presenter_session_id"],
+                    root_session_id,
+                )
+                presenter_binding = prepared._approval_inputs()[6]
+                assert presenter_binding is not None
+                self.assertEqual(presenter_binding.presenter_session_id, root_session_id)
+                current = presenter.registry.resolve_active_successor(
+                    presenter_session_id=root_session_id,
+                    shell_origin=_SHELL_ORIGIN,
+                    actor_id=SEQUENTIAL_RUN_ACTOR_ID,
+                    authority_scope=_authority_scope(fixture),
+                    host_generation_id=(
+                        fixture.mounted_runtime.computer_resources.host_generation_id
+                    ),
+                )
+                assert current is not None
+                self.assertEqual(current.presenter_session_id, successor.presenter_session_id)
+            finally:
+                abandon_prepared_local_http_sequential_run(prepared=prepared)
+
     def test_web_proof_applies_only_exact_cas_and_replay_is_inert(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,

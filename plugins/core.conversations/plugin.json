@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.conversations",
   "name": "Core Conversations",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -27,12 +27,14 @@
     "core.conversation.turn.generated_message",
     "core.conversation.turn.executed_as_agent_run",
     "core.message.generated_by_agent_run",
-    "core.conversation.turn.input_artifact_version"
+    "core.conversation.turn.input_artifact_version",
+    "core.conversation.turn.generated_artifact_version"
   ],
   "event_types": [
     "kernel.conversation.session.renamed",
     "kernel.conversation.session.archived",
     "kernel.conversation.session.restored",
+    "kernel.conversation.session.deleted",
     "kernel.conversation.turn.accepted",
     "kernel.conversation.turn.dispatch_started",
     "kernel.conversation.turn.cancellation_requested",
@@ -45,7 +47,8 @@
   "projections": [
     "conversation_agent_turns",
     "conversation_agent_sessions",
-    "conversation_agent_turn_attachments"
+    "conversation_agent_turn_attachments",
+    "conversation_agent_session_content_deletions"
   ],
   "streams": [],
   "migrations": [],

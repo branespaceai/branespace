@@ -14,12 +14,46 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_revision,
     validate_timestamp,
 )
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+)
 from branespace.kernel.domain.substrate.events import validate_payload
 
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY = (
     "agent.run.composition_preset.sequential_trusted_host.v1"
 )
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE = "agent.run.sequential.trusted_host.v1"
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2 = (
+    "agent.run.composition_preset.sequential_trusted_host.v2"
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V2 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CONTEXTUAL_EXECUTION_PROFILE_V2 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3 = (
+    "agent.run.composition_preset.sequential_trusted_host.v3"
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V3 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CONTEXTUAL_EXECUTION_PROFILE_V3 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4 = (
+    "agent.run.composition_preset.sequential_trusted_host.v4"
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V4 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CONTEXTUAL_EXECUTION_PROFILE_V4 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE = (
     "kernel.agent_run.sequential_composition_presets"
 )
@@ -126,9 +160,64 @@ class SequentialAgentRunCompositionPresetDocument:
 
 
 @dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDocumentV2(SequentialAgentRunCompositionPresetDocument):
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+
+    def __post_init__(self) -> None:
+        SequentialAgentRunCompositionPresetDocument.__post_init__(self)
+        _validate_optional_provider_selection(
+            self,
+            role="image generation",
+            field_names=(
+                "image_generation_provider_id",
+                "image_generation_provider_plugin_id",
+                "image_generation_model_id",
+            ),
+        )
+        _validate_optional_provider_selection(
+            self,
+            role="web search",
+            field_names=(
+                "web_search_provider_id",
+                "web_search_provider_plugin_id",
+                "web_search_model_id",
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDocumentV3(SequentialAgentRunCompositionPresetDocumentV2):
+    """Historical tool-capable preset family; v2 remains durable historical truth."""
+
+    def __post_init__(self) -> None:
+        SequentialAgentRunCompositionPresetDocumentV2.__post_init__(self)
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDocumentV4(SequentialAgentRunCompositionPresetDocumentV2):
+    """Current artifact-custody preset family; prior families remain durable truth."""
+
+    def __post_init__(self) -> None:
+        SequentialAgentRunCompositionPresetDocumentV2.__post_init__(self)
+
+
+SequentialAgentRunCompositionPresetAnyDocument = (
+    SequentialAgentRunCompositionPresetDocument
+    | SequentialAgentRunCompositionPresetDocumentV2
+    | SequentialAgentRunCompositionPresetDocumentV3
+    | SequentialAgentRunCompositionPresetDocumentV4
+)
+
+
+@dataclass(frozen=True, slots=True)
 class SequentialAgentRunCompositionPresetRecord:
     preset_id: str
-    document: SequentialAgentRunCompositionPresetDocument
+    document: SequentialAgentRunCompositionPresetAnyDocument
     revision: str
     status: AgentRunCompositionPresetStatus
     created_at: str
@@ -143,9 +232,14 @@ class SequentialAgentRunCompositionPresetRecord:
             object.__setattr__(self, "updated_at", validate_timestamp(self.updated_at))
         except ValueError as exc:
             raise SequentialAgentRunCompositionPresetValidationError(str(exc)) from exc
-        if not isinstance(self.document, SequentialAgentRunCompositionPresetDocument):
+        if type(self.document) not in {
+            SequentialAgentRunCompositionPresetDocument,
+            SequentialAgentRunCompositionPresetDocumentV2,
+            SequentialAgentRunCompositionPresetDocumentV3,
+            SequentialAgentRunCompositionPresetDocumentV4,
+        }:
             raise SequentialAgentRunCompositionPresetValidationError(
-                "document must be a SequentialAgentRunCompositionPresetDocument."
+                "document must be a supported sequential composition preset document."
             )
         try:
             status = AgentRunCompositionPresetStatus(self.status)
@@ -183,9 +277,47 @@ def sequential_preset_snapshot_payload(
             "snapshot event requires an active preset."
         )
     document = record.document
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocumentV2,
+        SequentialAgentRunCompositionPresetDocumentV3,
+        SequentialAgentRunCompositionPresetDocumentV4,
+    }:
+        return _event_payload(
+            {
+                "family": sequential_preset_family(document),
+                "execution_profile": sequential_preset_execution_profile(document),
+                "preset_id": record.preset_id,
+                "display_name": document.display_name,
+                "agent_provider_id": document.agent_provider_id,
+                "agent_provider_plugin_id": document.agent_provider_plugin_id,
+                "model_provider_id": document.model_provider_id,
+                "model_provider_plugin_id": document.model_provider_plugin_id,
+                "model_id": document.model_id,
+                "memory_mode": document.memory_mode.value,
+                "memory_plugin_id": document.memory_plugin_id,
+                "memory_recall_provider_id": document.memory_recall_provider_id,
+                "memory_observe_provider_id": document.memory_observe_provider_id,
+                "memory_scope_id": document.memory_scope_id,
+                "computer_resource_reference": document.computer_resource_reference,
+                "image_generation_provider_id": document.image_generation_provider_id,
+                "image_generation_provider_plugin_id": (
+                    document.image_generation_provider_plugin_id
+                ),
+                "image_generation_model_id": document.image_generation_model_id,
+                "web_search_provider_id": document.web_search_provider_id,
+                "web_search_provider_plugin_id": document.web_search_provider_plugin_id,
+                "web_search_model_id": document.web_search_model_id,
+                "revision": record.revision,
+                "status": record.status.value,
+                "created_at": record.created_at,
+                "updated_at": record.updated_at,
+                "deleted_at": None,
+                "command_origin": validate_command_origin(command_origin),
+            }
+        )
     return _event_payload(
         {
-            "family": SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+            "family": sequential_preset_family(record.document),
             "execution_profile": SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
             "preset_id": record.preset_id,
             "display_name": document.display_name,
@@ -222,7 +354,7 @@ def sequential_preset_deleted_payload(
         )
     return _event_payload(
         {
-            "family": SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+            "family": sequential_preset_family(record.document),
             "preset_id": record.preset_id,
             "previous_revision": validate_preset_revision(previous_revision),
             "revision": record.revision,
@@ -236,10 +368,11 @@ def sequential_preset_default_set_payload(
     default: AgentRunCompositionPresetDefault,
     *,
     command_origin: str,
+    family: str = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
 ) -> Mapping[str, Any]:
     return _event_payload(
         {
-            "family": SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+            "family": validate_sequential_preset_family(family),
             "preset_id": default.preset_id,
             "preset_revision": default.preset_revision,
             "set_at": default.set_at,
@@ -253,15 +386,61 @@ def sequential_preset_default_cleared_payload(
     *,
     cleared_at: str,
     command_origin: str,
+    family: str = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
 ) -> Mapping[str, Any]:
     return _event_payload(
         {
-            "family": SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+            "family": validate_sequential_preset_family(family),
             "preset_id": default.preset_id,
             "preset_revision": default.preset_revision,
             "cleared_at": validate_timestamp(cleared_at),
             "command_origin": validate_command_origin(command_origin),
         }
+    )
+
+
+def sequential_preset_family(
+    document: SequentialAgentRunCompositionPresetAnyDocument,
+) -> str:
+    if type(document) is SequentialAgentRunCompositionPresetDocument:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV2:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV3:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV4:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4
+    raise SequentialAgentRunCompositionPresetValidationError(
+        "sequential composition preset document family is invalid."
+    )
+
+
+def validate_sequential_preset_family(value: Any) -> str:
+    if value not in {
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    }:
+        raise SequentialAgentRunCompositionPresetValidationError(
+            "sequential composition preset family is invalid."
+        )
+    return value
+
+
+def sequential_preset_execution_profile(
+    document: SequentialAgentRunCompositionPresetAnyDocument,
+) -> str:
+    if type(document) is SequentialAgentRunCompositionPresetDocument:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV2:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V2
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV3:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V3
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV4:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V4
+    raise SequentialAgentRunCompositionPresetValidationError(
+        "sequential composition preset document family is invalid."
     )
 
 
@@ -287,6 +466,29 @@ def _bounded_text(field_name: str, value: Any, maximum_bytes: int) -> str:
             f"{field_name} must be bounded, unpadded text without control characters."
         )
     return value
+
+
+def _validate_optional_provider_selection(
+    document: SequentialAgentRunCompositionPresetDocumentV2
+    | SequentialAgentRunCompositionPresetDocumentV3
+    | SequentialAgentRunCompositionPresetDocumentV4,
+    *,
+    role: str,
+    field_names: tuple[str, str, str],
+) -> None:
+    values = tuple(getattr(document, field_name) for field_name in field_names)
+    if all(value is None for value in values):
+        return
+    if any(value is None for value in values):
+        raise SequentialAgentRunCompositionPresetValidationError(
+            f"{role} provider selection must be entirely null or entirely selected."
+        )
+    for field_name, value in zip(field_names, values, strict=True):
+        object.__setattr__(
+            document,
+            field_name,
+            _bounded_text(field_name, value, MAX_SELECTION_BYTES),
+        )
 
 
 def _canonical_uuid(field_name: str, value: Any) -> str:

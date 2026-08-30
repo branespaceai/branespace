@@ -10,9 +10,11 @@ execute providers.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -54,6 +56,10 @@ from branespace.app.services.agent_runs.sequential.memory_outer_prebinding impor
 )
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SequentialBoundModelEffectCustody,
+)
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    PreparedSequentialNativeTool,
+    prepare_sequential_native_tool,
 )
 from branespace.app.services.agent_runs.sequential.preparation_results import (
     LocalCliSequentialRunPreparationResult,
@@ -97,11 +103,15 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.plugin_settings.store import read_plugin_settings
 from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunContextualRequest,
     AgentRunInitiator,
     AgentRunRequest,
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
@@ -111,8 +121,12 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_WORKER_SETTINGS_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+    agent_run_sequential_execution_profile_supports_native_tools,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_ACTOR_ID,
@@ -122,6 +136,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_COMMAND_NAME,
     SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID,
     SequentialRunChallengeToken,
     SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
@@ -145,7 +160,14 @@ from branespace.kernel.domain.governance.commands import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    ContextualModelInferenceRequest,
+)
+from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
+from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
 from branespace.kernel.ports.secrets import SecretVault
+
+logger = logging.getLogger(__name__)
 
 __all__ = (
     "prepare_memory_bound_local_cli_sequential_run",
@@ -173,6 +195,93 @@ _MEMORY_DISABLED_FIELDS = (
 )
 
 
+class _SequentialRequestProfileFamily(StrEnum):
+    GENERIC = "generic"
+    CONVERSATION = "conversation"
+
+
+_GENERIC_SEQUENTIAL_REQUEST_PROFILE_FAMILY = _SequentialRequestProfileFamily.GENERIC
+_CONVERSATION_SEQUENTIAL_REQUEST_PROFILE_FAMILY = _SequentialRequestProfileFamily.CONVERSATION
+
+
+def _request_and_execution_profile(
+    request_payload: Any,
+    *,
+    profile_family: _SequentialRequestProfileFamily,
+    native_tools_profile: bool,
+    contextual_artifact_inputs: bool = False,
+) -> tuple[AgentRunRequest, str]:
+    if type(profile_family) is not _SequentialRequestProfileFamily:
+        raise TypeError("sequential request profile family is invalid.")
+    if profile_family is _SequentialRequestProfileFamily.GENERIC:
+        if native_tools_profile or contextual_artifact_inputs:
+            raise ValueError("native tools require a conversation sequential profile.")
+        if isinstance(request_payload, Mapping) and "attachments" in request_payload:
+            contextual = AgentRunContextualRequest.from_payload(request_payload)
+            return (
+                AgentRunRequest.from_sequential_payload(contextual.payload),
+                AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            )
+        return (
+            AgentRunRequest.from_payload(request_payload),
+            AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+        )
+    if isinstance(request_payload, Mapping) and "attachments" in request_payload:
+        raise ValueError("live conversation artifact bytes require Core custody.")
+    request = AgentRunRequest.from_sequential_payload(request_payload)
+    if not request.payload.get("metadata"):
+        raise ValueError("conversation sequential request metadata is unavailable.")
+    return (
+        request,
+        (
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+            if contextual_artifact_inputs
+            else AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+        ),
+    )
+
+
+def _request_schema_id(execution_profile: str) -> str:
+    try:
+        return {
+            AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE: AGENT_RUN_REQUEST_SCHEMA_ID,
+            AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE: (
+                AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID
+            ),
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE: (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID
+            ),
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE: (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID
+            ),
+        }[execution_profile]
+    except KeyError as exc:
+        raise ValueError("sequential request execution profile is unsupported.") from exc
+
+
+def _contextual_artifact_inputs(
+    value: tuple[Mapping[str, Any], ...],
+) -> tuple[Mapping[str, Any], ...]:
+    if type(value) is not tuple:
+        raise TypeError("contextual artifact custody is invalid.")
+    if not value:
+        return ()
+    contextual = ContextualModelInferenceRequest.from_payload(
+        {
+            "schema_version": 1,
+            "input": [
+                {"type": "text", "text": "Core-owned artifact custody."},
+                *value,
+            ],
+            "generation": {},
+            "metadata": {},
+        }
+    )
+    if len(contextual.artifact_inputs) != len(value):
+        raise ValueError("contextual artifact custody is invalid.")
+    return contextual.artifact_inputs
+
+
 def prepare_memory_disabled_local_cli_sequential_run(
     *,
     home: Path | None,
@@ -198,6 +307,7 @@ def prepare_memory_disabled_local_cli_sequential_run(
 
     return _prepare_sequential_run(
         surface=_LOCAL_CLI_SURFACE,
+        request_profile_family=_GENERIC_SEQUENTIAL_REQUEST_PROFILE_FAMILY,
         home=home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
@@ -245,6 +355,7 @@ def prepare_memory_bound_local_cli_sequential_run(
 
     return _prepare_sequential_run(
         surface=_LOCAL_CLI_SURFACE,
+        request_profile_family=_GENERIC_SEQUENTIAL_REQUEST_PROFILE_FAMILY,
         home=home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
@@ -270,6 +381,7 @@ def prepare_memory_bound_local_cli_sequential_run(
 def _prepare_sequential_run(
     *,
     surface: _SequentialPreparationSurface,
+    request_profile_family: _SequentialRequestProfileFamily,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
@@ -285,6 +397,12 @@ def _prepare_sequential_run(
     computer_allowance: int,
     delegation_lifetime_seconds: int,
     request_payload: Any,
+    contextual_artifact_inputs: tuple[Mapping[str, Any], ...] = (),
+    native_tool_selectors: tuple[
+        tuple[object, object, object] | None,
+        tuple[object, object, object] | None,
+    ]
+    | None = None,
 ) -> LocalCliSequentialRunPreparationResult | LocalHttpSequentialRunPreparationResult:
     """Compose one exact disabled or bound local-surface preparation."""
 
@@ -295,6 +413,8 @@ def _prepare_sequential_run(
     memory_owner: SequentialBoundMemoryInitialOwner | None = None
     raw_computer: PreparedComputerResource | None = None
     presenter_session: WebShellPresenterSessionBinding | None = None
+    image_generation: PreparedSequentialNativeTool | None = None
+    web_search: PreparedSequentialNativeTool | None = None
     transferred = False
     try:
         if type(surface) is not _SequentialPreparationSurface:
@@ -303,7 +423,13 @@ def _prepare_sequential_run(
         app_home = resolve_home(home)
         authority_scope_name = _surface_authority_scope(surface, app_home=app_home)
         source_roots = _canonical_source_roots(plugin_source_roots)
-        request = AgentRunRequest.from_payload(request_payload)
+        exact_artifact_inputs = _contextual_artifact_inputs(contextual_artifact_inputs)
+        request, execution_profile = _request_and_execution_profile(
+            request_payload,
+            profile_family=request_profile_family,
+            native_tools_profile=native_tool_selectors is not None,
+            contextual_artifact_inputs=bool(exact_artifact_inputs),
+        )
         if (
             type(mounted_runtime) is not MountedPluginRuntime
             or type(runtime_scope) is not PluginRuntimeOperationScope
@@ -341,6 +467,7 @@ def _prepare_sequential_run(
         worker_facet = _exact_worker_facet(
             runtime=runtime,
             agent_provider_id=agent_provider_id,
+            execution_profile=execution_profile,
         )
         evidence = _resolve_sequential_outer_evidence(
             app_home=app_home,
@@ -352,6 +479,23 @@ def _prepare_sequential_run(
         )
         model_child = _model_child(evidence)
         worker_settings = _worker_settings(app_home=app_home, evidence=evidence)
+        if native_tool_selectors is not None:
+            if len(native_tool_selectors) != 2:
+                raise ValueError
+            image_generation = _prepare_optional_native_tool(
+                selection=native_tool_selectors[0],
+                capability_name=IMAGE_GENERATE_CAPABILITY_NAME,
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+            web_search = _prepare_optional_native_tool(
+                selection=native_tool_selectors[1],
+                capability_name=WEB_SEARCH_CAPABILITY_NAME,
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+            )
         if selectors is not None:
             memory = _prepare_sequential_bound_memory(
                 app_home=app_home,
@@ -397,6 +541,8 @@ def _prepare_sequential_run(
             memory_fields=(
                 _memory_disabled_binding_fields() if memory is None else memory.binding_fields()
             ),
+            image_generation=image_generation,
+            web_search=web_search,
         )
         prepare_result, computer_plan = _prepare_result_and_computer_plan(
             binding=binding,
@@ -436,6 +582,7 @@ def _prepare_sequential_run(
             app_home=app_home,
             plugin_source_roots=source_roots,
             child=model_child,
+            artifact_inputs=exact_artifact_inputs,
             vault=exact_vault,
         )
         currentness = _capture_sequential_run_initial_currentness_custody(
@@ -453,6 +600,8 @@ def _prepare_sequential_run(
             worker_recipe=worker_facet.worker_launch_recipe,
             computer=computer,
             model=model,
+            image_generation=image_generation,
+            web_search=web_search,
             memory_owner=memory_owner,
         )
         prepare_challenge = (
@@ -502,6 +651,7 @@ def _prepare_sequential_run(
             prepared=prepared,
         )
     except Exception:
+        logger.exception("Sequential Run preparation failed before challenge publication.")
         return _surface_result(
             surface,
             SequentialRunInitialChallengePreparationState.UNAVAILABLE,
@@ -571,11 +721,13 @@ def _exact_worker_facet(
     *,
     runtime: PluginRuntimeLoadingResult,
     agent_provider_id: str,
+    execution_profile: str,
 ) -> AgentRunSequentialWorkerRuntimeFacet:
     matches = tuple(
         facet
         for facet in runtime.agent_run_sequential_worker_facets
         if facet.provider_id == agent_provider_id
+        and facet.runtime_requirement.execution_profile == execution_profile
     )
     if len(matches) != 1 or type(matches[0]) is not AgentRunSequentialWorkerRuntimeFacet:
         raise ValueError
@@ -643,6 +795,35 @@ def _memory_disabled_binding_fields() -> Mapping[str, Any]:
     }
 
 
+def _prepare_optional_native_tool(
+    *,
+    selection: tuple[object, object, object] | None,
+    capability_name: str,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+) -> PreparedSequentialNativeTool | None:
+    if selection is None:
+        return None
+    if type(selection) is not tuple or len(selection) != 3:
+        raise ValueError
+    provider_id, provider_plugin_id, model_id = selection
+    if not all(type(value) is str for value in selection):
+        raise ValueError
+    prepared = prepare_sequential_native_tool(
+        home=app_home,
+        plugin_source_roots=source_roots,
+        mounted_runtime=mounted_runtime,
+        capability_name=capability_name,
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        model_id=model_id,
+    )
+    if prepared is None:
+        raise ValueError
+    return prepared
+
+
 def _binding(
     *,
     evidence: _SequentialOuterEvidence,
@@ -650,6 +831,8 @@ def _binding(
     computer: SequentialRunComputerResourcePreparation,
     worker_settings: AgentRunSequentialWorkerSettings,
     memory_fields: Mapping[str, Any],
+    image_generation: PreparedSequentialNativeTool | None,
+    web_search: PreparedSequentialNativeTool | None,
 ) -> SequentialAgentRunBinding:
     if set(memory_fields) != {"memory_mode", *_MEMORY_DISABLED_FIELDS}:
         raise ValueError
@@ -658,46 +841,57 @@ def _binding(
     agent_sidecar = agent.contract_sidecar_snapshot
     model_sidecar = model.contract_sidecar_snapshot
     model_activation = model.activation_snapshot
-    return SequentialAgentRunBinding(
-        {
-            "schema_id": SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
-            "schema_version": 1,
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            "capability_name": "agent.run",
-            "host_generation_id": computer.binding["host_generation_id"],
-            "agent_provider_id": agent.provider_snapshot.provider_id,
-            "agent_provider_plugin_id": agent.provider_snapshot.provider_plugin_id,
-            "agent_manifest_digest": agent.activation_snapshot.manifest_digest,
-            "agent_runtime_artifact_revision": (
-                agent.activation_snapshot.runtime_artifact_revision
-            ),
-            "agent_contract_steward_plugin_id": agent_sidecar.steward_plugin_id,
-            "agent_contract_id": agent_sidecar.contract_id,
-            "agent_contract_digest": agent_sidecar.contract_digest,
-            "agent_runtime_sidecar_steward_plugin_id": agent_sidecar.steward_plugin_id,
-            "agent_runtime_sidecar_contract_id": agent_sidecar.contract_id,
-            "agent_runtime_sidecar_contract_digest": agent_sidecar.contract_digest,
-            "agent_worker_handler_facet_id": AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
-            "agent_settings_revision": worker_settings.payload["revision"],
-            "model_provider_id": model.provider_snapshot.provider_id,
-            "model_provider_plugin_id": model.provider_snapshot.provider_plugin_id,
-            "model_id": model.model_id,
-            "model_manifest_digest": model_activation.manifest_digest,
-            "model_runtime_artifact_revision": model_activation.runtime_artifact_revision,
-            "model_contract_steward_plugin_id": model_sidecar.steward_plugin_id,
-            "model_contract_id": model_sidecar.contract_id,
-            "model_contract_digest": model_sidecar.contract_digest,
-            "model_runtime_sidecar_steward_plugin_id": model_sidecar.steward_plugin_id,
-            "model_runtime_sidecar_contract_id": model_sidecar.contract_id,
-            "model_runtime_sidecar_contract_digest": model_sidecar.contract_digest,
-            "model_authority_scope_schema_id": model_child.authority_scope.schema_id,
-            "model_authority_scope_digest": model_child.authority_scope.digest,
-            **memory_fields,
-            "computer_binding": dict(computer.binding),
-            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-            "runtime_requirement_digest": agent.runtime_requirement_snapshot.digest,
-        }
+    tool_profile = agent_run_sequential_execution_profile_supports_native_tools(
+        agent.runtime_requirement_snapshot.execution_profile
     )
+    if not tool_profile and (image_generation is not None or web_search is not None):
+        raise ValueError
+    payload = {
+        "schema_id": SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
+        "schema_version": 1,
+        "execution_profile": agent.runtime_requirement_snapshot.execution_profile,
+        "capability_name": "agent.run",
+        "host_generation_id": computer.binding["host_generation_id"],
+        "agent_provider_id": agent.provider_snapshot.provider_id,
+        "agent_provider_plugin_id": agent.provider_snapshot.provider_plugin_id,
+        "agent_manifest_digest": agent.activation_snapshot.manifest_digest,
+        "agent_runtime_artifact_revision": (agent.activation_snapshot.runtime_artifact_revision),
+        "agent_contract_steward_plugin_id": agent_sidecar.steward_plugin_id,
+        "agent_contract_id": agent_sidecar.contract_id,
+        "agent_contract_digest": agent_sidecar.contract_digest,
+        "agent_runtime_sidecar_steward_plugin_id": agent_sidecar.steward_plugin_id,
+        "agent_runtime_sidecar_contract_id": agent_sidecar.contract_id,
+        "agent_runtime_sidecar_contract_digest": agent_sidecar.contract_digest,
+        "agent_worker_handler_facet_id": AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+        "agent_settings_revision": worker_settings.payload["revision"],
+        "model_provider_id": model.provider_snapshot.provider_id,
+        "model_provider_plugin_id": model.provider_snapshot.provider_plugin_id,
+        "model_id": model.model_id,
+        "model_manifest_digest": model_activation.manifest_digest,
+        "model_runtime_artifact_revision": model_activation.runtime_artifact_revision,
+        "model_contract_steward_plugin_id": model_sidecar.steward_plugin_id,
+        "model_contract_id": model_sidecar.contract_id,
+        "model_contract_digest": model_sidecar.contract_digest,
+        "model_runtime_sidecar_steward_plugin_id": model_sidecar.steward_plugin_id,
+        "model_runtime_sidecar_contract_id": model_sidecar.contract_id,
+        "model_runtime_sidecar_contract_digest": model_sidecar.contract_digest,
+        "model_authority_scope_schema_id": model_child.authority_scope.schema_id,
+        "model_authority_scope_digest": model_child.authority_scope.digest,
+        **memory_fields,
+        "computer_binding": dict(computer.binding),
+        "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+        "runtime_requirement_digest": agent.runtime_requirement_snapshot.digest,
+    }
+    if tool_profile:
+        payload.update(
+            {
+                "image_generation_binding": (
+                    None if image_generation is None else image_generation.binding.payload
+                ),
+                "web_search_binding": None if web_search is None else web_search.binding.payload,
+            }
+        )
+    return SequentialAgentRunBinding(payload)
 
 
 def _prepare_result_and_computer_plan(
@@ -720,26 +914,48 @@ def _prepare_result_and_computer_plan(
 ) -> tuple[SequentialRunPrepareResult, AgentRunSequentialComputerPlan]:
     memory_mode = binding.payload["memory_mode"]
     descriptor = computer._prepared_resource_for_currentness().mounted_resource.descriptor
-    prepare_request = SequentialRunPrepareRequest(
-        {
-            "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-            "schema_version": 1,
-            "agent_provider_id": binding.payload["agent_provider_id"],
-            "model_provider_id": binding.payload["model_provider_id"],
-            "model_id": binding.payload["model_id"],
-            "presenter_session_id": presenter_session_id,
-            "memory_mode": memory_mode,
-            "memory_recall_provider_id": binding.payload["memory_recall_provider_id"],
-            "memory_observe_provider_id": binding.payload["memory_observe_provider_id"],
-            "memory_scope_id": binding.payload["memory_scope_id"],
-            "resource_reference": binding.computer_binding["resource_reference"],
-            "computer_cwd": computer_cwd,
-            "computer_predicates": list(computer_predicates),
-            "computer_allowance": computer_allowance,
-            "delegation_lifetime_seconds": delegation_lifetime_seconds,
-            "request": request.payload,
-        }
+    tool_profile = agent_run_sequential_execution_profile_supports_native_tools(
+        binding.payload["execution_profile"]
     )
+    prepare_request_payload = {
+        "schema_id": (
+            SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
+            if tool_profile
+            else SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID
+        ),
+        "schema_version": 1,
+        "agent_provider_id": binding.payload["agent_provider_id"],
+        "model_provider_id": binding.payload["model_provider_id"],
+        "model_id": binding.payload["model_id"],
+        "presenter_session_id": presenter_session_id,
+        "memory_mode": memory_mode,
+        "memory_recall_provider_id": binding.payload["memory_recall_provider_id"],
+        "memory_observe_provider_id": binding.payload["memory_observe_provider_id"],
+        "memory_scope_id": binding.payload["memory_scope_id"],
+        "resource_reference": binding.computer_binding["resource_reference"],
+        "computer_cwd": computer_cwd,
+        "computer_predicates": list(computer_predicates),
+        "computer_allowance": computer_allowance,
+        "delegation_lifetime_seconds": delegation_lifetime_seconds,
+        "request": request.payload,
+    }
+    if tool_profile:
+        for prefix in ("image_generation", "web_search"):
+            tool_binding = binding.payload[f"{prefix}_binding"]
+            prepare_request_payload.update(
+                {
+                    f"{prefix}_provider_id": (
+                        None if tool_binding is None else tool_binding["provider_id"]
+                    ),
+                    f"{prefix}_provider_plugin_id": (
+                        None if tool_binding is None else tool_binding["provider_plugin_id"]
+                    ),
+                    f"{prefix}_model_id": (
+                        None if tool_binding is None else tool_binding["model_id"]
+                    ),
+                }
+            )
+    prepare_request = SequentialRunPrepareRequest(prepare_request_payload)
     packet = new_sequential_run_challenge_packet(
         challenge_id=str(uuid4()),
         safe_computer_resource_descriptor=descriptor,
@@ -750,7 +966,7 @@ def _prepare_result_and_computer_plan(
         {
             "schema_id": SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
             "schema_version": 1,
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            "execution_profile": binding.payload["execution_profile"],
             "challenge_id": packet.challenge_id,
             "invocation_id": str(uuid4()),
             "host_generation_id": binding.payload["host_generation_id"],
@@ -793,7 +1009,7 @@ def _prepare_result_and_computer_plan(
             "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
             "issued_at": _format_utc_second(issued),
             "challenge_expires_at": _format_utc_second(challenge_expires),
-            "request_schema_id": AGENT_RUN_REQUEST_SCHEMA_ID,
+            "request_schema_id": _request_schema_id(binding.payload["execution_profile"]),
             "request": request.payload,
         }
     )

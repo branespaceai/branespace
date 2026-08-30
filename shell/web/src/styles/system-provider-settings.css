@@ -46,10 +46,6 @@
   padding: 6px;
 }
 
-.settings-plugin-list > .ui-tooltip-anchor {
-  width: 100%;
-}
-
 .settings-plugin-list__item {
   display: flex;
   align-items: center;
@@ -111,11 +107,28 @@
   border-bottom: 1px solid var(--system-border);
 }
 
+.settings-document__identity {
+  min-width: 0;
+}
+
 .settings-document__header h4 {
   min-width: 0;
   margin: 0;
   overflow: hidden;
   font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-document__plugin-id {
+  display: block;
+  max-width: min(360px, 34vw);
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--system-muted);
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.57rem;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

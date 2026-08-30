@@ -27,6 +27,8 @@ describe("application tooltip overlay contract", () => {
 
     const tooltip = ruleBody(primitives, ".ui-tooltip");
     expect(tooltip).toContain("position: fixed");
+    expect(property(tooltip, "box-sizing")).toBe("border-box");
+    expect(property(tooltip, "overflow-wrap")).toBe("anywhere");
     expect(Number(property(tooltip, "z-index"))).toBeGreaterThanOrEqual(10_000);
 
     for (const [source, selector] of [

@@ -27,11 +27,20 @@ from branespace.kernel.domain.agents.sequential_contracts import (
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
+    agent_run_sequential_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
@@ -126,8 +135,8 @@ class SequentialAgentModelCallbackIdentity:
             raise ValueError("delegation_revision_at_admission is invalid.")
         if self.memory_mode not in {"disabled", "bound"}:
             raise ValueError("memory_mode must be disabled or bound.")
-        if self.execution_profile != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
-            raise ValueError("execution_profile is not the sequential trusted-host profile.")
+        if self.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+            raise ValueError("execution_profile is not a supported sequential profile.")
         if self.model_provider_plugin_id == self.agent_provider_plugin_id:
             raise ValueError("the bound leaf model must be owned by another plugin.")
         initiator = validate_agent_run_initiator_payload(self.initiator)
@@ -204,6 +213,7 @@ class SequentialBoundModelEffectCustody:
     app_home: Path
     plugin_source_roots: tuple[Path, ...]
     child: _PresealedModelInferenceChild = field(repr=False)
+    artifact_inputs: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
     vault: SecretVault | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -215,7 +225,15 @@ class SequentialBoundModelEffectCustody:
             raise TypeError("plugin_source_roots must be a tuple of Paths.")
         if type(self.child) is not _PresealedModelInferenceChild:
             raise TypeError("child must be exact presealed model evidence.")
+        if type(self.artifact_inputs) is not tuple:
+            raise TypeError("artifact_inputs must be a tuple.")
         self.child.__post_init__()
+        contextual = (
+            self.child.provider_contract.contract_id,
+            self.child.provider_contract.contract_digest,
+        ) == (MODEL_INFER_CONTEXTUAL_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST)
+        if contextual != bool(self.artifact_inputs):
+            raise ValueError("model custody artifacts do not match its exact contract.")
 
 
 class SequentialBoundModelSessionCustody(Protocol):
@@ -388,7 +406,13 @@ def model_inference_intent_payload(
             "authority_scope_digest": identity.authority_scope_digest,
             "model_authority_scope_schema_id": identity.model_authority_scope_schema_id,
             "model_authority_scope_digest": identity.model_authority_scope_digest,
-            "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+            "request_schema_id": (
+                MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
+                if agent_run_sequential_execution_profile_is_contextual(
+                    identity.execution_profile
+                )
+                else MODEL_INFER_REQUEST_SCHEMA_ID
+            ),
             "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
             "payload_persisted": False,
             "response_data_persisted": False,
@@ -408,6 +432,15 @@ def require_child_matches_identity(
         or child.authority_scope.schema_id != identity.model_authority_scope_schema_id
         or child.authority_scope.digest != identity.model_authority_scope_digest
         or scope["model"]["model_id"] != identity.model_id
+        or (
+            child.provider_contract.contract_id,
+            child.provider_contract.contract_digest,
+        )
+        != (
+            (MODEL_INFER_CONTEXTUAL_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST)
+            if agent_run_sequential_execution_profile_is_contextual(identity.execution_profile)
+            else (MODEL_INFER_CONTRACT_ID, MODEL_INFER_CONTRACT_DIGEST)
+        )
     ):
         raise ValueError("presealed leaf model evidence does not match the Run binding.")
 

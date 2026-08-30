@@ -76,6 +76,12 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     SpatialSemanticNeighborhoodRankResponse,
     validate_rank_response_for_request,
 )
+from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_ID,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+)
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
@@ -479,7 +485,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
         }
         self.assertEqual(
             imported_roots,
-            {"__future__", "collections", "unicodedata", "uuid"},
+            {"__future__", "collections", "re", "unicodedata", "uuid"},
         )
         self.assertEqual(
             tuple(inspect.signature(self.runtime.handle_semantic_neighborhood_rank).parameters),
@@ -503,7 +509,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
         self.assertEqual(len(response["neighbors"]), 1)
         self.assertNotIn(sentinel, json.dumps(response, sort_keys=True))
 
-    def test_registration_pins_one_low_risk_contextless_provider_and_exact_contract(
+    def test_registration_pins_two_low_risk_contextless_providers_and_exact_contracts(
         self,
     ) -> None:
         registration = _RegistrationProbe()
@@ -511,24 +517,52 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
         self.runtime.register(registration)
 
         self.assertEqual(
-            registration.provider,
-            {
-                "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-                "capability_name": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-                "risk_class": "low",
-                "handler": self.runtime.handle_semantic_neighborhood_rank,
-            },
+            registration.providers,
+            [
+                {
+                    "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+                    "capability_name": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
+                    "risk_class": "low",
+                    "handler": self.runtime.handle_semantic_neighborhood_rank,
+                },
+                {
+                    "provider_id": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID
+                    ),
+                    "capability_name": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME
+                    ),
+                    "risk_class": "low",
+                    "handler": self.runtime.handle_semantic_record_neighborhood_rank,
+                },
+            ],
         )
         self.assertEqual(
-            registration.contract,
-            {
-                "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-                "steward_plugin_id": (
-                    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
-                ),
-                "contract_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_ID,
-                "contract_digest": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
-            },
+            registration.contracts,
+            [
+                {
+                    "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+                    "steward_plugin_id": (
+                        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
+                    ),
+                    "contract_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_ID,
+                    "contract_digest": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
+                },
+                {
+                    "provider_id": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID
+                    ),
+                    "steward_plugin_id": (
+                        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
+                    ),
+                    "contract_id": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_ID
+                    ),
+                    "contract_digest": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_DIGEST
+                    ),
+                },
+            ],
         )
 
     def test_conformance_provider_is_not_a_product_plugin_source(self) -> None:
@@ -1513,14 +1547,14 @@ class _AuthorityVerifier:
 
 class _RegistrationProbe:
     def __init__(self) -> None:
-        self.provider: dict[str, object] | None = None
-        self.contract: dict[str, object] | None = None
+        self.providers: list[dict[str, object]] = []
+        self.contracts: list[dict[str, object]] = []
 
     def provide_capability(self, **kwargs: object) -> None:
-        self.provider = dict(kwargs)
+        self.providers.append(dict(kwargs))
 
     def declare_provider_contract(self, **kwargs: object) -> None:
-        self.contract = dict(kwargs)
+        self.contracts.append(dict(kwargs))
 
 
 def _load_conformance_provider():

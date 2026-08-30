@@ -76,6 +76,19 @@ export function requireBoundedText(
   return value;
 }
 
+export function requireFreeFormText(
+  value: unknown,
+  maximum: number,
+  label: string,
+  allowWhitespaceOnly = false,
+): string {
+  const text = requireBoundedText(value, maximum, label);
+  if (text.length === 0 || (!allowWhitespaceOnly && text.trim().length === 0)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return text;
+}
+
 export function requireIdentity(value: unknown, label: string): string {
   const identity = requireString(value, 1, MAX_IDENTITY_LENGTH, label);
   if (!IDENTITY.test(identity)) {

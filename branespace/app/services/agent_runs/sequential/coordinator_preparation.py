@@ -46,6 +46,9 @@ from branespace.app.services.agent_runs.sequential.memory_observation_adapter im
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SequentialBoundModelEffectCustody,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    PreparedSequentialNativeTool,
+)
 from branespace.app.services.agent_runs.sequential.response_construction_production_thread_guard import (
     _open_sequential_response_construction_production_lock,
     _open_sequential_response_construction_production_thread_guard,
@@ -62,12 +65,12 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
     AgentRunSequentialWorkerSettings,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    agent_run_sequential_execution_profile_supports_native_tools,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
@@ -91,6 +94,8 @@ class _SequentialPreparedExecution:
     semantic_input: AgentRunSequentialWorkerSemanticInput = field(repr=False)
     original_input: tuple[str, ...] = field(repr=False)
     model: SequentialBoundModelEffectCustody = field(repr=False)
+    image_generation: PreparedSequentialNativeTool | None = field(repr=False)
+    web_search: PreparedSequentialNativeTool | None = field(repr=False)
     computer_plan: AgentRunSequentialComputerPlan = field(repr=False)
     computer: SequentialRunComputerResourcePreparation = field(repr=False)
     computer_process_gates: ComputerExecutionProcessGates = field(repr=False)
@@ -334,6 +339,8 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
     computer: SequentialRunComputerResourcePreparation,
     computer_process_gates: ComputerExecutionProcessGates,
     model: SequentialBoundModelEffectCustody,
+    image_generation: PreparedSequentialNativeTool | None = None,
+    web_search: PreparedSequentialNativeTool | None = None,
     memory_currentness: SequentialADR121MemoryPairCurrentness | None = None,
     memory_recall_owner: SequentialADR121MemoryRecallOwner | None = None,
     memory_recall_revalidate: Callable[[], str | None] | None = None,
@@ -371,6 +378,16 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
             or type(model) is not SequentialBoundModelEffectCustody
             or model.app_home.expanduser().resolve() != home
             or _canonical_source_roots(model.plugin_source_roots) != roots
+            or not _prepared_native_tool_matches(
+                prepared=image_generation,
+                binding_payload=initialized_session.binding.payload.get(
+                    "image_generation_binding"
+                ),
+            )
+            or not _prepared_native_tool_matches(
+                prepared=web_search,
+                binding_payload=initialized_session.binding.payload.get("web_search_binding"),
+            )
         ):
             raise ValueError
 
@@ -484,22 +501,36 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
             worker_recipe=worker_recipe,
             worker_generation_id=worker.worker_generation_id,
             model_child=model_child,
+            image_generation=image_generation,
+            web_search=web_search,
             memory_currentness=memory_currentness,
             fixture_computer_currentness=fixture_computer_currentness,
         )
         provider_context = {
             "schema_id": "agent.run.sequential.provider_context.v1",
             "schema_version": 1,
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            "execution_profile": binding.payload["execution_profile"],
             "binding_digest": binding.digest,
             "memory_mode": memory_mode,
             "plugin_settings": to_json_compatible(worker_settings.payload),
             "computer_plan": to_json_compatible(computer_plan.payload),
         }
+        if agent_run_sequential_execution_profile_supports_native_tools(
+            binding.payload["execution_profile"]
+        ):
+            provider_context.update(
+                {
+                    "image_generation_available": (
+                        binding.payload["image_generation_binding"] is not None
+                    ),
+                    "web_search_available": binding.payload["web_search_binding"] is not None,
+                }
+            )
+        worker_request = _worker_strategy_request(request)
         if _guard is _PRODUCTION_COMPOSITION_GUARD:
             if (
                 type(prebuilt_semantic_input) is not AgentRunSequentialWorkerSemanticInput
-                or prebuilt_semantic_input.request != request.payload
+                or prebuilt_semantic_input.request != worker_request
                 or prebuilt_semantic_input.provider_context != provider_context
                 or prebuilt_semantic_input.run_id != initialized_session.run.id
             ):
@@ -509,7 +540,7 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
             if _guard is not _FIXTURE_COMPOSITION_GUARD or prebuilt_semantic_input is not None:
                 raise ValueError
             semantic_input = AgentRunSequentialWorkerSemanticInput(
-                request=request.payload,
+                request=worker_request,
                 provider_context=provider_context,
                 run_id=initialized_session.run.id,
                 session_id=str(uuid4()),
@@ -529,6 +560,8 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
                 semantic_input=semantic_input,
                 original_input=original_input,
                 model=model,
+                image_generation=image_generation,
+                web_search=web_search,
                 computer_plan=computer_plan,
                 computer=computer,
                 computer_process_gates=computer_process_gates,
@@ -556,6 +589,16 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
         raise RuntimeError("sequential execution preparation is unavailable.") from None
 
 
+def _worker_strategy_request(request: AgentRunRequest) -> object:
+    """Keep artifact bytes in host custody while exposing the exact user goal."""
+
+    if type(request) is not AgentRunRequest:
+        raise TypeError("sequential agent request is unavailable.")
+    return AgentRunRequest.from_sequential_payload(
+        {key: value for key, value in request.payload.items() if key != "attachments"}
+    ).payload
+
+
 def _prepare_consumed_live_sequential_agent_run_execution(
     *,
     prebuilt_semantic_input: AgentRunSequentialWorkerSemanticInput,
@@ -571,6 +614,23 @@ def _prepare_consumed_live_sequential_agent_run_execution(
     if type(custody) is not _SequentialAgentRunExecutionCustody:
         raise RuntimeError("sequential execution preparation is unavailable.") from None
     return custody
+
+
+def _prepared_native_tool_matches(
+    *,
+    prepared: PreparedSequentialNativeTool | None,
+    binding_payload: object,
+) -> bool:
+    if binding_payload is None:
+        return prepared is None
+    return (
+        type(prepared) is PreparedSequentialNativeTool
+        and prepared.binding.payload == binding_payload
+        and prepared.binding.payload["authority_scope_schema_id"]
+        == prepared.authority_scope.schema_id
+        and prepared.binding.payload["authority_scope_digest"]
+        == prepared.authority_scope.digest
+    )
 
 
 def _open_sequential_agent_run_execution_response_construction_handoff() -> (

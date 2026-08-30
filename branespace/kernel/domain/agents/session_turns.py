@@ -10,13 +10,24 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
     agent_run_execution_profile_is_contextual,
+    agent_run_execution_profile_is_sequential,
 )
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetValidationError,
@@ -45,6 +56,18 @@ AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE = (
 AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE = (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
 )
+AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TRUSTED_HOST_EXECUTION_PROFILE
+)
+AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE
+)
+AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
+AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
 AGENT_SESSION_TURN_EVENT_SOURCE = "kernel.conversation.runtime"
 AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE = "kernel.conversation.turn.accepted"
 AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE = "kernel.conversation.turn.dispatch_started"
@@ -61,6 +84,7 @@ AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION = 1
 AGENT_SESSION_RENAMED_EVENT_TYPE = "kernel.conversation.session.renamed"
 AGENT_SESSION_ARCHIVED_EVENT_TYPE = "kernel.conversation.session.archived"
 AGENT_SESSION_RESTORED_EVENT_TYPE = "kernel.conversation.session.restored"
+AGENT_SESSION_DELETED_EVENT_TYPE = "kernel.conversation.session.deleted"
 
 CORE_CONVERSATION_TURN_BRANE_TYPE = "core.conversation.turn"
 CORE_CONVERSATION_HAS_TURN_RELATION_TYPE = "core.conversation.has_turn"
@@ -72,6 +96,9 @@ CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE = (
 CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE = "core.message.generated_by_agent_run"
 CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE = (
     "core.conversation.turn.input_artifact_version"
+)
+CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE = (
+    "core.conversation.turn.generated_artifact_version"
 )
 
 MAX_SESSION_SELECTION_BYTES = 255
@@ -107,6 +134,39 @@ AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST = (
     + hashlib.sha256(
         json.dumps(
             AGENT_SESSION_HISTORY_LIMIT_CONTRACT,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+)
+
+AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID = (
+    "conversation.turn.artifact_context_selection.v1"
+)
+AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT = {
+    "schema_version": 1,
+    "source": "completed_turns_current_non_archived_conversation",
+    "eligible_relation_types": [
+        CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+        CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+    ],
+    "deduplication": "exact_artifact_version_identity",
+    "order": "chronological_first_appearance_then_position",
+    "pending_priority": "newly_selected_unsent_exact_versions",
+    "default_selection": "newest_eligible_versions_fill_remaining_capacity",
+    "projection_completeness": "required_or_no_completed_context_artifacts",
+    "capacity_omission": "not_manually_promotable",
+    "artifact_count_limit": MAX_CONTEXTUAL_ARTIFACTS,
+    "artifact_byte_limit": MAX_CONTEXTUAL_ARTIFACT_BYTES,
+    "aggregate_byte_limit": MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES,
+    "exclusion": "exact_version_next_accepted_turn_only_disposable_shell_state",
+}
+AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST = (
+    "sha256:"
+    + hashlib.sha256(
+        json.dumps(
+            AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT,
             allow_nan=False,
             separators=(",", ":"),
             sort_keys=True,
@@ -151,6 +211,12 @@ _CONTEXT_SELECTION_EXECUTION_PROFILES = frozenset(
     {
         AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
         AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+        AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     }
 )
 _CONTEXT_SELECTION_EVENT_SEQUENCE_LIMIT = (1 << 63) - 1
@@ -282,6 +348,49 @@ class AgentSessionTurnAttachment:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionTurnOutputArtifact:
+    position: int
+    artifact_id: str
+    artifact_version_id: str
+    content_object_id: str
+    display_name: str
+    media_type: str
+    size_bytes: int
+
+    def __post_init__(self) -> None:
+        if type(self.position) is not int or not 1 <= self.position <= 4:
+            raise AgentSessionTurnValidationError("output artifact position is invalid.")
+        object.__setattr__(self, "artifact_id", validate_uuid("artifact_id", self.artifact_id))
+        object.__setattr__(
+            self,
+            "artifact_version_id",
+            validate_uuid("artifact_version_id", self.artifact_version_id),
+        )
+        object.__setattr__(
+            self,
+            "content_object_id",
+            validate_object_id("content_object_id", self.content_object_id),
+        )
+        object.__setattr__(
+            self,
+            "display_name",
+            _bounded_text("output artifact display_name", self.display_name, 255),
+        )
+        object.__setattr__(
+            self,
+            "media_type",
+            _bounded_text("output artifact media_type", self.media_type, 127),
+        )
+        if (
+            type(self.size_bytes) is not int
+            or not 0
+            <= self.size_bytes
+            <= AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES
+        ):
+            raise AgentSessionTurnValidationError("output artifact size_bytes is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionRecord:
     conversation_id: str
     source_event_id: str
@@ -399,6 +508,9 @@ class AgentSessionTurnRecord:
     attachments: tuple[AgentSessionTurnAttachment, ...] = ()
     attachment_egress_confirmed: bool = False
     execution_profile: str = AGENT_SESSION_EXECUTION_PROFILE
+    conversation_authority_agent_provider_id: str | None = None
+    conversation_authority_agent_provider_plugin_id: str | None = None
+    web_presenter_session_id: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -421,6 +533,37 @@ class AgentSessionTurnRecord:
         )
         if not isinstance(self.selection, AgentSessionTurnSelection):
             raise AgentSessionTurnValidationError("selection must be an AgentSessionTurnSelection.")
+        authority_provider_id = self.conversation_authority_agent_provider_id
+        authority_provider_plugin_id = self.conversation_authority_agent_provider_plugin_id
+        if authority_provider_id is None and authority_provider_plugin_id is None:
+            authority_provider_id = self.selection.agent_provider_id
+            authority_provider_plugin_id = self.selection.agent_provider_plugin_id
+        elif authority_provider_id is None or authority_provider_plugin_id is None:
+            raise AgentSessionTurnValidationError(
+                "conversation authority Agent provider identity is incomplete."
+            )
+        object.__setattr__(
+            self,
+            "conversation_authority_agent_provider_id",
+            _bounded_text(
+                "conversation_authority_agent_provider_id",
+                authority_provider_id,
+                MAX_SESSION_SELECTION_BYTES,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "conversation_authority_agent_provider_plugin_id",
+            _bounded_text(
+                "conversation_authority_agent_provider_plugin_id",
+                authority_provider_plugin_id,
+                MAX_SESSION_SELECTION_BYTES,
+            ),
+        )
+        if authority_provider_plugin_id != self.selection.agent_provider_plugin_id:
+            raise AgentSessionTurnValidationError(
+                "conversation authority and execution Agent providers must share one plugin."
+            )
         try:
             state = AgentSessionTurnState(self.state)
         except (TypeError, ValueError) as exc:
@@ -477,12 +620,35 @@ class AgentSessionTurnRecord:
             attachment_egress_confirmed=self.attachment_egress_confirmed,
         )
         object.__setattr__(self, "attachments", attachments)
-        if self.execution_profile not in AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES:
+        if self.execution_profile not in (
+            *AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
+            *AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
+        ):
             raise AgentSessionTurnValidationError("turn execution profile is unsupported.")
-        if agent_run_execution_profile_is_contextual(self.execution_profile) != bool(attachments):
+        if not agent_run_execution_profile_is_sequential(
+            self.execution_profile
+        ) and agent_run_execution_profile_is_contextual(self.execution_profile) != bool(
+            attachments
+        ):
             raise AgentSessionTurnValidationError(
                 "turn execution profile does not match its accepted attachments."
             )
+        if self.web_presenter_session_id is not None:
+            object.__setattr__(
+                self,
+                "web_presenter_session_id",
+                validate_uuid(
+                    "web_presenter_session_id",
+                    self.web_presenter_session_id,
+                ),
+            )
+            if (
+                self.command_origin != LOCAL_HTTP_COMMAND_ORIGIN
+                or not agent_run_execution_profile_is_sequential(self.execution_profile)
+            ):
+                raise AgentSessionTurnValidationError(
+                    "Web presenter session binding is valid only for local HTTP sequential turns."
+                )
 
         _validate_record_shape(self)
 

@@ -29,6 +29,9 @@ from branespace.app.services.agent_runs.sequential.coordinator_computer import (
 from branespace.app.services.agent_runs.sequential.coordinator_model import (
     _compose_sequential_model_callback,
 )
+from branespace.app.services.agent_runs.sequential.coordinator_native_tools import (
+    _compose_sequential_native_tool_callbacks,
+)
 from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
     _SequentialAgentRunExecutionCustody,
     _SequentialPreparedExecution,
@@ -73,6 +76,9 @@ from branespace.app.services.agent_runs.sequential.memory_observation import (
 from branespace.app.services.agent_runs.sequential.memory_observation_adapter import (
     SequentialSQLiteMemoryObservationLedger,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_callback import (
+    SequentialImageDraftCustody,
+)
 from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     SequentialAgentRunTerminalIntegrityFence,
     SequentialWorkerTerminationEvidence,
@@ -81,6 +87,13 @@ from branespace.app.services.agent_runs.sequential.terminal_integrity import (
 )
 from branespace.app.services.agent_runs.sequential.terminalization import (
     SequentialAgentRunTerminalizer,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
+)
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
@@ -109,32 +122,46 @@ from branespace.kernel.services.runtime.service import RuntimeService
 class SequentialAgentRunCoordinator:
     """Execute one exact private sequential custody to a proven terminal or uncertainty."""
 
-    __slots__ = "_http_hooks", "_live_control_slot"
+    __slots__ = "_http_hooks", "_live_control_slot", "_output_workspace"
 
     def __init__(
         self,
         *,
         _live_control_slot: _SequentialAgentLiveCancellationControlSlot | None = None,
         _http_hooks: _http._SequentialHttpCoordinatorHooks | None = None,
+        _output_workspace: AgentSessionOperationWorkspace | None = None,
     ) -> None:
         if _live_control_slot is not None and (
             type(_live_control_slot) is not _SequentialAgentLiveCancellationControlSlot
         ):
             raise TypeError("sequential live cancellation control slot is invalid.")
+        if (
+            _output_workspace is not None
+            and type(_output_workspace) is not AgentSessionOperationWorkspace
+        ):
+            raise TypeError("sequential output workspace custody is invalid.")
         self._live_control_slot = _live_control_slot
         self._http_hooks = _http.revalidate(_http_hooks, _live_control_slot)
+        self._output_workspace = _output_workspace
 
     def run(
         self,
         custody: _SequentialAgentRunExecutionCustody,
+        *,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> SequentialAgentRunExecutionResult:
         if type(custody) is not _SequentialAgentRunExecutionCustody:
             raise TypeError("sequential execution requires exact preparation custody.")
+        try:
+            exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+        except TypeError:
+            raise TypeError("sequential execution requires exact preparation custody.") from None
         prepared = custody._claim_execution()
         try:
             return self._execute_prepared(
                 prepared,
                 _response_construction_destination=None,
+                activity_sink=exact_activity_sink,
             )
         finally:
             if self._live_control_slot is not None:
@@ -164,6 +191,7 @@ class SequentialAgentRunCoordinator:
                 self._execute_prepared(
                     prepared,
                     _response_construction_destination=destination,
+                    activity_sink=None,
                 )
                 destination._publish()
             except BaseException:
@@ -178,6 +206,7 @@ class SequentialAgentRunCoordinator:
         prepared: _SequentialPreparedExecution,
         *,
         _response_construction_destination: object,
+        activity_sink: _SequentialAgentActivitySink | None,
     ) -> SequentialAgentRunExecutionResult:
         result_destination = _response_construction_destination
         claim = prepared.session
@@ -242,6 +271,16 @@ class SequentialAgentRunCoordinator:
                 branes=branes,
                 lifecycle=lifecycle,
             )
+            native_tools = _compose_sequential_native_tool_callbacks(
+                prepared=prepared,
+                metadata=metadata,
+                transactions=transactions,
+                events=events,
+                relations=relations,
+                branes=branes,
+                lifecycle=lifecycle,
+                output_workspace=self._output_workspace,
+            )
             memory_callback = _memory_callback(
                 prepared=prepared,
                 metadata=metadata,
@@ -280,6 +319,9 @@ class SequentialAgentRunCoordinator:
                 model_callback=model_callback,
                 memory_callback=memory_callback,
                 computer_callback=computer.callback,
+                image_generation_callback=native_tools.image_generation,
+                web_search_callback=native_tools.web_search,
+                activity_sink=activity_sink,
             )
             observation = _observation(
                 prepared=prepared,
@@ -334,6 +376,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     observation=observation,
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
                 if cancellation_result is not None:
@@ -354,6 +397,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="callback_invalid",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             except AgentRunSequentialWorkerCallbackFailedError:
@@ -363,6 +407,7 @@ class SequentialAgentRunCoordinator:
                         prepared,
                         observation,
                         reason="role_effect_outcome_unknown",
+                        image_drafts=native_tools.image_drafts,
                         destination=result_destination,
                     )
                 return _finish_failure_with_currentness_precedence(
@@ -372,6 +417,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code=callback_reason,
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             except AgentRunSequentialWorkerProtocolInvalidError:
@@ -382,6 +428,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="worker_protocol_invalid",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             except AgentRunSequentialWorkerHandlerFailedError:
@@ -392,6 +439,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="worker_failed",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             except AgentRunSequentialWorkerAgentResultInvalidError:
@@ -402,6 +450,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code="agent_result_invalid",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             except AgentRunSequentialWorkerUnavailableError:
@@ -414,6 +463,7 @@ class SequentialAgentRunCoordinator:
                         prepared,
                         observation,
                         reason="binding_or_authority_currentness_unknown",
+                        image_drafts=native_tools.image_drafts,
                         destination=result_destination,
                     )
                 callback_reason = (
@@ -431,6 +481,7 @@ class SequentialAgentRunCoordinator:
                         delegations=delegations,
                         observation=observation,
                         reason_code=currentness_reason or callback_reason,
+                        image_drafts=native_tools.image_drafts,
                         destination=result_destination,
                     )
                 evidence = prepared.worker.termination_evidence
@@ -446,6 +497,7 @@ class SequentialAgentRunCoordinator:
                         delegations=delegations,
                         observation=observation,
                         reason_code=currentness_reason,
+                        image_drafts=native_tools.image_drafts,
                         destination=result_destination,
                     )
                 if (
@@ -461,12 +513,14 @@ class SequentialAgentRunCoordinator:
                         delegations=delegations,
                         observation=observation,
                         reason_code="worker_failed",
+                        image_drafts=native_tools.image_drafts,
                         destination=result_destination,
                     )
                 return _unknown(
                     prepared,
                     observation,
                     reason=_unknown_reason(host),
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             except BaseException:
@@ -481,6 +535,7 @@ class SequentialAgentRunCoordinator:
                     prepared,
                     observation,
                     reason="worker_custody_unproven",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             proof, close_reason = _clean_worker_proof(prepared=prepared, host=host)
@@ -492,6 +547,7 @@ class SequentialAgentRunCoordinator:
                     delegations=delegations,
                     observation=observation,
                     reason_code=close_reason,
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             if proof is None:
@@ -499,6 +555,7 @@ class SequentialAgentRunCoordinator:
                     prepared,
                     observation,
                     reason="worker_custody_unproven",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             latest_delegation = _latest_delegation(
@@ -510,6 +567,7 @@ class SequentialAgentRunCoordinator:
                     prepared,
                     observation,
                     reason="delegation_readback_unknown",
+                    image_drafts=native_tools.image_drafts,
                     destination=result_destination,
                 )
             terminal = terminalizer.terminalize_success(
@@ -526,6 +584,7 @@ class SequentialAgentRunCoordinator:
                 prepared=prepared,
                 terminal=terminal,
                 observation=observation,
+                image_drafts=native_tools.image_drafts,
                 destination=result_destination,
             )
 
@@ -536,6 +595,7 @@ def _finish_requested_cancellation(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     observation: SequentialMemoryObservation,
+    image_drafts: SequentialImageDraftCustody | None,
     destination: object,
 ) -> SequentialAgentRunExecutionResult | None:
     try:
@@ -546,6 +606,7 @@ def _finish_requested_cancellation(
             prepared,
             observation,
             reason="cancellation_outcome_unknown",
+            image_drafts=image_drafts,
             destination=destination,
         )
     if continuation is None:
@@ -567,6 +628,7 @@ def _finish_requested_cancellation(
                 prepared,
                 observation,
                 reason=begun.reason_code,
+                image_drafts=image_drafts,
                 destination=destination,
             )
         finally:
@@ -591,6 +653,7 @@ def _finish_requested_cancellation(
                 observation,
                 reason="cancellation_outcome_unknown",
                 cancellation_continuation=retained,
+                image_drafts=image_drafts,
                 destination=destination,
             )
         if type(finished) is not SequentialCancellationResult:
@@ -598,6 +661,7 @@ def _finish_requested_cancellation(
                 prepared,
                 observation,
                 reason="cancellation_outcome_unknown",
+                image_drafts=image_drafts,
                 destination=destination,
             )
         if finished.state == "cancelled" and finished.terminalization is not None:
@@ -605,6 +669,7 @@ def _finish_requested_cancellation(
                 prepared=prepared,
                 terminal=finished.terminalization,
                 observation=observation,
+                image_drafts=image_drafts,
                 destination=destination,
             )
         if (
@@ -618,9 +683,12 @@ def _finish_requested_cancellation(
                 reason=finished.reason_code,
                 terminalization=finished.terminalization,
                 cancellation_continuation=finished,
+                image_drafts=image_drafts,
                 destination=destination,
             )
         if finished.state == "unavailable":
+            if image_drafts is not None:
+                image_drafts.discard()
             try:
                 observed = observation.discard_for_unknown_agent_outcome()
             except Exception:
@@ -639,6 +707,7 @@ def _finish_requested_cancellation(
             observation,
             reason=finished.reason_code,
             terminalization=finished.terminalization,
+            image_drafts=image_drafts,
             destination=destination,
         )
     finally:
@@ -678,6 +747,7 @@ def _memory_callback(
         memory_plugin_id=binding["memory_plugin_id"],
         memory_binding_digest=binding["memory_recall_binding_digest"],
         memory_authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+        execution_profile=binding["execution_profile"],
     )
     ledger = SequentialMemoryRecallFactLedgerAdapter(
         transactions=transactions,
@@ -830,6 +900,7 @@ def _finish_known_failure(
     delegations: SQLiteSequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
+    image_drafts: SequentialImageDraftCustody | None,
     destination: object,
 ) -> SequentialAgentRunExecutionResult:
     proof = _known_worker_proof(prepared=prepared, host=host)
@@ -838,6 +909,7 @@ def _finish_known_failure(
             prepared,
             observation,
             reason=_unknown_reason(host),
+            image_drafts=image_drafts,
             destination=destination,
         )
     claim = prepared.session
@@ -850,6 +922,7 @@ def _finish_known_failure(
             prepared,
             observation,
             reason="delegation_readback_unknown",
+            image_drafts=image_drafts,
             destination=destination,
         )
     terminal = terminalizer.terminalize_failure(
@@ -866,6 +939,7 @@ def _finish_known_failure(
         prepared=prepared,
         terminal=terminal,
         observation=observation,
+        image_drafts=image_drafts,
         destination=destination,
     )
 
@@ -878,6 +952,7 @@ def _finish_failure_with_currentness_precedence(
     delegations: SQLiteSequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
+    image_drafts: SequentialImageDraftCustody | None,
     destination: object,
 ) -> SequentialAgentRunExecutionResult:
     currentness_reason = _currentness_precedence(
@@ -889,6 +964,7 @@ def _finish_failure_with_currentness_precedence(
             prepared,
             observation,
             reason="binding_or_authority_currentness_unknown",
+            image_drafts=image_drafts,
             destination=destination,
         )
     return _finish_known_failure(
@@ -898,6 +974,7 @@ def _finish_failure_with_currentness_precedence(
         delegations=delegations,
         observation=observation,
         reason_code=currentness_reason or reason_code,
+        image_drafts=image_drafts,
         destination=destination,
     )
 
@@ -974,6 +1051,10 @@ def _classify_callback_failure(
         return "memory_recall_failed"
     if role == "model_inference":
         return "model_inference_failed"
+    if role == "image_generation":
+        return "image_generation_failed"
+    if role == "web_search":
+        return "web_search_failed"
     return "callback_invalid"
 
 

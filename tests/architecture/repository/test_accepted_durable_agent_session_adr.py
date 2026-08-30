@@ -4,28 +4,31 @@ import unittest
 
 from tests.support.architecture.adr_corpus import (
     ADR_DIRECTORY,
+    ADR_LEGACY_MAP,
     adr_status,
     markdown_section,
 )
 
 
 class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
-    def test_archived_sessions_are_restore_only_and_never_context_selectors(self) -> None:
+    def test_archived_sessions_have_bounded_restore_delete_actions_and_no_context(self) -> None:
         path = ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md"
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
         self.assertEqual(adr_status(adr), "Accepted")
         for required_rule in (
-            "solely so the user can invoke Restore for that exact Core session identity",
-            "The only action admitted from that inventory is Restore for that exact identity",
+            (
+                "The actions admitted from that inventory are Restore and ADR-143's "
+                "separately confirmed Delete permanently for that exact identity"
+            ),
             (
                 "not an Agentic view, transcript, active session, conversation selector, "
                 "history selector, or alternate model-context selector"
             ),
             "opening the inventory must not bind or disclose the archived conversation",
             "Only a successful exact Restore returns the session to the non-archived listing",
-            "The restore inventory is therefore not a historical-session selector",
+            "The inventory is therefore not a historical-session selector",
         ):
             self.assertIn(required_rule, normalized_adr)
 
@@ -33,10 +36,181 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
         spine = " ".join(markdown_section(register, "Current Decision Spine").split())
         self.assertIn("ADR-134", spine)
         self.assertIn(
-            "only in an exact-identity Restore inventory",
+            "explicitly confirmed permanent deletion",
             spine,
         )
         self.assertIn("alternate model-context source", spine)
+        deletion_path = (
+            ADR_DIRECTORY / "ADR-143-irreversible-archived-conversation-deletion-boundary.md"
+        )
+        deletion_adr = deletion_path.read_text(encoding="utf-8")
+        normalized_deletion = " ".join(deletion_adr.split())
+        self.assertEqual(adr_status(deletion_adr), "Accepted")
+        for rule in (
+            "not a claim of forensic erasure",
+            "The archived inventory now admits exactly two mutations",
+            "Shared content therefore survives deletion of one conversation",
+            "reported as deleted with cleanup pending",
+            "append-only lifecycle events",
+            "backups and snapshots",
+        ):
+            self.assertIn(rule, normalized_deletion)
+
+    def test_generated_output_is_a_bounded_core_published_durable_artifact(self) -> None:
+        path = ADR_DIRECTORY / "ADR-144-agent-authored-durable-artifact-output-boundary.md"
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        for rule in (
+            "agent.run.single_move.conversation_artifacts.model_only.v1",
+            "agent.run.single_move.conversation_artifacts.contextual.v1",
+            "The exact bound Agent provider owns the private authoring protocol",
+            "Core validates the complete result and decodes all drafts",
+            "core.conversation.turn.generated_artifact_version",
+            "An output artifact is not ambient authority or text history",
+            "Browser refresh, navigation, or closure loses only disposable object URLs",
+            "does not silently delete independently published artifact/version/content graphs",
+            "This decision does not admit arbitrary host paths",
+        ):
+            self.assertIn(rule, normalized_adr)
+
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("ADR-144", spine)
+
+    def test_completed_artifacts_are_bounded_default_next_turn_context(self) -> None:
+        path = ADR_DIRECTORY / "ADR-145-default-bounded-conversation-artifact-context-boundary.md"
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        for rule in (
+            "bounded conversation context by default",
+            "pending newly selected files have priority",
+            "Don’t use in next prompt",
+            "Completed input-attachment and generated-output cards remain in the transcript",
+            "The composer displays only newly selected unsent files",
+            "deduplication = exact artifact-version identity",
+            "incomplete bounded session projection admits no prior file",
+            "Capacity-omitted versions cannot be manually promoted",
+            "only an exact version explicitly excluded in this Shell state",
+            "agent.run.conversation_context_egress_authority_scope.v2",
+            "Core remains the authority for the accepted turn",
+            (
+                "An earlier conversation-history grant or the prior generated-output-only "
+                "context grant cannot authorize it"
+            ),
+            "agent.run.single_move.conversation_history.model_only.v1",
+            "agent.run.single_move.conversation_history.contextual.v1",
+            "retired from live registration and binding",
+            "existing turns and context-selection events retain their exact historical meaning",
+            (
+                "`agent.run.conversation_artifacts.v1` steward document and schema bytes remain "
+                "unchanged as a historical validation package"
+            ),
+            "does not grant current runtime-registration or live-binding eligibility",
+            "does not make artifacts Memory",
+        ):
+            self.assertIn(rule, normalized_adr)
+
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("ADR-145", spine)
+        legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
+        self.assertIn("## Retired Runtime And Preset Identities", legacy_map)
+        for profile in (
+            "agent.run.single_move.conversation_artifacts.model_only.v1",
+            "agent.run.single_move.conversation_artifacts.contextual.v1",
+        ):
+            self.assertIn(f"| `{profile}` | Reserved historical profile | ADR-145 |", legacy_map)
+
+    def test_standard_onboarding_mounts_memory_and_computer_without_authority(self) -> None:
+        path = ADR_DIRECTORY / "ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        for rule in (
+            "ai.branespace.memory.local_vector",
+            "ai.branespace.provider.computer.local_macos",
+            "current mounted computer catalog contains no resource",
+            "one generation-locked publication",
+            "local Memory `default` scope",
+            "Saved inference and embedding defaults or a stale settings row alone are not",
+            "grant no model, Memory, computer, filesystem, network, physical-effect",
+            "agent.run.composition_preset.sequential_trusted_host.v4",
+            "current text-v4/contextual-v5 execution-profile mapping",
+            "ordinary canonical preset-replaced and default-set events",
+            "reports repair-required readiness",
+            "Family v2 remains readable only as historical configuration",
+        ):
+            self.assertIn(rule, normalized_adr)
+
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("ADR-146", spine)
+
+    def test_durable_conversations_use_generic_agentic_tools_with_exact_approval(self) -> None:
+        path = ADR_DIRECTORY / "ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        for rule in (
+            "agent.run.sequential.trusted_host.v1",
+            "Agentic Engine plugin remains the sole owner of goal interpretation",
+            "grants only the ability to propose a later exact operation",
+            "Every actual computer operation therefore pauses",
+            "Browser refresh, navigation, or closure does not cancel the turn",
+            "Core restart cannot reconstruct a pending exact operation packet",
+            "inputs/ exact copies of accepted artifact inputs",
+            "outputs/ proposed user-facing result files",
+            "Core publishes the complete validated output set",
+            "Add More Task-Specific Prompt Instructions",
+            "current submitted user blocks are now the complete and sole operative goal",
+            "branespace.operation_workspace.v1",
+            "must be causally necessary to satisfy the current submitted turn",
+            "agent.run.single_move.conversation_history.model_only.v1",
+            "agent.run.single_move.conversation_history.contextual.v1",
+            "no current provider may declare it",
+            "no new turn or companion binding may select it",
+            "agent.run.sequential.conversation_tools_trusted_host.v4",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v4",
+            "agent.run.request.sequential_conversation.v2",
+            "agent.run.request.sequential_conversation_contextual.v3",
+            "agent.run.request.sequential_conversation_contextual.v2",
+            "carries no `attachments` field or artifact bytes",
+            "private challenge-affine custody",
+            "non-empty and unpadded",
+            "Both conversation-v1 packages are historical-only",
+            "no live source registration, new preset, default",
+            "remain available only to callers that explicitly select those generic contracts",
+        ):
+            self.assertIn(rule, normalized_adr)
+
+        companion = (
+            ADR_DIRECTORY.parent
+            / "adr/companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text(encoding="utf-8")
+        for exact_digest in (
+            "sha256:a12a7ac5e66834efe0e859145f9531b5482f0efdf5161c32de31879489eec3ed",
+            "sha256:6479ee761a341a620b78dcd82daec156e3e880ed4158d53ca204b2c71d1db743",
+            "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
+            "sha256:6ebd32c39dbda0ae9943390be4f1a8eadb2e388d0b9b11bb79582ac0e735bf33",
+            "sha256:4c9c0a21f6e78ef1bbb1d746fbc0d752a2d97df182175ab1c6f0ffff2de4c9b0",
+            "sha256:fd8b27364bda0ec0d32d36fe6735b5a6fddc85ff2774d362843a2a78d0cc4226",
+            "sha256:8a1f8ca6f222b8b10233c25408ea4e7c4bc21520392f46829a42cdcae9030e71",
+        ):
+            with self.subTest(exact_digest=exact_digest):
+                self.assertIn(exact_digest, companion)
+        self.assertIn("non-empty unpadded string", companion)
+        self.assertIn("Historical recognition is read-only", companion)
+
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("ADR-147", spine)
 
 
 if __name__ == "__main__":

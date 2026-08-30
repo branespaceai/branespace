@@ -12,9 +12,18 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_timestamp,
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetDocument,
+    SequentialAgentRunCompositionPresetDocumentV2,
+    SequentialAgentRunCompositionPresetDocumentV3,
+    SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
+    sequential_preset_family,
 )
 
 
@@ -30,7 +39,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         self,
         *,
         preset_id: str,
-        document: SequentialAgentRunCompositionPresetDocument,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
         revision: str,
         timestamp: str,
     ) -> SequentialAgentRunCompositionPresetRecord:
@@ -45,6 +54,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             """
             INSERT INTO agent_run_sequential_composition_presets (
                 preset_id,
+                family,
                 display_name,
                 agent_provider_id,
                 agent_provider_plugin_id,
@@ -57,13 +67,22 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 memory_observe_provider_id,
                 memory_scope_id,
                 computer_resource_reference,
+                image_generation_provider_id,
+                image_generation_provider_plugin_id,
+                image_generation_model_id,
+                web_search_provider_id,
+                web_search_provider_plugin_id,
+                web_search_model_id,
                 revision,
                 status,
                 created_at,
                 updated_at,
                 deleted_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)
+            VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                'active', ?, ?, NULL
+            )
             """,
             _record_write_values(record),
         )
@@ -73,11 +92,15 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         self,
         *,
         preset_id: str,
-        document: SequentialAgentRunCompositionPresetDocument,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
         revision: str,
         timestamp: str,
     ) -> SequentialAgentRunCompositionPresetRecord:
         current = self._required_record(validate_preset_id(preset_id))
+        if sequential_preset_family(current.document) != sequential_preset_family(document):
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "sequential composition preset family cannot be replaced in place."
+            )
         record = _active_record(
             preset_id=current.preset_id,
             document=document,
@@ -102,6 +125,12 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 memory_observe_provider_id = ?,
                 memory_scope_id = ?,
                 computer_resource_reference = ?,
+                image_generation_provider_id = ?,
+                image_generation_provider_plugin_id = ?,
+                image_generation_model_id = ?,
+                web_search_provider_id = ?,
+                web_search_provider_plugin_id = ?,
+                web_search_model_id = ?,
                 revision = ?,
                 status = 'active',
                 updated_at = ?,
@@ -121,6 +150,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 document.memory_observe_provider_id,
                 document.memory_scope_id,
                 document.computer_resource_reference,
+                *_tool_selection_write_values(document),
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -129,6 +159,76 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         if cursor.rowcount != 1:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "active sequential composition preset was not replaced."
+            )
+        return self._required_record(record.preset_id)
+
+    def replace_family(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
+        revision: str,
+        timestamp: str,
+    ) -> SequentialAgentRunCompositionPresetRecord:
+        current = self._required_record(validate_preset_id(preset_id))
+        expected_revision = validate_preset_revision(expected_revision)
+        if current.revision != expected_revision:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "sequential composition preset revision changed."
+            )
+        if sequential_preset_family(current.document) == sequential_preset_family(document):
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "sequential composition preset family replacement requires a new family."
+            )
+        record = _active_record(
+            preset_id=current.preset_id,
+            document=document,
+            revision=revision,
+            created_at=current.created_at,
+            updated_at=timestamp,
+        )
+        values = _record_write_values(record)
+        cursor = self._connection.execute(
+            """
+            UPDATE agent_run_sequential_composition_presets
+            SET
+                family = ?,
+                display_name = ?,
+                agent_provider_id = ?,
+                agent_provider_plugin_id = ?,
+                model_provider_id = ?,
+                model_provider_plugin_id = ?,
+                model_id = ?,
+                memory_mode = ?,
+                memory_plugin_id = ?,
+                memory_recall_provider_id = ?,
+                memory_observe_provider_id = ?,
+                memory_scope_id = ?,
+                computer_resource_reference = ?,
+                image_generation_provider_id = ?,
+                image_generation_provider_plugin_id = ?,
+                image_generation_model_id = ?,
+                web_search_provider_id = ?,
+                web_search_provider_plugin_id = ?,
+                web_search_model_id = ?,
+                revision = ?,
+                status = 'active',
+                updated_at = ?,
+                deleted_at = NULL
+            WHERE preset_id = ? AND revision = ? AND status = 'active'
+            """,
+            (
+                *values[1:20],
+                record.revision,
+                record.updated_at,
+                record.preset_id,
+                expected_revision,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "active sequential composition preset family was not replaced."
             )
         return self._required_record(record.preset_id)
 
@@ -326,6 +426,7 @@ def _read(path: Path, operation, message: str):
 _PRESET_SELECT = """
 SELECT
     preset_id,
+    family,
     display_name,
     agent_provider_id,
     agent_provider_plugin_id,
@@ -338,6 +439,12 @@ SELECT
     memory_observe_provider_id,
     memory_scope_id,
     computer_resource_reference,
+    image_generation_provider_id,
+    image_generation_provider_plugin_id,
+    image_generation_model_id,
+    web_search_provider_id,
+    web_search_provider_plugin_id,
+    web_search_model_id,
     revision,
     status,
     created_at,
@@ -350,7 +457,7 @@ FROM agent_run_sequential_composition_presets
 def _active_record(
     *,
     preset_id: str,
-    document: SequentialAgentRunCompositionPresetDocument,
+    document: SequentialAgentRunCompositionPresetAnyDocument,
     revision: str,
     created_at: str,
     updated_at: str,
@@ -369,6 +476,7 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
     document = record.document
     return (
         record.preset_id,
+        sequential_preset_family(document),
         document.display_name,
         document.agent_provider_id,
         document.agent_provider_plugin_id,
@@ -381,6 +489,7 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
         document.memory_observe_provider_id,
         document.memory_scope_id,
         document.computer_resource_reference,
+        *_tool_selection_write_values(document),
         record.revision,
         record.created_at,
         record.updated_at,
@@ -388,25 +497,85 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
 
 
 def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRecord:
+    common = {
+        "display_name": row["display_name"],
+        "agent_provider_id": row["agent_provider_id"],
+        "agent_provider_plugin_id": row["agent_provider_plugin_id"],
+        "model_provider_id": row["model_provider_id"],
+        "model_provider_plugin_id": row["model_provider_plugin_id"],
+        "model_id": row["model_id"],
+        "memory_mode": row["memory_mode"],
+        "memory_plugin_id": row["memory_plugin_id"],
+        "memory_recall_provider_id": row["memory_recall_provider_id"],
+        "memory_observe_provider_id": row["memory_observe_provider_id"],
+        "memory_scope_id": row["memory_scope_id"],
+        "computer_resource_reference": row["computer_resource_reference"],
+    }
+    if row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY:
+        document = SequentialAgentRunCompositionPresetDocument(**common)
+    elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2:
+        document = SequentialAgentRunCompositionPresetDocumentV2(
+            **common,
+            image_generation_provider_id=row["image_generation_provider_id"],
+            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
+            image_generation_model_id=row["image_generation_model_id"],
+            web_search_provider_id=row["web_search_provider_id"],
+            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
+            web_search_model_id=row["web_search_model_id"],
+        )
+    elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3:
+        document = SequentialAgentRunCompositionPresetDocumentV3(
+            **common,
+            image_generation_provider_id=row["image_generation_provider_id"],
+            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
+            image_generation_model_id=row["image_generation_model_id"],
+            web_search_provider_id=row["web_search_provider_id"],
+            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
+            web_search_model_id=row["web_search_model_id"],
+        )
+    elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+        document = SequentialAgentRunCompositionPresetDocumentV4(
+            **common,
+            image_generation_provider_id=row["image_generation_provider_id"],
+            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
+            image_generation_model_id=row["image_generation_model_id"],
+            web_search_provider_id=row["web_search_provider_id"],
+            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
+            web_search_model_id=row["web_search_model_id"],
+        )
+    else:
+        raise SequentialAgentRunCompositionPresetValidationError(
+            "stored sequential composition preset family is invalid."
+        )
     return SequentialAgentRunCompositionPresetRecord(
         preset_id=row["preset_id"],
-        document=SequentialAgentRunCompositionPresetDocument(
-            display_name=row["display_name"],
-            agent_provider_id=row["agent_provider_id"],
-            agent_provider_plugin_id=row["agent_provider_plugin_id"],
-            model_provider_id=row["model_provider_id"],
-            model_provider_plugin_id=row["model_provider_plugin_id"],
-            model_id=row["model_id"],
-            memory_mode=row["memory_mode"],
-            memory_plugin_id=row["memory_plugin_id"],
-            memory_recall_provider_id=row["memory_recall_provider_id"],
-            memory_observe_provider_id=row["memory_observe_provider_id"],
-            memory_scope_id=row["memory_scope_id"],
-            computer_resource_reference=row["computer_resource_reference"],
-        ),
+        document=document,
         revision=row["revision"],
         status=row["status"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         deleted_at=row["deleted_at"],
+    )
+
+
+def _tool_selection_write_values(
+    document: SequentialAgentRunCompositionPresetAnyDocument,
+) -> tuple[str | None, ...]:
+    if type(document) is SequentialAgentRunCompositionPresetDocument:
+        return (None, None, None, None, None, None)
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocumentV2,
+        SequentialAgentRunCompositionPresetDocumentV3,
+        SequentialAgentRunCompositionPresetDocumentV4,
+    }:
+        return (
+            document.image_generation_provider_id,
+            document.image_generation_provider_plugin_id,
+            document.image_generation_model_id,
+            document.web_search_provider_id,
+            document.web_search_provider_plugin_id,
+            document.web_search_model_id,
+        )
+    raise SequentialAgentRunCompositionPresetValidationError(
+        "sequential composition preset document family is invalid."
     )

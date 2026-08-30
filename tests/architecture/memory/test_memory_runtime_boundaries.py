@@ -78,6 +78,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/memory/revectorizations/reacquisition.py"),
             # ADR-121 gives one operation-specific runner the exact private facet.
             Path("app/services/memory/revectorizations/runner.py"),
+            # ADR-149 gives the dedicated local manager one exact private facet.
+            Path("app/services/memory/management/service.py"),
         }
         internal_symbols = (
             "MemoryProviderDatabaseContext",

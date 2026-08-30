@@ -159,6 +159,48 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
                 ],
             )
 
+    def test_transient_activity_callback_absence_or_failure_cannot_change_execution(
+        self,
+    ) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    if context.activity_available:\n"
+            "        context.emit_activity('status', {'message': 'Working.'})\n"
+            "    context.seal_base_blocks(tuple(request['goal']))\n"
+            "    return {'schema_version': 1, 'output': "
+            "[{'type': 'text', 'text': 'done'}]}\n"
+        )
+        cases = (
+            ("available", RecordingHostCallbacks(), ["emit_activity", "seal_base"]),
+            ("unavailable", UnavailableActivityHostCallbacks(), ["seal_base"]),
+            ("failing", FailingActivityHostCallbacks(), ["emit_activity", "seal_base"]),
+        )
+        for label, host, expected_operations in cases:
+            with self.subTest(case=label), TemporaryDirectory() as temporary:
+                app_home, recipe = stage_sequential_worker_recipe(
+                    Path(temporary), {"sequential.py": source}
+                )
+                session = launch_agent_run_sequential_worker(
+                    app_home=app_home,
+                    recipe=recipe,
+                )
+
+                result = session.execute(
+                    semantic_input=_semantic_input(),
+                    host_callbacks=host,
+                )
+                session.close()
+
+                self.assertEqual(result.text_outputs, ("done",))
+                self.assertEqual(
+                    [name for name, _ordinal, _payload in host.operations],
+                    expected_operations,
+                )
+                self.assertEqual(
+                    host.delivery_windows,
+                    [("emit_activity", 1), ("seal_base", 2)],
+                )
+
     def test_bound_recall_creates_fresh_memory_handles_for_the_model_layout(self) -> None:
         source = (
             "def handle(request, context):\n"
@@ -740,6 +782,15 @@ class RecordingHostCallbacks:
             self.callback_seen.set()
         return {}
 
+    def emit_activity(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        self._record("emit_activity", operation_ordinal, payload)
+        return {}
+
     def seal_transient_blocks(
         self,
         *,
@@ -829,6 +880,21 @@ class FailingModelHostCallbacks(RecordingHostCallbacks):
             "role": "model_inference",
             "reason": "provider_failed",
         }
+
+
+class UnavailableActivityHostCallbacks(RecordingHostCallbacks):
+    emit_activity = None
+
+
+class FailingActivityHostCallbacks(RecordingHostCallbacks):
+    def emit_activity(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        self._record("emit_activity", operation_ordinal, payload)
+        raise RuntimeError("presentation sink unavailable")
 
 
 class DeferredComputerResult:

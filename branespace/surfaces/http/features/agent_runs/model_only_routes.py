@@ -7,6 +7,10 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+)
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agent_runs.contracts import (
@@ -47,9 +51,14 @@ async def get_agent_run_model_authority(
 ) -> JSONResponse:
     require_local_http_authority(services, authorization)
     selection = require_agent_run_model_authority_query(request)
+    if selection.grant_kind is not None:
+        raise_http_error(422, "Grant kind is not accepted for authorization inspection.")
     endpoint = require_model_authority_endpoint(services)
     try:
-        projection = await run_in_threadpool(endpoint.inspect, **selection.model_dump())
+        projection = await run_in_threadpool(
+            endpoint.inspect,
+            **selection.model_dump(exclude_none=True, exclude_defaults=True),
+        )
     except AgentRunModelAuthorityEndpointRejected:
         raise_http_error(422, "Exact model authorization selection was rejected.")
     except AgentRunModelAuthorityEndpointUnavailable:
@@ -69,9 +78,14 @@ async def put_agent_run_model_authority(
     require_local_http_authority(services, authorization)
     require_no_idempotency_key(request)
     selection = await parse_agent_run_model_authority_request(request)
+    if "grant_kind" in selection.model_fields_set:
+        raise_http_error(422, "Grant kind is not accepted for authorization grant.")
     endpoint = require_model_authority_endpoint(services)
     try:
-        projection = await run_in_threadpool(endpoint.grant, **selection.model_dump())
+        projection = await run_in_threadpool(
+            endpoint.grant,
+            **selection.model_dump(exclude_none=True, exclude_defaults=True),
+        )
     except AgentRunModelAuthorityEndpointRejected:
         raise_http_error(422, "Exact model authorization selection was rejected.")
     except AgentRunModelAuthorityEndpointOutcomeUnknown:
@@ -96,9 +110,18 @@ async def delete_agent_run_model_authority(
     require_local_http_authority(services, authorization)
     require_no_idempotency_key(request)
     selection = await parse_agent_run_model_authority_request(request)
+    tool_aware = selection.execution_profile in {
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    }
+    if tool_aware and selection.grant_kind is None:
+        raise_http_error(422, "A v2 authorization revoke requires one exact grant kind.")
     endpoint = require_model_authority_endpoint(services)
     try:
-        projection = await run_in_threadpool(endpoint.revoke, **selection.model_dump())
+        projection = await run_in_threadpool(
+            endpoint.revoke,
+            **selection.model_dump(exclude_none=True, exclude_defaults=True),
+        )
     except AgentRunModelAuthorityEndpointRejected:
         raise_http_error(422, "Exact model authorization selection was rejected.")
     except AgentRunModelAuthorityEndpointOutcomeUnknown:
@@ -273,7 +296,23 @@ def require_agent_run_model_authority_query(
         "expected_model_provider_plugin_id",
         "model_id",
     )
-    fields = (*required_fields, "execution_profile")
+    optional_fields = (
+        "execution_profile",
+        "conversation_authority_agent_provider_id",
+        "expected_conversation_authority_agent_provider_plugin_id",
+        "memory_mode",
+        "memory_plugin_id",
+        "memory_recall_provider_id",
+        "memory_observe_provider_id",
+        "memory_scope_id",
+        "image_generation_provider_id",
+        "image_generation_provider_plugin_id",
+        "image_generation_model_id",
+        "web_search_provider_id",
+        "web_search_provider_plugin_id",
+        "web_search_model_id",
+    )
+    fields = (*required_fields, *optional_fields)
     if any(key not in fields for key in request.query_params):
         raise_http_error(422, "Unsupported exact model authorization query parameter.")
     values: dict[str, str] = {}
@@ -282,11 +321,12 @@ def require_agent_run_model_authority_query(
         if len(candidates) != 1:
             raise_http_error(422, f"{field} must be supplied exactly once.")
         values[field] = candidates[0]
-    execution_profiles = request.query_params.getlist("execution_profile")
-    if len(execution_profiles) > 1:
-        raise_http_error(422, "execution_profile may be supplied at most once.")
-    if execution_profiles:
-        values["execution_profile"] = execution_profiles[0]
+    for field in optional_fields:
+        candidates = request.query_params.getlist(field)
+        if len(candidates) > 1:
+            raise_http_error(422, f"{field} may be supplied at most once.")
+        if candidates:
+            values[field] = candidates[0]
     try:
         selection = AgentRunModelAuthorityRequest.model_validate(values)
     except ValidationError as exc:
@@ -302,14 +342,19 @@ def normalize_agent_run_model_authority_selection(
     selection: AgentRunModelAuthorityRequest,
 ) -> AgentRunModelAuthorityRequest:
     values = {
-        name: require_unpadded_request_string(
-            name,
-            value,
-            headers=NO_STORE_HEADERS,
+        name: (
+            None
+            if value is None
+            else require_unpadded_request_string(
+                name,
+                value,
+                headers=NO_STORE_HEADERS,
+            )
         )
         for name, value in selection.model_dump().items()
+        if value is not None
     }
-    return AgentRunModelAuthorityRequest.model_validate(values)
+    return selection.model_copy(update=values)
 
 
 def require_local_http_authority(

@@ -33,6 +33,10 @@ export interface TrustedRouteStreamOptions extends TrustedRouteRequestOptions {
  */
 export interface TrustedRouteClient {
   get(path: string, options?: TrustedRouteRequestOptions): Promise<unknown>;
+  getBinary?(
+    path: string,
+    options?: TrustedRouteRequestOptions,
+  ): Promise<Blob>;
   post(path: string, options: TrustedRoutePostOptions): Promise<unknown>;
   postBinary(
     path: string,

@@ -223,9 +223,9 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             migrations = load_migrations()
-            self.assertEqual(migrations[-1].version, "0023")
+            self.assertEqual(migrations[-1].version, "0024")
             with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(run_migrations(connection, migrations[:-1]), 22)
+                self.assertEqual(run_migrations(connection, migrations[:-1]), 23)
 
             with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
                 code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
@@ -234,7 +234,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stdout, "")
             self.assertIn(
                 "Branespace database readiness check failed; server was not started: "
-                "missing migration 0023",
+                "missing migration 0024",
                 stderr,
             )
             self.assertIn(
@@ -268,7 +268,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(init_stderr, "")
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
-                    f"UPDATE {MIGRATION_TABLE} SET checksum = ? WHERE version = '0023'",
+                    f"UPDATE {MIGRATION_TABLE} SET checksum = ? WHERE version = '0024'",
                     ("0" * 64,),
                 )
 
@@ -279,7 +279,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stdout, "")
             self.assertIn(
                 "Branespace database readiness check failed; server was not started: "
-                "Migration 0023 checksum mismatch.",
+                "Migration 0024 checksum mismatch.",
                 stderr,
             )
             self.assertNotIn("branespace init", stderr)

@@ -22,9 +22,11 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
-_AGENT_RUN_PROVIDER_RESULT_RESPONSE_ROLE_IDENTITY = (
-    "agent.run",
-    "agent.run.provider_result.v1",
+_AGENT_RUN_PROVIDER_RESULT_RESPONSE_ROLE_IDENTITIES = frozenset(
+    {
+        ("agent.run", "agent.run.provider_result.v1"),
+        ("agent.run", "agent.run.artifact_provider_result.v1"),
+    }
 )
 
 
@@ -213,7 +215,7 @@ def _require_contract_schema_id(
 ) -> None:
     if (
         schema_role is CapabilityContractSchemaRole.RESPONSE
-        and (capability_name, value) == _AGENT_RUN_PROVIDER_RESULT_RESPONSE_ROLE_IDENTITY
+        and (capability_name, value) in _AGENT_RUN_PROVIDER_RESULT_RESPONSE_ROLE_IDENTITIES
     ):
         return
     _require_identifier_prefix(field_name, value, f"{capability_name}.{schema_role.value}.")

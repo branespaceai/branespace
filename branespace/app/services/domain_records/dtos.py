@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordDisplayResult:
+    declaring_plugin_id: str
+    record_type_id: str
+    declaration_digest: str
+    record_id: str
+    revision: int
+    lifecycle_state: str
+    label: str
+    summary: str
+    created_event_sequence: int
+    created_at: str
+    changed_event_sequence: int
+    changed_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordReadResult:
+    record: DomainRecordDisplayResult
+    document: Mapping[str, Any] | None
+    corpus_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordPageResult:
+    declaring_plugin_id: str
+    record_type_id: str
+    declaration_digest: str
+    corpus_revision: int
+    records: tuple[DomainRecordDisplayResult, ...]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordMutationResult:
+    declaring_plugin_id: str
+    record_type_id: str
+    declaration_digest: str
+    action_id: str
+    result_state: str
+    record_id: str | None
+    revision: int | None
+    lifecycle_state: str | None
+    corpus_revision: int | None
+    replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordSemanticSnapshot:
+    corpus_revision: int
+    latest_event_sequence: int
+    rows: tuple[DomainRecordSemanticRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordSemanticRow:
+    declaring_plugin_id: str
+    record_type_id: str
+    declaration_digest: str
+    record_id: str
+    revision: int
+    current_version_brane_id: str
+    content_object_id: str
+    label: str
+    summary: str
+    semantic_text: str
+    created_event_sequence: int
+    changed_event_sequence: int
+    changed_at: str

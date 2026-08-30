@@ -16,6 +16,23 @@ catalog context with secret access bound to one exact provider-owned connection
 and one content-free external metadata operation, without widening the
 secretless model-options query or ordinary provider invocation context.
 
+Amended in place on 2026-08-29. The previous trusted-local management rule
+required either the complete connection-onboarding shape or an explicit secret
+reference. It now also admits one exact, ref-free default-credential
+inspection/configuration ceremony so a trusted bundled provider manager can
+report whether its declared required credential is configured and can create
+or rotate it without receiving a connection id, secret reference, vault, or
+secret-read authority. The ceremony remains subject to the closed connection
+contract, command authority, idempotency, and uncertainty rules below.
+
+Amended in place again on 2026-08-29. After one default-credential mutation is
+proven complete, the trusted host may attempt ADR-146's bounded reconciliation
+of only its deterministic onboarding-managed standard sequential profile. The
+mutation response may report only the typed follow-up state `completed`,
+`not_applicable`, or `required`; this state neither changes the proven
+credential outcome nor reveals profile identity, provider selection, secret
+metadata, or new mutation authority.
+
 ## Context
 
 Model providers, search providers, channels, developer services, devices, and
@@ -255,6 +272,56 @@ Secret-bearing idempotency digests contain only non-secret structure. They
 must not contain raw values, deterministic secret hashes, value lengths, or
 backend content. Responses and validation errors are bounded and redacted.
 There is no generic HTTP command bus and no HTTP secret-read operation.
+
+### 10A. Exact Default-Credential Management Is Ref-Free
+
+A trusted local manager may inspect and configure one declared required
+credential for the current global default of one exact activated connection
+type. The caller supplies only the connection-type id and requirement name.
+Inspection validates that exact activated declaration and returns only those
+two public contract identities plus a `configured` boolean. It may test whether
+the exact resolved ref has a value, but it returns no connection id, secret
+ref, namespace, value, length, hash, backend detail, settings, or alternate
+connection. This bounded presence result is not a secret-value read, ref
+enumeration, or vault inspection surface.
+
+Configuration accepts the replacement value only in the dedicated request
+body after trusted command admission. If one usable global default already
+exists, the operation may store or rotate only that default's exact declared
+requirement through its existing writable ref. Read-only `env` and `dotenv`
+refs fail closed. A missing, disabled, deleted, drifted, incomplete, or
+otherwise unusable pointed default is never replaced by an inferred alternate.
+
+When no global-default pointer exists, the operation may compose the existing
+onboarding ceremony only if the requested requirement is the connection
+type's sole required secret and the empty settings object satisfies the exact
+activated settings schema. The host creates the ordinary generated `os` ref,
+creates the complete connection, and sets it as the global default. Any
+additional required credential or non-empty required setting requires the
+full explicit onboarding flow instead.
+
+The credential portion of the mutation returns only the public contract
+identities, `configured=true`, and whether the bounded operation created or
+rotated the credential. Its local HTTP idempotency digest excludes the value
+and every value derivative. A completed replay, an in-progress replay, or any
+post-vault ambiguity does not repeat the effect and is reported as an uncertain
+outcome. Neither Core nor the Shell retries automatically.
+
+Only after that credential effect and its idempotency completion are proven may
+the trusted host synchronously attempt the bounded reconciliation of its
+deterministic onboarding-managed standard sequential profile. The response may
+add only `managed_profile_reconciliation=completed` when that profile changed,
+`not_applicable` when no managed-profile change occurred, or `required` when
+the follow-up could not complete. `required` leaves the credential command
+completed and `configured=true`; it is not an uncertain credential outcome and
+does not authorize automatic credential retry. The field contains no preset or
+provider identity, selection, secret or ref, diagnostic detail, generic
+callback, or authority for the caller or provider plugin to mutate a profile.
+
+This ceremony is not a generic connection editor, arbitrary requirement
+resolver, secret-reference API, plugin command dispatcher, provider runtime
+context, or authority grant. The configured provider still obtains the secret
+only through the separately approved operation-scoped runtime boundary.
 
 ## Runtime Resolution
 

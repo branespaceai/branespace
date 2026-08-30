@@ -20,13 +20,14 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
@@ -107,6 +108,8 @@ class AgentRunSequentialWorkerRuntimeFacet:
             raise ValueError("sequential runtime requirement does not match provider.")
         if (exact_recipe.provider_id, exact_recipe.provider_plugin_id) != identity:
             raise ValueError("sequential worker recipe does not match provider.")
+        if exact_requirement.execution_profile != exact_recipe.execution_profile:
+            raise ValueError("sequential worker profile declarations do not match.")
         object.__setattr__(self, "_provider", exact_provider)
         object.__setattr__(self, "_requirement", exact_requirement)
         object.__setattr__(self, "_recipe", exact_recipe)
@@ -212,6 +215,7 @@ def materialize_agent_run_sequential_worker_facets(
         requirement = AgentRunSequentialRuntimeRequirementDescriptor(
             provider_id=exact.provider_id,
             provider_plugin_id=exact.provider_plugin_id,
+            execution_profile=exact.execution_profile,
         )
         recipe = AgentRunSequentialWorkerLaunchRecipe(
             provider_id=exact.provider_id,
@@ -221,6 +225,7 @@ def materialize_agent_run_sequential_worker_facets(
             runtime_artifact_paths=artifact_paths,
             staged_module_name=exact.staged_module_name,
             handler_name=exact.handler_name,
+            execution_profile=exact.execution_profile,
         )
         facets.append(
             AgentRunSequentialWorkerRuntimeFacet(
@@ -246,7 +251,7 @@ def rematerialize_declaration(
         schema_id=object.__getattribute__(declaration, "schema_id"),
         schema_version=object.__getattribute__(declaration, "schema_version"),
     )
-    if exact.execution_profile != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
+    if exact.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
         raise ValueError("sequential agent execution profile is not supported.")
     if exact.schema_id != AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID:
         raise ValueError("sequential agent worker handler facet id is invalid.")
@@ -281,6 +286,7 @@ def rematerialize_requirement(
     exact = AgentRunSequentialRuntimeRequirementDescriptor(
         provider_id=requirement.provider_id,
         provider_plugin_id=requirement.provider_plugin_id,
+        execution_profile=requirement.execution_profile,
     )
     if exact != requirement:
         raise ValueError("sequential runtime requirement is invalid.")
@@ -341,7 +347,7 @@ def typed_agent_run_sequential_worker_declarations_from_context(
         handlers_by_id.setdefault(handler.provider_id, []).append(handler)
 
     declarations: list[AgentRunSequentialWorkerHandlerDeclaration] = []
-    seen_provider_ids: set[str] = set()
+    seen_handler_keys: set[tuple[str, str]] = set()
     for index, staged in enumerate(context.agent_run_sequential_worker_declarations):
         try:
             declaration = rematerialize_declaration(staged)
@@ -378,11 +384,13 @@ def typed_agent_run_sequential_worker_declarations_from_context(
                 "sequential agent worker provider cannot have an in-process handler: "
                 f"{declaration.provider_id}."
             )
-        if declaration.provider_id in seen_provider_ids:
+        handler_key = (declaration.provider_id, declaration.execution_profile)
+        if handler_key in seen_handler_keys:
             return (), (
-                f"sequential agent worker handler is already declared: {declaration.provider_id}."
+                "sequential agent worker handler is already declared for execution profile: "
+                f"{declaration.provider_id} / {declaration.execution_profile}."
             )
-        seen_provider_ids.add(declaration.provider_id)
+        seen_handler_keys.add(handler_key)
         declarations.append(declaration)
     return tuple(declarations), None
 
@@ -422,6 +430,11 @@ def typed_agent_run_model_requirements_from_context(
                 raise ValueError("payload or digest does not match the exact requirement")
         except (AttributeError, TypeError, ValueError) as exc:
             return (), f"invalid agent run model requirement at index {index}: {exc}"
+        if requirement.execution_profile not in AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES:
+            return (), (
+                "invalid agent run model requirement at index "
+                f"{index}: execution profile is unavailable for live registration"
+            )
         if requirement.provider_plugin_id != context.plugin_id:
             return (), "agent run model requirement plugin id does not match loaded plugin"
         matching_providers = tuple(

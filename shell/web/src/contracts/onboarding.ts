@@ -78,7 +78,7 @@ export interface CompositionPresetList {
 
 export type SequentialCompositionMemoryMode = "disabled" | "bound";
 
-export interface SequentialCompositionPreset {
+interface SequentialCompositionPresetBase {
   readonly presetId: string;
   readonly displayName: string;
   readonly agentProviderId: string;
@@ -96,6 +96,62 @@ export interface SequentialCompositionPreset {
   readonly availability: "available" | "unavailable" | "indeterminate";
   readonly availabilityReason: string | null;
 }
+
+export interface SequentialCompositionPresetV1
+  extends SequentialCompositionPresetBase {
+  readonly family: "agent.run.composition_preset.sequential_trusted_host.v1";
+  readonly executionProfile: "agent.run.sequential.trusted_host.v1";
+  readonly imageGenerationProviderId: null;
+  readonly imageGenerationProviderPluginId: null;
+  readonly imageGenerationModelId: null;
+  readonly webSearchProviderId: null;
+  readonly webSearchProviderPluginId: null;
+  readonly webSearchModelId: null;
+}
+
+export interface SequentialCompositionPresetV2
+  extends SequentialCompositionPresetBase {
+  readonly family: "agent.run.composition_preset.sequential_trusted_host.v2";
+  readonly executionProfile:
+    | "agent.run.sequential.conversation_tools_trusted_host.v2"
+    | "agent.run.sequential.conversation_tools_trusted_host.v3";
+  readonly imageGenerationProviderId: string | null;
+  readonly imageGenerationProviderPluginId: string | null;
+  readonly imageGenerationModelId: string | null;
+  readonly webSearchProviderId: string | null;
+  readonly webSearchProviderPluginId: string | null;
+  readonly webSearchModelId: string | null;
+}
+
+export interface SequentialCompositionPresetV3
+  extends SequentialCompositionPresetBase {
+  readonly family: "agent.run.composition_preset.sequential_trusted_host.v3";
+  readonly executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4";
+  readonly imageGenerationProviderId: string | null;
+  readonly imageGenerationProviderPluginId: string | null;
+  readonly imageGenerationModelId: string | null;
+  readonly webSearchProviderId: string | null;
+  readonly webSearchProviderPluginId: string | null;
+  readonly webSearchModelId: string | null;
+}
+
+export interface SequentialCompositionPresetV4
+  extends SequentialCompositionPresetBase {
+  readonly family: "agent.run.composition_preset.sequential_trusted_host.v4";
+  readonly executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4";
+  readonly imageGenerationProviderId: string | null;
+  readonly imageGenerationProviderPluginId: string | null;
+  readonly imageGenerationModelId: string | null;
+  readonly webSearchProviderId: string | null;
+  readonly webSearchProviderPluginId: string | null;
+  readonly webSearchModelId: string | null;
+}
+
+export type SequentialCompositionPreset =
+  | SequentialCompositionPresetV1
+  | SequentialCompositionPresetV2
+  | SequentialCompositionPresetV3
+  | SequentialCompositionPresetV4;
 
 export interface SequentialCompositionPresetList {
   readonly defaultPresetId: string | null;

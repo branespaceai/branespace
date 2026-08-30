@@ -43,6 +43,7 @@ from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
 from branespace.app.server.features.connections.composition import AppConnectionCommand
+from branespace.app.server.features.domain_records.composition import AppDomainRecordEndpoint
 from branespace.app.server.features.local_access.composition import (
     AppShellAuthorityHandoffCommand,
     AppShellSessionReattachmentCommand,
@@ -50,6 +51,9 @@ from branespace.app.server.features.local_access.composition import (
 )
 from branespace.app.server.features.memory.composition import (
     AppMemoryRevectorizationEndpoint,
+)
+from branespace.app.server.features.memory.manager_composition import (
+    AppMemoryManagerEndpoint,
 )
 from branespace.app.server.features.model_embedding_target_presets.composition import (
     AppModelEmbeddingTargetPresetEndpoint,
@@ -87,12 +91,16 @@ from branespace.app.server.features.plugin_runtime.composition import (
     AppPluginRuntimeInspectionReader,
     AppPluginRuntimeObservationRecorder,
 )
+from branespace.app.server.features.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.server.features.secrets.composition import AppSecretCommand
 from branespace.app.server.features.sequential_agent_run_composition_presets import (
     AppSequentialAgentRunCompositionPresetEndpoint,
 )
 from branespace.app.server.features.spatial_semantic_neighborhoods.composition import (
     AppSpatialSemanticNeighborhoodEndpoint,
+)
+from branespace.app.server.features.spatial_semantic_record_neighborhoods.composition import (
+    AppSpatialSemanticRecordNeighborhoodEndpoint,
 )
 from branespace.app.server.features.substrate_inspection.composition import (
     AppBraneRegistryReader,
@@ -101,6 +109,9 @@ from branespace.app.server.features.substrate_inspection.composition import (
     AppRelationRegistryReader,
     AppRuntimeReader,
     AppSettingRegistryReader,
+)
+from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
 )
 from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
     SequentialHttpChallengeCustodyManager,
@@ -134,6 +145,9 @@ from branespace.app.services.agent_sessions import (
     AgentSessionService,
     read_agent_session_turn_provider_failure_code,
 )
+from branespace.app.services.agent_sessions.sequential_runtime import (
+    ProductionAgentSessionSequentialRunner,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
@@ -160,12 +174,16 @@ from branespace.app.services.local_access.web_shell_presenter import (
 from branespace.app.services.memory.revectorizations.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
+from branespace.app.services.onboarding.runtime_reconciliation import (
+    reconcile_standard_sequential_preset_resource,
+)
 from branespace.app.services.plugin_registry_sources import (
     plugin_registry_source_recommendation_from_environment,
 )
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadState,
+    current_runtime_loading_result,
     load_and_mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
@@ -208,6 +226,7 @@ def create_server_app(
     local_shell_authority_handoff_shell_url: str | None = None,
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
     request_drain_signal: asyncio.Event | None = None,
+    reconcile_standard_agentic_foundation_on_start: bool = False,
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
@@ -265,30 +284,6 @@ def create_server_app(
         plugin_source_roots=source_roots,
     )
     agent_session_activity_hub = AgentSessionActivityHub()
-    agent_session_worker = (
-        AgentSessionWorker(
-            service=agent_session_service,
-            command=agent_run_command,
-            authority_scope=authority_scope,
-            generation_id=mounted_runtime.computer_resources.host_generation_id,
-            activity_hub=agent_session_activity_hub,
-        )
-        if (
-            database_inspection.exists
-            and database_inspection.reachable
-            and database_inspection.migration_problem is None
-        )
-        else None
-    )
-    agent_session_endpoint = AppAgentSessionEndpoint(
-        service=agent_session_service,
-        worker=agent_session_worker,
-        activity_hub=agent_session_activity_hub,
-        provider_failure_code_reader=lambda turn: read_agent_session_turn_provider_failure_code(
-            app_home=app_home,
-            turn=turn,
-        ),
-    )
     shell_authority_handoff_command = None
     shell_authority_handoff_url = None
     web_shell_presenter_bootstrap_command = None
@@ -346,11 +341,13 @@ def create_server_app(
     sequential_http_metadata = SQLiteSequentialHttpDurableMetadataAdapter(
         app_home=app_home,
     )
+    sequential_generated_artifact_handoff = SequentialGeneratedArtifactHandoff()
     sequential_http_executor = ProductionSequentialHttpConsumedRunExecutor(
         app_home=app_home,
         verified_authority_scope=authority_scope,
         computer_process_gates=computer_execution_process_gates,
         metadata_classifier=sequential_http_metadata,
+        generated_artifact_handoff=sequential_generated_artifact_handoff,
     )
     sequential_http_owner_factory = ProductionSequentialHttpChallengeOwnerFactory(
         home=app_home,
@@ -409,6 +406,47 @@ def create_server_app(
         execution_lanes=sequential_http_execution_lanes,
         shell_origin=trusted_shell_origin,
     )
+    agent_session_sequential_runner = (
+        ProductionAgentSessionSequentialRunner(
+            app_home=app_home,
+            authority_scope=authority_scope,
+            host_generation_id=mounted_runtime.computer_resources.host_generation_id,
+            shell_origin=trusted_shell_origin,
+            presenter_registry=web_shell_presenter_registry,
+            runtime_snapshot=current_runtime_loading_result(mounted_runtime),
+            challenge_custody=sequential_http_challenge_custody,
+            command_coordinator=sequential_http_commands,
+            generated_artifact_handoff=sequential_generated_artifact_handoff,
+        )
+        if trusted_shell_origin is not None and web_shell_presenter_registry is not None
+        else None
+    )
+    agent_session_worker = (
+        AgentSessionWorker(
+            service=agent_session_service,
+            command=agent_run_command,
+            sequential_runner=agent_session_sequential_runner,
+            authority_scope=authority_scope,
+            generation_id=mounted_runtime.computer_resources.host_generation_id,
+            activity_hub=agent_session_activity_hub,
+        )
+        if (
+            database_inspection.exists
+            and database_inspection.reachable
+            and database_inspection.migration_problem is None
+        )
+        else None
+    )
+    agent_session_endpoint = AppAgentSessionEndpoint(
+        service=agent_session_service,
+        worker=agent_session_worker,
+        sequential_control=agent_session_sequential_runner,
+        activity_hub=agent_session_activity_hub,
+        provider_failure_code_reader=lambda turn: read_agent_session_turn_provider_failure_code(
+            app_home=app_home,
+            turn=turn,
+        ),
+    )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
@@ -418,6 +456,17 @@ def create_server_app(
         web_shell_presenter_registry=web_shell_presenter_registry,
         sequential_http_challenge_custody=sequential_http_challenge_custody,
         sequential_http_execution_lanes=sequential_http_execution_lanes,
+        runtime_ready_reconciliation=(
+            lambda: (
+                reconcile_standard_sequential_preset_resource(
+                    home=app_home,
+                    mounted_runtime=mounted_runtime,
+                    plugin_source_roots=source_roots,
+                )
+                if reconcile_standard_agentic_foundation_on_start
+                else None
+            )
+        ),
     )
     services = HttpServices(
         status_service=local_status_service(
@@ -439,6 +488,7 @@ def create_server_app(
         agent_session_endpoint=agent_session_endpoint,
         agent_run_model_authority_endpoint=AppAgentRunModelAuthorityEndpoint(
             app_home=app_home,
+            plugin_source_roots=source_roots,
             runtime_snapshot=mounted_runtime,
         ),
         agent_run_composition_preset_endpoint=AppAgentRunCompositionPresetEndpoint(
@@ -491,8 +541,21 @@ def create_server_app(
             plugin_source_roots=source_roots,
         ),
         computer_execution_endpoint=computer_execution_endpoint,
+        domain_record_endpoint=AppDomainRecordEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
+        plugin_view_endpoint=AppPluginViewEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         memory_aware_agent_run_command=AppMemoryAwareAgentRunCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+        ),
+        memory_manager_endpoint=AppMemoryManagerEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -578,6 +641,7 @@ def create_server_app(
         secret_command=AppSecretCommand(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
         ),
         sequential_agent_runs_http_endpoint=sequential_http_endpoint,
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
@@ -585,6 +649,13 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             runtime_loading_result=mounted_runtime,
+        ),
+        spatial_semantic_record_neighborhood_endpoint=(
+            AppSpatialSemanticRecordNeighborhoodEndpoint(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                runtime_loading_result=mounted_runtime,
+            )
         ),
     )
     app = create_asgi_app(services=services)
@@ -615,6 +686,7 @@ def run_server(
         plugin_source_roots=plugin_source_roots,
         local_shell_authority_handoff_shell_url=shell_launch_url,
         request_drain_signal=request_drain_signal,
+        reconcile_standard_agentic_foundation_on_start=True,
     )
     launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
     if launch_url is not None:

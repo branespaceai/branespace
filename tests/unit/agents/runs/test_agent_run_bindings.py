@@ -7,6 +7,7 @@ from branespace.app.services.agent_runs.core.bindings import (
     AgentRunBindingError,
     PreparedAgentRunBinding,
     prepare_agent_run_binding,
+    prepare_agent_run_surface_binding,
     prepared_agent_run_binding_matches,
     rederive_prepared_agent_run_binding,
     revalidate_prepared_agent_run_binding,
@@ -22,7 +23,10 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -248,6 +252,44 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
 
 
 class AgentRunBindingRejectionTests(unittest.TestCase):
+    def test_retired_profiles_cannot_bind_from_a_synthetic_runtime_snapshot(self) -> None:
+        for profile in (
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+        ):
+            requirement = AgentRunModelRequirementDescriptor(
+                provider_id=AGENT_PROVIDER_ID,
+                provider_plugin_id=AGENT_PLUGIN_ID,
+                execution_profile=profile,
+            )
+            snapshot = replace(
+                runtime_snapshot(),
+                agent_run_model_requirements=(requirement,),
+            )
+            for surface in (False, True):
+                with (
+                    self.subTest(profile=profile, surface=surface),
+                    self.assertRaisesRegex(AgentRunBindingError, "unavailable for live binding"),
+                ):
+                    if surface:
+                        prepare_agent_run_surface_binding(
+                            runtime_snapshot=snapshot,
+                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                            agent_provider_id=AGENT_PROVIDER_ID,
+                            model_provider_id=MODEL_PROVIDER_ID,
+                            model_id=MODEL_ID,
+                            execution_profile=profile,
+                        )
+                    else:
+                        prepare_agent_run_binding(
+                            runtime_snapshot=snapshot,
+                            caller_plugin_id=CALLER_PLUGIN_ID,
+                            agent_provider_id=AGENT_PROVIDER_ID,
+                            model_provider_id=MODEL_PROVIDER_ID,
+                            model_id=MODEL_ID,
+                            execution_profile=profile,
+                        )
+
     def test_missing_ambiguous_and_stale_selected_artifacts_fail_closed(self) -> None:
         base = runtime_snapshot()
         agent_ref = provider_handler_reference(AGENT_PROVIDER_ID, AGENT_PLUGIN_ID, agent_handler)

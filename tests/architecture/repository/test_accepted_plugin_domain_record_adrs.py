@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+import re
+import unittest
+
+from tests.support.architecture.adr_corpus import (
+    ADR_DIRECTORY,
+    adr_declared_amendment_targets,
+    adr_records,
+    adr_status,
+    markdown_section,
+)
+from tools.repository_paths import REPOSITORY_ROOT
+
+ADR_FILES = {
+    "150": "ADR-150-plugin-authored-canonical-domain-record-brane-crud-boundary.md",
+    "151": "ADR-151-bounded-plugin-domain-record-semantic-and-spatial-projection-boundary.md",
+    "152": "ADR-152-inert-plugin-domain-record-presentation-boundary.md",
+}
+
+
+def _read_adr(number: str) -> str:
+    return (ADR_DIRECTORY / ADR_FILES[number]).read_text(encoding="utf-8")
+
+
+def _normalized_decision(number: str) -> str:
+    return " ".join(markdown_section(_read_adr(number), "Decision").split())
+
+
+class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
+    def test_generic_core_and_shell_implementation_has_no_domain_vocabulary(self) -> None:
+        roots = (
+            REPOSITORY_ROOT / "branespace/kernel/domain/extensions/domain_records.py",
+            REPOSITORY_ROOT
+            / "branespace/kernel/domain/spatial/semantic_record_neighborhood_rank.py",
+            REPOSITORY_ROOT
+            / "branespace/plugin_api/contracts/spatial/semantic_record_neighborhood_rank_v1.py",
+            REPOSITORY_ROOT / "branespace/app/services/domain_records",
+            REPOSITORY_ROOT / "branespace/app/server/features/domain_records",
+            REPOSITORY_ROOT / "branespace/data_layer/sqlite/domain_records",
+            REPOSITORY_ROOT / "branespace/surfaces/http/features/domain_records",
+            REPOSITORY_ROOT / "branespace/app/services/spatial_semantic_record_neighborhoods",
+            REPOSITORY_ROOT
+            / "branespace/app/server/features/spatial_semantic_record_neighborhoods",
+            REPOSITORY_ROOT
+            / "branespace/surfaces/http/features/spatial_semantic_record_neighborhoods",
+            REPOSITORY_ROOT / "branespace/kernel/domain/extensions/plugin_views.py",
+            REPOSITORY_ROOT / "branespace/app/services/plugin_views",
+            REPOSITORY_ROOT / "branespace/app/server/features/plugin_views",
+            REPOSITORY_ROOT / "branespace/surfaces/http/features/plugin_views",
+            REPOSITORY_ROOT / "shell/web/src/bridge/domainRecordClient.ts",
+            REPOSITORY_ROOT
+            / "shell/web/src/bridge/domainRecordContractValidation.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/spatialSemanticRecordClient.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/pluginViewClient.ts",
+            REPOSITORY_ROOT / "shell/web/src/contracts/domainRecords.ts",
+            REPOSITORY_ROOT / "shell/web/src/contracts/pluginViews.ts",
+            REPOSITORY_ROOT / "shell/web/src/host/sandboxedPluginView.ts",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/domainRecordPresentationHost.ts",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/domain-records.css",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/module.ts",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/semanticParticleField.ts",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/spatialConversation.ts",
+        )
+        implementation_files = tuple(
+            sorted(
+                path
+                for root in roots
+                for path in (root.rglob("*") if root.is_dir() else (root,))
+                if path.is_file()
+                and path.suffix in {".py", ".ts", ".tsx"}
+                and ".test." not in path.name
+            )
+        )
+        self.assertTrue(implementation_files)
+        domain_vocabulary = re.compile(r"\b(?:crm|contacts?)\b", re.IGNORECASE)
+        for path in implementation_files:
+            with self.subTest(path=path.relative_to(REPOSITORY_ROOT)):
+                self.assertIsNone(domain_vocabulary.search(path.read_text(encoding="utf-8")))
+
+    def test_boundaries_are_accepted_with_exact_reciprocal_amendments(self) -> None:
+        expected_targets = {
+            "150": {"004", "064"},
+            "151": {"140"},
+            "152": {"064", "149"},
+        }
+        records = {number: contents for number, _, contents in adr_records()}
+
+        for number, targets in expected_targets.items():
+            with self.subTest(number=number):
+                adr = _read_adr(number)
+                self.assertEqual(adr_status(adr), "Accepted")
+                self.assertEqual(adr_declared_amendment_targets(adr), targets)
+
+            for target in targets:
+                with self.subTest(number=number, reciprocal_target=target):
+                    target_status = markdown_section(records[target], "Status")
+                    self.assertIn(
+                        f"Amended by ADR-{number} on 2026-08-29",
+                        target_status,
+                    )
+
+    def test_register_names_each_boundary_and_reserves_154(self) -> None:
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
+        spine_numbers = set(
+            re.findall(r"\bADR-(\d{3})\b", markdown_section(register, "Current Decision Spine"))
+        )
+
+        self.assertTrue({"150", "151", "152"} <= spine_numbers)
+        self.assertIn("The next eligible number is `154`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `154`", " ".join(legacy_map.split()))
+
+    def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
+        decisions = {number: _normalized_decision(number) for number in ADR_FILES}
+
+        self.assertIn(
+            "`plugin.json` gains one optional top-level family: ```text domain_record_types ```",
+            decisions["150"],
+        )
+        self.assertIn(
+            "generic only across exact activated `domain_record_types` declarations",
+            decisions["151"],
+        )
+        self.assertIn(
+            "one optional inert manifest family named `domain_record_presentations`",
+            decisions["152"],
+        )
+        self.assertIn(
+            "Schema validation is host execution of inert activated data, "
+            "not execution of plugin code.",
+            decisions["150"],
+        )
+        self.assertIn(
+            "An absent optional summary or semantic leaf contributes no text",
+            decisions["150"],
+        )
+        self.assertIn(
+            "It is source data, not executable UI, authority, a route, or a provider handler.",
+            decisions["152"],
+        )
+        self.assertIn("It contains no domain-specific column", decisions["150"])
+        self.assertIn(
+            "it contains no plugin, record-type, or field-name branch",
+            decisions["151"],
+        )
+        self.assertIn("Core does not guess a form from field names", decisions["152"])
+
+        domain_vocabulary = re.compile(
+            r"\b(?:crm|contacts?)\b|\b(?:company|deal|pipeline)_(?:id|name|stage)\b",
+            re.IGNORECASE,
+        )
+        for number, decision in decisions.items():
+            with self.subTest(number=number):
+                self.assertIsNone(domain_vocabulary.search(decision))
+
+    def test_writer_frontend_and_model_context_authority_remain_excluded(self) -> None:
+        required_exclusions = {
+            "150": (
+                "No plugin runtime handler performs or owns a record mutation.",
+                "transaction writer in plugin runtime context",
+                "model or Agent context",
+                "plugin-supplied frontend code",
+            ),
+            "151": (
+                "The projection never supplies model or Agent context.",
+                "no plugin-supplied DOM, frontend bytes, same-realm code",
+            ),
+            "152": (
+                "no plugin-authored JavaScript, TypeScript, WebAssembly",
+                "no model or Agent context",
+                "the declaration never receives a bearer, generic HTTP client, route string, "
+                "capability invoker, plugin runtime object, database handle",
+            ),
+        }
+
+        for number, clauses in required_exclusions.items():
+            decision = _normalized_decision(number)
+            for clause in clauses:
+                with self.subTest(number=number, clause=clause):
+                    self.assertIn(clause, decision)
+
+
+if __name__ == "__main__":
+    unittest.main()

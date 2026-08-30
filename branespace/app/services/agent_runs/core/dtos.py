@@ -100,6 +100,15 @@ class AgentRunModelAuthorityGrantResult:
     state: str
     authority_scope_schema_id: str
     authority_scope_digest: str
+    caller_plugin_id: str | None = None
+    capability_name: str | None = None
+    risk_class: str | None = None
+    provider_id: str | None = None
+    provider_plugin_id: str | None = None
+    model_id: str | None = None
+    provider_class: str | None = None
+    data_egress_class: str | None = None
+    connection_type_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

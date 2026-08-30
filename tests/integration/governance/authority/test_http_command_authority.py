@@ -266,6 +266,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             "/api/v1/capability-invocations": {"POST"},
             "/api/v1/connection-defaults/global": {"PUT"},
             "/api/v1/connections": {"POST"},
+            "/api/v1/connections/default-credential": {"PUT"},
             "/api/v1/connections/onboard": {"POST"},
             "/api/v1/connections/{connection_id}": {"DELETE", "PUT"},
             "/api/v1/connections/{connection_id}/disable": {"POST"},

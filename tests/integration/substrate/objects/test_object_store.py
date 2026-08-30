@@ -86,6 +86,15 @@ class LocalObjectStoreTests(unittest.TestCase):
             self.assertEqual(second, first)
             self.assertEqual(count_files(root), 1)
 
+    def test_delete_removes_one_exact_object_and_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+            stored = store.put(b"content to let go")
+
+            self.assertTrue(store.delete(stored.object_id))
+            self.assertFalse(store.exists(stored.object_id))
+            self.assertFalse(store.delete(stored.object_id))
+
     @unittest.skipUnless(os.name == "posix", "directory fsync requires a POSIX host")
     def test_first_object_persists_new_ancestors_before_file_publication(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

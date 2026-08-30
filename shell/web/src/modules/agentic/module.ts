@@ -6,9 +6,11 @@ import type {
   FrontendViewController,
 } from "../../composition/contracts";
 import type {
+  AgentRunAuthorityGrantKind,
   AgenticHostOperations,
   AgenticRuntimeOperations,
   AgenticViewOperations,
+  AgentSessionComputerOperationApproval,
   AgentSessionActivity,
   AgentSessionLiveActivity,
   AgentSessionLiveActivityItem,
@@ -21,6 +23,10 @@ import type {
   ModelOnlyRunAuthority,
   ProviderAccountModel,
 } from "../../contracts/agentic";
+import type {
+  SequentialCompositionPreset,
+  SequentialCompositionPresetList,
+} from "../../contracts/onboarding";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
   type AgenticSpatialSurfaceV1,
@@ -28,6 +34,11 @@ import {
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
 } from "../../contracts/spatial";
+import {
+  bindUiTooltips,
+  setUiTooltip,
+  type UiTooltipBinding,
+} from "../../host/tooltipOverlay";
 import {
   AGENTIC_FRONTEND_MODULE_ID,
   AGENTIC_WORKSPACE_CONTRIBUTION_ID,
@@ -37,26 +48,39 @@ import {
   clearNode,
   clearSelect,
   option,
+  setLoadingIndicator,
   type WorkspaceElements,
 } from "./view";
 import {
+  artifactPreviewKind,
+  attachmentTypeLabel,
   createAttachmentPreviewUrl,
+  hasRecognizablePdfHeader,
+  humanFileSize,
+  readTextArtifactPreview,
   renderAttachments,
   revokeAttachmentPreviewUrl,
+  supportsSafeRasterPreview,
 } from "./attachments";
 import {
   appendTechnicalFact,
   agentSessionExecutionProfile,
+  authorityHasAnyActiveGrant,
+  authorityInspectionRequiresProfileRepair,
   authorityIsActiveForExecutionProfile,
   authoritySelection,
   collectSpatialItems,
   commandError,
   mutationAcceptanceWasConfirmed,
   mutationOutcomeMayBeUnknown,
+  closeAuthorityManagement,
+  openAuthorityManagement,
   queryError,
   renderAuthority,
+  renderAuthorityDormant,
   renderAuthorityError,
   renderAuthorityPending,
+  renderAuthorityProfileRepairRequired,
   renderAgentSession,
   renderModelCatalog,
   renderModelFallback,
@@ -64,19 +88,64 @@ import {
   renderNotice,
   renderProfileUnavailable,
   renderProviderAccountCatalog,
+  isToolExecutionProfile,
 } from "./rendering";
+import {
+  openLocalPdfPreview,
+  type LocalPdfPreviewDocument,
+} from "./pdfPreview";
+import {
+  conversationArtifactPreviewSequence,
+  renderArtifactTextSource,
+  resetArtifactTextSource,
+  type ConversationArtifactPreviewItem,
+} from "./artifactPreview";
 import "./agentic.css";
 import "./attachments.css";
 
 const QUERY_DEADLINE_MS = 8_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
 const ARTIFACT_IMPORT_DEADLINE_MS = 60_000;
+const ARTIFACT_CONTENT_DEADLINE_MS = 60_000;
 const SESSION_COMMAND_DEADLINE_MS = 15_000;
 const SESSION_ACTIVE_POLL_MS = 750;
+const SESSION_INACTIVE_APPROVAL_FENCE_MS = 5_000;
+const COMPUTER_OPERATION_POLL_MS = 500;
+const COMPUTER_OPERATION_APPROVAL_TITLE = "Allow this computer operation?";
+const COMPUTER_OPERATION_APPROVAL_COPY =
+  "The agent is paused. This command can change files, install software, use network devices, or cause a physical-world effect. Review it carefully; approval applies once to this operation only.";
 const MAX_SESSION_PAGES = 20;
 const MAX_COMPOSED_ARTIFACTS = 8;
 const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
+const MAX_COMPOSED_ARTIFACT_BYTES = 16 * 1024 * 1024;
 const MAX_SPATIAL_NEIGHBORS = 12;
+const MAX_LIVE_ACTIVITY_ITEMS = 512;
+const CONVERSATION_FOLLOW_THRESHOLD_PX = 96;
+const CONVERSATION_FOLLOW_POSITION_EPSILON_PX = 1;
+const MAX_ARTIFACT_PREVIEW_CACHE_ITEMS = 24;
+const MAX_ARTIFACT_PREVIEW_CACHE_BYTES = 48 * 1024 * 1024;
+
+function setRunActionLabel(button: HTMLButtonElement, label: string): void {
+  const text = button.querySelector<HTMLElement>(".agentic-run-action__label");
+  if (text !== null) text.textContent = label;
+  button.setAttribute("aria-label", label === "Send" ? "Send message" : label);
+}
+
+interface ActivityDisclosureState {
+  readonly open: boolean;
+  readonly active: boolean;
+}
+
+type ComputerOperationApprovalIssue =
+  | "unavailable"
+  | "outcome_unknown"
+  | "query_error";
+
+interface CachedArtifactContent {
+  readonly artifact: ImportedLocalArtifact;
+  readonly content: Blob;
+  readonly url: string;
+}
 
 export interface AgenticModuleBindings {
   readonly runtime: AgenticRuntimeOperations;
@@ -100,6 +169,10 @@ export interface AgenticModuleBindings {
   readonly onSessionSnapshot?: (
     viewId: string,
     summary: AgentSessionSummary,
+  ) => void;
+  readonly onComputerOperationApprovalAttentionChange?: (
+    viewId: string,
+    pending: boolean,
   ) => void;
   readonly onForkResponse?: (request: {
     readonly sourceViewId: string;
@@ -275,6 +348,9 @@ class AgenticWorkspaceController implements FrontendViewController {
   readonly #onSessionSnapshot:
     | ((viewId: string, summary: AgentSessionSummary) => void)
     | undefined;
+  readonly #onComputerOperationApprovalAttentionChange:
+    | ((viewId: string, pending: boolean) => void)
+    | undefined;
   readonly #onForkResponse:
     | ((request: {
         readonly sourceViewId: string;
@@ -303,14 +379,21 @@ class AgenticWorkspaceController implements FrontendViewController {
   #spatialNeighborhoodSequence = 0;
   #spatialNeighborhoodRequest: BoundedRequest | undefined;
   #elements: WorkspaceElements | undefined;
+  #tooltipBinding: UiTooltipBinding | undefined;
   #catalog: ModelOnlyCompositionPresetCatalog | undefined;
+  #sequentialCatalog: SequentialCompositionPresetList | undefined;
   #selectedPreset: ModelOnlyCompositionPreset | undefined;
   #selectedModelId: string | undefined;
   #authority: ModelOnlyRunAuthority | undefined;
+  #authorityProfileRepairRequired = false;
   #disposed = false;
   #presetSequence = 0;
   #modelSequence = 0;
   #authoritySequence = 0;
+  #profileLoadingSequence = 0;
+  #profileLoading = true;
+  #profileRefreshRequested = true;
+  #requestedPreferredPresetId: string | undefined;
   #running = false;
   #authorityChanging = false;
   #importingArtifacts = false;
@@ -319,14 +402,67 @@ class AgenticWorkspaceController implements FrontendViewController {
   #uncertainTurnCount: number | undefined;
   #submissionAcceptanceConfirmed = false;
   #attachments: ImportedLocalArtifact[] = [];
+  #conversationContextAttachments: ImportedLocalArtifact[] = [];
+  readonly #excludedContextArtifactVersionIds = new Set<string>();
   readonly #attachmentPreviewUrls = new Map<string, string>();
+  readonly #artifactContentCache = new Map<string, CachedArtifactContent>();
+  readonly #artifactContentRequests = new Map<
+    string,
+    Promise<CachedArtifactContent>
+  >();
+  readonly #artifactPreviewFailures = new Set<string>();
+  #artifactPreviewObserver: IntersectionObserver | undefined;
+  #artifactDialogSequence = 0;
+  #artifactDialogTrigger: HTMLButtonElement | undefined;
+  #artifactDialogTriggerIdentity:
+    | {
+        readonly turnId: string;
+        readonly versionId: string;
+        readonly accessibleLabel: string | null;
+        readonly occurrence:
+          | "input_thumbnail"
+          | "output_thumbnail"
+          | "output_preview_action";
+      }
+    | undefined;
+  #artifactDialogContent: CachedArtifactContent | undefined;
+  #artifactDialogCurrentIdentity:
+    | {
+        readonly turnId: string;
+        readonly versionId: string;
+      }
+    | undefined;
+  #artifactDialogTextPreview:
+    | {
+        readonly text: string;
+        readonly truncated: boolean;
+      }
+    | undefined;
+  #artifactPdfPreview: LocalPdfPreviewDocument | undefined;
+  #artifactPdfAbort: AbortController | undefined;
+  #artifactPdfPage = 1;
+  #artifactPdfRenderSequence = 0;
+  #defaultContextWarningVisible = false;
   #selectedSession: AgentSessionView | undefined;
   #sessionReadSequence = 0;
   #sessionSnapshotSequence = 0;
   #sessionPollTimer: number | undefined;
   #sessionStream: AbortController | undefined;
+  #computerOperationPollTimer: number | undefined;
+  #computerOperationRequest: BoundedRequest | undefined;
+  #pendingComputerOperation: AgentSessionComputerOperationApproval | undefined;
+  #computerOperationApprovalIssue: ComputerOperationApprovalIssue | undefined;
+  #computerOperationApprovalAttentionPending = false;
+  #computerOperationDecisionInFlight = false;
   readonly #liveActivityByTurn = new Map<string, AgentSessionLiveActivity>();
   readonly #activityCursorByTurn = new Map<string, number>();
+  readonly #activityDisclosureByTurn = new Map<
+    string,
+    ActivityDisclosureState
+  >();
+  #autoFollowConversation = true;
+  #conversationFollowFrame: number | undefined;
+  #conversationFollowScrollTop: number | undefined;
   #active = false;
 
   constructor(
@@ -339,6 +475,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#sessionId = viewState.sessionId;
     this.#initialDraftText = viewState.draftText;
     this.#onSessionSnapshot = bindings.onSessionSnapshot;
+    this.#onComputerOperationApprovalAttentionChange =
+      bindings.onComputerOperationApprovalAttentionChange;
     this.#onForkResponse = bindings.onForkResponse;
     this.#onNavigateSemanticTarget = bindings.onNavigateSemanticTarget;
     this.#spatialCandidateGeneration = spatialCandidateGeneration;
@@ -353,9 +491,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     );
     this.#coreConfigurationSubscription =
       bindings.subscribeCoreConfigurationInvalidation?.((preferredPresetId) => {
-        if (this.#elements !== undefined && !this.#disposed) {
-          void this.refreshPresets(preferredPresetId);
-        }
+        this.#profileRefreshRequested = true;
+        this.#requestedPreferredPresetId = preferredPresetId;
+        this.startRequestedProfileRefresh();
       });
     this.#spatialCandidateSubscription = spatialCandidateGeneration.subscribe(
       (available) => {
@@ -381,6 +519,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#elements = elements;
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
+    this.#tooltipBinding = bindUiTooltips(elements.root);
     this.context.extensions.createOutlet<AgenticSpatialSurfaceV1>({
       target: AGENTIC_SPATIAL_EXTENSION_TARGET,
       instanceId: "agentic-spatial-surface",
@@ -412,9 +551,62 @@ class AgenticWorkspaceController implements FrontendViewController {
       () => void this.changeAuthority("revoke"),
       { signal: this.#lifecycle.signal },
     );
+    elements.authorityGrantList.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const action = target.closest<HTMLButtonElement>(
+          "button[data-authority-grant-kind]",
+        );
+        const grantKind = authorityGrantKind(action?.dataset.authorityGrantKind);
+        if (grantKind !== undefined) {
+          void this.changeAuthority("revoke", grantKind);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.manageAuthority.addEventListener(
+      "click",
+      () => openAuthorityManagement(elements),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.closeAuthorityDialog.addEventListener(
+      "click",
+      () => closeAuthorityManagement(elements),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.authorityDialog.addEventListener(
+      "click",
+      (event) => {
+        if (event.target === elements.authorityDialog) {
+          closeAuthorityManagement(elements);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
     elements.goal.addEventListener("input", () => this.updateCommandAvailability(), {
       signal: this.#lifecycle.signal,
     });
+    elements.goal.addEventListener(
+      "keydown",
+      (event) => {
+        const plainEnter =
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.isComposing &&
+          event.keyCode !== 229;
+        if (!plainEnter) return;
+        event.preventDefault();
+        if (!elements.run.disabled) {
+          elements.form.requestSubmit(elements.run);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
     elements.attachments.addEventListener(
       "change",
       () => {
@@ -438,11 +630,6 @@ class AgenticWorkspaceController implements FrontendViewController {
       },
       { signal: this.#lifecycle.signal },
     );
-    elements.attachmentConsentInput.addEventListener(
-      "change",
-      () => this.updateCommandAvailability(),
-      { signal: this.#lifecycle.signal },
-    );
     elements.form.addEventListener(
       "submit",
       (event) => {
@@ -461,21 +648,126 @@ class AgenticWorkspaceController implements FrontendViewController {
       () => void this.cancelActiveTurn(),
       { signal: this.#lifecycle.signal },
     );
+    elements.approveOperation.addEventListener(
+      "click",
+      () => void this.decideComputerOperation("approve"),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.denyOperation.addEventListener(
+      "click",
+      () => void this.decideComputerOperation("deny"),
+      { signal: this.#lifecycle.signal },
+    );
     elements.history.addEventListener(
       "click",
       (event) => {
         const target = event.target;
         const button =
           target instanceof Element
-            ? target.closest<HTMLButtonElement>("button[data-message-action]")
+            ? target.closest<HTMLButtonElement>(
+                "button[data-message-action], button[data-output-artifact-action], button[data-artifact-context-action], button[data-artifact-preview-action]",
+              )
             : null;
         if (button === null || !elements.history.contains(button)) return;
-        void this.handleMessageAction(button);
+        if (button.dataset.artifactPreviewAction !== undefined) {
+          void this.openArtifactPreview(button);
+        } else if (button.dataset.artifactContextAction !== undefined) {
+          this.handleArtifactContextAction(button);
+        } else if (button.dataset.outputArtifactAction !== undefined) {
+          void this.handleOutputArtifactAction(button);
+        } else {
+          void this.handleMessageAction(button);
+        }
       },
       { signal: this.#lifecycle.signal },
     );
+    elements.closeArtifactDialog.addEventListener(
+      "click",
+      () => this.closeArtifactDialog(),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialog.addEventListener(
+      "click",
+      (event) => {
+        if (event.target === elements.artifactDialog) this.closeArtifactDialog();
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialog.addEventListener(
+      "close",
+      () => {
+        this.#artifactDialogSequence += 1;
+        this.#artifactDialogContent = undefined;
+        this.#artifactDialogCurrentIdentity = undefined;
+        this.resetArtifactDialogRenderers();
+        this.restoreArtifactDialogFocus();
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialogDownload.addEventListener(
+      "click",
+      () => {
+        const cached = this.#artifactDialogContent;
+        if (cached !== undefined) {
+          downloadArtifactContent(cached.content, cached.artifact.displayName);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialogCopy.addEventListener(
+      "click",
+      () => void this.copyArtifactDialogText(),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialogFilePrevious.addEventListener(
+      "click",
+      () => void this.navigateArtifactPreview(-1),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialogFileNext.addEventListener(
+      "click",
+      () => void this.navigateArtifactPreview(1),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialogPdfPrevious.addEventListener(
+      "click",
+      () => void this.changeArtifactPdfPage(-1),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.artifactDialogPdfNext.addEventListener(
+      "click",
+      () => void this.changeArtifactPdfPage(1),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.reader.addEventListener(
+      "scroll",
+      () => {
+        if (readerIsNearBottom(elements.reader)) {
+          this.#autoFollowConversation = true;
+          this.#conversationFollowScrollTop = undefined;
+          return;
+        }
+        if (
+          this.#conversationFollowScrollTop !== undefined &&
+          Math.abs(
+            elements.reader.scrollTop - this.#conversationFollowScrollTop,
+          ) <= CONVERSATION_FOLLOW_POSITION_EPSILON_PX
+        ) {
+          // Chrome dispatches the scroll event caused by assigning scrollTop
+          // asynchronously. If another live update grows the reader first,
+          // that event is no longer at the new bottom. It still represents our
+          // exact prior follow position, not a user scroll, so continue to the
+          // latest tail instead of disabling follow mode.
+          this.scheduleConversationFollow(elements);
+          return;
+        }
+        this.#conversationFollowScrollTop = undefined;
+        this.#autoFollowConversation = false;
+        this.cancelConversationFollow();
+      },
+      { passive: true, signal: this.#lifecycle.signal },
+    );
     this.updateCommandAvailability();
-    void this.refreshPresets();
     return { dispose: () => this.unmount() };
   }
 
@@ -483,7 +775,19 @@ class AgenticWorkspaceController implements FrontendViewController {
     const wasActive = this.#active;
     this.#active = true;
     this.#elements?.root.removeAttribute("aria-hidden");
+    if (this.#elements?.operationApproval.hidden === false) {
+      queueMicrotask(() => {
+        if (
+          this.#active &&
+          !this.#disposed &&
+          this.#elements?.operationApproval.hidden === false
+        ) {
+          this.#elements.operationApproval.focus({ preventScroll: true });
+        }
+      });
+    }
     if (!wasActive) {
+      this.startRequestedProfileRefresh();
       this.#spatialNeighborhoodQueryKey = undefined;
       this.#spatialNeighborhoodFreshness =
         this.#spatialNeighborhood === null ? "unavailable" : "refreshing";
@@ -494,8 +798,15 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   deactivate(): void {
     this.#active = false;
-    this.stopSessionStream();
+    this.cancelConversationFollow();
+    this.#conversationFollowScrollTop = undefined;
     this.clearSessionPoll();
+    const activeTurnId = this.#selectedSession?.summary.activeTurnId;
+    if (activeTurnId === null || activeTurnId === undefined) {
+      this.stopSessionStream();
+    } else if (this.#sessionStream === undefined) {
+      this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
+    }
     this.releaseSpatialNeighborhood();
     this.#elements?.root.setAttribute("aria-hidden", "true");
   }
@@ -509,10 +820,22 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private unmount(): void {
+    this.cancelConversationFollow();
+    this.#conversationFollowScrollTop = undefined;
+    this.#artifactPreviewObserver?.disconnect();
+    this.#artifactPreviewObserver = undefined;
+    this.#artifactDialogSequence += 1;
+    this.releaseArtifactPdfPreview();
+    this.setComputerOperationApprovalAttention(false);
     this.stopSessionStream();
     this.clearSessionPoll();
+    this.clearComputerOperationPoll();
+    this.#computerOperationRequest?.abort();
+    this.#computerOperationRequest = undefined;
     this.abortRequests();
     this.#lifecycle.abort();
+    this.#tooltipBinding?.dispose();
+    this.#tooltipBinding = undefined;
     this.#spatialCandidateSubscription?.dispose();
     this.#spatialCandidateSubscription = undefined;
     this.#sessionSummarySubscription?.dispose();
@@ -530,6 +853,12 @@ class AgenticWorkspaceController implements FrontendViewController {
       revokeAttachmentPreviewUrl(previewUrl);
     }
     this.#attachmentPreviewUrls.clear();
+    for (const cached of this.#artifactContentCache.values()) {
+      revokeAttachmentPreviewUrl(cached.url);
+    }
+    this.#artifactContentCache.clear();
+    this.#artifactContentRequests.clear();
+    this.#artifactPreviewFailures.clear();
     this.#elements?.root.remove();
     this.#elements = undefined;
   }
@@ -558,27 +887,98 @@ class AgenticWorkspaceController implements FrontendViewController {
     };
   }
 
+  private showSessionLoading(label: string): void {
+    const elements = this.#elements;
+    if (elements === undefined) return;
+    setLoadingIndicator(elements.sessionLoading, label, true);
+    elements.sessionStatus.hidden = true;
+    elements.reader.setAttribute("aria-busy", "true");
+  }
+
+  private hideSessionLoading(sequence: number): void {
+    const elements = this.#elements;
+    if (elements === undefined || sequence !== this.#sessionReadSequence) return;
+    setLoadingIndicator(elements.sessionLoading, "Loading conversation…", false);
+    elements.sessionStatus.hidden = false;
+    elements.reader.removeAttribute("aria-busy");
+  }
+
+  private beginProfileLoading(label: string): number {
+    const sequence = ++this.#profileLoadingSequence;
+    this.#profileLoading = true;
+    this.updateProfileLoading(sequence, label);
+    this.updateCommandAvailability();
+    return sequence;
+  }
+
+  private startRequestedProfileRefresh(): void {
+    if (
+      !this.#profileRefreshRequested ||
+      !this.#active ||
+      this.#elements === undefined ||
+      this.#disposed
+    ) {
+      return;
+    }
+    const preferredPresetId = this.#requestedPreferredPresetId;
+    this.#profileRefreshRequested = false;
+    this.#requestedPreferredPresetId = undefined;
+    void this.refreshPresets(preferredPresetId);
+  }
+
+  private updateProfileLoading(sequence: number, label: string): void {
+    const elements = this.#elements;
+    if (elements === undefined || sequence !== this.#profileLoadingSequence) {
+      return;
+    }
+    setLoadingIndicator(elements.profileLoading, label, true);
+    elements.profileMessage.hidden = true;
+    elements.modelMessage.hidden = true;
+    elements.form.setAttribute("aria-busy", "true");
+  }
+
+  private finishProfileLoading(sequence: number): void {
+    const elements = this.#elements;
+    if (elements === undefined || sequence !== this.#profileLoadingSequence) {
+      return;
+    }
+    this.#profileLoading = false;
+    setLoadingIndicator(elements.profileLoading, "Loading profiles…", false);
+    elements.profileMessage.hidden = false;
+    elements.modelMessage.hidden = false;
+    elements.form.removeAttribute("aria-busy");
+    this.updateCommandAvailability();
+    if (this.#selectedSession !== undefined) {
+      this.refreshSpatialNeighborhood(this.#selectedSession);
+    }
+  }
+
   private async refreshSelectedSession(): Promise<void> {
     const elements = this.#elements;
     const operations = durableSessionOperations(this.#operations);
     const sessionId = this.#sessionId;
-    if (
-      elements === undefined ||
-      operations === undefined ||
-      this.#disposed
-    ) {
+    if (elements === undefined || this.#disposed) {
       return;
     }
     this.stopSessionStream();
     this.clearSessionPoll();
     const sequence = ++this.#sessionReadSequence;
+    this.showSessionLoading(
+      this.#selectedSession === undefined
+        ? "Loading conversation…"
+        : "Refreshing conversation…",
+    );
+    if (operations === undefined) {
+      elements.sessionStatus.textContent = "Conversation unavailable.";
+      elements.sessionStatus.title =
+        "This page could not reattach its trusted Shell session.";
+      this.hideSessionLoading(sequence);
+      return;
+    }
     const snapshotSequence = this.#sessionSnapshotSequence;
     const request = this.request(QUERY_DEADLINE_MS);
     elements.refreshHistory.disabled = true;
     elements.sessionStatus.setAttribute("aria-busy", "true");
-    if (this.#selectedSession === undefined) {
-      elements.sessionStatus.textContent = "Loading…";
-    }
     try {
       const view = await readCompleteSession(operations, sessionId, request.signal);
       if (
@@ -589,7 +989,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         return;
       }
       this.applySessionView(view);
-      if (this.#sessionStream === undefined) this.startSessionStream();
+      if (this.#sessionStream === undefined) this.startSessionStream(true);
     } catch (error) {
       if (
         sequence === this.#sessionReadSequence &&
@@ -598,8 +998,15 @@ class AgenticWorkspaceController implements FrontendViewController {
       ) {
         elements.sessionStatus.textContent = "Reconnecting…";
         elements.sessionStatus.title = queryError(error);
-        if (this.#selectedSession?.summary.activeTurnState !== null) {
-          this.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+        const activeTurnState =
+          this.#selectedSession?.summary.activeTurnState;
+        if (activeTurnState !== null && activeTurnState !== undefined) {
+          this.scheduleSessionPoll(
+            this.#active
+              ? SESSION_ACTIVE_POLL_MS
+              : SESSION_INACTIVE_APPROVAL_FENCE_MS,
+            !this.#active,
+          );
         }
         if (this.#active && this.#spatialNeighborhoodFreshness === "refreshing") {
           this.#spatialNeighborhoodFreshness =
@@ -611,15 +1018,22 @@ class AgenticWorkspaceController implements FrontendViewController {
       request.finish();
       if (sequence === this.#sessionReadSequence && this.#elements !== undefined) {
         elements.sessionStatus.removeAttribute("aria-busy");
+        this.hideSessionLoading(sequence);
         this.#elements.refreshHistory.disabled = false;
         this.updateCommandAvailability();
       }
     }
   }
 
-  private scheduleSessionPoll(delayMs: number): void {
+  private scheduleSessionPoll(
+    delayMs: number,
+    allowInactiveApprovalFence = false,
+  ): void {
     this.clearSessionPoll();
-    if (!this.#active || this.#disposed) {
+    if (
+      (!this.#active && !allowInactiveApprovalFence) ||
+      this.#disposed
+    ) {
       return;
     }
     this.#sessionPollTimer = window.setTimeout(() => {
@@ -666,6 +1080,10 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
     this.#pendingSemanticTurns.clear();
     this.#selectedSession = selected;
+    if (elements.outputAnnouncer.dataset.turnId !== selected.summary.activeTurnId) {
+      elements.outputAnnouncer.textContent = "";
+      delete elements.outputAnnouncer.dataset.turnId;
+    }
     const retainedTurnIds = new Set(selected.turns.map((turn) => turn.turnId));
     for (const turnId of this.#activityCursorByTurn.keys()) {
       if (!retainedTurnIds.has(turnId)) this.#activityCursorByTurn.delete(turnId);
@@ -693,17 +1111,26 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.clearComposedAttachments();
       elements.goal.value = "";
     }
+    this.syncDefaultArtifactContext(selected);
     this.context.setTitle(selected.summary.title);
     this.#spatialCandidateGeneration.observe(selected.summary);
     this.#onSessionSnapshot?.(this.context.view.id, selected.summary);
-    renderAgentSession(elements, selected, this.#liveActivityByTurn);
+    this.renderSessionProjection(elements, selected);
+    if (elements.artifactDialog.open) {
+      this.updateArtifactDialogFileNavigation();
+    }
+    this.syncComputerOperationApproval(selected);
     if (this.#uncertainLock) {
+      // The latest durable turn predates this unconfirmed submission. Do not
+      // present its lifecycle identifiers as though they belong to the pending
+      // message while acceptance is being reconciled.
+      clearNode(elements.resultFacts);
       renderNotice(
         elements.result,
         this.#submissionAcceptanceConfirmed
           ? "Core accepted the message. Reconnecting to its durable conversation…"
           : "The acceptance response was uncertain and no new turn is yet visible. Branespace will not resubmit automatically.",
-        "working",
+        this.#submissionAcceptanceConfirmed ? "working" : "warning",
       );
     }
     elements.sessionStatus.textContent = sessionStatusText(selected.summary);
@@ -809,6 +1236,11 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   private refreshSpatialNeighborhood(view: AgentSessionView): void {
     const query = this.#operations?.querySpatialSemanticNeighborhood;
+    // Required run-profile initialization and its Core catalog reads own the
+    // startup path. Defer this optional projection until they settle so the
+    // one ADR-140 provider attempt is not spent contending with cold startup
+    // work. finishProfileLoading() starts the still-current exact query.
+    if (this.#profileLoading) return;
     if (
       typeof query !== "function" ||
       this.#disposed ||
@@ -824,10 +1256,10 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.notifySpatialChange();
       return;
     }
-    const focusTurn = [...view.turns]
+    const latestCompletedTurn = [...view.turns]
       .reverse()
       .find((turn) => turn.state === "completed");
-    if (focusTurn === undefined) {
+    if (latestCompletedTurn === undefined) {
       this.#spatialNeighborhood = null;
       this.#spatialNeighborhoodFreshness = "unavailable";
       this.#spatialNeighborhoodQueryKey = undefined;
@@ -836,8 +1268,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
     const queryKey = [
       view.summary.sessionId,
-      focusTurn.turnId,
-      focusTurn.latestEventSequence,
+      latestCompletedTurn.turnId,
+      latestCompletedTurn.latestEventSequence,
     ].join(":");
     if (queryKey === this.#spatialNeighborhoodQueryKey) {
       return;
@@ -862,7 +1294,6 @@ class AgenticWorkspaceController implements FrontendViewController {
         () =>
           query({
             focusSessionId: view.summary.sessionId,
-            focusTurnId: focusTurn.turnId,
             maxNeighbors: MAX_SPATIAL_NEIGHBORS,
             signal: request.signal,
           }),
@@ -907,6 +1338,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     const sequence = ++this.#sessionReadSequence;
     const snapshotSequence = this.#sessionSnapshotSequence;
     const request = this.request(QUERY_DEADLINE_MS);
+    this.showSessionLoading("Refreshing conversation…");
     elements.sessionStatus.setAttribute("aria-busy", "true");
     try {
       const view = await readCompleteSession(operations, this.#sessionId, request.signal);
@@ -936,6 +1368,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       request.finish();
       if (sequence === this.#sessionReadSequence && this.#elements !== undefined) {
         elements.sessionStatus.removeAttribute("aria-busy");
+        this.hideSessionLoading(sequence);
         this.updateCommandAvailability();
       }
     }
@@ -986,16 +1419,845 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
   }
 
-  private startSessionStream(forceForReconciliation = false): void {
-    const operations = durableSessionOperations(this.#operations);
-    if (!this.#active || this.#disposed || operations === undefined) return;
+  private async handleOutputArtifactAction(
+    button: HTMLButtonElement,
+  ): Promise<void> {
+    if (button.disabled || this.#disposed) return;
+    const action = button.dataset.outputArtifactAction;
+    const turnId = button.dataset.turnId;
+    const versionId = button.dataset.artifactVersionId;
+    const turn = this.#selectedSession?.turns.find((item) => item.turnId === turnId);
+    const artifact = turn?.outputArtifacts.find(
+      (item) => item.versionId === versionId,
+    );
     if (
-      !forceForReconciliation &&
+      artifact === undefined ||
+      (action !== "preview" &&
+        action !== "download" &&
+        action !== "print")
+    ) {
+      setMessageActionState(button, "error");
+      return;
+    }
+    if (action === "preview") {
+      await this.openArtifactPreview(button);
+      return;
+    }
+    const readContent = this.#operations?.getAgentSessionArtifactContent;
+    if (typeof readContent !== "function") {
+      setMessageActionState(button, "error");
+      return;
+    }
+
+    let previewWindow: Window | null = null;
+    if (action === "print") {
+      previewWindow = window.open("", "_blank");
+      if (previewWindow === null) {
+        setMessageActionState(button, "error");
+        if (this.#elements !== undefined) {
+          renderNotice(
+            this.#elements.result,
+            "The browser blocked the file preview window.",
+            "error",
+          );
+        }
+        return;
+      }
+      try {
+        previewWindow.opener = null;
+      } catch {
+        previewWindow.close();
+        setMessageActionState(button, "error");
+        return;
+      }
+    }
+
+    button.disabled = true;
+    button.dataset.state = "working";
+    const request = this.request(SESSION_COMMAND_DEADLINE_MS);
+    try {
+      const content = await readContent({
+        sessionId: this.#sessionId,
+        turnId: artifact.turnId,
+        artifact,
+        signal: request.signal,
+      });
+      if (action === "print") {
+        printArtifactContent(content, previewWindow!);
+      } else {
+        downloadArtifactContent(content, artifact.displayName);
+      }
+      setMessageActionState(button, "done");
+    } catch (error) {
+      previewWindow?.close();
+      setMessageActionState(button, "error");
+      if (this.#elements !== undefined) {
+        renderNotice(this.#elements.result, commandError(error), "error");
+      }
+    } finally {
+      request.finish();
+      button.disabled = false;
+    }
+  }
+
+  private hydrateArtifactPreviews(elements: WorkspaceElements): void {
+    this.#artifactPreviewObserver?.disconnect();
+    this.#artifactPreviewObserver = undefined;
+    const previews = Array.from(
+      elements.history.querySelectorAll<HTMLButtonElement>(
+        'button[data-artifact-preview-kind="image"]',
+      ),
+    );
+    const pending: HTMLButtonElement[] = [];
+    for (const preview of previews) {
+      const versionId = preview.dataset.artifactVersionId;
+      if (versionId === undefined) continue;
+      const cached = this.#artifactContentCache.get(versionId);
+      if (cached !== undefined) {
+        hydrateArtifactPreview(preview, cached.url);
+      } else if (this.#artifactPreviewFailures.has(versionId)) {
+        markArtifactPreviewUnavailable(preview);
+      } else {
+        pending.push(preview);
+      }
+    }
+    if (pending.length === 0) return;
+    if (typeof IntersectionObserver !== "function") {
+      for (const preview of pending) void this.loadArtifactPreview(preview);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const preview = entry.target;
+          if (!(preview instanceof HTMLButtonElement)) continue;
+          observer.unobserve(preview);
+          void this.loadArtifactPreview(preview);
+        }
+      },
+      { root: elements.reader, rootMargin: "240px 0px" },
+    );
+    this.#artifactPreviewObserver = observer;
+    for (const preview of pending) observer.observe(preview);
+  }
+
+  private async loadArtifactPreview(
+    preview: HTMLButtonElement,
+    allowRetry = false,
+  ): Promise<CachedArtifactContent | undefined> {
+    const turnId = preview.dataset.turnId;
+    const versionId = preview.dataset.artifactVersionId;
+    const artifact = this.findTurnArtifact(turnId, versionId);
+    if (
+      turnId === undefined ||
+      versionId === undefined ||
+      artifact === undefined ||
+      !supportsSafeRasterPreview(artifact.mediaType)
+    ) {
+      markArtifactPreviewUnavailable(preview);
+      return undefined;
+    }
+    if (allowRetry) this.#artifactPreviewFailures.delete(versionId);
+    if (this.#artifactPreviewFailures.has(versionId)) {
+      markArtifactPreviewUnavailable(preview);
+      return undefined;
+    }
+    try {
+      const cached = await this.readArtifactContent(turnId, artifact);
+      this.hydrateConnectedArtifactPreviews(versionId, cached.url);
+      return cached;
+    } catch {
+      if (!this.#disposed) {
+        this.#artifactPreviewFailures.add(versionId);
+        this.markConnectedArtifactPreviewsUnavailable(versionId);
+      }
+      return undefined;
+    }
+  }
+
+  private findTurnArtifact(
+    turnId: string | undefined,
+    versionId: string | undefined,
+  ): ImportedLocalArtifact | undefined {
+    if (turnId === undefined || versionId === undefined) return undefined;
+    const turn = this.#selectedSession?.turns.find(
+      (candidate) => candidate.turnId === turnId,
+    );
+    return [...(turn?.attachments ?? []), ...(turn?.outputArtifacts ?? [])].find(
+      (artifact) => artifact.versionId === versionId,
+    );
+  }
+
+  private async readArtifactContent(
+    turnId: string,
+    artifact: ImportedLocalArtifact,
+  ): Promise<CachedArtifactContent> {
+    const cached = this.#artifactContentCache.get(artifact.versionId);
+    if (cached !== undefined) {
+      this.#artifactContentCache.delete(artifact.versionId);
+      this.#artifactContentCache.set(artifact.versionId, cached);
+      return cached;
+    }
+    const inFlight = this.#artifactContentRequests.get(artifact.versionId);
+    if (inFlight !== undefined) return inFlight;
+    const readContent = this.#operations?.getAgentSessionArtifactContent;
+    if (typeof readContent !== "function") {
+      throw new TypeError("Conversation artifact delivery is unavailable.");
+    }
+    const request = this.request(ARTIFACT_CONTENT_DEADLINE_MS);
+    const pending = (async () => {
+      try {
+        const content = await readContent({
+          sessionId: this.#sessionId,
+          turnId,
+          artifact,
+          signal: request.signal,
+        });
+        if (this.#disposed) throw new DOMException("View closed.", "AbortError");
+        const url = createArtifactContentUrl(content);
+        const entry = { artifact, content, url };
+        this.#artifactContentCache.set(artifact.versionId, entry);
+        this.pruneArtifactContentCache(artifact.versionId);
+        return entry;
+      } finally {
+        request.finish();
+        this.#artifactContentRequests.delete(artifact.versionId);
+      }
+    })();
+    this.#artifactContentRequests.set(artifact.versionId, pending);
+    return pending;
+  }
+
+  private pruneArtifactContentCache(protectedVersionId: string): void {
+    const cacheSize = () =>
+      Array.from(this.#artifactContentCache.values()).reduce(
+        (total, entry) => total + entry.content.size,
+        0,
+      );
+    while (
+      this.#artifactContentCache.size > MAX_ARTIFACT_PREVIEW_CACHE_ITEMS ||
+      cacheSize() > MAX_ARTIFACT_PREVIEW_CACHE_BYTES
+    ) {
+      const candidate = Array.from(this.#artifactContentCache.entries()).find(
+        ([versionId, entry]) =>
+          versionId !== protectedVersionId &&
+          entry !== this.#artifactDialogContent,
+      );
+      if (candidate === undefined) return;
+      this.#artifactContentCache.delete(candidate[0]);
+      revokeAttachmentPreviewUrl(candidate[1].url);
+    }
+  }
+
+  private hydrateConnectedArtifactPreviews(versionId: string, url: string): void {
+    const history = this.#elements?.history;
+    if (history === undefined) return;
+    for (const preview of history.querySelectorAll<HTMLButtonElement>(
+      'button[data-artifact-preview-kind="image"]',
+    )) {
+      if (preview.dataset.artifactVersionId === versionId) {
+        hydrateArtifactPreview(preview, url);
+      }
+    }
+  }
+
+  private markConnectedArtifactPreviewsUnavailable(versionId: string): void {
+    const history = this.#elements?.history;
+    if (history === undefined) return;
+    for (const preview of history.querySelectorAll<HTMLButtonElement>(
+      'button[data-artifact-preview-kind="image"]',
+    )) {
+      if (preview.dataset.artifactVersionId === versionId) {
+        markArtifactPreviewUnavailable(preview);
+      }
+    }
+  }
+
+  private async openArtifactPreview(trigger: HTMLButtonElement): Promise<void> {
+    const turnId = trigger.dataset.turnId;
+    const versionId = trigger.dataset.artifactVersionId;
+    const artifact = this.findTurnArtifact(turnId, versionId);
+    if (
+      this.#elements === undefined ||
+      turnId === undefined ||
+      versionId === undefined ||
+      artifact === undefined
+    ) {
+      setMessageActionState(trigger, "error");
+      return;
+    }
+    this.#artifactDialogTrigger = trigger;
+    this.#artifactDialogTriggerIdentity = {
+      turnId,
+      versionId,
+      accessibleLabel: trigger.getAttribute("aria-label"),
+      occurrence: artifactPreviewTriggerOccurrence(trigger),
+    };
+    await this.presentArtifactPreview({ turnId, artifact });
+  }
+
+  private async navigateArtifactPreview(offset: -1 | 1): Promise<void> {
+    if (this.#disposed) return;
+    const sequence = conversationArtifactPreviewSequence(this.#selectedSession);
+    const identity = this.#artifactDialogCurrentIdentity;
+    if (identity === undefined) return;
+    const currentIndex = sequence.findIndex(
+      (item) =>
+        item.turnId === identity.turnId &&
+        item.artifact.versionId === identity.versionId,
+    );
+    const item = sequence[currentIndex + offset];
+    if (item === undefined) return;
+    await this.presentArtifactPreview(item);
+  }
+
+  private async presentArtifactPreview(
+    item: ConversationArtifactPreviewItem,
+  ): Promise<void> {
+    const elements = this.#elements;
+    if (elements === undefined || this.#disposed) return;
+    const { turnId, artifact } = item;
+    const versionId = artifact.versionId;
+    const previewKind = artifactPreviewKind(artifact);
+    const sequence = ++this.#artifactDialogSequence;
+    this.#artifactDialogCurrentIdentity = { turnId, versionId };
+    this.#artifactDialogContent = undefined;
+    this.resetArtifactDialogRenderers();
+    this.updateArtifactDialogFileNavigation();
+    elements.artifactDialogBody.dataset.previewKind = previewKind;
+    elements.artifactDialogBody.setAttribute("aria-busy", "true");
+    elements.artifactDialogTitle.textContent = artifact.displayName;
+    elements.artifactDialogMeta.textContent =
+      `${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)}`;
+    elements.artifactDialogFallbackType.textContent =
+      attachmentTypeLabel(artifact);
+    elements.artifactDialogStatus.textContent =
+      previewKind === "download"
+        ? "Loading the exact file for download…"
+        : "Loading file preview…";
+    elements.artifactDialogStatus.hidden = false;
+    elements.artifactDialogImage.alt = artifact.displayName;
+    elements.artifactDialogDownload.disabled = true;
+    openDialog(elements.artifactDialog);
+    try {
+      if (previewKind === "image") {
+        this.#artifactPreviewFailures.delete(versionId);
+      }
+      const cached = await this.readArtifactContent(turnId, artifact);
+      if (sequence !== this.#artifactDialogSequence || this.#disposed) return;
+      this.#artifactDialogContent = cached;
+      elements.artifactDialogDownload.disabled = false;
+      if (previewKind === "image") {
+        this.hydrateConnectedArtifactPreviews(versionId, cached.url);
+        elements.artifactDialogImage.onerror = () => {
+          if (
+            sequence !== this.#artifactDialogSequence ||
+            !elements.artifactDialog.open ||
+            elements.artifactDialogBody.dataset.previewKind !== "image" ||
+            elements.artifactDialogImage.src !== cached.url
+          ) {
+            return;
+          }
+          this.showArtifactDialogFallback(
+            "This file could not be decoded as an image. Download the exact file instead.",
+          );
+        };
+        elements.artifactDialogImage.src = cached.url;
+        elements.artifactDialogImage.hidden = false;
+        elements.artifactDialogStatus.hidden = true;
+      } else if (previewKind === "pdf") {
+        if (!(await hasRecognizablePdfHeader(cached.content))) {
+          if (sequence === this.#artifactDialogSequence && !this.#disposed) {
+            this.showArtifactDialogFallback(
+              "This file does not contain a recognizable PDF document. Download the exact file instead.",
+            );
+          }
+          return;
+        }
+        if (sequence !== this.#artifactDialogSequence || this.#disposed) {
+          return;
+        }
+        elements.artifactDialogStatus.textContent =
+          "Preparing a local PDF preview…";
+        const controller = new AbortController();
+        this.#artifactPdfAbort = controller;
+        const preview = await openLocalPdfPreview(cached.content, {
+          signal: controller.signal,
+        });
+        if (
+          sequence !== this.#artifactDialogSequence ||
+          this.#disposed ||
+          controller.signal.aborted
+        ) {
+          await preview.destroy();
+          return;
+        }
+        this.#artifactPdfPreview = preview;
+        this.#artifactPdfPage = 1;
+        elements.artifactDialogPdf.hidden = false;
+        await this.renderArtifactPdfPage(sequence);
+      } else if (previewKind === "text") {
+        elements.artifactDialogStatus.textContent = "Preparing text preview…";
+        const preview = await readTextArtifactPreview(cached.content);
+        if (sequence !== this.#artifactDialogSequence || this.#disposed) {
+          return;
+        }
+        const sourceLanguage = renderArtifactTextSource(
+          elements.artifactDialogText,
+          preview.text,
+          artifact,
+        );
+        this.#artifactDialogTextPreview = preview;
+        if (sourceLanguage !== undefined) {
+          elements.artifactDialogTextFrame.dataset.syntaxHighlighted = "true";
+          elements.artifactDialogTextFrame.dataset.syntaxLanguage =
+            sourceLanguage.id;
+          elements.artifactDialogMeta.textContent += ` · ${sourceLanguage.label}`;
+        }
+        elements.artifactDialogTextFrame.hidden = false;
+        this.prepareArtifactDialogCopy(artifact, preview);
+        if (preview.truncated) {
+          elements.artifactDialogStatus.textContent =
+            "Preview truncated for responsiveness. Download the exact file to see all content.";
+        } else if (preview.text.length === 0) {
+          elements.artifactDialogStatus.textContent = "This text file is empty.";
+        } else {
+          elements.artifactDialogStatus.hidden = true;
+        }
+      } else {
+        this.showArtifactDialogFallback(
+          "No inline preview is available for this format. Download the exact file below.",
+        );
+      }
+    } catch {
+      if (sequence === this.#artifactDialogSequence && !this.#disposed) {
+        if (previewKind === "image") {
+          this.#artifactPreviewFailures.add(versionId);
+          this.markConnectedArtifactPreviewsUnavailable(versionId);
+        }
+        if (this.#artifactDialogContent === undefined) {
+          elements.artifactDialogDownload.disabled = true;
+          this.showArtifactDialogFallback(
+            "This file could not be loaded. Try again, or use the direct Download action.",
+          );
+        } else if (previewKind === "pdf") {
+          this.showArtifactDialogFallback(
+            "This PDF could not be rendered locally. Download the exact file instead.",
+          );
+        } else {
+          this.showArtifactDialogFallback(
+            "This file cannot be shown safely as text. Download the exact file instead.",
+          );
+        }
+      }
+    } finally {
+      if (sequence === this.#artifactDialogSequence && !this.#disposed) {
+        elements.artifactDialogBody.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  private updateArtifactDialogFileNavigation(): void {
+    const elements = this.#elements;
+    if (elements === undefined) return;
+    const sequence = conversationArtifactPreviewSequence(this.#selectedSession);
+    const identity = this.#artifactDialogCurrentIdentity;
+    const currentIndex =
+      identity === undefined
+        ? -1
+        : sequence.findIndex(
+            (item) =>
+              item.turnId === identity.turnId &&
+              item.artifact.versionId === identity.versionId,
+          );
+    elements.artifactDialogFileNavigation.hidden =
+      currentIndex < 0 || sequence.length <= 1;
+    elements.artifactDialogFilePosition.textContent =
+      currentIndex < 0
+        ? "File"
+        : this.#selectedSession?.hasMore === true
+          ? `Loaded file ${currentIndex + 1} / ${sequence.length}`
+          : `File ${currentIndex + 1} / ${sequence.length}`;
+    elements.artifactDialogFilePrevious.disabled = currentIndex <= 0;
+    elements.artifactDialogFileNext.disabled =
+      currentIndex < 0 || currentIndex >= sequence.length - 1;
+    const focused = elements.artifactDialog.ownerDocument.activeElement;
+    if (
+      focused === elements.artifactDialogFilePrevious &&
+      elements.artifactDialogFilePrevious.disabled &&
+      !elements.artifactDialogFileNext.disabled
+    ) {
+      elements.artifactDialogFileNext.focus({ preventScroll: true });
+    } else if (
+      focused === elements.artifactDialogFileNext &&
+      elements.artifactDialogFileNext.disabled &&
+      !elements.artifactDialogFilePrevious.disabled
+    ) {
+      elements.artifactDialogFilePrevious.focus({ preventScroll: true });
+    }
+  }
+
+  private prepareArtifactDialogCopy(
+    artifact: ImportedLocalArtifact,
+    preview: { readonly text: string; readonly truncated: boolean },
+  ): void {
+    const elements = this.#elements;
+    if (elements === undefined) return;
+    const label = preview.truncated
+      ? `Copy visible preview text from ${artifact.displayName}`
+      : `Copy text preview from ${artifact.displayName}`;
+    elements.artifactDialogCopy.hidden = false;
+    elements.artifactDialogCopy.disabled = preview.text.length === 0;
+    elements.artifactDialogCopy.setAttribute("aria-label", label);
+    setUiTooltip(
+      elements.artifactDialogCopy,
+      preview.truncated
+        ? `${label}; the full file is not loaded in this preview`
+        : label,
+    );
+  }
+
+  private async copyArtifactDialogText(): Promise<void> {
+    const elements = this.#elements;
+    const preview = this.#artifactDialogTextPreview;
+    if (
+      elements === undefined ||
+      preview === undefined ||
+      preview.text.length === 0 ||
+      elements.artifactDialogCopy.disabled ||
+      this.#disposed
+    ) {
+      return;
+    }
+    const sequence = this.#artifactDialogSequence;
+    elements.artifactDialogCopy.disabled = true;
+    elements.artifactDialogCopy.dataset.state = "working";
+    elements.artifactDialogCopyStatus.textContent = "";
+    try {
+      await writeClipboardText(preview.text, elements.artifactDialog);
+      if (sequence !== this.#artifactDialogSequence || this.#disposed) return;
+      setMessageActionState(elements.artifactDialogCopy, "done");
+      elements.artifactDialogCopyStatus.textContent = preview.truncated
+        ? "Copied the visible preview text. Download the file for its remaining content."
+        : "Copied the file preview text.";
+    } catch {
+      if (sequence !== this.#artifactDialogSequence || this.#disposed) return;
+      setMessageActionState(elements.artifactDialogCopy, "error");
+      elements.artifactDialogCopyStatus.textContent =
+        "The file preview text could not be copied.";
+    } finally {
+      if (sequence === this.#artifactDialogSequence && !this.#disposed) {
+        elements.artifactDialogCopy.disabled = false;
+      }
+    }
+  }
+
+  private async changeArtifactPdfPage(offset: -1 | 1): Promise<void> {
+    const preview = this.#artifactPdfPreview;
+    if (preview === undefined) return;
+    const nextPage = Math.min(
+      preview.pageCount,
+      Math.max(1, this.#artifactPdfPage + offset),
+    );
+    if (nextPage === this.#artifactPdfPage) return;
+    this.#artifactPdfPage = nextPage;
+    await this.renderArtifactPdfPage(this.#artifactDialogSequence);
+  }
+
+  private async renderArtifactPdfPage(dialogSequence: number): Promise<void> {
+    const elements = this.#elements;
+    const preview = this.#artifactPdfPreview;
+    const controller = this.#artifactPdfAbort;
+    if (
+      elements === undefined ||
+      preview === undefined ||
+      controller === undefined
+    ) {
+      return;
+    }
+    const pageNumber = this.#artifactPdfPage;
+    const renderSequence = ++this.#artifactPdfRenderSequence;
+    elements.artifactDialogPdfPrevious.disabled = true;
+    elements.artifactDialogPdfNext.disabled = true;
+    elements.artifactDialogStatus.hidden = false;
+    elements.artifactDialogStatus.textContent =
+      `Rendering PDF page ${pageNumber} of ${preview.pageCount}…`;
+    elements.artifactDialogBody.setAttribute("aria-busy", "true");
+    try {
+      const viewportWidth = elements.artifactDialogPdfViewport.clientWidth;
+      await preview.renderPage({
+        pageNumber,
+        canvas: elements.artifactDialogPdfCanvas,
+        maxCssWidth: Math.max(240, viewportWidth > 0 ? viewportWidth - 24 : 960),
+        maxCssHeight: Math.max(
+          320,
+          Math.min(window.innerHeight * 0.64, 720),
+        ),
+        devicePixelRatio: window.devicePixelRatio,
+        signal: controller.signal,
+      });
+      if (
+        dialogSequence !== this.#artifactDialogSequence ||
+        renderSequence !== this.#artifactPdfRenderSequence ||
+        controller.signal.aborted ||
+        this.#artifactPdfPreview !== preview ||
+        this.#disposed
+      ) {
+        return;
+      }
+      elements.artifactDialogPdfPage.textContent =
+        `Page ${pageNumber} / ${preview.pageCount}`;
+      const displayName = this.#artifactDialogContent?.artifact.displayName;
+      elements.artifactDialogPdfCanvas.setAttribute(
+        "aria-label",
+        `Rendered PDF page ${pageNumber} of ${preview.pageCount}${displayName === undefined ? "" : ` from ${displayName}`}`,
+      );
+      elements.artifactDialogPdfPrevious.disabled = pageNumber <= 1;
+      elements.artifactDialogPdfNext.disabled = pageNumber >= preview.pageCount;
+      elements.artifactDialogStatus.hidden = true;
+    } catch {
+      if (
+        dialogSequence !== this.#artifactDialogSequence ||
+        renderSequence !== this.#artifactPdfRenderSequence ||
+        controller.signal.aborted ||
+        this.#disposed
+      ) {
+        return;
+      }
+      this.showArtifactDialogFallback(
+        "This PDF could not be rendered locally. Download the exact file instead.",
+      );
+    } finally {
+      if (
+        dialogSequence === this.#artifactDialogSequence &&
+        renderSequence === this.#artifactPdfRenderSequence &&
+        !this.#disposed
+      ) {
+        elements.artifactDialogBody.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  private releaseArtifactPdfPreview(): void {
+    this.#artifactPdfAbort?.abort();
+    this.#artifactPdfAbort = undefined;
+    this.#artifactPdfRenderSequence += 1;
+    this.#artifactPdfPage = 1;
+    const preview = this.#artifactPdfPreview;
+    this.#artifactPdfPreview = undefined;
+    if (preview !== undefined) {
+      void preview.destroy().catch(() => undefined);
+    }
+  }
+
+  private resetArtifactDialogRenderers(): void {
+    this.releaseArtifactPdfPreview();
+    const elements = this.#elements;
+    if (elements === undefined) return;
+    this.#artifactDialogTextPreview = undefined;
+    elements.artifactDialogBody.removeAttribute("aria-busy");
+    elements.artifactDialogBody.removeAttribute("data-preview-kind");
+    elements.artifactDialogImage.hidden = true;
+    elements.artifactDialogImage.onerror = null;
+    elements.artifactDialogImage.removeAttribute("src");
+    elements.artifactDialogImage.alt = "";
+    elements.artifactDialogPdf.hidden = true;
+    elements.artifactDialogPdfCanvas.width = 0;
+    elements.artifactDialogPdfCanvas.height = 0;
+    elements.artifactDialogPdfCanvas.removeAttribute("style");
+    elements.artifactDialogPdfCanvas.setAttribute(
+      "aria-label",
+      "Rendered PDF page",
+    );
+    elements.artifactDialogPdfPage.textContent = "Page 1 / 1";
+    elements.artifactDialogPdfPrevious.disabled = true;
+    elements.artifactDialogPdfNext.disabled = true;
+    elements.artifactDialogTextFrame.hidden = true;
+    delete elements.artifactDialogTextFrame.dataset.syntaxHighlighted;
+    delete elements.artifactDialogTextFrame.dataset.syntaxLanguage;
+    resetArtifactTextSource(elements.artifactDialogText);
+    elements.artifactDialogCopy.hidden = true;
+    elements.artifactDialogCopy.disabled = true;
+    delete elements.artifactDialogCopy.dataset.state;
+    elements.artifactDialogCopy.setAttribute(
+      "aria-label",
+      "Copy preview text",
+    );
+    setUiTooltip(elements.artifactDialogCopy, "Copy preview text");
+    elements.artifactDialogCopyStatus.textContent = "";
+    elements.artifactDialogFallback.hidden = true;
+    elements.artifactDialogStatus.hidden = false;
+  }
+
+  private showArtifactDialogFallback(message: string): void {
+    const elements = this.#elements;
+    if (elements === undefined) return;
+    elements.artifactDialogBody.removeAttribute("aria-busy");
+    elements.artifactDialogImage.hidden = true;
+    elements.artifactDialogImage.onerror = null;
+    elements.artifactDialogImage.removeAttribute("src");
+    elements.artifactDialogPdf.hidden = true;
+    this.releaseArtifactPdfPreview();
+    elements.artifactDialogPdfPrevious.disabled = true;
+    elements.artifactDialogPdfNext.disabled = true;
+    elements.artifactDialogTextFrame.hidden = true;
+    this.#artifactDialogTextPreview = undefined;
+    delete elements.artifactDialogTextFrame.dataset.syntaxHighlighted;
+    delete elements.artifactDialogTextFrame.dataset.syntaxLanguage;
+    resetArtifactTextSource(elements.artifactDialogText);
+    elements.artifactDialogCopy.hidden = true;
+    elements.artifactDialogCopy.disabled = true;
+    delete elements.artifactDialogCopy.dataset.state;
+    elements.artifactDialogCopyStatus.textContent = "";
+    elements.artifactDialogFallback.hidden = false;
+    elements.artifactDialogStatus.textContent = message;
+    elements.artifactDialogStatus.hidden = false;
+  }
+
+  private closeArtifactDialog(): void {
+    const dialog = this.#elements?.artifactDialog;
+    if (dialog === undefined || !dialog.open) return;
+    this.#artifactDialogSequence += 1;
+    this.#artifactDialogContent = undefined;
+    this.#artifactDialogCurrentIdentity = undefined;
+    if (typeof dialog.close === "function") {
+      dialog.close();
+    } else {
+      dialog.removeAttribute("open");
+      this.resetArtifactDialogRenderers();
+      this.restoreArtifactDialogFocus();
+    }
+  }
+
+  private restoreArtifactDialogFocus(): void {
+    const trigger = this.#artifactDialogTrigger;
+    const identity = this.#artifactDialogTriggerIdentity;
+    this.#artifactDialogTrigger = undefined;
+    this.#artifactDialogTriggerIdentity = undefined;
+    if (trigger?.isConnected) {
+      trigger.focus({ preventScroll: true });
+      return;
+    }
+    if (identity === undefined) return;
+    const replacement = Array.from(
+      this.#elements?.history.querySelectorAll<HTMLButtonElement>(
+        'button[data-artifact-preview-action="open"], button[data-output-artifact-action="preview"]',
+      ) ?? [],
+    ).find(
+      (button) =>
+        button.dataset.turnId === identity.turnId &&
+        button.dataset.artifactVersionId === identity.versionId &&
+        button.getAttribute("aria-label") === identity.accessibleLabel &&
+        artifactPreviewTriggerOccurrence(button) === identity.occurrence,
+    );
+    replacement?.focus({ preventScroll: true });
+  }
+
+  private handleArtifactContextAction(
+    button: HTMLButtonElement,
+  ): void {
+    const elements = this.#elements;
+    const action = button.dataset.artifactContextAction;
+    const turnId = button.dataset.turnId;
+    const versionId = button.dataset.artifactVersionId;
+    const turn = this.#selectedSession?.turns.find(
+      (candidate) => candidate.turnId === turnId,
+    );
+    const artifact = [...(turn?.attachments ?? []), ...(turn?.outputArtifacts ?? [])].find(
+      (candidate) => candidate.versionId === versionId,
+    );
+    if (
+      elements === undefined ||
+      artifact === undefined ||
+      (action !== "include" && action !== "exclude") ||
+      this.#running ||
+      this.#importingArtifacts ||
+      this.#authorityChanging ||
+      this.#uncertainLock
+    ) {
+      setMessageActionState(button, "error");
+      return;
+    }
+    const selected = this.#selectedSession;
+    if (selected === undefined) {
+      setMessageActionState(button, "error");
+      return;
+    }
+    const previousAttachmentCount = this.submissionAttachmentCount();
+    const restoreActionFocus = document.activeElement === button;
+    // The one visible card can belong to an earlier failed occurrence. The
+    // exact version must still be eligible through a completed turn now.
+    const eligibleVersionIds = this.eligibleArtifactVersionIds(selected);
+    if (
+      !eligibleVersionIds.has(artifact.versionId) ||
+      (action === "include" &&
+        !this.#excludedContextArtifactVersionIds.has(artifact.versionId)) ||
+      (action === "exclude" &&
+        !this.includedArtifactVersionIds().has(artifact.versionId))
+    ) {
+      setMessageActionState(button, "error");
+      return;
+    }
+    if (action === "include") {
+      this.#excludedContextArtifactVersionIds.delete(artifact.versionId);
+    } else {
+      this.#excludedContextArtifactVersionIds.add(artifact.versionId);
+    }
+    this.syncDefaultArtifactContext(selected, false);
+    const included = this.submissionAttachments().some(
+      (candidate) => candidate.versionId === artifact.versionId,
+    );
+    if (action === "exclude") {
+      if (!this.#defaultContextWarningVisible) {
+        announceHiddenAttachmentStatus(elements, "File excluded from the next prompt.");
+      }
+    } else {
+      setAttachmentStatus(
+        elements,
+        included
+          ? `${artifact.displayName} will be used in the next prompt.`
+          : `${artifact.displayName} could not be included because the bounded file context is full.`,
+      );
+    }
+    this.invalidateAuthorityForAttachmentProfileTransition(previousAttachmentCount);
+    this.renderSessionProjection(elements, selected);
+    if (restoreActionFocus) {
+      const replacement = Array.from(
+        elements.history.querySelectorAll<HTMLButtonElement>(
+          "button[data-artifact-context-action]",
+        ),
+      ).find(
+        (candidate) =>
+          candidate.dataset.turnId === turnId &&
+          candidate.dataset.artifactVersionId === versionId,
+      );
+      replacement?.focus();
+    }
+    this.updateCommandAvailability();
+    setMessageActionState(
+      button,
+      action === "include" && !included ? "error" : "done",
+    );
+  }
+
+  private startSessionStream(allowTerminalReplay = false): void {
+    const operations = durableSessionOperations(this.#operations);
+    if (this.#disposed || operations === undefined) return;
+    if (
+      !allowTerminalReplay &&
       this.#selectedSession?.summary.activeTurnState === null
     ) {
       return;
     }
     const stream = operations.streamAgentSession;
+    if (!this.#active) {
+      const activeTurnState = this.#selectedSession?.summary.activeTurnState;
+      if (activeTurnState !== null && activeTurnState !== undefined) {
+        this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
+      }
+      return;
+    }
     if (typeof stream !== "function") {
       if (this.#selectedSession?.summary.activeTurnState !== null) {
         this.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
@@ -1025,10 +2287,14 @@ class AgenticWorkspaceController implements FrontendViewController {
         if (
           !controller.signal.aborted &&
           !this.#disposed &&
-          this.#active &&
           this.#selectedSession?.summary.activeTurnState !== null
         ) {
-          this.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+          this.scheduleSessionPoll(
+            this.#active
+              ? SESSION_ACTIVE_POLL_MS
+              : SESSION_INACTIVE_APPROVAL_FENCE_MS,
+            !this.#active,
+          );
         }
       });
   }
@@ -1056,29 +2322,341 @@ class AgenticWorkspaceController implements FrontendViewController {
     };
     let outputText = current.outputText;
     let items = current.items;
+    let newestOutputDelta: string | undefined;
     if (activity.kind === "output_text_delta") {
       const delta = activity.payload.text;
-      if (typeof delta === "string") outputText += delta;
+      if (typeof delta === "string") {
+        outputText += delta;
+        if (delta.length > 0) newestOutputDelta = delta;
+      }
     } else {
       const item = liveActivityItem(activity);
-      const previous = items.at(-1);
-      if (item !== undefined && !sameLiveActivityItem(previous, item)) {
-        items =
-          item.kind === "tool_progress" &&
-          previous?.kind === "tool_progress" &&
-          previous.toolName === item.toolName
-            ? [...items.slice(0, -1), item]
-            : [...items.slice(-11), item];
+      if (item !== undefined) {
+        items = [...items.slice(-(MAX_LIVE_ACTIVITY_ITEMS - 1)), item];
       }
     }
     this.#liveActivityByTurn.set(activity.turnId, { outputText, items });
-    renderAgentSession(elements, selected, this.#liveActivityByTurn);
-    elements.sessionStatus.textContent = items.at(-1)?.text ?? "Working…";
+    this.renderSessionProjection(elements, selected);
+    if (
+      isActiveSessionTurn(turn) &&
+      selected.summary.activeTurnId === turn.turnId
+    ) {
+      if (newestOutputDelta !== undefined) {
+        elements.outputAnnouncer.dataset.turnId = turn.turnId;
+        elements.outputAnnouncer.textContent = newestOutputDelta;
+      }
+      const sessionStatus = items.at(-1)?.text ?? "Working…";
+      if (elements.sessionStatus.textContent !== sessionStatus) {
+        elements.sessionStatus.textContent = sessionStatus;
+      }
+    }
+  }
+
+  private renderSessionProjection(
+    elements: WorkspaceElements,
+    view: AgentSessionView,
+  ): void {
+    this.syncActivityDisclosureState(view);
+    renderAgentSession(
+      elements,
+      view,
+      this.#liveActivityByTurn,
+      this.includedArtifactVersionIds(),
+      this.#excludedContextArtifactVersionIds,
+      this.eligibleArtifactVersionIds(view),
+      this.#activityDisclosureByTurn,
+      (turnId, open) => this.rememberActivityDisclosure(turnId, open),
+    );
+    this.hydrateArtifactPreviews(elements);
+    this.scheduleConversationFollow(elements);
+  }
+
+  private scheduleConversationFollow(elements: WorkspaceElements): void {
+    if (!this.#active || !this.#autoFollowConversation || this.#disposed) return;
+    this.cancelConversationFollow();
+    this.#conversationFollowFrame = window.requestAnimationFrame(() => {
+      this.#conversationFollowFrame = undefined;
+      if (
+        this.#active &&
+        this.#autoFollowConversation &&
+        !this.#disposed &&
+        this.#elements === elements
+      ) {
+        elements.reader.scrollTop = elements.reader.scrollHeight;
+        this.#conversationFollowScrollTop = elements.reader.scrollTop;
+      }
+    });
+  }
+
+  private cancelConversationFollow(): void {
+    if (this.#conversationFollowFrame === undefined) return;
+    window.cancelAnimationFrame(this.#conversationFollowFrame);
+    this.#conversationFollowFrame = undefined;
+  }
+
+  private syncActivityDisclosureState(view: AgentSessionView): void {
+    const retainedTurnIds = new Set(view.turns.map((turn) => turn.turnId));
+    for (const turnId of this.#activityDisclosureByTurn.keys()) {
+      if (!retainedTurnIds.has(turnId)) {
+        this.#activityDisclosureByTurn.delete(turnId);
+      }
+    }
+    for (const turn of view.turns) {
+      const active = isActiveSessionTurn(turn);
+      const current = this.#activityDisclosureByTurn.get(turn.turnId);
+      if (current === undefined) {
+        this.#activityDisclosureByTurn.set(turn.turnId, { open: active, active });
+      } else if (current.active && !active) {
+        // Collapse exactly once as durable terminal truth replaces the active
+        // projection. A later manual reopen remains stable across rerenders.
+        this.#activityDisclosureByTurn.set(turn.turnId, {
+          open: false,
+          active,
+        });
+      } else if (current.active !== active) {
+        this.#activityDisclosureByTurn.set(turn.turnId, {
+          open: current.open,
+          active,
+        });
+      }
+    }
+  }
+
+  private rememberActivityDisclosure(turnId: string, open: boolean): void {
+    const current = this.#activityDisclosureByTurn.get(turnId);
+    if (current === undefined || current.open === open) return;
+    this.#activityDisclosureByTurn.set(turnId, { ...current, open });
   }
 
   private stopSessionStream(): void {
     this.#sessionStream?.abort();
     this.#sessionStream = undefined;
+  }
+
+  private syncComputerOperationApproval(view: AgentSessionView): void {
+    const activeTurnId = view.summary.activeTurnId;
+    if (activeTurnId === null) {
+      this.clearComputerOperationApproval();
+      return;
+    }
+    this.scheduleComputerOperationPoll(0);
+  }
+
+  private scheduleComputerOperationPoll(delayMs: number): void {
+    this.clearComputerOperationPoll();
+    if (this.#disposed || this.#computerOperationDecisionInFlight) {
+      return;
+    }
+    this.#computerOperationPollTimer = window.setTimeout(() => {
+      this.#computerOperationPollTimer = undefined;
+      void this.refreshComputerOperationApproval();
+    }, delayMs);
+  }
+
+  private clearComputerOperationPoll(): void {
+    if (this.#computerOperationPollTimer !== undefined) {
+      window.clearTimeout(this.#computerOperationPollTimer);
+      this.#computerOperationPollTimer = undefined;
+    }
+  }
+
+  private async refreshComputerOperationApproval(): Promise<void> {
+    const elements = this.#elements;
+    const query = this.#operations?.getAgentSessionComputerOperationApproval;
+    const turnId = this.#selectedSession?.summary.activeTurnId;
+    if (
+      elements === undefined ||
+      typeof query !== "function" ||
+      turnId === null ||
+      turnId === undefined ||
+      this.#disposed ||
+      this.#computerOperationDecisionInFlight ||
+      this.#computerOperationRequest !== undefined
+    ) {
+      return;
+    }
+    const request = this.request(QUERY_DEADLINE_MS);
+    this.#computerOperationRequest = request;
+    try {
+      const result = await query({
+        sessionId: this.#sessionId,
+        turnId,
+        signal: request.signal,
+      });
+      if (
+        this.#disposed ||
+        this.#selectedSession?.summary.activeTurnId !== turnId
+      ) {
+        return;
+      }
+      if (result.state === "pending") {
+        const presentationChanged =
+          this.#computerOperationApprovalIssue !== undefined ||
+          !sameComputerOperationApprovalPresentation(
+            this.#pendingComputerOperation,
+            result.operation,
+          );
+        this.#computerOperationApprovalIssue = undefined;
+        this.#pendingComputerOperation = result.operation;
+        this.setComputerOperationApprovalAttention(true);
+        renderComputerOperationApproval(
+          elements,
+          result.operation,
+          presentationChanged,
+          presentationChanged && this.#active,
+        );
+      } else if (result.state === "none") {
+        this.#computerOperationApprovalIssue = undefined;
+        this.#pendingComputerOperation = undefined;
+        this.setComputerOperationApprovalAttention(false);
+        if (!elements.operationApproval.hidden) {
+          hideComputerOperationApproval(elements);
+        }
+      } else {
+        const presentationChanged =
+          this.#computerOperationApprovalIssue !== result.state;
+        this.#computerOperationApprovalIssue = result.state;
+        this.#pendingComputerOperation = undefined;
+        this.setComputerOperationApprovalAttention(true);
+        renderComputerOperationApprovalIssue(
+          elements,
+          result.state,
+          presentationChanged,
+          presentationChanged && this.#active,
+        );
+      }
+    } catch (error) {
+      if (
+        !this.#disposed &&
+        this.#selectedSession?.summary.activeTurnId === turnId
+      ) {
+        const presentationChanged =
+          this.#computerOperationApprovalIssue !== "query_error";
+        this.#computerOperationApprovalIssue = "query_error";
+        this.#pendingComputerOperation = undefined;
+        this.setComputerOperationApprovalAttention(true);
+        renderComputerOperationApprovalIssue(
+          elements,
+          "query_error",
+          presentationChanged,
+          presentationChanged && this.#active,
+        );
+      }
+    } finally {
+      request.finish();
+      if (this.#computerOperationRequest === request) {
+        this.#computerOperationRequest = undefined;
+      }
+      if (
+        !this.#disposed &&
+        this.#selectedSession?.summary.activeTurnId === turnId
+      ) {
+        this.scheduleComputerOperationPoll(COMPUTER_OPERATION_POLL_MS);
+      }
+    }
+  }
+
+  private async decideComputerOperation(
+    decision: "approve" | "deny",
+  ): Promise<void> {
+    const elements = this.#elements;
+    const command = this.#operations?.decideAgentSessionComputerOperation;
+    const operation = this.#pendingComputerOperation;
+    const turnId = this.#selectedSession?.summary.activeTurnId;
+    if (
+      elements === undefined ||
+      typeof command !== "function" ||
+      operation === undefined ||
+      turnId === null ||
+      turnId === undefined ||
+      this.#computerOperationDecisionInFlight ||
+      this.#disposed
+    ) {
+      return;
+    }
+    this.#computerOperationDecisionInFlight = true;
+    this.clearComputerOperationPoll();
+    this.#computerOperationRequest?.abort();
+    this.#computerOperationRequest = undefined;
+    elements.approveOperation.disabled = true;
+    elements.denyOperation.disabled = true;
+    setComputerOperationApprovalStatus(
+      elements,
+      decision === "approve"
+        ? "Approving this operation once…"
+        : "Denying this operation…",
+    );
+    const request = this.request(SESSION_COMMAND_DEADLINE_MS);
+    try {
+      const result = await command({
+        sessionId: this.#sessionId,
+        turnId,
+        approvalId: operation.approvalId,
+        decision,
+        signal: request.signal,
+      });
+      if (this.#disposed) return;
+      if (result.state === "outcome_unknown") {
+        setComputerOperationApprovalStatus(
+          elements,
+          "The decision outcome is unknown. Branespace will not submit it again automatically.",
+        );
+        return;
+      }
+      this.#pendingComputerOperation = undefined;
+      this.setComputerOperationApprovalAttention(false);
+      hideComputerOperationApproval(elements);
+      elements.sessionStatus.textContent =
+        result.state === "approved"
+          ? "Approved once. The agent is continuing…"
+          : result.state === "denied"
+            ? "Operation denied. The agent is replanning…"
+            : "The operation approval was already settled.";
+    } catch (error) {
+      if (!this.#disposed) {
+        setComputerOperationApprovalStatus(
+          elements,
+          mutationOutcomeMayBeUnknown(error)
+            ? "The decision response is uncertain. Branespace will not submit it again automatically."
+            : commandError(error),
+        );
+      }
+    } finally {
+      request.finish();
+      this.#computerOperationDecisionInFlight = false;
+      if (!this.#disposed && this.#selectedSession?.summary.activeTurnId === turnId) {
+        this.scheduleComputerOperationPoll(COMPUTER_OPERATION_POLL_MS);
+      }
+    }
+  }
+
+  private clearComputerOperationApproval(): void {
+    this.clearComputerOperationPoll();
+    this.#computerOperationRequest?.abort();
+    this.#computerOperationRequest = undefined;
+    this.#pendingComputerOperation = undefined;
+    this.#computerOperationApprovalIssue = undefined;
+    this.setComputerOperationApprovalAttention(false);
+    const elements = this.#elements;
+    if (elements !== undefined) {
+      hideComputerOperationApproval(elements);
+      elements.approveOperation.disabled = false;
+      elements.denyOperation.disabled = false;
+    }
+  }
+
+  private setComputerOperationApprovalAttention(pending: boolean): void {
+    if (this.#computerOperationApprovalAttentionPending === pending) return;
+    this.#computerOperationApprovalAttentionPending = pending;
+    try {
+      this.#onComputerOperationApprovalAttentionChange?.(
+        this.context.view.id,
+        pending,
+      );
+    } catch {
+      // Attention is a disposable Shell projection and cannot affect approval
+      // custody, polling, or the exact decision path.
+    }
   }
 
   private async cancelActiveTurn(): Promise<void> {
@@ -1132,27 +2710,33 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (elements === undefined || this.#disposed) {
       return;
     }
+    const loadingSequence = this.beginProfileLoading("Loading profiles…");
     if (operations === undefined) {
       elements.status.textContent = "Session unavailable";
       clearSelect(elements.profile, "Trusted Shell session unavailable");
       renderSelectedProfile(elements, undefined);
       elements.profileMessage.textContent =
         "This page could not reattach its trusted Shell session. Relaunch the Shell from the current Core process.";
-      this.updateCommandAvailability();
+      this.finishProfileLoading(loadingSequence);
       return;
     }
     const sequence = ++this.#presetSequence;
     const request = this.request(QUERY_DEADLINE_MS);
     elements.status.textContent = "Connecting";
-    elements.profileMessage.textContent = "Loading profiles…";
     try {
-      const catalog = await operations.listModelOnlyCompositionPresets({
-        signal: request.signal,
-      });
+      const listSequential = operations.listSequentialCompositionPresets;
+      if (typeof listSequential !== "function") {
+        throw new TypeError("Standard sequential run profiles are unavailable.");
+      }
+      const [catalog, sequentialCatalog] = await Promise.all([
+        operations.listModelOnlyCompositionPresets({ signal: request.signal }),
+        listSequential({ signal: request.signal }),
+      ]);
       if (sequence !== this.#presetSequence || this.#disposed) {
         return;
       }
       this.#catalog = catalog;
+      this.#sequentialCatalog = sequentialCatalog;
       const previousId = this.#selectedPreset?.presetId;
       const selectedId =
         preferredPresetId !== undefined &&
@@ -1163,11 +2747,18 @@ class AgenticWorkspaceController implements FrontendViewController {
             ? previousId
             : catalog.defaultPresetId;
       renderPresetCatalog(elements, catalog, selectedId);
-      elements.status.textContent = "Ready";
-      await this.selectProfile(selectedId ?? "");
+      await this.selectProfile(selectedId ?? "", loadingSequence);
+      if (
+        sequence === this.#presetSequence &&
+        loadingSequence === this.#profileLoadingSequence &&
+        !this.#disposed
+      ) {
+        elements.status.textContent = "Ready";
+      }
     } catch (error) {
       if (sequence === this.#presetSequence && !this.#disposed) {
         this.#catalog = undefined;
+        this.#sequentialCatalog = undefined;
         this.#selectedPreset = undefined;
         this.#selectedModelId = undefined;
         this.#authority = undefined;
@@ -1179,36 +2770,52 @@ class AgenticWorkspaceController implements FrontendViewController {
       }
     } finally {
       request.finish();
+      this.finishProfileLoading(loadingSequence);
     }
   }
 
-  private async selectProfile(presetId: string): Promise<void> {
+  private async selectProfile(
+    presetId: string,
+    inheritedLoadingSequence?: number,
+  ): Promise<void> {
     const elements = this.#elements;
     if (elements === undefined || this.#disposed) {
       return;
     }
-    this.#authoritySequence += 1;
-    this.#modelSequence += 1;
-    this.#authority = undefined;
-    elements.attachmentConsentInput.checked = false;
-    this.#selectedPreset = this.#catalog?.presets.find(
-      (preset) => preset.presetId === presetId,
-    );
-    this.#selectedModelId = this.#selectedPreset?.modelId;
-    renderSelectedProfile(elements, this.#selectedPreset, this.#selectedModelId);
-    if (this.#selectedPreset?.availability === "available") {
-      renderAuthorityPending(
-        elements,
-        "Loading this profile’s exact model and authorization state…",
+    const ownsLoading = inheritedLoadingSequence === undefined;
+    const loadingSequence =
+      inheritedLoadingSequence ?? this.beginProfileLoading("Loading profile…");
+    this.updateProfileLoading(loadingSequence, "Loading profile…");
+    try {
+      this.#authoritySequence += 1;
+      this.#modelSequence += 1;
+      this.#authority = undefined;
+      this.#authorityProfileRepairRequired = false;
+      this.#selectedPreset = this.#catalog?.presets.find(
+        (preset) => preset.presetId === presetId,
       );
-    }
-    this.updateCommandAvailability();
-    if (this.#selectedPreset !== undefined) {
-      await this.refreshModels();
+      this.#selectedModelId = this.#selectedPreset?.modelId;
+      renderSelectedProfile(
+        elements,
+        this.#selectedPreset,
+        this.#selectedModelId,
+      );
+      if (this.#selectedPreset?.availability === "available") {
+        renderAuthorityPending(
+          elements,
+          "Loading this profile’s exact model and authorization state…",
+        );
+      }
+      this.updateCommandAvailability();
+      if (this.#selectedPreset !== undefined) {
+        await this.refreshModels(loadingSequence);
+      }
+    } finally {
+      if (ownsLoading) this.finishProfileLoading(loadingSequence);
     }
   }
 
-  private async refreshModels(): Promise<void> {
+  private async refreshModels(loadingSequence: number): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
     const preset = this.#selectedPreset;
@@ -1222,6 +2829,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
     const sequence = ++this.#modelSequence;
     const request = this.request(MODEL_CATALOG_DEADLINE_MS);
+    this.updateProfileLoading(loadingSequence, "Fetching available models…");
     renderModelPending(elements, preset.modelId);
     this.updateCommandAvailability();
     try {
@@ -1287,7 +2895,7 @@ class AgenticWorkspaceController implements FrontendViewController {
           (preset.availability === "available" ||
             this.#selectedModelId !== preset.modelId)
         ) {
-          await this.refreshAuthority();
+          await this.refreshAuthority(loadingSequence);
         } else {
           this.updateCommandAvailability();
         }
@@ -1306,75 +2914,118 @@ class AgenticWorkspaceController implements FrontendViewController {
     ) {
       return;
     }
-    this.#authoritySequence += 1;
-    this.#authority = undefined;
-    elements.attachmentConsentInput.checked = false;
-    this.#selectedModelId = modelId;
-    renderSelectedProfile(elements, preset, modelId);
-    renderAuthorityPending(elements, "Checking this model’s exact authorization…");
-    this.updateCommandAvailability();
-    await this.refreshAuthority();
+    const loadingSequence = this.beginProfileLoading(
+      "Checking profile authorization…",
+    );
+    try {
+      this.#authoritySequence += 1;
+      this.#authority = undefined;
+      this.#authorityProfileRepairRequired = false;
+      this.#selectedModelId = modelId;
+      renderSelectedProfile(elements, preset, modelId);
+      renderAuthorityPending(
+        elements,
+        "Checking this model’s exact authorization…",
+      );
+      this.updateCommandAvailability();
+      await this.refreshAuthority(loadingSequence);
+    } finally {
+      this.finishProfileLoading(loadingSequence);
+    }
   }
 
-  private async refreshAuthority(): Promise<void> {
+  private async refreshAuthority(
+    inheritedLoadingSequence?: number,
+  ): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
     const preset = this.#selectedPreset;
     const modelId = this.#selectedModelId;
+    const sequentialPreset = this.selectedSequentialPreset();
     if (
       elements === undefined ||
       operations === undefined ||
       preset === undefined ||
       modelId === undefined ||
+      sequentialPreset === undefined ||
       this.#disposed
     ) {
       return;
     }
-    const executionProfile = agentSessionExecutionProfile(
-      this.#attachments.length,
+    const ownsLoading = inheritedLoadingSequence === undefined;
+    const loadingSequence =
+      inheritedLoadingSequence ??
+      this.beginProfileLoading("Checking profile authorization…");
+    const attachmentCount = this.submissionAttachmentCount();
+    const selection = authoritySelection(
+      preset,
+      sequentialPreset,
+      attachmentCount,
     );
     const sequence = ++this.#authoritySequence;
+    this.#authorityProfileRepairRequired = false;
     const request = this.request(QUERY_DEADLINE_MS);
-    renderAuthorityPending(elements, "Checking this profile’s exact model authorization…");
+    this.updateProfileLoading(
+      loadingSequence,
+      "Checking profile authorization…",
+    );
+    renderAuthorityPending(
+      elements,
+      "Checking this profile’s exact model authorization…",
+    );
     this.updateCommandAvailability();
     try {
       const authority = await operations.inspectModelOnlyRunAuthority({
-        selection: authoritySelection(preset, modelId, executionProfile),
+        selection,
         signal: request.signal,
       });
       if (
         sequence !== this.#authoritySequence ||
         this.#selectedPreset?.presetId !== preset.presetId ||
         this.#selectedModelId !== modelId ||
-        agentSessionExecutionProfile(this.#attachments.length) !==
-          executionProfile ||
+        this.selectedSequentialPreset()?.presetId !== sequentialPreset.presetId ||
+        this.selectedSequentialPreset()?.revision !== sequentialPreset.revision ||
+        this.submissionAttachmentCount() !== attachmentCount ||
         this.#disposed
       ) {
         return;
       }
       this.#authority = authority;
+      this.#authorityProfileRepairRequired = false;
       renderAuthority(elements, preset, authority);
     } catch (error) {
       if (sequence === this.#authoritySequence && !this.#disposed) {
         this.#authority = undefined;
-        renderAuthorityError(elements, queryError(error));
+        this.#authorityProfileRepairRequired =
+          authorityInspectionRequiresProfileRepair(error);
+        if (this.#authorityProfileRepairRequired) {
+          renderAuthorityProfileRepairRequired(elements);
+        } else {
+          renderAuthorityError(elements, queryError(error));
+        }
       }
     } finally {
       request.finish();
       this.updateCommandAvailability();
+      if (ownsLoading) this.finishProfileLoading(loadingSequence);
     }
   }
 
-  private async changeAuthority(operation: "grant" | "revoke"): Promise<void> {
+  private async changeAuthority(
+    operation: "grant" | "revoke",
+    grantKind?: AgentRunAuthorityGrantKind,
+  ): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
     const preset = this.#selectedPreset;
     const modelId = this.#selectedModelId;
+    const sequentialPreset = this.selectedSequentialPreset();
     if (
       elements === undefined ||
       operations === undefined ||
       preset === undefined ||
       modelId === undefined ||
+      sequentialPreset === undefined ||
       preset.availability !== "available" ||
       this.#authorityChanging ||
       this.#running ||
@@ -1382,10 +3033,20 @@ class AgenticWorkspaceController implements FrontendViewController {
     ) {
       return;
     }
-    this.#authorityChanging = true;
-    const executionProfile = agentSessionExecutionProfile(
-      this.#attachments.length,
+    const attachmentCount = this.submissionAttachmentCount();
+    const selection = authoritySelection(
+      preset,
+      sequentialPreset,
+      attachmentCount,
     );
+    if (
+      operation === "revoke" &&
+      isToolExecutionProfile(selection.executionProfile) !==
+        (grantKind !== undefined)
+    ) {
+      return;
+    }
+    this.#authorityChanging = true;
     renderAuthorityPending(
       elements,
       operation === "grant"
@@ -1397,18 +3058,20 @@ class AgenticWorkspaceController implements FrontendViewController {
     try {
       const authority = await (operation === "grant"
         ? operations.grantModelOnlyRunAuthority({
-            selection: authoritySelection(preset, modelId, executionProfile),
+            selection,
             signal: request.signal,
           })
         : operations.revokeModelOnlyRunAuthority({
-            selection: authoritySelection(preset, modelId, executionProfile),
+            selection,
+            grantKind,
             signal: request.signal,
           }));
       if (
         this.#selectedPreset?.presetId !== preset.presetId ||
         this.#selectedModelId !== modelId ||
-        agentSessionExecutionProfile(this.#attachments.length) !==
-          executionProfile ||
+        this.selectedSequentialPreset()?.presetId !== sequentialPreset.presetId ||
+        this.selectedSequentialPreset()?.revision !== sequentialPreset.revision ||
+        this.submissionAttachmentCount() !== attachmentCount ||
         this.#disposed
       ) {
         return;
@@ -1425,7 +3088,8 @@ class AgenticWorkspaceController implements FrontendViewController {
           await this.reconcileAuthorityAfterMutation(
             preset,
             modelId,
-            executionProfile,
+            sequentialPreset,
+            attachmentCount,
           );
         } else {
           renderAuthorityError(elements, commandError(error));
@@ -1441,7 +3105,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   private async reconcileAuthorityAfterMutation(
     preset: ModelOnlyCompositionPreset,
     modelId: string,
-    executionProfile: ReturnType<typeof agentSessionExecutionProfile>,
+    sequentialPreset: SequentialCompositionPreset,
+    attachmentCount: number,
   ): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
@@ -1451,14 +3116,19 @@ class AgenticWorkspaceController implements FrontendViewController {
     const request = this.request(QUERY_DEADLINE_MS);
     try {
       const authority = await operations.inspectModelOnlyRunAuthority({
-        selection: authoritySelection(preset, modelId, executionProfile),
+        selection: authoritySelection(
+          preset,
+          sequentialPreset,
+          attachmentCount,
+        ),
         signal: request.signal,
       });
       if (
         this.#selectedPreset?.presetId === preset.presetId &&
         this.#selectedModelId === modelId &&
-        agentSessionExecutionProfile(this.#attachments.length) ===
-          executionProfile &&
+        this.selectedSequentialPreset()?.presetId === sequentialPreset.presetId &&
+        this.selectedSequentialPreset()?.revision === sequentialPreset.revision &&
+        this.submissionAttachmentCount() === attachmentCount &&
         !this.#disposed
       ) {
         this.#authority = authority;
@@ -1472,7 +3142,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         this.#authority = undefined;
         renderAuthorityError(
           elements,
-          `The command outcome remains unknown. ${queryError(error)}`,
+          `The command outcome remains unknown. The command was not retried. ${queryError(error)}`,
         );
       }
     } finally {
@@ -1485,18 +3155,18 @@ class AgenticWorkspaceController implements FrontendViewController {
     const operations = durableSessionOperations(this.#operations);
     const preset = this.#selectedPreset;
     const modelId = this.#selectedModelId;
+    const sequentialPreset = this.selectedSequentialPreset();
     if (
       elements === undefined ||
       operations === undefined ||
       preset === undefined ||
       modelId === undefined ||
+      sequentialPreset === undefined ||
       preset.availability !== "available" ||
       !this.currentAuthorityIsActive() ||
       this.#running ||
       this.#authorityChanging ||
       this.#importingArtifacts ||
-      (this.#attachments.length > 0 &&
-        !elements.attachmentConsentInput.checked) ||
       this.#uncertainLock
     ) {
       return;
@@ -1523,9 +3193,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       );
       return;
     }
+    this.#autoFollowConversation = true;
+    this.scheduleConversationFollow(elements);
     this.#running = true;
     this.updateCommandAvailability();
-    elements.run.textContent = "Sending…";
+    setRunActionLabel(elements.run, "Sending…");
     renderNotice(
       elements.result,
       `Sending with ${preset.displayName}…`,
@@ -1533,18 +3205,19 @@ class AgenticWorkspaceController implements FrontendViewController {
     );
     clearNode(elements.resultFacts);
     const previousTurnCount = session.summary.turnCount;
+    const submittedAttachments = this.submissionAttachments();
     const request = this.request(SESSION_COMMAND_DEADLINE_MS);
     try {
       const submission = await operations.submitAgentSessionTurn({
         sessionId: session.summary.sessionId,
         presetId: preset.presetId,
         presetRevision: preset.revision,
+        sequentialPresetId: sequentialPreset.presetId,
+        sequentialPresetRevision: sequentialPreset.revision,
         modelId,
         goalTextBlocks: [goal],
-        attachments: this.#attachments,
-        attachmentEgressConfirmed:
-          this.#attachments.length > 0 &&
-          elements.attachmentConsentInput.checked,
+        attachments: submittedAttachments,
+        attachmentEgressConfirmed: submittedAttachments.length > 0,
         signal: request.signal,
       });
       if (this.#disposed) {
@@ -1557,11 +3230,8 @@ class AgenticWorkspaceController implements FrontendViewController {
         schemaVersion: 1,
         sessionId: this.#sessionId,
       };
-      renderAgentSession(
-        elements,
-        this.#selectedSession,
-        this.#liveActivityByTurn,
-      );
+      this.syncDefaultArtifactContext(this.#selectedSession);
+      this.renderSessionProjection(elements, this.#selectedSession);
       elements.sessionStatus.textContent = "Working…";
       this.notifySpatialChange();
       this.startSessionStream();
@@ -1580,7 +3250,7 @@ class AgenticWorkspaceController implements FrontendViewController {
             this.#submissionAcceptanceConfirmed
               ? "Core accepted the message. Reconnecting to its durable conversation…"
               : "The acceptance response was uncertain. Branespace will reread this session from Core and will not resubmit the message automatically.",
-            "working",
+            this.#submissionAcceptanceConfirmed ? "working" : "warning",
           );
           // A lost acceptance response can mean Core has an active turn that
           // this projection has not observed yet. Open one bounded stream for
@@ -1595,9 +3265,10 @@ class AgenticWorkspaceController implements FrontendViewController {
       request.finish();
       this.#running = false;
       if (this.#elements !== undefined) {
-        this.#elements.run.textContent = this.#uncertainLock
-          ? "Locked pending reconciliation"
-          : "Send";
+        setRunActionLabel(
+          this.#elements.run,
+          this.#uncertainLock ? "Locked pending reconciliation" : "Send",
+        );
         this.updateCommandAvailability();
       }
     }
@@ -1635,19 +3306,41 @@ class AgenticWorkspaceController implements FrontendViewController {
       );
       return;
     }
+    const pendingBytes = this.#attachments.reduce(
+      (total, artifact) => total + artifact.contentSizeBytes,
+      0,
+    );
+    const selectedBytes = files.reduce((total, file) => total + file.size, 0);
+    if (pendingBytes + selectedBytes > MAX_COMPOSED_ARTIFACT_BYTES) {
+      setAttachmentStatus(
+        elements,
+        "Newly selected files may total at most 16 MiB for one composition. " +
+          "No files from this selection were imported.",
+      );
+      return;
+    }
 
-    const previousAttachmentCount = this.#attachments.length;
+    const previousAttachmentCount = this.submissionAttachmentCount();
     this.#importingArtifacts = true;
+    elements.attachmentStatus.dataset.visible = "false";
+    setLoadingIndicator(
+      elements.attachmentLoading,
+      files.length === 1 ? "Importing file…" : `Importing ${files.length} files…`,
+      true,
+    );
     this.updateCommandAvailability();
     let imported = 0;
     try {
-      for (const file of files) {
+      for (const [index, file] of files.entries()) {
         if (this.#disposed) {
           return;
         }
-        setAttachmentStatus(
-          elements,
-          `Importing ${file.name || "unnamed file"} into local artifact storage…`,
+        setLoadingIndicator(
+          elements.attachmentLoading,
+          files.length === 1
+            ? `Importing ${file.name || "unnamed file"}…`
+            : `Importing ${index + 1} of ${files.length}: ${file.name || "unnamed file"}…`,
+          true,
         );
         const request = this.request(ARTIFACT_IMPORT_DEADLINE_MS);
         try {
@@ -1667,9 +3360,12 @@ class AgenticWorkspaceController implements FrontendViewController {
             return;
           }
           const artifact = outcome.artifact;
-          if (!this.#attachments.some((item) => item.artifactId === artifact.artifactId)) {
+          if (
+            !this.#attachments.some(
+              (item) => item.versionId === artifact.versionId,
+            )
+          ) {
             this.#attachments.push(artifact);
-            elements.attachmentConsentInput.checked = false;
             const previewUrl = createAttachmentPreviewUrl(file);
             if (previewUrl !== undefined) {
               this.#attachmentPreviewUrls.set(artifact.artifactId, previewUrl);
@@ -1696,10 +3392,18 @@ class AgenticWorkspaceController implements FrontendViewController {
       setAttachmentStatus(
         elements,
         `${imported} ${imported === 1 ? "file was" : "files were"} stored locally. ` +
-          "Confirm the exact destination below before sending this turn.",
+          "It will be used in the next prompt unless you remove it.",
       );
     } finally {
       this.#importingArtifacts = false;
+      setLoadingIndicator(
+        elements.attachmentLoading,
+        "Importing files…",
+        false,
+      );
+      if (this.#selectedSession !== undefined) {
+        this.syncDefaultArtifactContext(this.#selectedSession, false);
+      }
       this.invalidateAuthorityForAttachmentProfileTransition(
         previousAttachmentCount,
       );
@@ -1712,26 +3416,29 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (elements === undefined || this.#importingArtifacts || this.#running) {
       return;
     }
-    const previousAttachmentCount = this.#attachments.length;
-    const retained = this.#attachments.filter(
-      (artifact) => artifact.artifactId !== artifactId,
+    const previousAttachmentCount = this.submissionAttachmentCount();
+    const removed = this.#attachments.find(
+      (artifact) => artifact.artifactId === artifactId,
     );
-    if (retained.length === this.#attachments.length) {
+    if (removed === undefined) {
       return;
     }
+    this.#attachments = this.#attachments.filter(
+      (artifact) => artifact.artifactId !== artifactId,
+    );
     const previewUrl = this.#attachmentPreviewUrls.get(artifactId);
     if (previewUrl !== undefined) {
       revokeAttachmentPreviewUrl(previewUrl);
       this.#attachmentPreviewUrls.delete(artifactId);
     }
-    this.#attachments = retained;
-    elements.attachmentConsentInput.checked = false;
-    renderAttachments(elements, retained, this.#attachmentPreviewUrls);
+    if (this.#selectedSession !== undefined) {
+      this.syncDefaultArtifactContext(this.#selectedSession, false);
+    } else {
+      renderAttachments(elements, this.#attachments, this.#attachmentPreviewUrls);
+    }
     setAttachmentStatus(
       elements,
-      retained.length === 0
-        ? "Removed from this run. The imported artifact remains in local Branespace storage."
-        : "Removed from this run. Confirm the remaining files before sending.",
+      "Removed before sending. The imported artifact remains in local Branespace storage.",
     );
     this.invalidateAuthorityForAttachmentProfileTransition(
       previousAttachmentCount,
@@ -1741,16 +3448,17 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   private clearComposedAttachments(): void {
     const elements = this.#elements;
-    const previousAttachmentCount = this.#attachments.length;
+    const previousAttachmentCount = this.submissionAttachmentCount();
     for (const previewUrl of this.#attachmentPreviewUrls.values()) {
       revokeAttachmentPreviewUrl(previewUrl);
     }
     this.#attachmentPreviewUrls.clear();
     this.#attachments = [];
+    this.#excludedContextArtifactVersionIds.clear();
     if (elements !== undefined) {
-      elements.attachmentConsentInput.checked = false;
       renderAttachments(elements, [], this.#attachmentPreviewUrls);
       elements.attachmentStatus.dataset.visible = "false";
+      this.#defaultContextWarningVisible = false;
     }
     this.invalidateAuthorityForAttachmentProfileTransition(
       previousAttachmentCount,
@@ -1760,20 +3468,24 @@ class AgenticWorkspaceController implements FrontendViewController {
   private invalidateAuthorityForAttachmentProfileTransition(
     previousAttachmentCount: number,
   ): void {
+    const sequentialPreset = this.selectedSequentialPreset();
+    if (sequentialPreset === undefined) return;
     const previousProfile = agentSessionExecutionProfile(
+      sequentialPreset,
       previousAttachmentCount,
     );
     const currentProfile = agentSessionExecutionProfile(
-      this.#attachments.length,
+      sequentialPreset,
+      this.submissionAttachmentCount(),
     );
     if (previousProfile === currentProfile) {
       return;
     }
     this.#authoritySequence += 1;
     this.#authority = undefined;
+    this.#authorityProfileRepairRequired = false;
     const elements = this.#elements;
     if (elements !== undefined) {
-      elements.attachmentConsentInput.checked = false;
       renderAuthorityPending(
         elements,
         "Checking this composition’s exact authorization…",
@@ -1790,10 +3502,39 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private currentAuthorityIsActive(): boolean {
+    const sequentialPreset = this.selectedSequentialPreset();
+    if (sequentialPreset === undefined) return false;
     return authorityIsActiveForExecutionProfile(
       this.#authority,
-      agentSessionExecutionProfile(this.#attachments.length),
+      agentSessionExecutionProfile(
+        sequentialPreset,
+        this.submissionAttachmentCount(),
+      ),
     );
+  }
+
+  private selectedSequentialPreset(): SequentialCompositionPreset | undefined {
+    const preset = this.#selectedPreset;
+    const modelId = this.#selectedModelId;
+    const catalog = this.#sequentialCatalog;
+    if (preset === undefined || modelId === undefined || catalog === undefined) {
+      return undefined;
+    }
+    const compatible = (candidate: SequentialCompositionPreset) =>
+      candidate.availability === "available" &&
+      candidate.family !==
+        "agent.run.composition_preset.sequential_trusted_host.v2" &&
+      candidate.family !==
+        "agent.run.composition_preset.sequential_trusted_host.v3" &&
+      candidate.agentProviderPluginId === preset.agentProviderPluginId &&
+      candidate.modelProviderId === preset.modelProviderId &&
+      candidate.modelProviderPluginId === preset.modelProviderPluginId &&
+      candidate.modelId === modelId;
+    const configuredDefault = catalog.presets.find(
+      (candidate) =>
+        candidate.presetId === catalog.defaultPresetId && compatible(candidate),
+    );
+    return configuredDefault ?? catalog.presets.find(compatible);
   }
 
   private updateCommandAvailability(): void {
@@ -1807,28 +3548,29 @@ class AgenticWorkspaceController implements FrontendViewController {
     const presetSelected = this.#selectedPreset !== undefined;
     const modelSelected = this.#selectedModelId !== undefined;
     const authorityActive = this.currentAuthorityIsActive();
+    const authorityHasActiveGrant = authorityHasAnyActiveGrant(this.#authority);
+    const sequentialReady = this.selectedSequentialPreset() !== undefined;
     const locked =
       this.#running ||
+      this.#profileLoading ||
       this.#authorityChanging ||
       this.#importingArtifacts ||
       this.#cancelling ||
       this.#uncertainLock;
     const sessionActive = this.#selectedSession?.summary.activeTurnId != null;
-    const attachmentConsentRequired = this.#attachments.length > 0;
-    elements.attachmentConsent.hidden = !attachmentConsentRequired;
-    elements.attachmentConsentText.textContent = attachmentConsentText(
-      this.#selectedPreset,
-      this.#authority,
-      this.#attachments.length,
-    );
-    elements.attachmentConsentInput.disabled =
-      locked || !presetSelected || !modelSelected || !authorityActive;
     elements.profile.disabled = locked || !authorityAvailable;
     elements.model.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected;
     elements.authorize.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
     elements.revoke.disabled = locked || !authorityAvailable || !authorityActive;
+    elements.manageAuthority.disabled =
+      locked || !authorityAvailable || !authorityHasActiveGrant;
+    for (const action of elements.authorityGrantList.querySelectorAll(
+      "button[data-authority-grant-kind]",
+    )) {
+      if (action instanceof HTMLButtonElement) action.disabled = locked;
+    }
     elements.goal.disabled =
       locked || !authorityAvailable || !sessionsAvailable || !presetSelected || sessionActive;
     elements.attachments.disabled =
@@ -1848,11 +3590,142 @@ class AgenticWorkspaceController implements FrontendViewController {
       !sessionsAvailable ||
       !presetSelected ||
       !modelSelected ||
+      !sequentialReady ||
       !authorityActive ||
       sessionActive ||
-      (attachmentConsentRequired &&
-        !elements.attachmentConsentInput.checked) ||
       elements.goal.value.trim().length === 0;
+    setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable
+      ? "Trusted Shell session unavailable"
+      : !presetSelected || !modelSelected
+        ? "Choose a run profile and model"
+        : !sequentialReady
+          ? "No compatible sequential run profile is currently available"
+          : this.#authorityProfileRepairRequired
+            ? "Repair this run profile in System → Onboarding Wizard"
+            : !authorityActive
+              ? "Authorize this exact profile before sending"
+              : sessionActive
+                ? "This conversation is already working"
+                : elements.goal.value.trim().length === 0
+                  ? "Enter a message"
+                  : locked
+                    ? "The composer is busy"
+                    : "Send message");
+  }
+
+  private syncDefaultArtifactContext(
+    view: AgentSessionView,
+    invalidateAuthority = true,
+  ): void {
+    const elements = this.#elements;
+    if (elements === undefined) return;
+
+    const previousAttachmentCount = this.submissionAttachmentCount();
+    const candidates = this.completedConversationArtifactCandidates(view);
+    const pendingVersionIds = new Set(
+      this.#attachments.map((artifact) => artifact.versionId),
+    );
+    const selectedContextVersionIds = new Set<string>();
+    let selectedCount = this.#attachments.length;
+    let selectedBytes = this.#attachments.reduce(
+      (total, artifact) => total + artifact.contentSizeBytes,
+      0,
+    );
+
+    const admit = (artifact: ImportedLocalArtifact): void => {
+      if (
+        pendingVersionIds.has(artifact.versionId) ||
+        selectedContextVersionIds.has(artifact.versionId) ||
+        this.#excludedContextArtifactVersionIds.has(artifact.versionId) ||
+        selectedCount >= MAX_COMPOSED_ARTIFACTS ||
+        selectedBytes + artifact.contentSizeBytes > MAX_COMPOSED_ARTIFACT_BYTES
+      ) {
+        return;
+      }
+      selectedContextVersionIds.add(artifact.versionId);
+      selectedCount += 1;
+      selectedBytes += artifact.contentSizeBytes;
+    };
+
+    for (const artifact of [...candidates].reverse()) admit(artifact);
+
+    const automatic = candidates.filter((artifact) =>
+      selectedContextVersionIds.has(artifact.versionId),
+    );
+    const changed =
+      automatic.length !== this.#conversationContextAttachments.length ||
+      automatic.some(
+        (artifact, index) =>
+          artifact.versionId !==
+          this.#conversationContextAttachments[index]?.versionId,
+      );
+    this.#conversationContextAttachments = automatic;
+    if (view.hasMore) {
+      setAttachmentStatus(
+        elements,
+        "Conversation file context is incomplete: the bounded session read could not prove the newest eligible versions, so no prior conversation files will be sent. Newly selected unsent files may still be sent.",
+      );
+      this.#defaultContextWarningVisible = true;
+    } else if (this.#defaultContextWarningVisible) {
+      elements.attachmentStatus.dataset.visible = "false";
+      this.#defaultContextWarningVisible = false;
+    }
+    if (changed && invalidateAuthority) {
+      this.invalidateAuthorityForAttachmentProfileTransition(previousAttachmentCount);
+    }
+  }
+
+  private completedConversationArtifactCandidates(
+    view: AgentSessionView,
+  ): readonly ImportedLocalArtifact[] {
+    if (view.summary.archived || view.hasMore) return [];
+    const seenVersionIds = new Set<string>();
+    const candidates: ImportedLocalArtifact[] = [];
+    for (const turn of view.turns) {
+      if (turn.state !== "completed") continue;
+      for (const artifact of [...turn.attachments, ...turn.outputArtifacts]) {
+        if (seenVersionIds.has(artifact.versionId)) continue;
+        seenVersionIds.add(artifact.versionId);
+        candidates.push({
+          artifactId: artifact.artifactId,
+          versionId: artifact.versionId,
+          contentObjectId: artifact.contentObjectId,
+          contentSizeBytes: artifact.contentSizeBytes,
+          displayName: artifact.displayName,
+          mediaType: artifact.mediaType,
+        });
+      }
+    }
+    return candidates;
+  }
+
+  private submissionAttachments(): readonly ImportedLocalArtifact[] {
+    const seenVersionIds = new Set<string>();
+    return [...this.#attachments, ...this.#conversationContextAttachments].filter(
+      (artifact) => {
+        if (seenVersionIds.has(artifact.versionId)) return false;
+        seenVersionIds.add(artifact.versionId);
+        return true;
+      },
+    );
+  }
+
+  private submissionAttachmentCount(): number {
+    return this.submissionAttachments().length;
+  }
+
+  private includedArtifactVersionIds(): ReadonlySet<string> {
+    return new Set(
+      this.submissionAttachments().map((artifact) => artifact.versionId),
+    );
+  }
+
+  private eligibleArtifactVersionIds(view: AgentSessionView): ReadonlySet<string> {
+    return new Set(
+      this.completedConversationArtifactCandidates(view).map(
+        (artifact) => artifact.versionId,
+      ),
+    );
   }
 
   private spatialSurface(elements: WorkspaceElements): AgenticSpatialSurfaceV1 {
@@ -1865,6 +3738,17 @@ class AgenticWorkspaceController implements FrontendViewController {
       getSemanticNeighborhood: () => this.#spatialNeighborhood,
       getSemanticNeighborhoodFreshness: () =>
         this.#spatialNeighborhoodFreshness,
+      getSemanticFocus: () => {
+        const selected = this.#selectedSession;
+        if (selected === undefined) return undefined;
+        const turn = [...selected.turns]
+          .reverse()
+          .find((candidate) => candidate.state === "completed");
+        return {
+          sessionId: selected.summary.sessionId,
+          ...(turn === undefined ? {} : { turnId: turn.turnId }),
+        };
+      },
       navigateToTarget: (target) =>
         this.#onNavigateSemanticTarget?.(target) ?? Promise.resolve(false),
       subscribe: (listener) => {
@@ -1912,6 +3796,116 @@ function renderPresetCatalog(
     catalog.presets.some((preset) => preset.presetId === selectedPresetId)
       ? selectedPresetId
       : "";
+}
+
+function renderComputerOperationApproval(
+  elements: WorkspaceElements,
+  operation: AgentSessionComputerOperationApproval,
+  presentationChanged: boolean,
+  focus: boolean,
+): void {
+  if (presentationChanged) {
+    elements.operationApprovalHeading.textContent =
+      COMPUTER_OPERATION_APPROVAL_TITLE;
+    elements.operationApprovalCopy.textContent =
+      COMPUTER_OPERATION_APPROVAL_COPY;
+    elements.operationApprovalFacts.hidden = false;
+    elements.operationApprovalActions.hidden = false;
+    elements.operationApprovalCommand.textContent = [
+      operation.executable,
+      ...operation.arguments,
+    ]
+      .map((value) => JSON.stringify(value))
+      .join(" ");
+    elements.operationApprovalCwd.textContent = operation.cwd;
+    elements.operationApprovalResource.textContent = operation.resourceReference;
+    elements.operationApprovalFingerprint.textContent = operation.fingerprint;
+    const expiry = new Date(operation.expiresAt);
+    elements.operationApprovalExpiry.textContent = Number.isNaN(expiry.getTime())
+      ? operation.expiresAt
+      : expiry.toLocaleString();
+    elements.operationApproval.dataset.approvalId = operation.approvalId;
+  }
+  setComputerOperationApprovalStatus(elements, "Waiting for your decision.");
+  if (elements.approveOperation.disabled) elements.approveOperation.disabled = false;
+  if (elements.denyOperation.disabled) elements.denyOperation.disabled = false;
+  if (elements.operationApproval.hidden) elements.operationApproval.hidden = false;
+  if (focus) {
+    elements.operationApproval.focus({ preventScroll: true });
+  }
+}
+
+function renderComputerOperationApprovalIssue(
+  elements: WorkspaceElements,
+  issue: ComputerOperationApprovalIssue,
+  presentationChanged: boolean,
+  focus: boolean,
+): void {
+  if (presentationChanged) {
+    const outcomeUnknown = issue === "outcome_unknown";
+    elements.operationApprovalHeading.textContent = outcomeUnknown
+      ? "Computer-operation approval state unknown"
+      : "Computer-operation approval unavailable";
+    elements.operationApprovalCopy.textContent = outcomeUnknown
+      ? "Core cannot currently prove the approval state. Branespace will not submit or repeat a decision automatically while it checks again."
+      : "The agent may be waiting for an exact approval, but the Web Shell cannot currently present its controls. No decision was submitted; Branespace will keep checking.";
+    elements.operationApprovalFacts.hidden = true;
+    elements.operationApprovalActions.hidden = true;
+    elements.approveOperation.disabled = true;
+    elements.denyOperation.disabled = true;
+    delete elements.operationApproval.dataset.approvalId;
+  }
+  setComputerOperationApprovalStatus(
+    elements,
+    "Keep this view open. The approval controls will appear here if Core can safely recover them.",
+  );
+  if (elements.operationApproval.hidden) elements.operationApproval.hidden = false;
+  if (focus) {
+    elements.operationApproval.focus({ preventScroll: true });
+  }
+}
+
+function setComputerOperationApprovalStatus(
+  elements: WorkspaceElements,
+  status: string,
+): void {
+  if (elements.operationApprovalStatus.textContent !== status) {
+    elements.operationApprovalStatus.textContent = status;
+  }
+}
+
+function sameComputerOperationApprovalPresentation(
+  current: AgentSessionComputerOperationApproval | undefined,
+  next: AgentSessionComputerOperationApproval,
+): boolean {
+  return (
+    current !== undefined &&
+    current.approvalId === next.approvalId &&
+    current.executable === next.executable &&
+    current.cwd === next.cwd &&
+    current.resourceReference === next.resourceReference &&
+    current.principalClass === next.principalClass &&
+    current.fingerprint === next.fingerprint &&
+    current.expiresAt === next.expiresAt &&
+    current.arguments.length === next.arguments.length &&
+    current.arguments.every((argument, index) => argument === next.arguments[index])
+  );
+}
+
+function hideComputerOperationApproval(elements: WorkspaceElements): void {
+  const approvalOwnsFocus = elements.operationApproval.contains(
+    document.activeElement,
+  );
+  elements.operationApproval.hidden = true;
+  delete elements.operationApproval.dataset.approvalId;
+  if (
+    approvalOwnsFocus &&
+    !elements.reader.hidden &&
+    !elements.reader.inert &&
+    elements.root.getAttribute("aria-hidden") !== "true"
+  ) {
+    elements.history.focus({ preventScroll: true });
+  }
 }
 
 type DurableAgentSessionOperations = Required<
@@ -1974,7 +3968,7 @@ function mergeSessionViews(
   incoming: AgentSessionView,
 ): AgentSessionView {
   if (current === undefined || current.summary.sessionId !== incoming.summary.sessionId) {
-    return incoming;
+    return fenceTerminalActiveTurn(incoming);
   }
   const turns = new Map(current.turns.map((turn) => [turn.turnId, turn]));
   for (const turn of incoming.turns) turns.set(turn.turnId, turn);
@@ -1984,13 +3978,31 @@ function mergeSessionViews(
       left.turnId.localeCompare(right.turnId),
   );
   const complete = mergedTurns.length >= incoming.summary.turnCount;
-  return {
+  return fenceTerminalActiveTurn({
     summary: incoming.summary,
     turns: mergedTurns,
     hasMore: complete ? false : current.hasMore || incoming.hasMore,
     nextCursor: complete
       ? null
       : (incoming.nextCursor ?? current.nextCursor),
+  });
+}
+
+function fenceTerminalActiveTurn(view: AgentSessionView): AgentSessionView {
+  const activeTurnId = view.summary.activeTurnId;
+  if (activeTurnId === null) return view;
+  const activeTurn = view.turns.find((turn) => turn.turnId === activeTurnId);
+  if (activeTurn === undefined || !isTerminalSessionTurn(activeTurn)) return view;
+  // Summary and turn pages can straddle terminalization. Only the exact
+  // summary-referenced terminal turn disproves the older active pointer; an
+  // absent turn remains uncertain and keeps the ordinary reconciliation path.
+  return {
+    ...view,
+    summary: {
+      ...view.summary,
+      activeTurnId: null,
+      activeTurnState: null,
+    },
   };
 }
 
@@ -2092,17 +4104,24 @@ function requireAgenticViewState(value: unknown): {
   };
 }
 
-async function writeClipboardText(value: string): Promise<void> {
+async function writeClipboardText(
+  value: string,
+  fallbackMount: HTMLElement = document.body,
+): Promise<void> {
   if (navigator.clipboard?.writeText !== undefined) {
     await navigator.clipboard.writeText(value);
     return;
   }
+  const activeElement =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : undefined;
   const field = document.createElement("textarea");
   field.value = value;
   field.readOnly = true;
   field.style.position = "fixed";
   field.style.opacity = "0";
-  document.body.append(field);
+  fallbackMount.append(field);
   field.select();
   try {
     if (!document.execCommand("copy")) {
@@ -2110,6 +4129,90 @@ async function writeClipboardText(value: string): Promise<void> {
     }
   } finally {
     field.remove();
+    if (activeElement?.isConnected) {
+      activeElement.focus({ preventScroll: true });
+    }
+  }
+}
+
+function createArtifactContentUrl(content: Blob): string {
+  if (typeof URL.createObjectURL !== "function") {
+    throw new TypeError("Browser image preview is unavailable.");
+  }
+  return URL.createObjectURL(content);
+}
+
+function hydrateArtifactPreview(preview: HTMLButtonElement, url: string): void {
+  const image = preview.querySelector<HTMLImageElement>(
+    ".agentic-artifact-preview__image",
+  );
+  const fallback = preview.querySelector<HTMLElement>(
+    ".agentic-artifact-preview__file-type",
+  );
+  if (image === null || fallback === null) return;
+  image.src = url;
+  image.hidden = false;
+  fallback.hidden = true;
+  preview.dataset.previewState = "ready";
+}
+
+function markArtifactPreviewUnavailable(preview: HTMLButtonElement): void {
+  const image = preview.querySelector<HTMLImageElement>(
+    ".agentic-artifact-preview__image",
+  );
+  const fallback = preview.querySelector<HTMLElement>(
+    ".agentic-artifact-preview__file-type",
+  );
+  image?.removeAttribute("src");
+  if (image !== null) image.hidden = true;
+  if (fallback !== null) fallback.hidden = false;
+  preview.dataset.previewState = "unavailable";
+}
+
+function openDialog(dialog: HTMLDialogElement): void {
+  if (dialog.open) return;
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+}
+
+function printArtifactContent(content: Blob, printWindow: Window): void {
+  if (content.type !== "application/pdf") {
+    throw new TypeError("Only generated PDF files can be printed.");
+  }
+  const url = URL.createObjectURL(content);
+  let handedOff = false;
+  try {
+    printWindow.addEventListener(
+      "load",
+      () => {
+        printWindow.focus();
+        printWindow.print();
+      },
+      { once: true },
+    );
+    printWindow.location.replace(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    handedOff = true;
+  } finally {
+    if (!handedOff) URL.revokeObjectURL(url);
+  }
+}
+
+function downloadArtifactContent(content: Blob, displayName: string): void {
+  const url = URL.createObjectURL(content);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = displayName;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 }
 
@@ -2123,6 +4226,24 @@ function setMessageActionState(
       delete button.dataset.state;
     }
   }, 1_800);
+}
+
+function artifactPreviewTriggerOccurrence(
+  trigger: HTMLButtonElement,
+): "input_thumbnail" | "output_thumbnail" | "output_preview_action" {
+  if (trigger.dataset.outputArtifactAction === "preview") {
+    return "output_preview_action";
+  }
+  return trigger.closest(".agentic-turn-attachment") === null
+    ? "output_thumbnail"
+    : "input_thumbnail";
+}
+
+function readerIsNearBottom(reader: HTMLElement): boolean {
+  return (
+    reader.scrollHeight - reader.scrollTop - reader.clientHeight <=
+    CONVERSATION_FOLLOW_THRESHOLD_PX
+  );
 }
 
 function liveActivityItem(
@@ -2152,17 +4273,6 @@ function liveActivityItem(
   };
 }
 
-function sameLiveActivityItem(
-  left: AgentSessionLiveActivityItem | undefined,
-  right: AgentSessionLiveActivityItem,
-): boolean {
-  return (
-    left?.kind === right.kind &&
-    left.toolName === right.toolName &&
-    left.text === right.text
-  );
-}
-
 function isTerminalSessionTurn(
   turn: AgentSessionView["turns"][number],
 ): boolean {
@@ -2172,6 +4282,16 @@ function isTerminalSessionTurn(
     turn.state === "completed" ||
     turn.state === "failed" ||
     turn.state === "outcome_unknown"
+  );
+}
+
+function isActiveSessionTurn(
+  turn: AgentSessionView["turns"][number],
+): boolean {
+  return (
+    turn.state === "queued" ||
+    turn.state === "running" ||
+    turn.state === "cancellation_requested"
   );
 }
 
@@ -2192,8 +4312,7 @@ function renderSelectedProfile(
 ): void {
   clearNode(elements.technicalFacts);
   elements.technicalDetails.open = false;
-  elements.runDetails.open = false;
-  elements.runDetails.hidden = true;
+  renderAuthorityDormant(elements);
   elements.runDetailsSummary.textContent = "Authorization required";
   if (preset === undefined) {
     elements.profileMessage.textContent = "Choose a profile.";
@@ -2249,31 +4368,26 @@ function setAttachmentStatus(
   elements.attachmentStatus.dataset.visible = "true";
 }
 
-function attachmentConsentText(
-  preset: ModelOnlyCompositionPreset | undefined,
-  authority: ModelOnlyRunAuthority | undefined,
-  count: number,
-): string {
-  const noun = count === 1 ? "selected file" : `${count} selected files`;
-  const destination = attachmentDestination(preset);
-  if (
-    authority?.dataEgressClass === "external_provider" ||
-    authority?.dataEgressClass === "cloud_api"
-  ) {
-    return `Send the ${noun} to ${destination} for this turn.`;
-  }
-  return `Use the ${noun} with ${destination} for this turn.`;
+function announceHiddenAttachmentStatus(
+  elements: WorkspaceElements,
+  message: string,
+): void {
+  elements.attachmentStatus.textContent = message;
+  elements.attachmentStatus.dataset.visible = "false";
 }
 
-function attachmentDestination(
-  preset: ModelOnlyCompositionPreset | undefined,
-): string {
-  const identity = `${preset?.modelProviderPluginId ?? ""} ${preset?.modelProviderId ?? ""}`;
-  if (identity.includes("provider.openai")) {
-    return "OpenAI";
+function authorityGrantKind(
+  value: string | undefined,
+): AgentRunAuthorityGrantKind | undefined {
+  if (
+    value === "leaf_model" ||
+    value === "conversation_history" ||
+    value === "memory_retention" ||
+    value === "memory_embedding" ||
+    value === "image_generation" ||
+    value === "web_search"
+  ) {
+    return value;
   }
-  if (identity.includes("provider.ollama")) {
-    return "the local Ollama provider";
-  }
-  return preset?.displayName ?? "the selected model provider";
+  return undefined;
 }

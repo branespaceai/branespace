@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import socket
 import time
+import unicodedata
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from typing import Any, Protocol
 
 from branespace.app.runtime.agent_run_worker_protocol import (
@@ -17,6 +19,10 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
     _AgentRunSequentialWorkerSemanticAffinity,
 )
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialCallbackError,
 )
@@ -24,8 +30,32 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_computer_execution_response_payload,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.image_generation_v2 import (
+    IMAGE_GENERATE_MAX_CONTENT_BYTES,
+    IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES,
+    IMAGE_GENERATE_MAX_PROMPT_CHARACTERS,
+    IMAGE_GENERATE_MAX_PROMPT_UTF8_BYTES,
+    IMAGE_GENERATE_MEDIA_TYPES,
+)
+from branespace.kernel.domain.tools.web_search import (
+    WEB_SEARCH_MAX_ANSWER_CHARACTERS,
+    WEB_SEARCH_MAX_ANSWER_UTF8_BYTES,
+    WEB_SEARCH_MAX_QUERY_CHARACTERS,
+    WEB_SEARCH_MAX_QUERY_UTF8_BYTES,
+    WEB_SEARCH_MAX_SOURCE_TITLE_CHARACTERS,
+    WEB_SEARCH_MAX_SOURCE_TITLE_UTF8_BYTES,
+    WEB_SEARCH_MAX_SOURCE_URL_BYTES,
+    normalize_web_search_source_url,
+)
 
 __all__: tuple[str, ...] = ()
+
+_NATIVE_TOOL_EXECUTION_PROFILES = frozenset(
+    {
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    }
+)
 
 
 class _AgentRunSequentialWorkerDeferredComputerResult(Protocol):
@@ -82,6 +112,27 @@ class _AgentRunSequentialWorkerHostCallbacks(Protocol):
         operation_ordinal: int,
         payload: Mapping[str, Any],
     ) -> Mapping[str, Any] | _AgentRunSequentialWorkerDeferredComputerResult: ...
+
+    def generate_bound_image(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]: ...
+
+    def search_bound_web(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]: ...
+
+    def emit_activity(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]: ...
 
     def callback_delivery_window(
         self,
@@ -147,14 +198,30 @@ def _dispatch_host_operation(
             )
         return returned
     callback_name = {
+        "emit_activity": "emit_activity",
+        "image_generation": "generate_bound_image",
         "memory_recall": "recall_bound_memory",
         "model_inference": "invoke_bound_model_inference",
         "seal_base": "seal_base_blocks",
         "seal_transient": "seal_transient_blocks",
+        "web_search": "search_bound_web",
     }.get(request.operation)
     if callback_name is None:
         raise ValueError("sequential agent worker operation is invalid.")
     callback = getattr(host_callbacks, callback_name, None)
+    if request.operation == "emit_activity":
+        if callable(callback):
+            with suppress(Exception):
+                callback(
+                    operation_ordinal=request.operation_ordinal,
+                    payload=request.payload,
+                )
+        return _AgentRunSequentialWorkerOperationResult(
+            operation=request.operation,
+            operation_ordinal=request.operation_ordinal,
+            state="succeeded",
+            result={},
+        )
     if not callable(callback):
         return _failed_operation_result(request, reason="unavailable")
     try:
@@ -259,6 +326,9 @@ def _admit_operation_request(
         _require_ordinals(payload["handle_ordinals"], count=len(blocks), start=0)
         state.base_count = len(blocks)
         return
+    if request.operation == "emit_activity":
+        _require_activity(payload)
+        return
     if request.operation == "seal_transient":
         if set(payload) != {"blocks", "handle_ordinals"}:
             raise ValueError("sequential agent worker transient sealing is invalid.")
@@ -285,6 +355,35 @@ def _admit_operation_request(
         _require_generation(payload["generation"])
         _require_layout(payload["layout"], state=state)
         return
+    if request.operation == "image_generation":
+        if (
+            semantic_input.provider_context["execution_profile"]
+            not in _NATIVE_TOOL_EXECUTION_PROFILES
+            or semantic_input.provider_context["image_generation_available"] is not True
+            or set(payload) != {"display_name", "prompt"}
+        ):
+            raise ValueError("sequential agent worker image generation is invalid.")
+        _require_native_tool_text(
+            payload["prompt"],
+            maximum_characters=IMAGE_GENERATE_MAX_PROMPT_CHARACTERS,
+            maximum_bytes=IMAGE_GENERATE_MAX_PROMPT_UTF8_BYTES,
+        )
+        _require_safe_basename(payload["display_name"])
+        return
+    if request.operation == "web_search":
+        if (
+            semantic_input.provider_context["execution_profile"]
+            not in _NATIVE_TOOL_EXECUTION_PROFILES
+            or semantic_input.provider_context["web_search_available"] is not True
+            or set(payload) != {"query"}
+        ):
+            raise ValueError("sequential agent worker web search is invalid.")
+        _require_native_tool_text(
+            payload["query"],
+            maximum_characters=WEB_SEARCH_MAX_QUERY_CHARACTERS,
+            maximum_bytes=WEB_SEARCH_MAX_QUERY_UTF8_BYTES,
+        )
+        return
     if request.operation == "computer_execution":
         if set(payload) != {"request"} or type(payload["request"]) is not dict:
             raise ValueError("sequential agent worker computer callback is invalid.")
@@ -304,10 +403,17 @@ def _validate_and_record_operation_result(
         if request.operation in ("seal_base", "seal_transient"):
             if payload:
                 raise ValueError("sequential agent worker seal response is invalid.")
+        elif request.operation == "emit_activity":
+            if payload:
+                raise ValueError("sequential agent worker activity response is invalid.")
         elif request.operation == "memory_recall":
             state.memory_count = _memory_result_count(payload)
         elif request.operation == "model_inference":
             _require_model_result(payload)
+        elif request.operation == "image_generation":
+            _require_image_generation_result(payload)
+        elif request.operation == "web_search":
+            _require_web_search_result(payload)
         elif request.operation == "computer_execution":
             _require_computer_result(
                 payload,
@@ -378,6 +484,29 @@ def _require_generation(value: Any) -> None:
         maximum = value["max_output_tokens"]
         if type(maximum) is not int or not 1 <= maximum <= (1 << 63) - 1:
             raise ValueError("sequential agent worker model generation is invalid.")
+
+
+def _require_activity(value: Any) -> None:
+    if type(value) is not dict or set(value) != {"kind", "payload"}:
+        raise ValueError("sequential agent worker activity is invalid.")
+    kind = value["kind"]
+    payload = value["payload"]
+    if type(payload) is not dict:
+        raise ValueError("sequential agent worker activity is invalid.")
+    fields = {
+        "status": {"message"},
+        "reasoning_summary": {"summary"},
+        "tool_started": {"tool_name", "summary"},
+        "tool_progress": {"tool_name", "summary"},
+        "tool_completed": {"tool_name", "summary"},
+        "tool_failed": {"tool_name", "summary"},
+    }.get(kind)
+    if fields is None or set(payload) != fields:
+        raise ValueError("sequential agent worker activity is invalid.")
+    for field in fields:
+        text = payload[field]
+        if type(text) is not str or not text.strip():
+            raise ValueError("sequential agent worker activity is invalid.")
 
 
 def _require_layout(
@@ -455,6 +584,107 @@ def _require_model_result(value: Any) -> None:
     _text_blocks(value["output"], allow_empty_text=True)
 
 
+def _require_image_generation_result(value: Any) -> None:
+    if (
+        type(value) is not dict
+        or set(value) != {"artifact", "schema_id", "schema_version"}
+        or value["schema_id"] != "agent.run.sequential.image_generation_result.v1"
+        or value["schema_version"] != 1
+        or type(value["artifact"]) is not dict
+    ):
+        raise ValueError("sequential agent worker image generation result is invalid.")
+    artifact = value["artifact"]
+    if (
+        set(artifact) != {"display_name", "media_type", "sha256", "size_bytes"}
+        or artifact["media_type"] not in IMAGE_GENERATE_MEDIA_TYPES
+        or type(artifact["size_bytes"]) is not int
+        or not 1 <= artifact["size_bytes"] <= IMAGE_GENERATE_MAX_CONTENT_BYTES
+        or type(artifact["sha256"]) is not str
+        or len(artifact["sha256"]) != 71
+        or not artifact["sha256"].startswith("sha256:")
+        or any(character not in "0123456789abcdef" for character in artifact["sha256"][7:])
+    ):
+        raise ValueError("sequential agent worker image generation result is invalid.")
+    _require_safe_basename(artifact["display_name"])
+
+
+def _require_web_search_result(value: Any) -> None:
+    if (
+        type(value) is not dict
+        or set(value) != {"answer", "schema_id", "schema_version", "sources"}
+        or value["schema_id"] != "agent.run.sequential.web_search_result.v1"
+        or value["schema_version"] != 1
+    ):
+        raise ValueError("sequential agent worker web search result is invalid.")
+    _require_native_tool_text(
+        value["answer"],
+        maximum_characters=WEB_SEARCH_MAX_ANSWER_CHARACTERS,
+        maximum_bytes=WEB_SEARCH_MAX_ANSWER_UTF8_BYTES,
+    )
+    sources = value["sources"]
+    if type(sources) is not list or not 1 <= len(sources) <= 8:
+        raise ValueError("sequential agent worker web search sources are invalid.")
+    seen: set[str] = set()
+    for ordinal, source in enumerate(sources, start=1):
+        if (
+            type(source) is not dict
+            or set(source) != {"source_ordinal", "title", "url"}
+            or source["source_ordinal"] != ordinal
+        ):
+            raise ValueError("sequential agent worker web search source is invalid.")
+        title = _require_native_tool_text(
+            source["title"],
+            maximum_characters=WEB_SEARCH_MAX_SOURCE_TITLE_CHARACTERS,
+            maximum_bytes=WEB_SEARCH_MAX_SOURCE_TITLE_UTF8_BYTES,
+        )
+        if title != title.strip():
+            raise ValueError("sequential agent worker web search source is invalid.")
+        url = _require_native_tool_text(
+            source["url"],
+            maximum_characters=WEB_SEARCH_MAX_SOURCE_URL_BYTES,
+            maximum_bytes=WEB_SEARCH_MAX_SOURCE_URL_BYTES,
+        )
+        if url in seen or url != normalize_web_search_source_url(url):
+            raise ValueError("sequential agent worker web search source is invalid.")
+        seen.add(url)
+
+
+def _require_native_tool_text(
+    value: Any,
+    *,
+    maximum_characters: int,
+    maximum_bytes: int,
+) -> str:
+    if (
+        type(value) is not str
+        or not value
+        or len(value) > maximum_characters
+        or len(value.encode("utf-8")) > maximum_bytes
+        or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+    ):
+        raise ValueError("sequential agent worker native tool text is invalid.")
+    return value
+
+
+def _require_safe_basename(value: Any) -> str:
+    name = _require_native_tool_text(
+        value,
+        maximum_characters=IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES,
+        maximum_bytes=IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES,
+    )
+    if (
+        unicodedata.normalize("NFC", name) != name
+        or name in {".", ".."}
+        or "/" in name
+        or "\\" in name
+        or any(not character.isprintable() for character in name)
+        or name != name.strip()
+        or not name.casefold().endswith((".png", ".jpg", ".jpeg", ".webp"))
+    ):
+        raise ValueError("sequential agent worker image display name is invalid.")
+    return name
+
+
 def _require_computer_result(
     value: Any,
     *,
@@ -505,10 +735,12 @@ def _failed_operation_result(
 ) -> _AgentRunSequentialWorkerOperationResult:
     role = {
         "computer_execution": "computer_execution",
+        "image_generation": "image_generation",
         "memory_recall": "memory_recall",
         "model_inference": "model_inference",
         "seal_base": "model_inference",
         "seal_transient": "model_inference",
+        "web_search": "web_search",
     }[request.operation]
     return _AgentRunSequentialWorkerOperationResult(
         operation=request.operation,

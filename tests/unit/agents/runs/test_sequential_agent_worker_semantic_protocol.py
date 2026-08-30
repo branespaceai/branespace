@@ -26,7 +26,13 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _send_operation_result,
     _send_semantic_start,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunProviderResult
+from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+    _worker_strategy_request,
+)
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunProviderResult,
+    AgentRunRequest,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
@@ -37,6 +43,43 @@ from tests.support.computer.resource_descriptors import _descriptor
 
 
 class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
+    def test_worker_strategy_receives_goal_but_artifact_bytes_remain_host_owned(self) -> None:
+        metadata = _conversation_metadata()
+        contextual = AgentRunRequest.from_sequential_payload(
+            {
+                "schema_version": 1,
+                "goal": [{"type": "text", "text": "Inspect the image."}],
+                "attachments": [
+                    {
+                        "type": "artifact",
+                        "artifact_id": "00000000-0000-4000-8000-000000000001",
+                        "artifact_version_id": "00000000-0000-4000-8000-000000000002",
+                        "content_object_id": (
+                            "97b0560280ed60a5a1eaa1bc45492543c8a986ad5a25b468c427eb83c3e88191"
+                        ),
+                        "display_name": "current.txt",
+                        "media_type": "text/plain",
+                        "size_bytes": 7,
+                        "encoding": "base64",
+                        "data": "Y3VycmVudA==",
+                    }
+                ],
+                "metadata": metadata,
+            }
+        )
+
+        worker_request = _worker_strategy_request(contextual)
+
+        self.assertEqual(
+            worker_request,
+            {
+                "schema_version": 1,
+                "goal": [{"type": "text", "text": "Inspect the image."}],
+                "metadata": metadata,
+            },
+        )
+        self.assertIn("attachments", contextual.payload)
+
     def test_complete_start_preflight_accepts_exact_limit_and_rejects_one_byte_over(
         self,
     ) -> None:
@@ -98,6 +141,29 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
                 run_id="not-a-run-id",
                 session_id=str(uuid4()),
             )
+
+    def test_semantic_input_accepts_bounded_conversation_metadata(self) -> None:
+        request = _request()
+        request["metadata"] = _conversation_metadata()
+
+        semantic_input = AgentRunSequentialWorkerSemanticInput(
+            request=request,
+            provider_context=_provider_context(),
+            run_id=str(uuid4()),
+            session_id=str(uuid4()),
+        )
+
+        metadata = semantic_input.request["metadata"]
+        self.assertEqual(
+            metadata["branespace.conversation_turn.v1"]["turn_id"],  # type: ignore[index]
+            request["metadata"]["branespace.conversation_turn.v1"]["turn_id"],  # type: ignore[index]
+        )
+        self.assertEqual(
+            metadata["branespace.conversation_context.v1"]["messages"][0]["content"][0][  # type: ignore[index]
+                "text"
+            ],
+            "Earlier request",
+        )
 
     def test_semantic_input_uses_the_canonical_computer_plan_validator(self) -> None:
         context = _provider_context()
@@ -194,7 +260,7 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
         expected = _semantic_input()
         foreign = AgentRunSequentialWorkerSemanticInput(
             request=expected.request,
-            provider_context=expected.provider_context,
+            provider_context=dict(expected.provider_context),
             run_id=str(uuid4()),
             session_id=expected.session_id,
         )
@@ -355,6 +421,44 @@ def _request() -> dict[str, object]:
     return {
         "schema_version": 1,
         "goal": [{"type": "text", "text": "goal"}],
+    }
+
+
+def _conversation_metadata() -> dict[str, object]:
+    return {
+        "branespace.conversation_turn.v1": {
+            "schema_version": 1,
+            "turn_id": str(uuid4()),
+            "conversation_id": str(uuid4()),
+            "preset_id": "preset_" + ("1" * 32),
+            "preset_revision": "rev_" + ("2" * 32),
+            "conversation_authority_agent_provider_id": "agent.example",
+            "conversation_authority_agent_provider_plugin_id": "plugin.agent.example",
+            "accepted_event_id": str(uuid4()),
+            "claimed_generation_id": str(uuid4()),
+        },
+        "branespace.conversation_context.v1": {
+            "schema_version": 1,
+            "truncated": False,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Earlier request"}],
+                }
+            ],
+        },
+        "branespace.operation_workspace.v1": {
+            "schema_version": 1,
+            "working_directory": "/tmp/conversation/work",
+            "input_directory": "/tmp/conversation/inputs",
+            "output_directory": "/tmp/conversation/outputs",
+            "input_files": [],
+            "output_limits": {
+                "max_files": 4,
+                "max_file_bytes": 786_432,
+                "max_aggregate_bytes": 2_097_152,
+            },
+        },
     }
 
 

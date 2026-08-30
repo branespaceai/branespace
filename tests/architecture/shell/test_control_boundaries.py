@@ -7,6 +7,7 @@ from tests.support.architecture.web_shell import (
     ADR_010_PROMPTABILITY_WEB_SHELL_FILES,
     ADR_040_INTERACTION_TEST,
     ADR_040_WEB_SHELL_RECOVERY_FILES,
+    SHELL_WEB_ROOT,
     SHELL_WEB_SRC_ROOT,
     WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
     shell_web_files_containing,
@@ -17,8 +18,49 @@ from tests.support.architecture.web_shell import (
     shell_web_source_map,
 )
 
+ADR_149_MEMORY_MANAGER_VIEW = "modules/memory/view.tsx"
+ADR_149_LOGICAL_FORGET_PRESENTATION = (
+    "Retry / reconcile",
+    "Retry or reconcile uncertain forget",
+)
+
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_local_production_shell_serves_module_workers_under_its_csp(self) -> None:
+        server_source = (SHELL_WEB_ROOT / "server.mjs").read_text(encoding="utf-8")
+
+        self.assertIn('".mjs": "text/javascript; charset=utf-8"', server_source)
+        self.assertIn("worker-src 'self'", server_source)
+
+    def test_node_shell_server_keeps_parent_script_authority_closed(self) -> None:
+        server_source = (SHELL_WEB_ROOT / "server.mjs").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'const PLUGIN_VIEW_HOST = join(DIST_DIRECTORY, "plugin-view-host.html")',
+            server_source,
+        )
+        self.assertIn("candidate === PLUGIN_VIEW_HOST_REAL", server_source)
+        self.assertIn("PLUGIN_VIEW_CHILD_CSP", server_source)
+        self.assertIn("script-src 'self'", server_source)
+        self.assertIn("frame-src 'self'", server_source)
+        parent_policy = server_source.split(
+            "\"default-src 'none'; script-src 'self'",
+            1,
+        )[1].split('"', 1)[0]
+        parent_script_policy = parent_policy.split(";", 1)[0]
+        for forbidden in ("nonce-", "sha256-", "unsafe-eval", "blob:", "data:"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, parent_script_policy)
+
+        child_policy_match = re.search(
+            r'const PLUGIN_VIEW_CHILD_CSP = "([^"]+)"',
+            server_source,
+        )
+        self.assertIsNotNone(child_policy_match)
+        child_policy = child_policy_match.group(1) if child_policy_match else ""
+        self.assertIn("unsafe-inline", child_policy)
+        self.assertIn("unsafe-eval", child_policy)
+
     def test_spatial_module_is_lazy_presentation_only_and_authority_free(self) -> None:
         sources = shell_web_source_map()
         workspace_source = shell_web_required_source(
@@ -157,6 +199,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         "",
                         source,
                     )
+            if relative_path == ADR_149_MEMORY_MANAGER_VIEW:
+                # ADR-149 deliberately presents a user-initiated retry of one
+                # outcome-unknown logical forget. This is not permission-prompt
+                # recovery; the separate invariant below fences its authority.
+                for label in ADR_149_LOGICAL_FORGET_PRESENTATION:
+                    source = re.sub(
+                        re.escape(label),
+                        "",
+                        source,
+                        flags=re.IGNORECASE,
+                    )
             return source
 
         forbidden_control_patterns = (
@@ -288,6 +341,198 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             + recovery_surface_offenders,
             (),
         )
+
+    def test_adr149_memory_module_has_only_host_mediated_forget_authority(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/memoryManager.ts",
+        )
+        module_source = shell_web_required_source(
+            sources,
+            "modules/memory/module.tsx",
+        )
+        view_source = shell_web_required_source(
+            sources,
+            ADR_149_MEMORY_MANAGER_VIEW,
+        )
+        bootstrap_source = shell_web_required_source(
+            sources,
+            "bootstrap/bundledSystemModules.ts",
+        )
+
+        facade_match = re.search(
+            r"export interface MemoryManagerViewOperations\s*\{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(facade_match)
+        facade_body = facade_match.group("body") if facade_match else ""
+        facade_methods = tuple(
+            re.findall(
+                r"^\s{2}([A-Za-z][A-Za-z0-9]*)\(",
+                facade_body,
+                flags=re.MULTILINE,
+            )
+        )
+        expected_facade_methods = frozenset(
+            {
+                "queryMemoryItems",
+                "listUnresolvedForgetRequests",
+                "requestForgetMemoryItem",
+            }
+        )
+        self.assertEqual(len(facade_methods), 3)
+        self.assertEqual(
+            frozenset(facade_methods),
+            expected_facade_methods,
+        )
+        self.assertEqual(
+            frozenset(
+                re.findall(
+                    r"props\.operations\.([A-Za-z][A-Za-z0-9]*)\s*\(",
+                    view_source,
+                )
+            ),
+            expected_facade_methods,
+        )
+
+        presentation_source = module_source + view_source
+        forbidden_module_authority = (
+            "MemoryManagerOperations",
+            "BundledSystemModuleHostActions",
+            "HostDestructiveConfirmationRequest",
+            "requestDestructiveConfirmation",
+            "actionId",
+            "crypto.randomUUID",
+            "TrustedRouteClient",
+            "fetch(",
+            "postJson",
+            "Authorization",
+            "Idempotency-Key",
+            "/api/",
+            "PermissionPrompt",
+            "PermissionRecovery",
+            "recoverPermissionGate",
+            "permissionPromptability",
+            "WEB_SHELL_PERMISSION_RECOVERY_ROUTE",
+        )
+        self.assertEqual(
+            [symbol for symbol in forbidden_module_authority if symbol in presentation_source],
+            [],
+        )
+        self.assertIsNone(
+            re.search(
+                r"(?<![A-Za-z0-9_])forgetMemoryItem\s*\(",
+                presentation_source,
+            )
+        )
+        self.assertIn("Reflect.ownKeys(operations)", module_source)
+        self.assertIn("keys.length !== 3", module_source)
+        for method_name in (
+            "listUnresolvedForgetRequests",
+            "queryMemoryItems",
+            "requestForgetMemoryItem",
+        ):
+            self.assertIn(f'"{method_name}"', module_source)
+        self.assertIn(
+            "hostActions.requestDestructiveConfirmation",
+            bootstrap_source,
+        )
+        self.assertIn("authority.forgetMemoryItem", bootstrap_source)
+
+        for label in ADR_149_LOGICAL_FORGET_PRESENTATION:
+            self.assertEqual(
+                tuple(
+                    relative_path
+                    for relative_path, source in sorted(sources.items())
+                    if label.casefold() in source.casefold()
+                ),
+                (ADR_149_MEMORY_MANAGER_VIEW,),
+            )
+
+    def test_bundled_brave_search_module_has_only_exact_credential_facade(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/braveSearchManager.ts",
+        )
+        descriptor_source = shell_web_required_source(
+            sources,
+            "modules/brave-search/descriptor.ts",
+        )
+        module_source = shell_web_required_source(
+            sources,
+            "modules/brave-search/module.tsx",
+        )
+        view_source = shell_web_required_source(
+            sources,
+            "modules/brave-search/view.tsx",
+        )
+        bootstrap_source = shell_web_required_source(
+            sources,
+            "bootstrap/bundledSystemModules.ts",
+        )
+
+        facade_match = re.search(
+            r"export interface BraveSearchManagerViewOperations\s*\{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(facade_match)
+        facade_body = facade_match.group("body") if facade_match else ""
+        self.assertEqual(
+            frozenset(
+                re.findall(
+                    r"^\s{2}([A-Za-z][A-Za-z0-9]*)\(",
+                    facade_body,
+                    flags=re.MULTILINE,
+                )
+            ),
+            frozenset({"inspectConfiguration", "configureApiKey"}),
+        )
+        self.assertIn('trust: "bundled-trusted"', descriptor_source)
+        self.assertIn('placement: "system.module"', descriptor_source)
+        self.assertIn(
+            'BRAVE_SEARCH_BACKEND_PLUGIN_ID = "ai.branespace.search.brave"',
+            descriptor_source,
+        )
+
+        presentation_source = module_source + view_source
+        forbidden_presentation_authority = (
+            "DefaultConnectionCredentialOperations",
+            "TrustedCommandOperations",
+            "TrustedRouteClient",
+            "fetch(",
+            "Authorization",
+            "Idempotency-Key",
+            "/api/",
+            "connectionTypeId",
+            "requirementName",
+            "secret_ref",
+            "secretValue",
+        )
+        self.assertEqual(
+            [
+                symbol
+                for symbol in forbidden_presentation_authority
+                if symbol in presentation_source
+            ],
+            [],
+        )
+        self.assertIn("Reflect.ownKeys(operations)", module_source)
+        self.assertIn("keys.length !== 2", module_source)
+        self.assertIn(
+            '"ai.branespace.search.brave.connection.account"',
+            bootstrap_source,
+        )
+        self.assertIn('BRAVE_SEARCH_API_KEY_REQUIREMENT = "api_key"', bootstrap_source)
+        self.assertIn("inspectDefaultConnectionCredential", bootstrap_source)
+        self.assertIn("configureDefaultConnectionCredential", bootstrap_source)
 
     def test_web_shell_permission_promptability_display_allows_only_read_surface(
         self,
@@ -478,6 +723,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "katex": "0.18.4",
                 "marked": "18.0.10",
                 "mermaid": "11.17.0",
+                "pdfjs-dist": "6.2.108",
                 "solid-js": "1.9.13",
                 "three": "0.185.1",
             },

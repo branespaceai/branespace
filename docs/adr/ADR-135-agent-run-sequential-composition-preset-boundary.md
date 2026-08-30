@@ -10,6 +10,42 @@ Accepted on 2026-08-23 after the owner required durable user profiles to
 select the agent engine, inference provider and model, optional Memory
 architecture, and trusted-host computer resource.
 
+Amended by ADR-146 on 2026-08-27 so standard onboarding creates or reuses one
+complete default sequential preset after its exact Memory and computer
+foundations are mounted. The preset remains non-authorizing.
+
+Amended by ADR-147 on 2026-08-27 so a ready standard sequential preset is the
+sealed execution selection for ordinary durable conversations. It remains
+configuration only; exact model and computer authority is still obtained at
+execution time.
+
+Amended by ADR-148 on 2026-08-29 to add exact image-generation and Web-search
+provider/plugin/model selections only to a new additive v2 tool-capable preset
+family. Existing sequential preset documents and execution-profile digests
+remain unchanged; every new selection is configuration rather than authority.
+
+ADR-148's 2026-08-29 in-place correction retains that preset-family schema but
+makes new/current presets select additive v3 execution profiles bound to image
+v2 and Web search v1. Existing v2 execution-profile selections remain exact
+historical configuration and are never rewritten silently.
+
+ADR-148's 2026-08-30 immutable-package correction makes preset family
+`agent.run.composition_preset.sequential_trusted_host.v2` historical with its
+exact v3 execution-profile mapping and allocates current family
+`agent.run.composition_preset.sequential_trusted_host.v4` mapped only to the
+conversation text-v4 and contextual-v5 execution profiles. Existing custom or
+ambiguous family-v2/v3 records are never rewritten. Only ADR-146's deterministic
+managed default may upgrade through canonical compare-and-swap events after
+every exact bound provider is current and runtime-ready.
+
+ADR-146's 2026-08-29 managed-identity correction makes a versioned
+host-derived preset id, calculated from the exact inference-default preset id,
+the sole proof that a standard sequential preset is onboarding-managed. Equal
+document shape, display name, command actor, provider family, or null optional
+roles never authorize startup or credential-follow-up mutation of a custom
+preset. The ordinary opaque-id, tombstone, compare-and-swap, and
+no-substitution rules in this decision remain unchanged.
+
 Amends: ADR-123, ADR-127
 
 Builds on ADR-006, ADR-023, ADR-040, ADR-071, ADR-074, ADR-097, ADR-116,

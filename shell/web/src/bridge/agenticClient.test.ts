@@ -4,13 +4,20 @@ import type { TrustedRouteClient } from "./trustedRouteClient";
 import {
   agenticRuntimeOperations,
   createAgenticHostOperations,
+  type AgenticPresenterAuthority,
 } from "./agenticClient";
 import {
+  deleteAgentSessionPermanently,
   getAgentSession,
+  getAgentSessionArtifactContent,
   getAgentSessionTurn,
 } from "./agentSessionClient";
 import { ApiClientError } from "./apiClient";
 import { parseModelOnlyRunAuthority } from "./agenticProfileProjections";
+import type {
+  AgentSessionExecutionProfile,
+  ModelOnlyRunAuthorityInput,
+} from "../contracts/agentic";
 
 const AGENT_PROVIDER = "ai.branespace.agent.default";
 const MODEL_PROVIDER = "ai.branespace.model.default";
@@ -20,10 +27,19 @@ const EMBEDDING_MODEL_ID = "pplx-embed-context-v1-4b";
 const VECTOR_SPACE_DIGEST = `sha256:${"b".repeat(64)}`;
 const PRESET_ID = `preset_${"a".repeat(32)}`;
 const PRESET_REVISION = `rev_${"c".repeat(32)}`;
+const SEQUENTIAL_PRESET_ID = `preset_${"d".repeat(32)}`;
+const SEQUENTIAL_PRESET_REVISION = `rev_${"e".repeat(32)}`;
 const SESSION_ID = "3aaaaaaa-0000-4000-8000-000000000003";
 const TURN_ID = "4aaaaaaa-0000-4000-8000-000000000004";
+const CHALLENGE_ID = "6aaaaaaa-0000-4000-8000-000000000006";
+const APPROVAL_ID = "7aaaaaaa-0000-4000-8000-000000000007";
+const ORIGINAL_PRESENTER_ID = "8aaaaaaa-0000-4000-8000-000000000008";
+const CURRENT_PRESENTER_ID = "9aaaaaaa-0000-4000-8000-000000000009";
+const APPROVAL_COMMITMENT = `hmac-sha256:${"a".repeat(64)}`;
 const SESSION_EXECUTION_PROFILE =
   "agent.run.single_move.conversation_history.model_only.v1" as const;
+const TOOL_EXECUTION_PROFILE =
+  "agent.run.sequential.conversation_tools_trusted_host.v4" as const;
 
 describe("Agentic Core HTTP adapter", () => {
   afterEach(() => {
@@ -130,6 +146,35 @@ describe("Agentic Core HTTP adapter", () => {
     host.clear();
   });
 
+  test("rejects retired single-move artifact-authoring authority before HTTP", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>();
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-retired-session-profile",
+    });
+
+    for (const executionProfile of [
+      "agent.run.single_move.conversation_artifacts.model_only.v1",
+      "agent.run.single_move.conversation_artifacts.contextual.v1",
+    ]) {
+      await expect(
+        operations.inspectModelOnlyRunAuthority({
+          selection: {
+            agentProviderId: AGENT_PROVIDER,
+            expectedAgentProviderPluginId: "ai.branespace.agent",
+            modelProviderId: MODEL_PROVIDER,
+            expectedModelProviderPluginId: "ai.branespace.model",
+            modelId: MODEL_ID,
+            executionProfile: executionProfile as AgentSessionExecutionProfile,
+          } as unknown as ModelOnlyRunAuthorityInput,
+        }),
+      ).rejects.toThrow("Agent Session execution profile is invalid.");
+    }
+    expect(get).not.toHaveBeenCalled();
+    host.clear();
+  });
+
   test("creates, submits, and restores a durable Agentic session through Core", async () => {
     const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
       if (path === "/api/v1/agent-sessions?limit=100") {
@@ -152,7 +197,10 @@ describe("Agentic Core HTTP adapter", () => {
       }
       throw new Error(`unexpected POST ${path}`);
     });
-    const host = createAgenticHostOperations(routeClient(get, post));
+    const host = createAgenticHostOperations(
+      routeClient(get, post),
+      currentPresenterAuthority(),
+    );
     const operations = host.operations.bindAgenticView({
       moduleId: "ai.branespace.shell.agentic",
       viewId: "view-durable-session",
@@ -165,6 +213,8 @@ describe("Agentic Core HTTP adapter", () => {
       sessionId: SESSION_ID,
       presetId: PRESET_ID,
       presetRevision: PRESET_REVISION,
+      sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
       modelId: MODEL_ID,
       goalTextBlocks: ["Continue even if this browser closes."],
       attachments: [importedArtifact()],
@@ -187,12 +237,17 @@ describe("Agentic Core HTTP adapter", () => {
     expect(createRequest?.headers?.["Idempotency-Key"]).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
-    expect(turnRequest?.headers?.["Idempotency-Key"]).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
+    expect(turnRequest?.headers).toEqual({
+      "Idempotency-Key": expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      ),
+      "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
+    });
     expect(turnRequest?.body).toEqual({
       preset_id: PRESET_ID,
       preset_revision: PRESET_REVISION,
+      sequential_preset_id: SEQUENTIAL_PRESET_ID,
+      sequential_preset_revision: SEQUENTIAL_PRESET_REVISION,
       model_id: MODEL_ID,
       goal: [{ type: "text", text: "Continue even if this browser closes." }],
       attachments: [
@@ -208,6 +263,206 @@ describe("Agentic Core HTTP adapter", () => {
       ],
       attachment_egress_confirmed: true,
     });
+    expect(JSON.stringify(turnRequest?.body)).not.toContain(
+      CURRENT_PRESENTER_ID,
+    );
+    host.clear();
+  });
+
+  test("preserves ordinary trailing whitespace in a free-form session message", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>(async (path) => {
+      if (path === `/api/v1/agent-sessions/${SESSION_ID}/turns`) {
+        return { turn: sessionTurnResponse(), duplicate: false };
+      }
+      throw new Error(`unexpected POST ${path}`);
+    });
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post));
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-free-form-message",
+    });
+    const message = "The C++ is one of the greatest programming languages. ";
+
+    await operations.submitAgentSessionTurn?.({
+      sessionId: SESSION_ID,
+      presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION,
+      modelId: MODEL_ID,
+      goalTextBlocks: [message],
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns`,
+      expect.objectContaining({
+        headers: {
+          "Idempotency-Key": expect.stringMatching(
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+          ),
+        },
+        body: expect.objectContaining({
+          goal: [{ type: "text", text: message }],
+        }),
+      }),
+    );
+    host.clear();
+  });
+
+  test("classifies invalid local turn input before any HTTP dispatch", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), post),
+      currentPresenterAuthority(),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-invalid-local-message",
+    });
+
+    await expect(
+      operations.submitAgentSessionTurn?.({
+        sessionId: SESSION_ID,
+        presetId: PRESET_ID,
+        presetRevision: PRESET_REVISION,
+        modelId: MODEL_ID,
+        goalTextBlocks: [""],
+      }),
+    ).rejects.toMatchObject({
+      name: "ApiClientError",
+      kind: "invalid_request",
+      status: undefined,
+    });
+    expect(post).not.toHaveBeenCalled();
+    host.clear();
+  });
+
+  test("rejects turn submission without presenter authority before dispatch", () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post));
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-missing-turn-presenter",
+    });
+
+    expect(() =>
+      operations.submitAgentSessionTurn?.({
+        sessionId: SESSION_ID,
+        presetId: PRESET_ID,
+        presetRevision: PRESET_REVISION,
+        sequentialPresetId: SEQUENTIAL_PRESET_ID,
+        sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
+        modelId: MODEL_ID,
+        goalTextBlocks: ["Do not dispatch this turn."],
+      }),
+    ).toThrow("Agent session turn presentation is unavailable.");
+    expect(post).not.toHaveBeenCalled();
+    host.clear();
+  });
+
+  test("uses a refreshed presenter to inspect and decide one exact computer operation", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path, options) => {
+      if (path === "/api/v1/agent-run-sequential-composition-presets?limit=100") {
+        return sequentialPresetCatalogResponse();
+      }
+      if (
+        path ===
+        `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}/sequential-challenge`
+      ) {
+        return {
+          schema_id: "conversation.turn.sequential_challenge.v1",
+          schema_version: 1,
+          state: "active",
+          challenge_id: CHALLENGE_ID,
+        };
+      }
+      if (
+        path ===
+        `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}` +
+          "/computer-operation-approval"
+      ) {
+        expect(options?.headers).toEqual({
+          "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
+        });
+        return computerOperationApprovalResponse();
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
+      schema_id: "agent.run.computer_operation_approval_decision_result.v1",
+      schema_version: 1,
+      approval_id: APPROVAL_ID,
+      state: "approved",
+    }));
+    const sign = vi.fn<AgenticPresenterAuthority["sign"]>(async (unsigned) => ({
+      ...unsigned,
+      mac: `hmac-sha256:${"f".repeat(64)}`,
+    }));
+    const presenterAuthority: AgenticPresenterAuthority = {
+      currentMetadata: () => ({
+        presenterSessionId: CURRENT_PRESENTER_ID,
+        shellOrigin: "http://127.0.0.1:5173",
+        actorId: "local.node.operator",
+        authorityScope: "app_home:/tmp/branespace-dev",
+        issuedAt: "2026-08-27T10:00:00Z",
+        expiresAt: "2026-08-27T18:00:00Z",
+      }),
+      sign,
+    };
+    const host = createAgenticHostOperations(
+      routeClient(get, post),
+      presenterAuthority,
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-computer-approval",
+    });
+
+    const presets = await operations.listSequentialCompositionPresets?.();
+    const query = await operations.getAgentSessionComputerOperationApproval?.({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+    const outcome = await operations.decideAgentSessionComputerOperation?.({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      approvalId: APPROVAL_ID,
+      decision: "approve",
+    });
+
+    expect(presets?.defaultPresetId).toBe(SEQUENTIAL_PRESET_ID);
+    expect(query).toEqual({
+      state: "pending",
+      operation: {
+        approvalId: APPROVAL_ID,
+        executable: "/usr/bin/env",
+        arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+        cwd: "/tmp/branespace-work/outputs",
+        resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+        principalClass: "current_user",
+        fingerprint: "aaaaaaaaaaaaaaaa",
+        expiresAt: "2026-08-27T10:05:00Z",
+      },
+    });
+    expect(sign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presenter_session_id: CURRENT_PRESENTER_ID,
+        target_id: APPROVAL_ID,
+        target_commitment: APPROVAL_COMMITMENT,
+        presenter_nonce: "A".repeat(43),
+      }),
+    );
+    expect(outcome).toEqual({ approvalId: APPROVAL_ID, state: "approved" });
+    expect(post).toHaveBeenCalledWith(
+      `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}` +
+        `/computer-operation-approvals/${APPROVAL_ID}/decisions`,
+      expect.objectContaining({
+        acceptedStatuses: [409, 410, 503],
+        body: expect.objectContaining({
+          approval_id: APPROVAL_ID,
+          approval_plan_commitment: APPROVAL_COMMITMENT,
+          decision: "approve",
+        }),
+      }),
+    );
     host.clear();
   });
 
@@ -235,6 +490,38 @@ describe("Agentic Core HTTP adapter", () => {
       },
     );
     host.clear();
+  });
+
+  test("permanently deletes one exact archived session through the bounded Core route", async () => {
+    const client = routeClient(vi.fn(), vi.fn());
+    const postWithoutBody = vi.mocked(client.postWithoutBody);
+    postWithoutBody.mockResolvedValue({
+      session_id: SESSION_ID,
+      deleted: true,
+      duplicate: false,
+      content_cleanup_pending: true,
+    });
+    const controller = new AbortController();
+
+    const outcome = await deleteAgentSessionPermanently(client, {
+      sessionId: SESSION_ID,
+      signal: controller.signal,
+    });
+
+    expect(outcome).toEqual({
+      sessionId: SESSION_ID,
+      deleted: true,
+      duplicate: false,
+      contentCleanupPending: true,
+    });
+    expect(postWithoutBody).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/delete-permanently`,
+      {
+        signal: controller.signal,
+        headers: { "Idempotency-Key": expect.any(String) },
+        maxResponseBytes: 262_144,
+      },
+    );
   });
 
   test("rejects a contradictory canonical corpus revision projection", async () => {
@@ -273,6 +560,144 @@ describe("Agentic Core HTTP adapter", () => {
     expect(get).toHaveBeenCalledWith(
       `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}`,
       { signal: undefined, maxResponseBytes: 2_097_152 },
+    );
+  });
+
+  test("parses and reads one exact durable generated artifact", async () => {
+    const artifactVersionId = `brane_${"7".repeat(32)}`;
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionTurnResponse(),
+      output_artifacts: [
+        {
+          position: 1,
+          artifact_id: `brane_${"6".repeat(32)}`,
+          artifact_version_id: artifactVersionId,
+          content_object_id: "b".repeat(64),
+          display_name: "john-von-neumann.pdf",
+          media_type: "application/pdf",
+          size_bytes: 4,
+        },
+      ],
+    }));
+    const getBinary = vi.fn<NonNullable<TrustedRouteClient["getBinary"]>>(
+      async () => new Blob(["%PDF"], { type: "application/pdf" }),
+    );
+    const client = routeClient(
+      get,
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      getBinary,
+    );
+
+    const turn = await getAgentSessionTurn(client, {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+    const artifact = turn.outputArtifacts[0]!;
+    const content = await getAgentSessionArtifactContent(client, {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      artifact,
+    });
+
+    expect(artifact).toMatchObject({
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      versionId: artifactVersionId,
+      displayName: "john-von-neumann.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 4,
+    });
+    expect(await content.text()).toBe("%PDF");
+    expect(getBinary).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}` +
+        `/artifacts/${artifactVersionId}/content`,
+      { signal: undefined, maxResponseBytes: 4 },
+    );
+  });
+
+  test("accepts native image output metadata at the eight MiB file and sixteen MiB aggregate bounds", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionTurnResponse(),
+      output_artifacts: [
+        outputArtifactResponse(1, "one.png", 8 * 1024 * 1024),
+        outputArtifactResponse(2, "two.png", 8 * 1024 * 1024),
+      ],
+    }));
+
+    const turn = await getAgentSessionTurn(routeClient(get, vi.fn()), {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+
+    expect(turn.outputArtifacts.map((artifact) => artifact.contentSizeBytes)).toEqual([
+      8 * 1024 * 1024,
+      8 * 1024 * 1024,
+    ]);
+  });
+
+  test("rejects output metadata above the native file or mixed aggregate bounds", async () => {
+    const invalidOutputs = [
+      [outputArtifactResponse(1, "too-large.png", 8 * 1024 * 1024 + 1)],
+      [
+        outputArtifactResponse(1, "one.png", 8 * 1024 * 1024),
+        outputArtifactResponse(2, "two.png", 8 * 1024 * 1024),
+        outputArtifactResponse(3, "extra.txt", 1),
+      ],
+    ];
+    for (const outputArtifacts of invalidOutputs) {
+      const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+        ...sessionTurnResponse(),
+        output_artifacts: outputArtifacts,
+      }));
+
+      await expect(
+        getAgentSessionTurn(routeClient(get, vi.fn()), {
+          sessionId: SESSION_ID,
+          turnId: TURN_ID,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  test("reads one exact durable input attachment through the turn-bound route", async () => {
+    const artifact = {
+      position: 1,
+      artifactId: `brane_${"8".repeat(32)}`,
+      versionId: `brane_${"9".repeat(32)}`,
+      contentObjectId: "c".repeat(64),
+      displayName: "reference.png",
+      mediaType: "image/png",
+      contentSizeBytes: 8_388_608,
+    } as const;
+    const getBinary = vi.fn<NonNullable<TrustedRouteClient["getBinary"]>>(
+      async () => new Blob([new Uint8Array(artifact.contentSizeBytes)], { type: "image/png" }),
+    );
+    const client = routeClient(
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      getBinary,
+    );
+
+    await expect(
+      getAgentSessionArtifactContent(client, {
+        sessionId: SESSION_ID,
+        turnId: TURN_ID,
+        artifact,
+      }),
+    ).resolves.toHaveProperty("size", artifact.contentSizeBytes);
+    expect(getBinary).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}` +
+        `/artifacts/${artifact.versionId}/content`,
+      { signal: undefined, maxResponseBytes: artifact.contentSizeBytes },
     );
   });
 
@@ -374,6 +799,72 @@ describe("Agentic Core HTTP adapter", () => {
       sourceClass: "model",
       payload: { text: "real provider delta" },
     });
+    host.clear();
+  });
+
+  test("preserves whitespace-bearing free-form activity from the Core stream", async () => {
+    const activity = [
+      {
+        kind: "output_text_delta",
+        sourceClass: "model",
+        payload: { text: " \t " },
+      },
+      {
+        kind: "status",
+        sourceClass: "core",
+        payload: { message: "  Waiting for the exact effect.  " },
+      },
+      {
+        kind: "reasoning_summary",
+        sourceClass: "agent",
+        payload: { summary: "\n Preserving the exact reasoning summary. \t" },
+      },
+      {
+        kind: "tool_progress",
+        sourceClass: "tool",
+        payload: {
+          tool_name: "Search",
+          summary: "  Reading the selected artifact. \n",
+        },
+      },
+    ] as const;
+    const stream = vi.fn<NonNullable<TrustedRouteClient["stream"]>>(
+      async (_path, options) => {
+        activity.forEach((item, index) => {
+          options.onEvent({
+            event: "activity",
+            id: `activity.${TURN_ID}.${index + 1}`,
+            data: JSON.stringify({
+              session_id: SESSION_ID,
+              turn_id: TURN_ID,
+              sequence: index + 1,
+              timestamp: `2026-08-23T10:00:0${index}.000Z`,
+              kind: item.kind,
+              source_class: item.sourceClass,
+              payload: item.payload,
+            }),
+          });
+        });
+      },
+    );
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), stream),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-whitespace-activity",
+    });
+    const onActivity = vi.fn();
+
+    await operations.streamAgentSession?.({
+      sessionId: SESSION_ID,
+      onSnapshot: vi.fn(),
+      onActivity,
+    });
+
+    expect(onActivity.mock.calls.map(([item]) => item.payload)).toEqual(
+      activity.map((item) => item.payload),
+    );
     host.clear();
   });
 
@@ -579,6 +1070,83 @@ describe("Agentic Core HTTP adapter", () => {
       }),
     );
     expect(put.mock.calls[0]?.[1]?.headers).toBeUndefined();
+
+    const v1WithCompanionFields = {
+      ...selection,
+      conversationAuthorityAgentProviderId:
+        "ai.branespace.agent.conversation",
+      expectedConversationAuthorityAgentProviderPluginId:
+        "ai.branespace.agent",
+    } as unknown as ModelOnlyRunAuthorityInput;
+    const requestCount = get.mock.calls.length;
+    await expect(
+      operations.inspectModelOnlyRunAuthority({
+        selection: v1WithCompanionFields,
+      }),
+    ).rejects.toThrow("selection shape is invalid");
+    expect(get).toHaveBeenCalledTimes(requestCount);
+    host.clear();
+  });
+
+  test("shares concurrent composition catalog reads across open views", async () => {
+    let resolveModelCatalog!: (value: unknown) => void;
+    let resolveSequentialCatalog!: (value: unknown) => void;
+    const modelCatalog = new Promise<unknown>((resolve) => {
+      resolveModelCatalog = resolve;
+    });
+    const sequentialCatalog = new Promise<unknown>((resolve) => {
+      resolveSequentialCatalog = resolve;
+    });
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
+      if (path === "/api/v1/agent-run-composition-presets?limit=100") {
+        return modelCatalog;
+      }
+      if (path === "/api/v1/agent-run-sequential-composition-presets?limit=100") {
+        return sequentialCatalog;
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+    const first = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-one",
+    });
+    const second = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-two",
+    });
+
+    const modelReads = [
+      first.listModelOnlyCompositionPresets(),
+      second.listModelOnlyCompositionPresets(),
+    ];
+    const sequentialReads = [
+      first.listSequentialCompositionPresets?.(),
+      second.listSequentialCompositionPresets?.(),
+    ];
+
+    expect(
+      get.mock.calls.filter(
+        ([path]) => path === "/api/v1/agent-run-composition-presets?limit=100",
+      ),
+    ).toHaveLength(1);
+    expect(
+      get.mock.calls.filter(
+        ([path]) =>
+          path === "/api/v1/agent-run-sequential-composition-presets?limit=100",
+      ),
+    ).toHaveLength(1);
+
+    resolveModelCatalog(compositionPresets());
+    resolveSequentialCatalog(sequentialPresetCatalogResponse());
+    await Promise.all([...modelReads, ...sequentialReads]);
+
+    await first.listModelOnlyCompositionPresets();
+    expect(
+      get.mock.calls.filter(
+        ([path]) => path === "/api/v1/agent-run-composition-presets?limit=100",
+      ),
+    ).toHaveLength(2);
     host.clear();
   });
 
@@ -626,6 +1194,259 @@ describe("Agentic Core HTTP adapter", () => {
         parseModelOnlyRunAuthority(value, selection, "inspect"),
       ).toThrow(TypeError);
     }
+  });
+
+  test("sends and strictly parses the complete current native-tool authority contract", async () => {
+    const selection = toolAuthoritySelection();
+    const get = vi.fn<TrustedRouteClient["get"]>(async () =>
+      toolAuthority("inspect", "active"),
+    );
+    const put = vi.fn<TrustedRouteClient["put"]>(async () =>
+      toolAuthority("grant", "active"),
+    );
+    const remove = vi.fn<TrustedRouteClient["delete"]>(async () =>
+      toolAuthority("revoke", "revoked", "web_search"),
+    );
+    const host = createAgenticHostOperations(
+      routeClient(get, vi.fn(), put, remove),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-tools",
+    });
+
+    const inspected = await operations.inspectModelOnlyRunAuthority({ selection });
+    const granted = await operations.grantModelOnlyRunAuthority({ selection });
+    const revoked = await operations.revokeModelOnlyRunAuthority({
+      selection,
+      grantKind: "web_search",
+    });
+
+    expect(inspected.requiredGrants.map((grant) => grant.kind)).toEqual([
+      "leaf_model",
+      "conversation_history",
+      "memory_retention",
+      "memory_embedding",
+      "image_generation",
+      "web_search",
+    ]);
+    expect(granted.conjunctionActive).toBe(true);
+    expect(revoked).toMatchObject({
+      state: "revoked",
+      conjunctionActive: false,
+      requiredGrants: [
+        { kind: "leaf_model", state: "active" },
+        { kind: "conversation_history", state: "active" },
+        { kind: "memory_retention", state: "active" },
+        { kind: "memory_embedding", state: "active" },
+        { kind: "image_generation", state: "active" },
+        { kind: "web_search", state: "revoked" },
+      ],
+    });
+    expect(get.mock.calls[0]?.[0]).toContain(
+      "image_generation_provider_id=ai.branespace.provider.openai.image",
+    );
+    expect(get.mock.calls[0]?.[0]).toContain(
+      "conversation_authority_agent_provider_id=ai.branespace.agent.conversation",
+    );
+    expect(get.mock.calls[0]?.[0]).toContain(
+      "expected_conversation_authority_agent_provider_plugin_id=ai.branespace.agent",
+    );
+    expect(get.mock.calls[0]?.[0]).toContain(
+      "web_search_model_id=gpt-5.6",
+    );
+    const expectedToolBody = {
+      agent_provider_id: AGENT_PROVIDER,
+      expected_agent_provider_plugin_id: "ai.branespace.agent",
+      model_provider_id: MODEL_PROVIDER,
+      expected_model_provider_plugin_id: "ai.branespace.model",
+      model_id: MODEL_ID,
+      execution_profile: TOOL_EXECUTION_PROFILE,
+      conversation_authority_agent_provider_id:
+        "ai.branespace.agent.conversation",
+      expected_conversation_authority_agent_provider_plugin_id:
+        "ai.branespace.agent",
+      memory_mode: "bound",
+      memory_plugin_id: "ai.branespace.memory",
+      memory_recall_provider_id: "ai.branespace.memory.recall",
+      memory_observe_provider_id: "ai.branespace.memory.observe",
+      memory_scope_id: "default",
+      image_generation_provider_id: "ai.branespace.provider.openai.image",
+      image_generation_provider_plugin_id: "ai.branespace.provider.openai",
+      image_generation_model_id: "gpt-image-1",
+      web_search_provider_id: "ai.branespace.provider.openai.web_search",
+      web_search_provider_plugin_id: "ai.branespace.provider.openai",
+      web_search_model_id: "gpt-5.6",
+    };
+    expect(put.mock.calls[0]?.[1]?.body).toEqual(expectedToolBody);
+    expect(remove.mock.calls[0]?.[1]?.body).toEqual({
+      ...expectedToolBody,
+      grant_kind: "web_search",
+    });
+    await expect(
+      operations.revokeModelOnlyRunAuthority({ selection }),
+    ).rejects.toThrow("requires one exact grant kind");
+    expect(remove).toHaveBeenCalledTimes(1);
+
+    for (const missingKey of [
+      "conversationAuthorityAgentProviderId",
+      "expectedConversationAuthorityAgentProviderPluginId",
+      "memoryMode",
+      "memoryPluginId",
+      "memoryRecallProviderId",
+      "memoryObserveProviderId",
+      "memoryScopeId",
+    ]) {
+      const missingCompanion = { ...selection } as Record<string, unknown>;
+      delete missingCompanion[missingKey];
+      await expect(
+        operations.inspectModelOnlyRunAuthority({
+          selection: missingCompanion as unknown as ModelOnlyRunAuthorityInput,
+        }),
+      ).rejects.toThrow("selection shape is invalid");
+    }
+    for (const invalidCompanion of [
+      { ...selection, conversationAuthorityAgentProviderId: " " },
+      {
+        ...selection,
+        expectedConversationAuthorityAgentProviderPluginId:
+          "ai.branespace.agent ",
+      },
+    ]) {
+      await expect(
+        operations.inspectModelOnlyRunAuthority({
+          selection: invalidCompanion,
+        }),
+      ).rejects.toThrow("identity is invalid");
+    }
+    for (const invalidMemory of [
+      { ...selection, memoryMode: "disabled" as const },
+      { ...selection, memoryPluginId: null },
+    ]) {
+      await expect(
+        operations.inspectModelOnlyRunAuthority({ selection: invalidMemory }),
+      ).rejects.toThrow("Memory binding is inconsistent");
+    }
+    await expect(
+      operations.inspectModelOnlyRunAuthority({
+        selection: {
+          ...selection,
+          unexpectedAuthorityField: "must-not-reach-Core",
+        } as unknown as ModelOnlyRunAuthorityInput,
+      }),
+    ).rejects.toThrow("selection shape is invalid");
+    expect(get).toHaveBeenCalledTimes(1);
+
+    const exact = toolAuthority("inspect", "active");
+    for (const malformed of [
+      {
+        ...exact,
+        required_grants: exact.required_grants.map((grant, index) =>
+          index === 2 ? { ...grant, unexpected: true } : grant,
+        ),
+      },
+      {
+        ...exact,
+        required_grants: exact.required_grants.map((grant, index) =>
+          index === 2
+            ? { ...grant, caller_plugin_id: "ai.branespace.agent" }
+            : grant,
+        ),
+      },
+      {
+        ...exact,
+        required_grants: [
+          exact.required_grants[0],
+          exact.required_grants[1],
+          exact.required_grants[3],
+          exact.required_grants[2],
+          exact.required_grants[4],
+          exact.required_grants[5],
+        ],
+      },
+      {
+        ...exact,
+        required_grants: exact.required_grants.slice(0, 3),
+      },
+    ]) {
+      expect(() =>
+        parseModelOnlyRunAuthority(malformed, selection, "inspect"),
+      ).toThrow(TypeError);
+    }
+
+    const disabledSelection = {
+      ...selection,
+      memoryMode: "disabled" as const,
+      memoryPluginId: null,
+      memoryRecallProviderId: null,
+      memoryObserveProviderId: null,
+      memoryScopeId: null,
+    };
+    const disabledGet = vi.fn<TrustedRouteClient["get"]>(async () =>
+      toolAuthority("inspect", "active", undefined, false),
+    );
+    const disabledPut = vi.fn<TrustedRouteClient["put"]>(async () =>
+      toolAuthority("grant", "active", undefined, false),
+    );
+    const disabledHost = createAgenticHostOperations(
+      routeClient(disabledGet, vi.fn(), disabledPut),
+    );
+    const disabledOperations = disabledHost.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-tools-memory-disabled",
+    });
+    await disabledOperations.inspectModelOnlyRunAuthority({
+      selection: disabledSelection,
+    });
+    await disabledOperations.grantModelOnlyRunAuthority({
+      selection: disabledSelection,
+    });
+    expect(disabledGet.mock.calls[0]?.[0]).toContain("memory_mode=disabled");
+    expect(disabledGet.mock.calls[0]?.[0]).not.toContain("memory_plugin_id");
+    expect(disabledPut.mock.calls[0]?.[1]?.body).toMatchObject({
+      memory_mode: "disabled",
+      memory_plugin_id: null,
+      memory_recall_provider_id: null,
+      memory_observe_provider_id: null,
+      memory_scope_id: null,
+    });
+    disabledHost.clear();
+    host.clear();
+  });
+
+  test("parses the current v4 native-tool authority contract", () => {
+    const currentSelection = toolAuthoritySelection();
+    const currentAuthority = toolAuthority("inspect", "active");
+
+    const parsedCurrent = parseModelOnlyRunAuthority(
+      currentAuthority,
+      currentSelection,
+      "inspect",
+    );
+    expect(parsedCurrent.executionProfile).toBe(TOOL_EXECUTION_PROFILE);
+    expect(
+      parsedCurrent.requiredGrants.find(
+        (grant) => grant.kind === "image_generation",
+      )?.authorityScopeSchemaId,
+    ).toBe("image.generate.authority_scope.v2");
+    expect(() =>
+      parseModelOnlyRunAuthority(
+        {
+          ...currentAuthority,
+          required_grants: currentAuthority.required_grants.map((grant) =>
+            grant.kind === "image_generation"
+              ? {
+                  ...grant,
+                  authority_scope_schema_id:
+                    "image.generate.authority_scope.v1",
+                }
+              : grant,
+          ),
+        },
+        currentSelection,
+        "inspect",
+      ),
+    ).toThrow("Exact tool-aware required grant is invalid");
   });
 
   test("classifies a lost command response as uncertain and never retries", async () => {
@@ -724,6 +1545,23 @@ describe("Agentic Core HTTP adapter", () => {
   });
 });
 
+function currentPresenterAuthority(): AgenticPresenterAuthority {
+  return {
+    currentMetadata: () => ({
+      presenterSessionId: CURRENT_PRESENTER_ID,
+      shellOrigin: "http://127.0.0.1:5173",
+      actorId: "local.node.operator",
+      authorityScope: "app_home:/tmp/branespace-dev",
+      issuedAt: "2026-08-28T08:00:00Z",
+      expiresAt: "2026-08-28T16:00:00Z",
+    }),
+    sign: vi.fn(async (unsigned) => ({
+      ...unsigned,
+      mac: `hmac-sha256:${"f".repeat(64)}`,
+    })),
+  };
+}
+
 function routeClient(
   get: TrustedRouteClient["get"],
   post: TrustedRouteClient["post"],
@@ -731,9 +1569,11 @@ function routeClient(
   remove: TrustedRouteClient["delete"] = vi.fn(),
   postBinary: TrustedRouteClient["postBinary"] = vi.fn(),
   stream?: NonNullable<TrustedRouteClient["stream"]>,
+  getBinary?: NonNullable<TrustedRouteClient["getBinary"]>,
 ): TrustedRouteClient {
   return {
     get,
+    getBinary,
     post,
     postBinary,
     put,
@@ -756,6 +1596,93 @@ function sessionSummaryResponse() {
     active_turn_state: "running",
     archived: false,
     revision: 2,
+  };
+}
+
+function sequentialPresetCatalogResponse() {
+  return {
+    family: "agent.run.composition_preset.sequential_trusted_host.v1",
+    execution_profile: "agent.run.sequential.trusted_host.v1",
+    limit: 100,
+    returned_count: 1,
+    next_after_preset_id: null,
+    default: {
+      preset_id: SEQUENTIAL_PRESET_ID,
+      preset_revision: SEQUENTIAL_PRESET_REVISION,
+      set_at: "2026-08-27T10:00:00Z",
+    },
+    presets: [
+      {
+        family: "agent.run.composition_preset.sequential_trusted_host.v1",
+        execution_profile: "agent.run.sequential.trusted_host.v1",
+        preset_id: SEQUENTIAL_PRESET_ID,
+        display_name: "Standard agent",
+        agent_provider_id: AGENT_PROVIDER,
+        agent_provider_plugin_id: "ai.branespace.agent",
+        model_provider_id: MODEL_PROVIDER,
+        model_provider_plugin_id: "ai.branespace.model",
+        model_id: MODEL_ID,
+        memory_mode: "bound",
+        memory_plugin_id: "ai.branespace.memory",
+        memory_recall_provider_id: "ai.branespace.memory.recall",
+        memory_observe_provider_id: "ai.branespace.memory.observe",
+        memory_scope_id: "default",
+        computer_resource_reference: "aaaaaaaa-0000-4000-8000-00000000000a",
+        revision: SEQUENTIAL_PRESET_REVISION,
+        status: "active",
+        created_at: "2026-08-27T10:00:00Z",
+        updated_at: "2026-08-27T10:00:00Z",
+        deleted_at: null,
+        availability: "available",
+        availability_reason: null,
+      },
+    ],
+  };
+}
+
+function computerOperationApprovalResponse() {
+  return {
+    schema_id: "agent.run.computer_operation_approval_query_result.v1",
+    schema_version: 1,
+    state: "pending",
+    approval_id: APPROVAL_ID,
+    packet: {
+      schema_id: "agent.run.computer_operation_approval_packet.v1",
+      schema_version: 1,
+      approval_plan_commitment: APPROVAL_COMMITMENT,
+      fingerprint: "aaaaaaaaaaaaaaaa",
+      plan: {
+        schema_id: "agent.run.computer_operation_approval_plan.v1",
+        schema_version: 1,
+        approval_id: APPROVAL_ID,
+        invocation_id: "baaaaaaa-0000-4000-8000-00000000000b",
+        job_id: "caaaaaaa-0000-4000-8000-00000000000c",
+        run_id: "daaaaaaa-0000-4000-8000-00000000000d",
+        delegation_id: "eaaaaaaa-0000-4000-8000-00000000000e",
+        worker_generation_id: "faaaaaaa-0000-4000-8000-00000000000f",
+        callback_ordinal: 1,
+        predicate_ordinal: 1,
+        approval_requirement: "per_operation",
+        expected_delegation_revision: 1,
+        operation_id: "1bbbbbbb-0000-4000-8000-000000000001",
+        prospective_allowance_ordinal: 1,
+        operation_request_commitment: `hmac-sha256:${"b".repeat(64)}`,
+        resource_reference: "aaaaaaaa-0000-4000-8000-00000000000a",
+        principal_class: "current_user",
+        computer_output_flow_id:
+          "computer.output_to_agent_bound_model_and_local_operator.v1",
+        presenter_session_id: ORIGINAL_PRESENTER_ID,
+        presenter_nonce: "A".repeat(43),
+        issued_at: "2026-08-27T10:00:00Z",
+        expires_at: "2026-08-27T10:05:00Z",
+        request: {
+          schema_version: 1,
+          executable: "/usr/bin/env",
+          arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+          cwd: "/tmp/branespace-work/outputs",
+        },
+      },
+    },
   };
 }
 
@@ -793,6 +1720,8 @@ function sessionTurnResponse() {
     output_message_id: null,
     output_text_blocks: [],
     output_content_error: null,
+    output_artifacts: [],
+    output_artifacts_error: null,
     agent_run_invocation_id: null,
     job_id: null,
     run_id: null,
@@ -806,6 +1735,19 @@ function sessionTurnResponse() {
     updated_at: "2026-08-22T10:00:01.000Z",
     started_at: "2026-08-22T10:00:01.000Z",
     terminal_at: null,
+  };
+}
+
+function outputArtifactResponse(position: number, displayName: string, sizeBytes: number) {
+  const ordinal = position.toString(16);
+  return {
+    position,
+    artifact_id: `brane_${ordinal.repeat(32)}`,
+    artifact_version_id: `brane_${ordinal.repeat(31)}f`,
+    content_object_id: ordinal.repeat(64),
+    display_name: displayName,
+    media_type: displayName.endsWith(".png") ? "image/png" : "text/plain",
+    size_bytes: sizeBytes,
   };
 }
 
@@ -960,11 +1902,179 @@ function modelAuthority(
         kind: "conversation_history",
         state,
         authority_scope_schema_id:
-          "agent.run.conversation_history_egress_authority_scope.v1",
+          "agent.run.conversation_context_egress_authority_scope.v2",
         authority_scope_digest: `sha256:${"3".repeat(64)}`,
       },
     ],
     conjunction_active: state === "active",
+    already_granted: false,
+    reactivated: false,
+    grant_found: operation === "revoke",
+    already_revoked: false,
+  };
+}
+
+function toolAuthoritySelection() {
+  return {
+    agentProviderId: AGENT_PROVIDER,
+    expectedAgentProviderPluginId: "ai.branespace.agent",
+    modelProviderId: MODEL_PROVIDER,
+    expectedModelProviderPluginId: "ai.branespace.model",
+    modelId: MODEL_ID,
+    executionProfile: TOOL_EXECUTION_PROFILE,
+    conversationAuthorityAgentProviderId:
+      "ai.branespace.agent.conversation",
+    expectedConversationAuthorityAgentProviderPluginId:
+      "ai.branespace.agent",
+    memoryMode: "bound",
+    memoryPluginId: "ai.branespace.memory",
+    memoryRecallProviderId: "ai.branespace.memory.recall",
+    memoryObserveProviderId: "ai.branespace.memory.observe",
+    memoryScopeId: "default",
+    imageGenerationProviderId: "ai.branespace.provider.openai.image",
+    imageGenerationProviderPluginId: "ai.branespace.provider.openai",
+    imageGenerationModelId: "gpt-image-1",
+    webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    webSearchProviderPluginId: "ai.branespace.provider.openai",
+    webSearchModelId: "gpt-5.6",
+  } as const;
+}
+
+function toolAuthority(
+  operation: "inspect" | "grant" | "revoke",
+  state: "active" | "missing" | "revoked",
+  revokedKind?:
+    | "conversation_history"
+    | "memory_retention"
+    | "memory_embedding"
+    | "image_generation"
+    | "web_search",
+  memoryBound = true,
+  executionProfile: typeof TOOL_EXECUTION_PROFILE = TOOL_EXECUTION_PROFILE,
+) {
+  const grant = (
+    kind:
+      | "leaf_model"
+      | "conversation_history"
+      | "memory_retention"
+      | "memory_embedding"
+      | "image_generation"
+      | "web_search",
+    callerPluginId: string,
+    capabilityName:
+      | "model.infer"
+      | "model.embed"
+      | "image.generate"
+      | "web.search",
+    authorityScopeSchemaId: string,
+    providerId: string,
+    providerPluginId: string,
+    modelId: string,
+    digestCharacter: string,
+  ) => ({
+    kind,
+    state:
+      revokedKind === kind
+        ? "revoked"
+        : revokedKind === undefined
+          ? state
+          : "active",
+    authority_scope_schema_id: authorityScopeSchemaId,
+    authority_scope_digest: `sha256:${digestCharacter.repeat(64)}`,
+    caller_plugin_id: callerPluginId,
+    capability_name: capabilityName,
+    risk_class: "high",
+    provider_id: providerId,
+    provider_plugin_id: providerPluginId,
+    model_id: modelId,
+    provider_class: "remote_service",
+    data_egress_class: "external_provider",
+    connection_type_id: "ai.branespace.provider.connection",
+  });
+  const grants = [
+    grant(
+      "leaf_model",
+      "ai.branespace.agent",
+      "model.infer",
+      "model.infer.authority_scope.v1",
+      MODEL_PROVIDER,
+      "ai.branespace.model",
+      MODEL_ID,
+      "2",
+    ),
+    grant(
+      "conversation_history",
+      "ai.branespace.agent",
+      "model.infer",
+      "agent.run.conversation_context_egress_authority_scope.v2",
+      MODEL_PROVIDER,
+      "ai.branespace.model",
+      MODEL_ID,
+      "3",
+    ),
+    ...(memoryBound ? [
+      grant(
+        "memory_retention",
+        "ai.branespace.memory",
+        "model.infer",
+        "model.infer.authority_scope.v1",
+        "ai.branespace.provider.openai.memory-retention",
+        "ai.branespace.provider.openai",
+        "gpt-5.6",
+        "6",
+      ),
+      grant(
+        "memory_embedding",
+        "ai.branespace.memory",
+        "model.embed",
+        "model.embed.authority_scope.v1",
+        "ai.branespace.provider.openai.embedding",
+        "ai.branespace.provider.openai",
+        "text-embedding-3-small",
+        "7",
+      ),
+    ] : []),
+    grant(
+      "image_generation",
+      "ai.branespace.agent",
+      "image.generate",
+      "image.generate.authority_scope.v2",
+      "ai.branespace.provider.openai.image",
+      "ai.branespace.provider.openai",
+      "gpt-image-1",
+      "4",
+    ),
+    grant(
+      "web_search",
+      "ai.branespace.agent",
+      "web.search",
+      "web.search.authority_scope.v1",
+      "ai.branespace.provider.openai.web_search",
+      "ai.branespace.provider.openai",
+      "gpt-5.6",
+      "5",
+    ),
+  ];
+  const conjunctionActive = grants.every((item) => item.state === "active");
+  return {
+    operation,
+    state: conjunctionActive ? "active" : state,
+    reason: `authority is ${state}`,
+    agent_provider_id: AGENT_PROVIDER,
+    agent_provider_plugin_id: "ai.branespace.agent",
+    model_provider_id: MODEL_PROVIDER,
+    model_provider_plugin_id: "ai.branespace.model",
+    model_id: MODEL_ID,
+    provider_class: "remote_service",
+    data_egress_class: "external_provider",
+    connection_type_id: "ai.branespace.provider.connection",
+    caller_plugin_id: "ai.branespace.agent",
+    capability_name: "model.infer",
+    risk_class: "high",
+    execution_profile: executionProfile,
+    binding_digest: `sha256:${"1".repeat(64)}`,
+    required_grants: grants,
+    conjunction_active: conjunctionActive,
     already_granted: false,
     reactivated: false,
     grant_found: operation === "revoke",

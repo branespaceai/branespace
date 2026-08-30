@@ -7,9 +7,16 @@ from typing import Any
 
 from branespace.app.services.connections import (
     CONNECTION_ONBOARD_COMMAND,
+    DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND,
     ConnectionCommandError,
     ConnectionOnboardingResult,
+    DefaultConnectionCredentialConfigureResult,
+    DefaultConnectionCredentialError,
+    DefaultConnectionCredentialOutcomeUnknown,
+    DefaultConnectionCredentialUnavailable,
+    configure_default_connection_credential,
     onboard_connection,
+    resolve_default_connection_credential_contract,
 )
 from branespace.app.services.connections.contract_resolution import (
     ConnectionContractResolutionError,
@@ -61,6 +68,7 @@ from .dtos import LocalHttpSecretCommandResult
 
 SECRET_COMMAND_FAILURE_CATEGORY = "secret_command"
 CONNECTION_ONBOARDING_FAILURE_CATEGORY = "connection_onboarding"
+DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY = "default_connection_credential"
 COMMAND_FAILURE_REASON = "command_failed"
 
 
@@ -199,6 +207,50 @@ def onboard_connection_from_local_http(
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
             vault=vault,
+        ),
+        clock=clock,
+    )
+
+
+def configure_default_connection_credential_from_local_http(
+    *,
+    home: Path | None,
+    authority_scope: str,
+    idempotency_key: str,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+    requirement_name: str,
+    secret_value: str,
+    vault: SecretVault,
+    actor_id: str | None = None,
+    clock: Callable[[], datetime] = utc_now,
+) -> LocalHttpSecretCommandResult:
+    source_roots = tuple(Path(root) for root in plugin_source_roots)
+    resolved, normalized_requirement = resolve_default_connection_credential_contract(
+        home=home,
+        plugin_source_roots=source_roots,
+        connection_type_id=connection_type_id,
+        requirement_name=requirement_name,
+    )
+    canonical_connection_type_id = resolved.connection_type_id
+    payload = {
+        "connection_type_id": canonical_connection_type_id,
+        "requirement_name": normalized_requirement,
+    }
+    return _run_default_connection_credential_command(
+        home=home,
+        authority_scope=authority_scope,
+        idempotency_key=idempotency_key,
+        payload=payload,
+        operation=lambda: configure_default_connection_credential(
+            home=home,
+            plugin_source_roots=source_roots,
+            connection_type_id=canonical_connection_type_id,
+            requirement_name=normalized_requirement,
+            secret_value=secret_value,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            vault=vault,
+            actor_id=actor_id,
         ),
         clock=clock,
     )
@@ -388,6 +440,102 @@ def _run_onboarding_command(
     )
 
 
+def _run_default_connection_credential_command(
+    *,
+    home: Path | None,
+    authority_scope: str,
+    idempotency_key: str,
+    payload: Mapping[str, Any],
+    operation: Callable[[], DefaultConnectionCredentialConfigureResult],
+    clock: Callable[[], datetime],
+) -> LocalHttpSecretCommandResult:
+    command_name = DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND
+    scope = _scope(command_name, authority_scope)
+    reservation = _reserve(
+        home=home,
+        scope=scope,
+        idempotency_key=idempotency_key,
+        payload=payload,
+        clock=clock,
+    )
+
+    if reservation.state in {
+        CommandIdempotencyReservationState.DUPLICATE_COMPLETED,
+        CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
+    }:
+        return _default_connection_credential_outcome_unknown_result(reservation)
+    if reservation.state is not CommandIdempotencyReservationState.RESERVED:
+        return _duplicate_or_conflict_result(
+            command_name=command_name,
+            reservation=reservation,
+        )
+
+    try:
+        operation_result = operation()
+    except DefaultConnectionCredentialOutcomeUnknown:
+        return _default_connection_credential_outcome_unknown_result(reservation)
+    except DefaultConnectionCredentialUnavailable as exc:
+        _fail_idempotency(
+            home=home,
+            expected_reservation=reservation.record,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            failure_category=DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY,
+            clock=clock,
+        )
+        raise DefaultConnectionCredentialUnavailable(str(exc)) from None
+    except DefaultConnectionCredentialError as exc:
+        _fail_idempotency(
+            home=home,
+            expected_reservation=reservation.record,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            failure_category=DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY,
+            clock=clock,
+        )
+        raise DefaultConnectionCredentialError(str(exc)) from None
+
+    try:
+        completed = _complete_idempotency(
+            home=home,
+            expected_reservation=reservation.record,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            clock=clock,
+        )
+    except CommandIdempotencyCommandError:
+        return _default_connection_credential_outcome_unknown_result(reservation)
+    return _completed_result(
+        command_name=command_name,
+        reservation=reservation,
+        record=completed,
+        secret=None,
+        onboarding=None,
+        default_credential=operation_result,
+        result_reason="default connection credential command completed.",
+    )
+
+
+def _default_connection_credential_outcome_unknown_result(
+    reservation: CommandIdempotencyReservationResult,
+) -> LocalHttpSecretCommandResult:
+    record = reservation.record
+    return LocalHttpSecretCommandResult(
+        command_name=DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        result_state="outcome_unknown",
+        result_reason="default connection credential outcome is unknown.",
+        idempotency_state=reservation.state.value,
+        idempotency_reason=reservation.reason,
+        idempotency_record_state=record.state.value if record is not None else None,
+        idempotency_failure_category=(record.failure_category if record is not None else None),
+        idempotency_failure_reason=record.failure_reason if record is not None else None,
+        secret=None,
+        onboarding=None,
+        default_credential=None,
+    )
+
+
 def _fail_idempotency(
     *,
     home: Path | None,
@@ -470,6 +618,7 @@ def _completed_result(
     secret: SecretCommandResult | None,
     onboarding: ConnectionOnboardingResult | None,
     result_reason: str,
+    default_credential: DefaultConnectionCredentialConfigureResult | None = None,
 ) -> LocalHttpSecretCommandResult:
     return LocalHttpSecretCommandResult(
         command_name=command_name,
@@ -483,4 +632,5 @@ def _completed_result(
         idempotency_failure_reason=record.failure_reason,
         secret=secret,
         onboarding=onboarding,
+        default_credential=default_credential,
     )

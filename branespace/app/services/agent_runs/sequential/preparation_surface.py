@@ -145,7 +145,7 @@ def _resolve_presenter_session(
     ):
         raise ValueError("Web presenter session context is unavailable.")
     minimum_expiry = challenge_expires + timedelta(seconds=delegation_lifetime_seconds)
-    binding = registry.resolve_session(
+    binding = registry.resolve_active_successor(
         presenter_session_id=surface.presenter_session_id,
         shell_origin=surface.shell_origin,
         actor_id=SEQUENTIAL_RUN_ACTOR_ID,
@@ -155,14 +155,23 @@ def _resolve_presenter_session(
     )
     if (
         type(binding) is not WebShellPresenterSessionBinding
-        or binding.presenter_session_id != surface.presenter_session_id
         or binding.shell_origin != surface.shell_origin
         or binding.actor_id != SEQUENTIAL_RUN_ACTOR_ID
         or binding.authority_scope != surface.authority_scope
         or binding.host_generation_id != mounted_runtime.computer_resources.host_generation_id
     ):
         raise ValueError("Web presenter session is unavailable.")
-    return binding
+    # The active binding proves current liveness only. Preserve the request
+    # selector as the owner root so later custody can follow this same chain.
+    return WebShellPresenterSessionBinding(
+        presenter_session_id=surface.presenter_session_id,
+        shell_origin=binding.shell_origin,
+        actor_id=binding.actor_id,
+        authority_scope=binding.authority_scope,
+        host_generation_id=binding.host_generation_id,
+        issued_at=binding.issued_at,
+        expires_at=binding.expires_at,
+    )
 
 
 def _web_presenter_context(

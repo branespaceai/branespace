@@ -353,14 +353,14 @@ class SequentialRunComputerResourcePreparation:
         )
         context = self._web_presenter
         if context is not None and (
-            context.registry.resolve_session(
+            context.registry.resolve_active_successor(
                 presenter_session_id=context.session.presenter_session_id,
                 shell_origin=context.shell_origin,
                 actor_id=context.session.actor_id,
                 authority_scope=context.session.authority_scope,
                 host_generation_id=context.session.host_generation_id,
             )
-            != context.session
+            is None
         ):
             raise RuntimeError("Web computer operation presenter session is unavailable.")
         presenter_session_id = None if context is None else context.session.presenter_session_id

@@ -1,4 +1,5 @@
 import type { SpatialSemanticNeighborhood } from "./spatial";
+import type { SequentialCompositionPresetList } from "./onboarding";
 
 export interface AgenticProvider {
   readonly providerId: string;
@@ -131,25 +132,100 @@ export interface ModelOnlyCompositionPresetCatalog {
 
 export type AgentSessionExecutionProfile =
   | "agent.run.single_move.conversation_history.model_only.v1"
-  | "agent.run.single_move.conversation_history.contextual.v1";
+  | "agent.run.single_move.conversation_history.contextual.v1"
+  | "agent.run.sequential.conversation_tools_trusted_host.v2"
+  | "agent.run.sequential.conversation_contextual_tools_trusted_host.v2"
+  | "agent.run.sequential.conversation_tools_trusted_host.v3"
+  | "agent.run.sequential.conversation_contextual_tools_trusted_host.v3"
+  | "agent.run.sequential.conversation_tools_trusted_host.v4"
+  | "agent.run.sequential.conversation_contextual_tools_trusted_host.v4"
+  | "agent.run.sequential.conversation_contextual_tools_trusted_host.v5";
 
-export interface ModelOnlyRunAuthorityInput {
+interface ModelOnlyRunAuthorityInputBase {
   readonly agentProviderId: string;
   readonly expectedAgentProviderPluginId: string;
   readonly modelProviderId: string;
   readonly expectedModelProviderPluginId: string;
   readonly modelId: string;
-  readonly executionProfile: AgentSessionExecutionProfile;
 }
 
-export interface ModelOnlyRunAuthorityGrant {
-  readonly kind: "leaf_model" | "conversation_history";
+export interface LegacyModelOnlyRunAuthorityInput
+  extends ModelOnlyRunAuthorityInputBase {
+  readonly executionProfile:
+    | "agent.run.single_move.conversation_history.model_only.v1"
+    | "agent.run.single_move.conversation_history.contextual.v1";
+}
+
+export interface ToolAwareRunAuthorityInput
+  extends ModelOnlyRunAuthorityInputBase {
+  readonly executionProfile:
+    | "agent.run.sequential.conversation_tools_trusted_host.v4"
+    | "agent.run.sequential.conversation_contextual_tools_trusted_host.v5";
+  readonly conversationAuthorityAgentProviderId: string;
+  readonly expectedConversationAuthorityAgentProviderPluginId: string;
+  readonly memoryMode: "disabled" | "bound";
+  readonly memoryPluginId: string | null;
+  readonly memoryRecallProviderId: string | null;
+  readonly memoryObserveProviderId: string | null;
+  readonly memoryScopeId: string | null;
+  readonly imageGenerationProviderId: string | null;
+  readonly imageGenerationProviderPluginId: string | null;
+  readonly imageGenerationModelId: string | null;
+  readonly webSearchProviderId: string | null;
+  readonly webSearchProviderPluginId: string | null;
+  readonly webSearchModelId: string | null;
+}
+
+export type ModelOnlyRunAuthorityInput =
+  | LegacyModelOnlyRunAuthorityInput
+  | ToolAwareRunAuthorityInput;
+
+export type AgentRunAuthorityGrantKind =
+  | "leaf_model"
+  | "conversation_history"
+  | "memory_retention"
+  | "memory_embedding"
+  | "image_generation"
+  | "web_search";
+
+interface ModelOnlyRunAuthorityGrantBase {
+  readonly kind: AgentRunAuthorityGrantKind;
   readonly state: "active" | "missing" | "revoked";
   readonly authorityScopeSchemaId:
     | "model.infer.authority_scope.v1"
-    | "agent.run.conversation_history_egress_authority_scope.v1";
+    | "model.embed.authority_scope.v1"
+    | "agent.run.conversation_context_egress_authority_scope.v2"
+    | "image.generate.authority_scope.v1"
+    | "image.generate.authority_scope.v2"
+    | "web.search.authority_scope.v1";
   readonly authorityScopeDigest: string;
 }
+
+export interface LegacyModelOnlyRunAuthorityGrant
+  extends ModelOnlyRunAuthorityGrantBase {
+  readonly kind: "leaf_model" | "conversation_history";
+}
+
+export interface ToolAwareRunAuthorityGrant
+  extends ModelOnlyRunAuthorityGrantBase {
+  readonly callerPluginId: string;
+  readonly capabilityName:
+    | "model.infer"
+    | "model.embed"
+    | "image.generate"
+    | "web.search";
+  readonly riskClass: "high";
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly modelId: string;
+  readonly providerClass: string;
+  readonly dataEgressClass: string;
+  readonly connectionTypeId: string | null;
+}
+
+export type ModelOnlyRunAuthorityGrant =
+  | LegacyModelOnlyRunAuthorityGrant
+  | ToolAwareRunAuthorityGrant;
 
 export interface ModelOnlyRunAuthority {
   readonly operation: "inspect" | "grant" | "revoke";
@@ -290,6 +366,8 @@ export interface AgentSessionTurn {
   readonly outputMessageId: string | null;
   readonly outputTextBlocks: readonly string[];
   readonly outputContentError: string | null;
+  readonly outputArtifacts: readonly AgentSessionOutputArtifact[];
+  readonly outputArtifactsError: string | null;
   readonly agentRunInvocationId: string | null;
   readonly jobId: string | null;
   readonly runId: string | null;
@@ -303,6 +381,12 @@ export interface AgentSessionTurn {
   readonly updatedAt: string;
   readonly startedAt: string | null;
   readonly terminalAt: string | null;
+}
+
+export interface AgentSessionOutputArtifact extends ImportedLocalArtifact {
+  readonly position: number;
+  readonly sessionId: string;
+  readonly turnId: string;
 }
 
 export interface AgentSessionCatalog {
@@ -342,9 +426,48 @@ export interface AgentSessionMutationOutcome {
   readonly duplicate: boolean;
 }
 
+export interface AgentSessionDeletionOutcome {
+  readonly sessionId: string;
+  readonly deleted: true;
+  readonly duplicate: boolean;
+  readonly contentCleanupPending: boolean;
+}
+
 export interface AgentSessionTurnCancellationOutcome {
   readonly turn: AgentSessionTurn;
   readonly duplicate: boolean;
+}
+
+export interface AgentSessionComputerOperationApproval {
+  readonly approvalId: string;
+  readonly executable: string;
+  readonly arguments: readonly string[];
+  readonly cwd: string;
+  readonly resourceReference: string;
+  readonly principalClass: "current_user";
+  readonly fingerprint: string;
+  readonly expiresAt: string;
+}
+
+export type AgentSessionComputerOperationApprovalQuery =
+  | {
+      readonly state: "pending";
+      readonly operation: AgentSessionComputerOperationApproval;
+    }
+  | {
+      readonly state: "none" | "unavailable" | "outcome_unknown";
+      readonly operation: null;
+    };
+
+export interface AgentSessionComputerOperationDecisionOutcome {
+  readonly approvalId: string;
+  readonly state:
+    | "approved"
+    | "denied"
+    | "expired"
+    | "already_decided"
+    | "unavailable"
+    | "outcome_unknown";
 }
 
 export type AgentSessionActivityKind =
@@ -422,6 +545,10 @@ export interface AgentSessionWorkspaceOperations {
     sessionId: string;
     signal?: AbortSignal;
   }): Promise<AgentSessionMutationOutcome>;
+  deleteAgentSessionPermanently(options: {
+    sessionId: string;
+    signal?: AbortSignal;
+  }): Promise<AgentSessionDeletionOutcome>;
 }
 
 export interface AgenticViewOperations {
@@ -432,6 +559,9 @@ export interface AgenticViewOperations {
   listModelOnlyCompositionPresets(options?: {
     signal?: AbortSignal;
   }): Promise<ModelOnlyCompositionPresetCatalog>;
+  listSequentialCompositionPresets?(options?: {
+    signal?: AbortSignal;
+  }): Promise<SequentialCompositionPresetList>;
   inspectModelOnlyRunAuthority(options: {
     selection: ModelOnlyRunAuthorityInput;
     signal?: AbortSignal;
@@ -442,6 +572,7 @@ export interface AgenticViewOperations {
   }): Promise<ModelOnlyRunAuthority>;
   revokeModelOnlyRunAuthority(options: {
     selection: ModelOnlyRunAuthorityInput;
+    grantKind?: AgentRunAuthorityGrantKind;
     signal?: AbortSignal;
   }): Promise<ModelOnlyRunAuthority>;
   listModelOptions(
@@ -482,16 +613,36 @@ export interface AgenticViewOperations {
     turnId: string;
     signal?: AbortSignal;
   }): Promise<AgentSessionTurn>;
+  getAgentSessionArtifactContent?(options: {
+    sessionId: string;
+    turnId: string;
+    artifact: ImportedLocalArtifact;
+    signal?: AbortSignal;
+  }): Promise<Blob>;
   submitAgentSessionTurn?(options: {
     sessionId: string;
     presetId: string;
     presetRevision: string;
+    sequentialPresetId?: string;
+    sequentialPresetRevision?: string;
     modelId?: string;
     goalTextBlocks: readonly string[];
     attachments?: readonly ImportedLocalArtifact[];
     attachmentEgressConfirmed?: boolean;
     signal?: AbortSignal;
   }): Promise<AgentSessionTurnSubmissionOutcome>;
+  getAgentSessionComputerOperationApproval?(options: {
+    sessionId: string;
+    turnId: string;
+    signal?: AbortSignal;
+  }): Promise<AgentSessionComputerOperationApprovalQuery>;
+  decideAgentSessionComputerOperation?(options: {
+    sessionId: string;
+    turnId: string;
+    approvalId: string;
+    decision: "approve" | "deny";
+    signal?: AbortSignal;
+  }): Promise<AgentSessionComputerOperationDecisionOutcome>;
   renameAgentSession?(options: {
     sessionId: string;
     title: string;
@@ -505,6 +656,10 @@ export interface AgenticViewOperations {
     sessionId: string;
     signal?: AbortSignal;
   }): Promise<AgentSessionMutationOutcome>;
+  deleteAgentSessionPermanently?(options: {
+    sessionId: string;
+    signal?: AbortSignal;
+  }): Promise<AgentSessionDeletionOutcome>;
   cancelAgentSessionTurn?(options: {
     sessionId: string;
     turnId: string;

@@ -18,6 +18,7 @@ from .corpus_revision import (
 )
 from .dtos import (
     AgentSessionCreateResult,
+    AgentSessionDeletionResult,
     AgentSessionMutationResult,
     AgentSessionRecoveryResult,
     AgentSessionSummary,
@@ -40,6 +41,7 @@ __all__ = [
     "AgentSessionBusy",
     "AgentSessionConflict",
     "AgentSessionCreateResult",
+    "AgentSessionDeletionResult",
     "AgentSessionMutationResult",
     "AgentSessionError",
     "AgentSessionNotFound",

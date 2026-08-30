@@ -212,6 +212,7 @@
 .product-toolbar-tabs .workspace-tabs {
   align-items: center;
   width: 100%;
+  min-width: 0;
   gap: 6px;
   max-width: 100%;
   overflow: visible;
@@ -222,6 +223,7 @@
 
 .product-toolbar-tabs .workspace-tab-list {
   min-width: 0;
+  flex: 1 1 0;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
@@ -257,18 +259,20 @@
   font-size: 0.75rem;
 }
 
-.product-toolbar-tabs .workspace-tab-menu__summary {
+.product-toolbar-tabs .workspace-tab-menu .entity-card-menu__trigger {
   min-width: 30px;
   padding: 0 3px 0 8px;
   border-radius: 10px 0 0 10px;
   font-size: 0.68rem;
 }
 
-.product-toolbar-tabs .workspace-tab-menu__items {
-  position: fixed;
-  top: var(--workspace-tab-menu-top, 48px);
-  left: var(--workspace-tab-menu-left, 8px);
-  z-index: 240;
+.product-toolbar-tabs .workspace-tab-scroll {
+  width: 28px;
+  min-width: 28px;
+  min-height: 34px;
+  color: var(--shell-text);
+  border-color: var(--shell-border);
+  background: var(--shell-control-bg);
 }
 
 .product-toolbar-tabs .workspace-view-menu--toolbar {
@@ -280,7 +284,7 @@
   min-height: 36px;
   padding: 0 11px;
   border-color: rgba(123, 194, 211, 0.18);
-  color: #d7e6ee;
+  color: var(--shell-text);
   background: rgba(10, 24, 34, 0.62);
   font-size: 0.74rem;
 }

@@ -26,6 +26,7 @@ from branespace.surfaces.http.features.computer_executions.contracts import (
     ComputerExecutionEndpoint,
 )
 from branespace.surfaces.http.features.connections.contracts import ConnectionCommand
+from branespace.surfaces.http.features.domain_records.contracts import DomainRecordEndpoint
 from branespace.surfaces.http.features.local_access.contracts import (
     LocalHttpCommandAuthorityVerifier,
     ShellAuthorityHandoffCommand,
@@ -33,6 +34,7 @@ from branespace.surfaces.http.features.local_access.contracts import (
     WebShellPresenterBootstrapCommand,
 )
 from branespace.surfaces.http.features.memory.contracts import MemoryRevectorizationEndpoint
+from branespace.surfaces.http.features.memory.manager_contracts import MemoryManagerEndpoint
 from branespace.surfaces.http.features.model_embedding_target_presets.contracts import (
     ModelEmbeddingTargetPresetEndpoint,
 )
@@ -64,12 +66,16 @@ from branespace.surfaces.http.features.plugin_registry_sources.contracts import 
     PluginRegistrySourceEndpoint,
 )
 from branespace.surfaces.http.features.plugin_runtime.contracts import PluginRuntimeInspectionReader
+from branespace.surfaces.http.features.plugin_views.contracts import PluginViewEndpoint
 from branespace.surfaces.http.features.secrets.contracts import SecretCommand
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpoint,
 )
 from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEndpoint,
+)
+from branespace.surfaces.http.features.spatial_semantic_record_neighborhoods.contracts import (
+    SpatialSemanticRecordNeighborhoodEndpoint,
 )
 from branespace.surfaces.http.features.substrate_inspection.contracts import (
     BraneRegistryReader,
@@ -118,8 +124,10 @@ class HttpServices:
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
     connection_command: ConnectionCommand | None = None
     computer_execution_endpoint: ComputerExecutionEndpoint | None = None
+    domain_record_endpoint: DomainRecordEndpoint | None = None
     event_ledger_reader: EventLedgerReader | None = None
     memory_aware_agent_run_command: MemoryAwareAgentRunCommand | None = None
+    memory_manager_endpoint: MemoryManagerEndpoint | None = None
     memory_revectorization_endpoint: MemoryRevectorizationEndpoint | None = None
     model_embedding_target_preset_endpoint: ModelEmbeddingTargetPresetEndpoint | None = None
     model_provider_options_reader: ModelProviderOptionsReader | None = None
@@ -140,6 +148,7 @@ class HttpServices:
     plugin_preflight_reader: PluginPreflightReader | None = None
     plugin_registry_source_endpoint: PluginRegistrySourceEndpoint | None = None
     plugin_runtime_inspection_reader: PluginRuntimeInspectionReader | None = None
+    plugin_view_endpoint: PluginViewEndpoint | None = None
     relation_registry_reader: RelationRegistryReader | None = None
     runtime_job_reader: RuntimeJobReader | None = None
     runtime_move_reader: RuntimeMoveReader | None = None
@@ -151,6 +160,9 @@ class HttpServices:
     sequential_agent_runs_http_endpoint: SequentialAgentRunsHttpEndpoint | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     spatial_semantic_neighborhood_endpoint: SpatialSemanticNeighborhoodEndpoint | None = None
+    spatial_semantic_record_neighborhood_endpoint: (
+        SpatialSemanticRecordNeighborhoodEndpoint | None
+    ) = None
     shell_authority_handoff_command: ShellAuthorityHandoffCommand | None = None
     shell_session_reattachment_command: ShellSessionReattachmentCommand | None = None
     web_shell_presenter_bootstrap_command: WebShellPresenterBootstrapCommand | None = None

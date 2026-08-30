@@ -96,10 +96,26 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     clearErrors();
   }
 
+  function preferredAgentProvider(family: RunFamily) {
+    const providers = controller.agenticProviders()?.agentProviders ?? [];
+    const catalog =
+      family === "sequential"
+        ? controller.sequentialPresets()
+        : controller.compositionPresets();
+    const preferredPreset =
+      catalog?.presets.find(
+        (preset) => preset.presetId === catalog.defaultPresetId,
+      ) ?? catalog?.presets[0];
+    const knownProvider = providers.find(
+      (provider) => provider.providerId === preferredPreset?.agentProviderId,
+    );
+    return knownProvider ?? (family === "model-only" ? providers[0] : undefined);
+  }
+
   function prepareFamily(family: RunFamily) {
     controller.setRunFamily(family);
     const providers = controller.agenticProviders();
-    const agent = providers?.agentProviders[0];
+    const agent = preferredAgentProvider(family);
     const model = providers?.modelProviders[0];
     controller.setAgentProviderId(agent?.providerId ?? "");
     controller.setModelProviderId(model?.providerId ?? "");
@@ -125,6 +141,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   }
 
   function openEdit(profile: RunProfile, event?: MouseEvent) {
+    if (nativeToolBindingsAreManaged(profile)) return;
     rememberOrigin(event);
     clearErrors();
     controller.setRunFamily(profile.family);
@@ -161,6 +178,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   async function submitEditor() {
     const state = editor();
     if (state === undefined) return;
+    if (state.mode === "edit" && nativeToolBindingsAreManaged(state.profile)) {
+      return;
+    }
     const family = editorFamily(state);
     const succeeded =
       state.mode === "create"
@@ -234,6 +254,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   aria-describedby={descriptionId}
                   disabled={
                     props.operations === undefined ||
+                    controller.providersLoading() ||
+                    controller.presetsLoading() ||
                     controller.busyPresetId() !== undefined
                   }
                   onClick={(event) => openCreate("model-only", event)}
@@ -247,7 +269,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
       </Show>
 
       <section
-        class="profile-agenda-panel profile-inventory"
+        class="profile-inventory"
         aria-label="Run profiles"
       >
 
@@ -264,14 +286,23 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
       <Show
         when={profiles().length > 0}
         fallback={
-          <div class="profile-inventory__empty">
-            <strong>No run profiles yet</strong>
-            <p>Create a quick single-step or autonomous workspace profile.</p>
-          </div>
+          <Show when={!controller.presetsLoading()}>
+            <div class="profile-inventory__empty">
+              <strong>No run profiles yet</strong>
+              <p>Create a quick single-step or autonomous workspace profile.</p>
+            </div>
+          </Show>
         }
       >
-        <div class="profile-inventory__scroll">
-          <table class="profile-inventory__table" aria-label="Run profiles">
+        <div
+          class="system-inventory__scroll profile-inventory__scroll"
+          aria-label="Run profiles table"
+          tabIndex={0}
+        >
+          <table
+            class="system-inventory__table profile-inventory__table"
+            aria-label="Run profiles"
+          >
             <thead>
               <tr>
                 <th scope="col">Profile</th>
@@ -458,6 +489,12 @@ function RunProfileRow(props: {
             {" + Memory + computer"}
           </Show>
         </span>
+        <Show when={nativeToolBindingsAreManaged(profile())}>
+          <span class="profile-inventory__secondary">
+            Native-tool bindings are read-only here and are managed by
+            onboarding and runtime compatibility.
+          </span>
+        </Show>
       </td>
       <td>
         <span
@@ -488,15 +525,17 @@ function RunProfileRow(props: {
           >
             Details
           </button>
-          <button
-            type="button"
-            class="system-action system-action--quiet"
-            aria-label={`Edit ${profile().preset.displayName}`}
-            disabled={!props.mutable || props.busy}
-            onClick={props.onEdit}
-          >
-            Edit
-          </button>
+          <Show when={!nativeToolBindingsAreManaged(profile())}>
+            <button
+              type="button"
+              class="system-action system-action--quiet"
+              aria-label={`Edit ${profile().preset.displayName}`}
+              disabled={!props.mutable || props.busy}
+              onClick={props.onEdit}
+            >
+              Edit
+            </button>
+          </Show>
           <button
             type="button"
             class="system-action system-action--quiet"
@@ -555,6 +594,12 @@ function ProfileDetails(props: { readonly profile: RunProfile }) {
           <p class="system-callout system-callout--warning">{reason()}</p>
         )}
       </Show>
+      <Show when={nativeToolBindingsAreManaged(props.profile)}>
+        <p class="system-callout">
+          Native-tool bindings are read-only here and are managed by onboarding
+          and runtime compatibility.
+        </p>
+      </Show>
       <details class="profile-technical-details">
         <summary>Technical identifiers</summary>
         <dl>
@@ -567,6 +612,18 @@ function ProfileDetails(props: { readonly profile: RunProfile }) {
         </dl>
       </details>
     </div>
+  );
+}
+
+function nativeToolBindingsAreManaged(profile: RunProfile): boolean {
+  return (
+    profile.family === "sequential" &&
+    (profile.preset.family ===
+      "agent.run.composition_preset.sequential_trusted_host.v2" ||
+      profile.preset.family ===
+        "agent.run.composition_preset.sequential_trusted_host.v3" ||
+      profile.preset.family ===
+        "agent.run.composition_preset.sequential_trusted_host.v4")
   );
 }
 

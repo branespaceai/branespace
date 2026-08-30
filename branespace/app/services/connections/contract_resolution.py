@@ -50,6 +50,10 @@ class ConnectionContractResolutionError(ValueError):
     """Raised when an activated connection type contract cannot be used."""
 
 
+class ConnectionContractResolutionUnavailable(ConnectionContractResolutionError):
+    """Raised when activated connection contracts cannot be read safely."""
+
+
 OBJECT_SCHEMA_KEYWORDS = frozenset({"type", "additionalProperties", "properties", "required"})
 PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"})
 SUPPORTED_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "object"})
@@ -63,6 +67,7 @@ class ResolvedConnectionType:
     settings_schema: Mapping[str, Any]
     required_secret_names: frozenset[str]
     allowed_secret_names: frozenset[str]
+    display_name: str | None = None
 
 
 def resolve_activated_connection_type(
@@ -101,8 +106,10 @@ def resolve_activated_connection_type(
         PluginLifecycleValidationError,
         KeyError,
         TypeError,
-    ) as exc:
-        raise ConnectionContractResolutionError(str(exc)) from exc
+    ):
+        raise ConnectionContractResolutionUnavailable(
+            "activated connection type contracts are unavailable."
+        ) from None
 
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle_records,
@@ -141,6 +148,7 @@ def resolve_activated_connection_type(
         settings_schema=match.settings_schema,
         required_secret_names=required_secret_names,
         allowed_secret_names=allowed_secret_names,
+        display_name=match.display_name,
     )
 
 

@@ -156,6 +156,51 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         self.assertNotIn("current question", repr(result))
         self.assertNotIn("scoped:", repr(result))
 
+    def test_whitespace_only_history_is_preserved_through_context_model_invocation(
+        self,
+    ) -> None:
+        history_text = " \n\t "
+        current_text = "current question"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                text=history_text,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = run_context_bound_conversation_model_turn(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                conversation_id=created.conversation_id,
+                input_text=current_text,
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                provider_id=SCOPED_MODEL_PROVIDER_ID,
+                model_id="deterministic.echo",
+                message_limit=5,
+                text_character_budget=200,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                reveal_output=True,
+            )
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        expected_output = f"scoped: {history_text} {current_text}"
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.selected_context_message_ids, (created.message_id,))
+        self.assertEqual(result.output_text_blocks, (expected_output,))
+        self.assertEqual(
+            message_text_blocks(window),
+            (history_text, current_text, expected_output),
+        )
+
     def test_empty_selected_context_fails_before_submitted_message_append(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))

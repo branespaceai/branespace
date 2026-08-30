@@ -1,0 +1,122 @@
+import { webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { createTrustedShellSession } from "./trustedShellSession";
+
+const ACTIVE_AT = "2026-08-02T10:00:00Z";
+const EXPIRES_AT = "2026-08-02T10:00:05Z";
+
+let originalCrypto: Crypto;
+
+describe("trusted Web Shell session expiry", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(ACTIVE_AT));
+    originalCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: webcrypto,
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: originalCrypto,
+    });
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  test("retires presenter authority at its absolute expiry and notifies listeners once", async () => {
+    const session = await trustedSession(vi.fn<typeof fetch>());
+    const first = vi.fn();
+    const second = vi.fn();
+    session.subscribeInvalidation(first);
+    session.subscribeInvalidation(second);
+
+    expect(session.isActive()).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(session.isActive()).toBe(false);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+
+    session.invalidate();
+    await vi.runAllTimersAsync();
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  test("fails closed before dispatch when a suspended page observes expiry late", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const session = await trustedSession(fetchImpl);
+    const invalidated = vi.fn();
+    session.subscribeInvalidation(invalidated);
+
+    // Moving the wall clock does not run the scheduled timer. This represents
+    // a suspended tab or sleeping computer whose timer resumes late.
+    vi.setSystemTime(new Date("2026-08-02T10:00:06Z"));
+
+    await expect(
+      session.commands.sessionWorkspace.createAgentSession(),
+    ).rejects.toThrow("Command authority unavailable.");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(session.isActive()).toBe(false);
+    expect(invalidated).toHaveBeenCalledOnce();
+
+    await vi.runAllTimersAsync();
+    expect(invalidated).toHaveBeenCalledOnce();
+  });
+
+  test("exposes only the exact Memory manager operations over retained authority", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({ schema_version: 1, items: [] }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+    const session = await trustedSession(fetchImpl);
+
+    await expect(
+      session.commands.queryMemoryItems({ limit: 50, search: "local" }),
+    ).resolves.toEqual({ schemaVersion: 1, items: [] });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/api/v1/memory/items/query");
+    expect(String(url)).not.toContain("local");
+    expect(init?.headers).toMatchObject({
+      Authorization: "Bearer opaque-authority-token",
+    });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      limit: 50,
+      search: "local",
+    });
+  });
+});
+
+async function trustedSession(fetchImpl: typeof fetch) {
+  const presenterKey = (await webcrypto.subtle.importKey(
+    "raw",
+    new Uint8Array(32),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )) as unknown as CryptoKey;
+  return createTrustedShellSession(
+    "opaque-authority-token",
+    {
+      presenterSessionId: "2aaaaaaa-0000-4000-8000-000000000002",
+      shellOrigin: "http://127.0.0.1:5173",
+      actorId: "local.node.operator",
+      authorityScope: "app_home:/tmp/brane-home",
+      issuedAt: ACTIVE_AT,
+      expiresAt: EXPIRES_AT,
+    },
+    presenterKey,
+    { fetchImpl },
+  );
+}

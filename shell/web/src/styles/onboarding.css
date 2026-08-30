@@ -3,12 +3,12 @@
   --system-panel: var(--shell-panel, #0a151e);
   --system-panel-strong: var(--shell-panel-subtle, #10202a);
   --system-border: var(--shell-border, rgba(135, 190, 210, 0.16));
-  --system-text: var(--shell-text, #edf7ff);
-  --system-muted: var(--shell-muted, #8ca5b4);
-  --system-cyan: var(--shell-accent);
-  --system-green: var(--shell-pass, #70d7aa);
-  --system-amber: var(--shell-warn, #f0bd6c);
-  --system-red: var(--shell-fail, #ff9b92);
+  --system-text: var(--shell-text);
+  --system-muted: var(--shell-muted);
+  --system-cyan: var(--shell-link);
+  --system-green: var(--shell-pass);
+  --system-amber: var(--shell-warn);
+  --system-red: var(--shell-fail);
   position: fixed;
   inset: 0;
   width: min(1040px, calc(100vw - 32px));
@@ -252,6 +252,19 @@
   overflow: auto;
   padding: 1.35rem clamp(1rem, 3vw, 2rem) 1.5rem;
   scrollbar-color: color-mix(in srgb, var(--shell-accent) 25%, transparent) transparent;
+}
+
+.onboarding__activity {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  width: min(100%, 760px);
+  margin: 0 auto 0.85rem;
+  padding: 0.58rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--shell-accent) 28%, var(--shell-border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--shell-panel) 94%, transparent);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--shell-panel) 34%, transparent);
 }
 
 .onboarding__panel {
@@ -895,13 +908,13 @@
 /* The modal owns an explicit, complete token bridge instead of depending on
  * variables scoped to the separate System Settings surface. */
 .product-shell[data-theme="light"] .onboarding {
-  --system-cyan: var(--shell-accent);
+  --system-cyan: var(--shell-link);
   --system-green: var(--shell-pass);
   --system-amber: var(--shell-warn);
   --system-red: var(--shell-fail);
 }
 
-.product-shell[data-theme="light"] .onboarding .system-action,
+.product-shell[data-theme="light"] .onboarding .system-action:not(.system-action--danger),
 .product-shell[data-theme="light"] .onboarding .shell-button--primary {
   color: var(--shell-on-accent);
   border-color: transparent;

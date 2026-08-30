@@ -23,6 +23,17 @@ Amended by ADR-139 on 2026-08-24 to admit the single closed
 provider-independent `CapabilityProviderFailure` alternate outcome while
 keeping all provider-protocol classification and raw diagnostics plugin-local.
 
+Amended by ADR-148 on 2026-08-29 to permit the official OpenAI plugin to
+register distinct `image.generate.v1` and `web.search.v1` providers with their
+own handlers, sidecars, authority descriptors, and exact compatibility. Any
+provider-native multi-output protocol remains plugin-local and never widens
+the text-inference handler.
+
+ADR-148's 2026-08-29 in-place correction preserves the immutable image v1
+provider release and requires a new provider release to register current
+`image.generate.v2`. Its provider-local request fixes image dimensions at 1024
+by 1024 pixels; Core's provider-neutral request gains no dimension field.
+
 ## Context
 
 The public `model.infer` contract, connection/vault boundary, exact model

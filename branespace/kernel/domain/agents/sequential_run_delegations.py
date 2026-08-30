@@ -12,7 +12,7 @@ from typing import Any
 from uuid import RFC_4122, UUID
 
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -474,11 +474,8 @@ def validate_sequential_run_delegation_scope(payload: Any) -> Mapping[str, Any]:
     if exact["command_origin"] not in {"local.cli", "local.http"}:
         raise SequentialRunDelegationValidationError("command_origin is unsupported.")
     _require_text("authority_scope", exact["authority_scope"])
-    _require_literal(
-        "execution_profile",
-        exact["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    )
+    if exact["execution_profile"] not in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
+        raise SequentialRunDelegationValidationError("execution_profile is unsupported.")
     for field_name in (
         "agent_binding_digest",
         "computer_binding_digest",

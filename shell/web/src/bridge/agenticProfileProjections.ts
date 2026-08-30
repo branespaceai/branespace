@@ -1,4 +1,5 @@
 import type {
+  AgentRunAuthorityGrantKind,
   AgentSessionExecutionProfile,
   ModelOnlyCompositionPreset,
   ModelOnlyCompositionPresetCatalog,
@@ -22,13 +23,24 @@ const PRESET_ID = /^preset_[0-9a-f]{32}$/;
 const REVISION = /^rev_[0-9a-f]{32}$/;
 const MODEL_ONLY_PROFILE = "agent.run.single_move.model_only.v1";
 const MODEL_INFER_CAPABILITY = "model.infer";
+const MODEL_EMBED_CAPABILITY = "model.embed";
 const SESSION_HISTORY_MODEL_ONLY_PROFILE =
   "agent.run.single_move.conversation_history.model_only.v1";
 const SESSION_HISTORY_CONTEXTUAL_PROFILE =
   "agent.run.single_move.conversation_history.contextual.v1";
+const SEQUENTIAL_TOOLS_PROFILE =
+  "agent.run.sequential.conversation_tools_trusted_host.v4";
+const SEQUENTIAL_CONTEXTUAL_TOOLS_PROFILE =
+  "agent.run.sequential.conversation_contextual_tools_trusted_host.v5";
 const MODEL_AUTHORITY_SCOPE_SCHEMA_ID = "model.infer.authority_scope.v1";
+const MODEL_EMBED_AUTHORITY_SCOPE_SCHEMA_ID = "model.embed.authority_scope.v1";
 const HISTORY_AUTHORITY_SCOPE_SCHEMA_ID =
-  "agent.run.conversation_history_egress_authority_scope.v1";
+  "agent.run.conversation_context_egress_authority_scope.v2";
+const IMAGE_GENERATION_CAPABILITY = "image.generate";
+const WEB_SEARCH_CAPABILITY = "web.search";
+const IMAGE_GENERATION_AUTHORITY_SCOPE_SCHEMA_ID_V2 =
+  "image.generate.authority_scope.v2";
+const WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID = "web.search.authority_scope.v1";
 
 export function parseCompositionPresetCatalog(
   value: unknown,
@@ -154,13 +166,9 @@ export function parseModelOnlyRunAuthority(
     record.required_grants,
     "Exact model authorization grants",
   );
-  if (requiredGrantValues.length !== 2) {
-    throw new TypeError("Exact model authorization grants are incomplete.");
-  }
-  const requiredGrants = [
-    parseRequiredGrant(requiredGrantValues[0], "leaf_model"),
-    parseRequiredGrant(requiredGrantValues[1], "conversation_history"),
-  ] as const;
+  const requiredGrants = isToolAuthoritySelection(selection)
+    ? parseToolAwareRequiredGrants(requiredGrantValues, selection)
+    : parseLegacyRequiredGrants(requiredGrantValues);
   const conjunctionActive = requireBoolean(
     record.conjunction_active,
     "Exact model authorization conjunction",
@@ -218,7 +226,10 @@ export function parseModelOnlyRunAuthority(
 export function validateAuthoritySelection(
   selection: ModelOnlyRunAuthorityInput,
 ): ModelOnlyRunAuthorityInput {
-  return {
+  const executionProfile = requireAgentSessionExecutionProfile(
+    selection.executionProfile,
+  );
+  const common = {
     agentProviderId: requireIdentity(
       selection.agentProviderId,
       "Agent provider identity",
@@ -236,16 +247,77 @@ export function validateAuthoritySelection(
       "Model provider plugin identity",
     ),
     modelId: requireString(selection.modelId, 1, 255, "Model identity"),
-    executionProfile: requireAgentSessionExecutionProfile(
-      selection.executionProfile,
-    ),
+  };
+  if (!isToolExecutionProfile(executionProfile)) {
+    requireExactSelectionKeys(selection, [
+      "agentProviderId",
+      "expectedAgentProviderPluginId",
+      "modelProviderId",
+      "expectedModelProviderPluginId",
+      "modelId",
+      "executionProfile",
+    ]);
+    return { ...common, executionProfile };
+  }
+  requireExactSelectionKeys(selection, [
+    "agentProviderId",
+    "expectedAgentProviderPluginId",
+    "modelProviderId",
+    "expectedModelProviderPluginId",
+    "modelId",
+    "executionProfile",
+    "conversationAuthorityAgentProviderId",
+    "expectedConversationAuthorityAgentProviderPluginId",
+    "memoryMode",
+    "memoryPluginId",
+    "memoryRecallProviderId",
+    "memoryObserveProviderId",
+    "memoryScopeId",
+    "imageGenerationProviderId",
+    "imageGenerationProviderPluginId",
+    "imageGenerationModelId",
+    "webSearchProviderId",
+    "webSearchProviderPluginId",
+    "webSearchModelId",
+  ]);
+  const source = selection as unknown as Record<string, unknown>;
+  const conversationAuthorityAgentProviderId = requireIdentity(
+    source.conversationAuthorityAgentProviderId,
+    "Conversation-authority Agent provider identity",
+  );
+  const expectedConversationAuthorityAgentProviderPluginId = requireIdentity(
+    source.expectedConversationAuthorityAgentProviderPluginId,
+    "Conversation-authority Agent provider plugin identity",
+  );
+  const memory = validateMemorySelection(source);
+  const imageGeneration = validateNullableProviderTriple(
+    source,
+    "imageGeneration",
+  );
+  const webSearch = validateNullableProviderTriple(source, "webSearch");
+  return {
+    ...common,
+    executionProfile,
+    conversationAuthorityAgentProviderId,
+    expectedConversationAuthorityAgentProviderPluginId,
+    memoryMode: memory.mode,
+    memoryPluginId: memory.pluginId,
+    memoryRecallProviderId: memory.recallProviderId,
+    memoryObserveProviderId: memory.observeProviderId,
+    memoryScopeId: memory.scopeId,
+    imageGenerationProviderId: imageGeneration.providerId,
+    imageGenerationProviderPluginId: imageGeneration.providerPluginId,
+    imageGenerationModelId: imageGeneration.modelId,
+    webSearchProviderId: webSearch.providerId,
+    webSearchProviderPluginId: webSearch.providerPluginId,
+    webSearchModelId: webSearch.modelId,
   };
 }
 
 export function authorityRequestBody(
   selection: ModelOnlyRunAuthorityInput,
-): Record<string, string> {
-  return {
+): Record<string, string | null> {
+  const common = {
     agent_provider_id: selection.agentProviderId,
     expected_agent_provider_plugin_id: selection.expectedAgentProviderPluginId,
     model_provider_id: selection.modelProviderId,
@@ -253,23 +325,57 @@ export function authorityRequestBody(
     model_id: selection.modelId,
     execution_profile: selection.executionProfile,
   };
+  if (!isToolAuthoritySelection(selection)) return common;
+  return {
+    ...common,
+    conversation_authority_agent_provider_id:
+      selection.conversationAuthorityAgentProviderId,
+    expected_conversation_authority_agent_provider_plugin_id:
+      selection.expectedConversationAuthorityAgentProviderPluginId,
+    memory_mode: selection.memoryMode,
+    memory_plugin_id: selection.memoryPluginId,
+    memory_recall_provider_id: selection.memoryRecallProviderId,
+    memory_observe_provider_id: selection.memoryObserveProviderId,
+    memory_scope_id: selection.memoryScopeId,
+    image_generation_provider_id: selection.imageGenerationProviderId,
+    image_generation_provider_plugin_id:
+      selection.imageGenerationProviderPluginId,
+    image_generation_model_id: selection.imageGenerationModelId,
+    web_search_provider_id: selection.webSearchProviderId,
+    web_search_provider_plugin_id: selection.webSearchProviderPluginId,
+    web_search_model_id: selection.webSearchModelId,
+  };
 }
 
 function requireAgentSessionExecutionProfile(
   value: unknown,
-): AgentSessionExecutionProfile {
+): ModelOnlyRunAuthorityInput["executionProfile"] {
   if (
     value !== SESSION_HISTORY_MODEL_ONLY_PROFILE &&
-    value !== SESSION_HISTORY_CONTEXTUAL_PROFILE
+    value !== SESSION_HISTORY_CONTEXTUAL_PROFILE &&
+    value !== SEQUENTIAL_TOOLS_PROFILE &&
+    value !== SEQUENTIAL_CONTEXTUAL_TOOLS_PROFILE
   ) {
     throw new TypeError("Agent Session execution profile is invalid.");
   }
   return value;
 }
 
-function parseRequiredGrant(
+function parseLegacyRequiredGrants(
+  values: readonly unknown[],
+): readonly ModelOnlyRunAuthorityGrant[] {
+  if (values.length !== 2) {
+    throw new TypeError("Exact model authorization grants are incomplete.");
+  }
+  return [
+    parseLegacyRequiredGrant(values[0], "leaf_model"),
+    parseLegacyRequiredGrant(values[1], "conversation_history"),
+  ];
+}
+
+function parseLegacyRequiredGrant(
   value: unknown,
-  expectedKind: ModelOnlyRunAuthorityGrant["kind"],
+  expectedKind: "leaf_model" | "conversation_history",
 ): ModelOnlyRunAuthorityGrant {
   const record = requireExactRecord(value, [
     "kind",
@@ -307,6 +413,319 @@ function parseRequiredGrant(
     authorityScopeSchemaId: expectedSchemaId,
     authorityScopeDigest: digest,
   };
+}
+
+function parseToolAwareRequiredGrants(
+  values: readonly unknown[],
+  selection: Extract<
+    ModelOnlyRunAuthorityInput,
+    {
+      readonly executionProfile:
+        | typeof SEQUENTIAL_TOOLS_PROFILE
+        | typeof SEQUENTIAL_CONTEXTUAL_TOOLS_PROFILE;
+    }
+  >,
+): readonly ModelOnlyRunAuthorityGrant[] {
+  const expected: Array<{
+    readonly kind: AgentRunAuthorityGrantKind;
+    readonly callerPluginId: string;
+    readonly capabilityName:
+      | "model.infer"
+      | "model.embed"
+      | "image.generate"
+      | "web.search";
+    readonly schemaId: ModelOnlyRunAuthorityGrant["authorityScopeSchemaId"];
+    readonly providerId?: string;
+    readonly providerPluginId?: string;
+    readonly modelId?: string;
+  }> = [
+    {
+      kind: "leaf_model",
+      callerPluginId: selection.expectedAgentProviderPluginId,
+      capabilityName: MODEL_INFER_CAPABILITY,
+      schemaId: MODEL_AUTHORITY_SCOPE_SCHEMA_ID,
+      providerId: selection.modelProviderId,
+      providerPluginId: selection.expectedModelProviderPluginId,
+      modelId: selection.modelId,
+    },
+    {
+      kind: "conversation_history",
+      callerPluginId: selection.expectedAgentProviderPluginId,
+      capabilityName: MODEL_INFER_CAPABILITY,
+      schemaId: HISTORY_AUTHORITY_SCOPE_SCHEMA_ID,
+      providerId: selection.modelProviderId,
+      providerPluginId: selection.expectedModelProviderPluginId,
+      modelId: selection.modelId,
+    },
+  ];
+  if (selection.memoryMode === "bound" && selection.memoryPluginId !== null) {
+    expected.push(
+      {
+        kind: "memory_retention",
+        callerPluginId: selection.memoryPluginId,
+        capabilityName: MODEL_INFER_CAPABILITY,
+        schemaId: MODEL_AUTHORITY_SCOPE_SCHEMA_ID,
+      },
+      {
+        kind: "memory_embedding",
+        callerPluginId: selection.memoryPluginId,
+        capabilityName: MODEL_EMBED_CAPABILITY,
+        schemaId: MODEL_EMBED_AUTHORITY_SCOPE_SCHEMA_ID,
+      },
+    );
+  }
+  if (
+    selection.imageGenerationProviderId !== null &&
+    selection.imageGenerationProviderPluginId !== null &&
+    selection.imageGenerationModelId !== null
+  ) {
+    expected.push({
+      kind: "image_generation",
+      callerPluginId: selection.expectedAgentProviderPluginId,
+      capabilityName: IMAGE_GENERATION_CAPABILITY,
+      schemaId:
+        IMAGE_GENERATION_AUTHORITY_SCOPE_SCHEMA_ID_V2,
+      providerId: selection.imageGenerationProviderId,
+      providerPluginId: selection.imageGenerationProviderPluginId,
+      modelId: selection.imageGenerationModelId,
+    });
+  }
+  if (
+    selection.webSearchProviderId !== null &&
+    selection.webSearchProviderPluginId !== null &&
+    selection.webSearchModelId !== null
+  ) {
+    expected.push({
+      kind: "web_search",
+      callerPluginId: selection.expectedAgentProviderPluginId,
+      capabilityName: WEB_SEARCH_CAPABILITY,
+      schemaId: WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID,
+      providerId: selection.webSearchProviderId,
+      providerPluginId: selection.webSearchProviderPluginId,
+      modelId: selection.webSearchModelId,
+    });
+  }
+  if (values.length !== expected.length) {
+    throw new TypeError("Exact tool-aware authorization grants are incomplete.");
+  }
+  return expected.map((grant, index) =>
+    parseToolAwareRequiredGrant(values[index], grant),
+  );
+}
+
+function parseToolAwareRequiredGrant(
+  value: unknown,
+  expected: {
+    readonly kind: AgentRunAuthorityGrantKind;
+    readonly callerPluginId: string;
+    readonly capabilityName:
+      | "model.infer"
+      | "model.embed"
+      | "image.generate"
+      | "web.search";
+    readonly schemaId: ModelOnlyRunAuthorityGrant["authorityScopeSchemaId"];
+    readonly providerId?: string;
+    readonly providerPluginId?: string;
+    readonly modelId?: string;
+  },
+): ModelOnlyRunAuthorityGrant {
+  const record = requireExactRecord(value, [
+    "kind",
+    "state",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "provider_id",
+    "provider_plugin_id",
+    "model_id",
+    "provider_class",
+    "data_egress_class",
+    "connection_type_id",
+  ]);
+  const state = requireGrantState(record.state);
+  const callerPluginId = requireIdentity(
+    record.caller_plugin_id,
+    "Required grant caller plugin identity",
+  );
+  const providerId = requireIdentity(
+    record.provider_id,
+    "Required grant provider identity",
+  );
+  const providerPluginId = requireIdentity(
+    record.provider_plugin_id,
+    "Required grant provider plugin identity",
+  );
+  const modelId = requireString(
+    record.model_id,
+    1,
+    255,
+    "Required grant model identity",
+  );
+  if (
+    record.kind !== expected.kind ||
+    record.authority_scope_schema_id !== expected.schemaId ||
+    callerPluginId !== expected.callerPluginId ||
+    record.capability_name !== expected.capabilityName ||
+    record.risk_class !== "high" ||
+    (expected.providerId !== undefined && providerId !== expected.providerId) ||
+    (expected.providerPluginId !== undefined &&
+      providerPluginId !== expected.providerPluginId) ||
+    (expected.modelId !== undefined && modelId !== expected.modelId)
+  ) {
+    throw new TypeError("Exact tool-aware required grant is invalid.");
+  }
+  const digest = requireNullableDigest(
+    record.authority_scope_digest,
+    "Exact required grant digest",
+  );
+  if (digest === null) {
+    throw new TypeError("Exact required grant digest is invalid.");
+  }
+  return {
+    kind: expected.kind,
+    state,
+    authorityScopeSchemaId: expected.schemaId,
+    authorityScopeDigest: digest,
+    callerPluginId,
+    capabilityName: expected.capabilityName,
+    riskClass: "high",
+    providerId,
+    providerPluginId,
+    modelId,
+    providerClass: requireString(
+      record.provider_class,
+      1,
+      255,
+      "Required grant provider class",
+    ),
+    dataEgressClass: requireString(
+      record.data_egress_class,
+      1,
+      255,
+      "Required grant data egress class",
+    ),
+    connectionTypeId: requireNullableIdentity(
+      record.connection_type_id,
+      "Required grant connection type",
+    ),
+  };
+}
+
+function requireGrantState(
+  value: unknown,
+): ModelOnlyRunAuthorityGrant["state"] {
+  const state = requireString(value, 1, 32, "Exact required grant state");
+  if (state !== "active" && state !== "missing" && state !== "revoked") {
+    throw new TypeError("Exact required grant state is invalid.");
+  }
+  return state;
+}
+
+function isToolExecutionProfile(
+  profile: AgentSessionExecutionProfile,
+): profile is
+  | typeof SEQUENTIAL_TOOLS_PROFILE
+  | typeof SEQUENTIAL_CONTEXTUAL_TOOLS_PROFILE {
+  return (
+    profile === SEQUENTIAL_TOOLS_PROFILE ||
+    profile === SEQUENTIAL_CONTEXTUAL_TOOLS_PROFILE
+  );
+}
+
+export function isToolAuthoritySelection(
+  selection: ModelOnlyRunAuthorityInput,
+): selection is Extract<
+  ModelOnlyRunAuthorityInput,
+  {
+    readonly executionProfile:
+      | typeof SEQUENTIAL_TOOLS_PROFILE
+      | typeof SEQUENTIAL_CONTEXTUAL_TOOLS_PROFILE;
+  }
+> {
+  return isToolExecutionProfile(selection.executionProfile);
+}
+
+function requireExactSelectionKeys(
+  selection: ModelOnlyRunAuthorityInput,
+  keys: readonly string[],
+): void {
+  const actual = Object.keys(selection);
+  if (
+    actual.length !== keys.length ||
+    !keys.every((key) => Object.hasOwn(selection, key))
+  ) {
+    throw new TypeError("Exact model authorization selection shape is invalid.");
+  }
+}
+
+function validateNullableProviderTriple(
+  source: Record<string, unknown>,
+  prefix: "imageGeneration" | "webSearch",
+): {
+  readonly providerId: string | null;
+  readonly providerPluginId: string | null;
+  readonly modelId: string | null;
+} {
+  const providerId = requireNullableIdentity(
+    source[`${prefix}ProviderId`],
+    `${prefix} provider identity`,
+  );
+  const providerPluginId = requireNullableIdentity(
+    source[`${prefix}ProviderPluginId`],
+    `${prefix} provider plugin identity`,
+  );
+  const modelId = requireNullableString(
+    source[`${prefix}ModelId`],
+    255,
+    `${prefix} model identity`,
+  );
+  const values = [providerId, providerPluginId, modelId];
+  if (
+    values.some((item) => item === null) &&
+    values.some((item) => item !== null)
+  ) {
+    throw new TypeError(`${prefix} provider binding is incomplete.`);
+  }
+  return { providerId, providerPluginId, modelId };
+}
+
+function validateMemorySelection(source: Record<string, unknown>): {
+  readonly mode: "disabled" | "bound";
+  readonly pluginId: string | null;
+  readonly recallProviderId: string | null;
+  readonly observeProviderId: string | null;
+  readonly scopeId: string | null;
+} {
+  const mode = source.memoryMode;
+  if (mode !== "disabled" && mode !== "bound") {
+    throw new TypeError("Memory mode is invalid.");
+  }
+  const pluginId = requireNullableIdentity(
+    source.memoryPluginId,
+    "Memory plugin identity",
+  );
+  const recallProviderId = requireNullableIdentity(
+    source.memoryRecallProviderId,
+    "Memory recall provider identity",
+  );
+  const observeProviderId = requireNullableIdentity(
+    source.memoryObserveProviderId,
+    "Memory observe provider identity",
+  );
+  const scopeId = requireNullableIdentity(
+    source.memoryScopeId,
+    "Memory scope identity",
+  );
+  const values = [pluginId, recallProviderId, observeProviderId, scopeId];
+  if (
+    (mode === "disabled" && values.some((value) => value !== null)) ||
+    (mode === "bound" && values.some((value) => value === null))
+  ) {
+    throw new TypeError("Memory binding is inconsistent with its mode.");
+  }
+  return { mode, pluginId, recallProviderId, observeProviderId, scopeId };
 }
 
 function parseCompositionPreset(value: unknown): ModelOnlyCompositionPreset {

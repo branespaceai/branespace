@@ -280,6 +280,58 @@ describe("frontend contribution composition boundary", () => {
           },
         ]),
     ).toThrow("descriptor is invalid");
+
+    expect(
+      () =>
+        new FrontendModuleCatalog([
+          {
+            descriptor: {
+              ...descriptor(),
+              views: [
+                {
+                  ...descriptor().views[0],
+                  placement: "plugin.injected.route",
+                },
+              ],
+            } as unknown as FrontendModuleDescriptor,
+            load: async () => viewModule(),
+          },
+        ]),
+    ).toThrow("descriptor is invalid");
+  });
+
+  test("keeps system module views out of the workspace catalog lane", () => {
+    const workspace = descriptor().views[0];
+    if (workspace === undefined) throw new Error("Workspace fixture is missing.");
+    const catalog = new FrontendModuleCatalog([
+      {
+        descriptor: {
+          ...descriptor(),
+          views: [
+            workspace,
+            {
+              id: "manager",
+              title: "Manager",
+              description: "A bundled system manager.",
+              hostId: NATIVE_DOM_HOST_ID,
+              placement: "system.module",
+            },
+          ],
+        },
+        load: async () => viewModule(),
+      },
+    ]);
+
+    expect(catalog.listViews().map((view) => view.id)).toEqual(["workspace"]);
+    expect(
+      catalog.listViews("system.module").map((view) => ({
+        id: view.id,
+        placement: view.placement,
+      })),
+    ).toEqual([{ id: "manager", placement: "system.module" }]);
+    expect(catalog.findView("ai.test.module", "manager")?.placement).toBe(
+      "system.module",
+    );
   });
 
   test("contains missing-host and mount failures to the affected view", async () => {

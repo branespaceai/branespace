@@ -29,9 +29,11 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     SequentialRunComputerOperationState,
     validate_sequential_run_computer_execution_terminal_intent,
 )
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentSessionMetadataValidationError,
-    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
@@ -58,6 +60,10 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 )
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionOperationState,
+)
+from branespace.kernel.domain.extensions.runtime import (
+    JOB_CREATED_EVENT_TYPE,
+    RUNTIME_EVENT_SOURCE,
 )
 from branespace.kernel.domain.substrate.events import (
     Event,
@@ -412,7 +418,10 @@ class _SQLiteComputerExecutionEvidence:
             event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
         ):
             intent = self._run_intent_from_event(intent_event)
-            expected_actor_id = self._run_intent_actor_from_job(intent)
+            expected_actor_id = self._run_intent_actor_from_job(
+                intent,
+                intent_event=intent_event,
+            )
             candidates = tuple(
                 terminal_event
                 for terminal_event in terminals
@@ -518,7 +527,10 @@ class _SQLiteComputerExecutionEvidence:
                 "excluded run-delegated computer operation lacks exact canonical intent."
             )
         intent_event, intent = intent_matches[0]
-        expected_actor_id = self._run_intent_actor_from_job(intent)
+        expected_actor_id = self._run_intent_actor_from_job(
+            intent,
+            intent_event=intent_event,
+        )
         terminal_matches = tuple(
             event
             for event in self._canonical_events_in_fixed_pages(
@@ -596,12 +608,14 @@ class _SQLiteComputerExecutionEvidence:
     def _run_intent_actor_from_job(
         self,
         intent: SequentialRunComputerExecutionIntent,
+        *,
+        intent_event: Event,
     ) -> str | None:
-        """Resolve the selected provider-plugin actor from durable Job lineage."""
+        """Resolve the provider actor from exact immutable recorded Job lineage."""
 
         try:
             row = self._connection.execute(
-                "SELECT job_type, payload_json FROM jobs WHERE id = ?",
+                "SELECT id, job_type, payload_json FROM jobs WHERE id = ?",
                 (intent.payload["job_id"],),
             ).fetchone()
         except sqlite3.Error as exc:
@@ -611,8 +625,28 @@ class _SQLiteComputerExecutionEvidence:
         if row is None or row["job_type"] != "agent.run.v1":
             return None
         try:
-            metadata = validate_sequential_agent_run_job_metadata(decode_json(row["payload_json"]))
+            metadata = validate_recorded_sequential_agent_run_job_metadata(
+                decode_json(row["payload_json"])
+            )
         except JsonCodecError, SequentialAgentSessionMetadataValidationError:
+            return None
+        if row["payload_json"] != encode_canonical_json(dict(metadata)):
+            return None
+        created_matches = self._canonical_job_created_events(job_id=intent.payload["job_id"])
+        if len(created_matches) != 1:
+            return None
+        created_event = created_matches[0]
+        expected_created_payload = {
+            "job_id": row["id"],
+            "job_type": row["job_type"],
+            "state": "queued",
+            "payload": dict(metadata),
+        }
+        if (
+            created_event.sequence >= intent_event.sequence
+            or created_event.actor_id != metadata["initiator"]["actor_id"]
+            or created_event.payload != expected_created_payload
+        ):
             return None
         actor_id = metadata.get("agent_provider_plugin_id")
         expected_lineage = (
@@ -629,6 +663,37 @@ class _SQLiteComputerExecutionEvidence:
             return None
         assert type(actor_id) is str
         return actor_id
+
+    def _canonical_job_created_events(self, *, job_id: str) -> tuple[Event, ...]:
+        """Read at most two matching events; two already disproves uniqueness."""
+
+        try:
+            rows = self._connection.execute(
+                f"""
+                SELECT {_EVENT_COLUMNS_SQL}
+                FROM events
+                WHERE event_type = ?
+                    AND source = ?
+                    AND json_extract(payload_json, '$.job_id') = ?
+                ORDER BY sequence
+                LIMIT 2
+                """,
+                (JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE, job_id),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise ComputerExecutionPersistenceError(
+                "run-delegated computer intent Job event lineage could not be read."
+            ) from exc
+        return tuple(
+            _canonical_event_from_row(
+                row,
+                expected_event_id=None,
+                expected_type=JOB_CREATED_EVENT_TYPE,
+                expected_actor_id=None,
+                expected_source=RUNTIME_EVENT_SOURCE,
+            )
+            for row in rows
+        )
 
     def _run_terminal_clears_intent(
         self,
@@ -685,6 +750,7 @@ class _SQLiteComputerExecutionEvidence:
                     expected_event_id=None,
                     expected_type=event_type,
                     expected_actor_id=None,
+                    expected_source=COMPUTER_EXECUTION_EVENT_SOURCE,
                 )
                 if event.sequence <= after_sequence:
                     raise ComputerExecutionPersistenceError(
@@ -948,6 +1014,7 @@ class _SQLiteComputerExecutionEvidence:
             expected_event_id=event_id,
             expected_type=expected_type,
             expected_actor_id=expected_actor_id,
+            expected_source=COMPUTER_EXECUTION_EVENT_SOURCE,
         )
 
 
@@ -957,6 +1024,7 @@ def _canonical_event_from_row(
     expected_event_id: str | None,
     expected_type: str,
     expected_actor_id: str | None,
+    expected_source: str,
 ) -> Event:
     try:
         event = event_from_row(row)
@@ -968,7 +1036,7 @@ def _canonical_event_from_row(
     if (
         (expected_event_id is not None and event.id != expected_event_id)
         or event.event_type != expected_type
-        or event.source != COMPUTER_EXECUTION_EVENT_SOURCE
+        or event.source != expected_source
         or (expected_actor_id is not None and event.actor_id != expected_actor_id)
         or row["payload_json"] != canonical_payload
     ):

@@ -18,6 +18,10 @@ from branespace.app.services.artifacts.http_commands import (
     import_artifact_from_local_http,
 )
 from branespace.app.services.artifacts.local_files import read_local_artifact_file
+from branespace.app.services.artifacts.publication import (
+    RecordedArtifactGraph,
+    record_artifact_graph_in_current_transaction,
+)
 
 __all__ = (
     "ARTIFACT_IMPORT_COMMAND",
@@ -29,9 +33,11 @@ __all__ = (
     "ArtifactImportOutcomeUnknown",
     "ArtifactImportResult",
     "LocalHttpArtifactImportResult",
+    "RecordedArtifactGraph",
     "import_artifact",
     "import_artifact_from_local_http",
     "read_local_artifact_file",
+    "record_artifact_graph_in_current_transaction",
     "validate_artifact_display_name",
     "validate_artifact_media_type",
 )

@@ -86,11 +86,10 @@ from branespace.data_layer.sqlite.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
     AgentRunSequentialRuntimeRequirementDescriptor,
+    agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
@@ -769,7 +768,14 @@ def _resolve_sequential_outer_evidence(
             model_provider.provider_plugin_id,
         ),
     )
-    _require_exact_model_contract_package(source.catalog)
+    requirement = worker_facet.runtime_requirement
+    model_contract_id = requirement.payload["model_contract_id"]
+    model_contract_digest = requirement.payload["model_contract_digest"]
+    _require_exact_model_contract_package(
+        source.catalog,
+        contract_id=model_contract_id,
+        contract_digest=model_contract_digest,
+    )
     agent = _resolve_sequential_agent_role(
         runtime=runtime,
         source=source,
@@ -781,6 +787,8 @@ def _resolve_sequential_outer_evidence(
         source=source,
         provider_id=model_provider_id,
         model_id=model_id,
+        model_contract_id=model_contract_id,
+        model_contract_digest=model_contract_digest,
     )
     return _SequentialOuterEvidence(
         app_home=app_home,
@@ -822,7 +830,10 @@ def _resolve_sequential_agent_role(
     facets = tuple(
         facet
         for facet in runtime.agent_run_sequential_worker_facets
-        if facet.provider_id == provider.provider_id and facet.provider_plugin_id == plugin_id
+        if facet.provider_id == provider.provider_id
+        and facet.provider_plugin_id == plugin_id
+        and facet.runtime_requirement.execution_profile
+        == worker_facet.runtime_requirement.execution_profile
     )
     if len(facets) != 1 or facets[0] is not worker_facet:
         raise _unavailable()
@@ -832,6 +843,7 @@ def _resolve_sequential_agent_role(
     exact_requirement = AgentRunSequentialRuntimeRequirementDescriptor(
         provider_id=provider.provider_id,
         provider_plugin_id=plugin_id,
+        execution_profile=requirement.execution_profile,
     )
     recipe = worker_facet.worker_launch_recipe
     recipe_snapshot = rematerialize_agent_run_sequential_worker_launch_recipe(recipe)
@@ -847,7 +859,7 @@ def _resolve_sequential_agent_role(
         or recipe.provider_plugin_id != plugin_id
         or recipe.activated_manifest_digest != activation.manifest_digest
         or recipe.runtime_artifact_revision != activation.runtime_artifact_revision
-        or recipe.execution_profile != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+        or recipe.execution_profile != requirement.execution_profile
         or type(registration) is not AgentRunSequentialWorkerHandlerRegistration
         or registration.provider_id != provider.provider_id
         or registration.provider_plugin_id != plugin_id
@@ -862,6 +874,7 @@ def _resolve_sequential_agent_role(
         runtime=runtime,
         provider=provider,
         activation=activation,
+        execution_profile=requirement.execution_profile,
     )
     return _SequentialAgentRoleEvidence(
         facet=worker_facet,
@@ -904,8 +917,13 @@ def _exact_sequential_load_result(
         or result.provider_ids.count(provider.provider_id) != 1
         or result.provider_handler_ids.count(provider.provider_id) != 1
         or type(result.agent_run_sequential_worker_facets) is not tuple
-        or len(result.agent_run_sequential_worker_facets) != 1
-        or result.agent_run_sequential_worker_facets[0] is not worker_facet
+        or worker_facet not in result.agent_run_sequential_worker_facets
+        or sum(
+            facet.runtime_requirement.execution_profile
+            == worker_facet.runtime_requirement.execution_profile
+            for facet in result.agent_run_sequential_worker_facets
+        )
+        != 1
         or worker_facet.handler_registration.provider_id != provider.provider_id
         or worker_facet.handler_registration.provider_plugin_id != provider.provider_plugin_id
     ):
@@ -919,7 +937,9 @@ def _exact_sequential_sidecar(
     runtime: PluginRuntimeLoadingResult,
     provider: object,
     activation: ActivatedPluginManifestDigest,
+    execution_profile: str,
 ) -> ProviderContractSidecarResult:
+    contract_digest = agent_run_sequential_contract_digest(execution_profile)
     matches = tuple(
         sidecar
         for sidecar in runtime.provider_contract_sidecars
@@ -936,8 +956,8 @@ def _exact_sequential_sidecar(
             provider.provider_plugin_id,
             "agent.run",
             AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-            AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+            execution_profile,
+            contract_digest,
         )
     )
     if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:

@@ -1,0 +1,424 @@
+from __future__ import annotations
+
+import json
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+from branespace.app.runtime.plugin_runtime_artifacts import (
+    PluginRuntimeArtifactError,
+    snapshot_plugin_runtime_artifact_stage,
+)
+from branespace.app.runtime.plugin_sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
+from branespace.app.services.plugin_management.lifecycle.queries import (
+    activation_statuses_for_home,
+    lifecycle_records_for_home,
+)
+from branespace.app.services.plugin_views.assets import (
+    PluginViewAssetValidationError,
+    VerifiedPluginViewAsset,
+    validate_plugin_view_artifact_snapshot,
+)
+from branespace.kernel.domain.extensions.domain_records import (
+    domain_record_declaration_digest,
+)
+from branespace.kernel.domain.extensions.plugin_views import (
+    MAX_ACTIVATED_PLUGIN_VIEW_TYPES,
+    MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES,
+    PluginViewTypeDeclaration,
+    ViewTypeValidationError,
+    view_type_declaration_digest,
+)
+from branespace.kernel.domain.extensions.runtime_artifacts import (
+    RuntimeArtifactValidationError,
+)
+from branespace.kernel.services.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+    currently_activated_plugin_manifests,
+)
+
+MAX_PLUGIN_VIEW_PLUGIN_NAME_BYTES = 128
+MAX_PLUGIN_VIEW_PLUGIN_VERSION_BYTES = 128
+
+
+class PluginViewCatalogUnavailable(RuntimeError):
+    """Raised when the current activated view coordinate cannot be proven."""
+
+
+class PluginViewAssetNotFound(LookupError):
+    pass
+
+
+class _PluginViewProjectionInvalid(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewAssetCoordinate:
+    role: str
+    path: str
+    size_bytes: int
+    content_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewRecordAccessCoordinate:
+    record_type_id: str
+    declaration_digest: str
+    operations: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ActivatedPluginViewType:
+    declaring_plugin_id: str
+    plugin_name: str
+    plugin_version: str
+    view_type_id: str
+    title: str
+    description: str
+    declaration_digest: str
+    manifest_digest: str
+    activation_lifecycle_revision: int
+    runtime_artifact_revision: str
+    assets: tuple[PluginViewAssetCoordinate, ...]
+    record_access: tuple[PluginViewRecordAccessCoordinate, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewAssetReadResult:
+    view: ActivatedPluginViewType
+    asset: PluginViewAssetCoordinate
+    content: bytes
+
+
+def list_activated_plugin_view_types(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+) -> tuple[ActivatedPluginViewType, ...]:
+    source_roots = tuple(Path(root) for root in plugin_source_roots)
+    discovery = discover_source_plugins(source_roots)
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    if lifecycle_error is not None or activation_error is not None:
+        raise PluginViewCatalogUnavailable(
+            "Activated plugin view declarations are temporarily unavailable."
+        )
+    activated = currently_activated_plugin_manifests(
+        lifecycle_records=lifecycle_records,
+        activation_candidates=discover_activation_manifest_candidates(discovery),
+        activation_statuses=activation_statuses,
+    )
+    records: list[ActivatedPluginViewType] = []
+    for plugin in activated:
+        if not plugin.manifest.view_types:
+            continue
+        status = activation_statuses.get(plugin.plugin_id)
+        if status is None or status.event_sequence < 1 or plugin.runtime_artifact_revision is None:
+            continue
+        try:
+            snapshot = snapshot_plugin_runtime_artifact_stage(
+                app_home=app_home,
+                plugin_id=plugin.plugin_id,
+                runtime_artifact_revision=plugin.runtime_artifact_revision,
+            )
+            verified_assets = validate_plugin_view_artifact_snapshot(
+                manifest=plugin.manifest,
+                snapshot=snapshot,
+            )
+            plugin_records = tuple(
+                _activated_view(
+                    plugin,
+                    declaration=declaration,
+                    activation_lifecycle_revision=status.event_sequence,
+                    verified_assets=verified_assets,
+                )
+                for declaration in plugin.manifest.view_types
+            )
+        except (
+            PluginRuntimeArtifactError,
+            PluginViewAssetValidationError,
+            RuntimeArtifactValidationError,
+            ViewTypeValidationError,
+            _PluginViewProjectionInvalid,
+            OSError,
+        ):
+            # One invalid installed release cannot grant a view and cannot disable
+            # unrelated exact activated releases.
+            continue
+        records.extend(plugin_records)
+        if len(records) > MAX_ACTIVATED_PLUGIN_VIEW_TYPES:
+            raise PluginViewCatalogUnavailable("Activated plugin view catalog exceeds its bound.")
+    ordered = tuple(sorted(records, key=lambda item: (item.declaring_plugin_id, item.view_type_id)))
+    encoded_catalog = json.dumps(
+        {
+            "schema_version": 1,
+            "view_types": [activated_plugin_view_type_value(item) for item in ordered],
+        },
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    if len(encoded_catalog) > MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES:
+        raise PluginViewCatalogUnavailable("Activated plugin view catalog exceeds its byte bound.")
+    return ordered
+
+
+def resolve_activated_plugin_view_type(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    plugin_version: str,
+    view_type_id: str,
+    declaration_digest: str,
+    manifest_digest: str,
+    activation_lifecycle_revision: int,
+    runtime_artifact_revision: str,
+) -> ActivatedPluginViewType:
+    matches = tuple(
+        item
+        for item in list_activated_plugin_view_types(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+        )
+        if item.declaring_plugin_id == declaring_plugin_id
+        and item.plugin_version == plugin_version
+        and item.view_type_id == view_type_id
+        and item.declaration_digest == declaration_digest
+        and item.manifest_digest == manifest_digest
+        and item.activation_lifecycle_revision == activation_lifecycle_revision
+        and item.runtime_artifact_revision == runtime_artifact_revision
+    )
+    if len(matches) != 1:
+        raise PluginViewCatalogUnavailable(
+            "The exact activated plugin view declaration is unavailable."
+        )
+    return matches[0]
+
+
+def read_activated_plugin_view_asset(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    plugin_version: str,
+    view_type_id: str,
+    declaration_digest: str,
+    manifest_digest: str,
+    activation_lifecycle_revision: int,
+    runtime_artifact_revision: str,
+    asset_role: str,
+    path: str,
+    size_bytes: int,
+    content_digest: str,
+) -> PluginViewAssetReadResult:
+    source_roots = tuple(Path(root) for root in plugin_source_roots)
+    coordinate = {
+        "declaring_plugin_id": declaring_plugin_id,
+        "plugin_version": plugin_version,
+        "view_type_id": view_type_id,
+        "declaration_digest": declaration_digest,
+        "manifest_digest": manifest_digest,
+        "activation_lifecycle_revision": activation_lifecycle_revision,
+        "runtime_artifact_revision": runtime_artifact_revision,
+    }
+    view = resolve_activated_plugin_view_type(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        **coordinate,
+    )
+    expected = next(
+        (
+            asset
+            for asset in view.assets
+            if asset.role == asset_role
+            and asset.path == path
+            and asset.size_bytes == size_bytes
+            and asset.content_digest == content_digest
+        ),
+        None,
+    )
+    if expected is None:
+        raise PluginViewAssetNotFound("Plugin view asset coordinate was not declared.")
+    try:
+        snapshot = snapshot_plugin_runtime_artifact_stage(
+            app_home=app_home,
+            plugin_id=declaring_plugin_id,
+            runtime_artifact_revision=runtime_artifact_revision,
+        )
+        verified = validate_plugin_view_artifact_snapshot(
+            manifest=_activated_manifest_for_view(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                view=view,
+            ).manifest,
+            snapshot=snapshot,
+        )[(view_type_id, asset_role)]
+    except KeyError as exc:
+        raise PluginViewAssetNotFound("Plugin view asset coordinate was not declared.") from exc
+    except (
+        PluginRuntimeArtifactError,
+        PluginViewAssetValidationError,
+        RuntimeArtifactValidationError,
+        OSError,
+    ) as exc:
+        raise PluginViewCatalogUnavailable("Plugin view asset is unavailable.") from exc
+    if _asset_coordinate(verified) != expected:
+        raise PluginViewCatalogUnavailable("Plugin view asset is no longer current.")
+    # Fence disablement, activation, manifest, declaration, and runtime drift
+    # again after the exact bounded bytes have been captured.
+    current = resolve_activated_plugin_view_type(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        **coordinate,
+    )
+    if current != view:
+        raise PluginViewCatalogUnavailable("Plugin view coordinate changed during read.")
+    return PluginViewAssetReadResult(view=current, asset=expected, content=verified.content)
+
+
+def _activated_view(
+    plugin: ActivatedPluginManifest,
+    *,
+    declaration: PluginViewTypeDeclaration,
+    activation_lifecycle_revision: int,
+    verified_assets: dict[tuple[str, str], VerifiedPluginViewAsset],
+) -> ActivatedPluginViewType:
+    if plugin.runtime_artifact_revision is None:
+        raise PluginViewCatalogUnavailable(
+            "Activated plugin view has no runtime artifact revision."
+        )
+    declarations_by_id = {item.record_type_id: item for item in plugin.manifest.domain_record_types}
+    assets = [_asset_coordinate(verified_assets[(declaration.view_type_id, "script")])]
+    if declaration.style_path is not None:
+        assets.append(_asset_coordinate(verified_assets[(declaration.view_type_id, "style")]))
+    return ActivatedPluginViewType(
+        declaring_plugin_id=plugin.plugin_id,
+        plugin_name=_bounded_projection_text(
+            "plugin name",
+            plugin.name,
+            maximum_utf8_bytes=MAX_PLUGIN_VIEW_PLUGIN_NAME_BYTES,
+        ),
+        plugin_version=_bounded_projection_text(
+            "plugin version",
+            plugin.version,
+            maximum_utf8_bytes=MAX_PLUGIN_VIEW_PLUGIN_VERSION_BYTES,
+        ),
+        view_type_id=declaration.view_type_id,
+        title=declaration.title,
+        description=declaration.description,
+        declaration_digest=view_type_declaration_digest(plugin.plugin_id, declaration),
+        manifest_digest=plugin.manifest_digest,
+        activation_lifecycle_revision=activation_lifecycle_revision,
+        runtime_artifact_revision=plugin.runtime_artifact_revision,
+        assets=tuple(assets),
+        record_access=tuple(
+            PluginViewRecordAccessCoordinate(
+                record_type_id=access.record_type_id,
+                declaration_digest=domain_record_declaration_digest(
+                    plugin.plugin_id,
+                    declarations_by_id[access.record_type_id],
+                ),
+                operations=tuple(operation.value for operation in access.operations),
+            )
+            for access in declaration.record_access
+        ),
+    )
+
+
+def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str, object]:
+    return {
+        "declaring_plugin_id": view.declaring_plugin_id,
+        "plugin_name": view.plugin_name,
+        "plugin_version": view.plugin_version,
+        "view_type_id": view.view_type_id,
+        "title": view.title,
+        "description": view.description,
+        "declaration_digest": view.declaration_digest,
+        "manifest_digest": view.manifest_digest,
+        "activation_lifecycle_revision": view.activation_lifecycle_revision,
+        "runtime_artifact_revision": view.runtime_artifact_revision,
+        "assets": [
+            {
+                "role": asset.role,
+                "path": asset.path,
+                "size_bytes": asset.size_bytes,
+                "content_digest": asset.content_digest,
+            }
+            for asset in view.assets
+        ],
+        "record_access": [
+            {
+                "record_type_id": access.record_type_id,
+                "declaration_digest": access.declaration_digest,
+                "operations": list(access.operations),
+            }
+            for access in view.record_access
+        ],
+    }
+
+
+def _asset_coordinate(asset: VerifiedPluginViewAsset) -> PluginViewAssetCoordinate:
+    return PluginViewAssetCoordinate(
+        role=asset.role,
+        path=asset.path,
+        size_bytes=asset.size_bytes,
+        content_digest=asset.content_digest,
+    )
+
+
+def _activated_manifest_for_view(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    view: ActivatedPluginViewType,
+) -> ActivatedPluginManifest:
+    discovery = discover_source_plugins(tuple(Path(root) for root in plugin_source_roots))
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+    statuses, activation_error = activation_statuses_for_home(app_home)
+    if lifecycle_error is not None or activation_error is not None:
+        raise PluginViewCatalogUnavailable("Plugin view currentness is unavailable.")
+    matches = tuple(
+        plugin
+        for plugin in currently_activated_plugin_manifests(
+            lifecycle_records=lifecycle_records,
+            activation_candidates=discover_activation_manifest_candidates(discovery),
+            activation_statuses=statuses,
+        )
+        if plugin.plugin_id == view.declaring_plugin_id
+        and plugin.version == view.plugin_version
+        and plugin.manifest_digest == view.manifest_digest
+        and plugin.runtime_artifact_revision == view.runtime_artifact_revision
+    )
+    if len(matches) != 1:
+        raise PluginViewCatalogUnavailable("Plugin view currentness is unavailable.")
+    return matches[0]
+
+
+def _bounded_projection_text(
+    field_name: str,
+    value: object,
+    *,
+    maximum_utf8_bytes: int,
+) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise _PluginViewProjectionInvalid(f"Plugin view {field_name} is invalid for projection.")
+    try:
+        encoded = value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise _PluginViewProjectionInvalid(
+            f"Plugin view {field_name} is invalid for projection."
+        ) from exc
+    if (
+        len(encoded) > maximum_utf8_bytes
+        or unicodedata.normalize("NFC", value) != value
+        or any(not character.isprintable() for character in value)
+    ):
+        raise _PluginViewProjectionInvalid(f"Plugin view {field_name} is invalid for projection.")
+    return value

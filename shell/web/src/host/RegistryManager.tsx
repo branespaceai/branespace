@@ -18,7 +18,12 @@ import type {
   PluginRegistryProbe,
   PluginRegistrySource,
 } from "../contracts/pluginRegistry";
-import { UiAlert, UiPopoverMenu, UiTooltip } from "./UiPrimitives";
+import {
+  UiAlert,
+  UiLoadingIndicator,
+  UiPopoverMenu,
+  UiTooltip,
+} from "./UiPrimitives";
 
 interface RegistryManagerProps {
   operations: PluginRegistryOperations | undefined;
@@ -52,6 +57,7 @@ export function RegistryManager(props: RegistryManagerProps) {
   const [catalogSourceId, setCatalogSourceId] = createSignal<string>();
   const [query, setQuery] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [loadingSources, setLoadingSources] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
   const [localOnly, setLocalOnly] = createSignal(false);
   const [error, setError] = createSignal<string>();
@@ -87,6 +93,12 @@ export function RegistryManager(props: RegistryManagerProps) {
   const systemSource = createMemo(() =>
     sources().find((source) => source.sourceId === systemSourceId()),
   );
+  const checkedSource = createMemo(() => {
+    const candidate = checked();
+    return candidate === undefined
+      ? undefined
+      : exactConfiguredSource(sources(), candidate);
+  });
 
   onMount(() => void refreshSources());
   onCleanup(() => controller?.abort());
@@ -107,6 +119,7 @@ export function RegistryManager(props: RegistryManagerProps) {
     controller?.abort();
     controller = new AbortController();
     setBusy(true);
+    setLoadingSources(true);
     if (!options.preserveNotice) {
       setError(undefined);
       setStatus(undefined);
@@ -119,6 +132,7 @@ export function RegistryManager(props: RegistryManagerProps) {
       setError(registryMessage(caught));
       props.onEnabledStateChange?.(false);
     } finally {
+      setLoadingSources(false);
       setBusy(false);
     }
   }
@@ -215,6 +229,15 @@ export function RegistryManager(props: RegistryManagerProps) {
     ) {
       return;
     }
+    const configured = checkedSource();
+    if (configured !== undefined) {
+      if (configured.enabled) {
+        setStatus(`${configured.displayName} is already added and enabled.`);
+        return;
+      }
+      await toggleSource(configured);
+      return;
+    }
     controller?.abort();
     controller = new AbortController();
     setBusy(true);
@@ -239,10 +262,34 @@ export function RegistryManager(props: RegistryManagerProps) {
       setStatus(`${candidate.probe.registryName} was added and enabled.`);
       await refreshSources({ preserveNotice: true });
     } catch (caught) {
-      await handleMutationFailure(caught);
+      await handleCreateFailure(caught, candidate);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleCreateFailure(
+    caught: unknown,
+    candidate: CheckedRegistry,
+  ): Promise<void> {
+    if (caught instanceof ApiClientError && caught.status === 409) {
+      await refreshSources({ preserveNotice: true });
+      const configured = exactConfiguredSource(sources(), candidate);
+      if (configured !== undefined) {
+        setError(undefined);
+        setStatus(
+          configured.enabled
+            ? `${configured.displayName} is already added and enabled.`
+            : `${configured.displayName} is already added but disabled. Enable the existing source to continue.`,
+        );
+        return;
+      }
+      setError(
+        "Core reports a registry-source identity conflict. The source list was refreshed and the add command was not retried.",
+      );
+      return;
+    }
+    await handleMutationFailure(caught);
   }
 
   async function toggleSource(source: PluginRegistrySource) {
@@ -463,7 +510,11 @@ export function RegistryManager(props: RegistryManagerProps) {
 
   if (props.context === "system") {
     return (
-      <section class="registry-agenda" aria-label="Plugin registries">
+      <section
+        class="registry-agenda"
+        aria-label="Plugin registries"
+        aria-busy={busy()}
+      >
         <div class="registry-agenda-toolbar">
           <div class="registry-agenda-toolbar__primary">
             <div class="registry-agenda-summary" aria-label={`${sources().length} registry sources`}>
@@ -530,22 +581,33 @@ export function RegistryManager(props: RegistryManagerProps) {
         </Show>
 
         <div class="registry-inventory">
+          <Show when={loadingSources()}>
+            <UiLoadingIndicator
+              class="registry-inventory__empty"
+              label="Loading registry sources from Core…"
+              variant="linear"
+            />
+          </Show>
           <Show
             when={sources().length > 0}
             fallback={
-              <div class="registry-inventory__empty">
-                <strong>No registry sources</strong>
-                <span>Add and verify a source to browse its plugin catalog.</span>
-              </div>
+              <Show when={!loadingSources()}>
+                <div class="registry-inventory__empty">
+                  <strong>No registry sources</strong>
+                  <span>Add and verify a source to browse its plugin catalog.</span>
+                </div>
+              </Show>
             }
           >
             <div
-              class="registry-inventory__scroll"
+              class="system-inventory__scroll registry-inventory__scroll"
               aria-label="Configured registry sources"
               tabIndex={0}
             >
-              <table class="registry-inventory__table">
-                <caption class="sr-only">Configured registry sources</caption>
+              <table class="system-inventory__table registry-inventory__table">
+                <caption class="system-visually-hidden">
+                  Configured registry sources
+                </caption>
                 <thead>
                   <tr>
                     <th scope="col">Registry</th>
@@ -700,6 +762,13 @@ export function RegistryManager(props: RegistryManagerProps) {
             <Show when={error()}>
               {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
             </Show>
+            <Show when={checking()}>
+              <UiLoadingIndicator
+                class="registry-catalog__loading"
+                label="Checking registry identity with Core…"
+                variant="linear"
+              />
+            </Show>
             <Show when={checked()}>
               {(candidate) => (
                 <div class="registry-proof" aria-label="Checked registry identity">
@@ -739,7 +808,7 @@ export function RegistryManager(props: RegistryManagerProps) {
                     disabled={props.operations === undefined || busy() || !candidateUrl()}
                     onClick={() => void checkRegistry()}
                   >
-                    {checking() ? "Checking…" : "Check registry"}
+                    Check registry
                   </button>
                 }
               >
@@ -747,10 +816,18 @@ export function RegistryManager(props: RegistryManagerProps) {
                   <button
                     class="system-action"
                     type="button"
-                    disabled={busy() || !candidate().probe.anonymousAccess}
+                    disabled={
+                      busy() ||
+                      !candidate().probe.anonymousAccess ||
+                      checkedSource()?.enabled === true
+                    }
                     onClick={() => void confirmRegistry()}
                   >
-                    Confirm and add
+                    {checkedSource() === undefined
+                      ? "Confirm and add"
+                      : checkedSource()?.enabled
+                        ? "Already added and enabled"
+                        : "Enable existing registry"}
                   </button>
                 )}
               </Show>
@@ -889,7 +966,11 @@ export function RegistryManager(props: RegistryManagerProps) {
                 {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
               </Show>
               <Show when={busy() && catalog() === undefined}>
-                <p class="registry-catalog__loading" role="status">Loading catalog from Core…</p>
+                <UiLoadingIndicator
+                  class="registry-catalog__loading"
+                  label="Loading catalog from Core…"
+                  variant="linear"
+                />
               </Show>
               <Show when={catalog()}>
                 {(page) => (
@@ -937,6 +1018,7 @@ export function RegistryManager(props: RegistryManagerProps) {
     <section
       class={`registry-manager registry-manager--${props.context}`}
       aria-labelledby={`registry-manager-title-${props.context}`}
+      aria-busy={busy()}
     >
       <div class="registry-manager__heading">
         <div>
@@ -967,6 +1049,14 @@ export function RegistryManager(props: RegistryManagerProps) {
         <UiAlert severity="error" role="alert">
           Trusted command authority is required to manage registry sources.
         </UiAlert>
+      </Show>
+
+      <Show when={loadingSources()}>
+        <UiLoadingIndicator
+          class="registry-catalog__loading"
+          label="Loading registry sources from Core…"
+          variant="linear"
+        />
       </Show>
 
       <fieldset class="registry-choice" disabled={busy() || props.operations === undefined}>
@@ -1035,7 +1125,7 @@ export function RegistryManager(props: RegistryManagerProps) {
           disabled={props.operations === undefined || busy() || !candidateUrl()}
           onClick={() => void checkRegistry()}
         >
-          {checking() ? "Checking…" : "Check registry"}
+          Check registry
         </button>
         <Show when={props.context === "onboarding" && !localOnly()}>
           <button
@@ -1048,6 +1138,14 @@ export function RegistryManager(props: RegistryManagerProps) {
           </button>
         </Show>
       </div>
+
+      <Show when={checking()}>
+        <UiLoadingIndicator
+          class="registry-catalog__loading"
+          label="Checking registry identity with Core…"
+          variant="linear"
+        />
+      </Show>
 
       <Show when={checked()}>
         {(candidate) => (
@@ -1100,10 +1198,18 @@ export function RegistryManager(props: RegistryManagerProps) {
             <button
               class="system-action"
               type="button"
-              disabled={busy() || !candidate().probe.anonymousAccess}
+              disabled={
+                busy() ||
+                !candidate().probe.anonymousAccess ||
+                checkedSource()?.enabled === true
+              }
               onClick={() => void confirmRegistry()}
             >
-              Confirm and add registry
+              {checkedSource() === undefined
+                ? "Confirm and add registry"
+                : checkedSource()?.enabled
+                  ? "Registry already added and enabled"
+                  : "Enable existing registry"}
             </button>
           </div>
         )}
@@ -1310,6 +1416,17 @@ export function RegistryManager(props: RegistryManagerProps) {
         )}
       </Show>
     </section>
+  );
+}
+
+function exactConfiguredSource(
+  sources: readonly PluginRegistrySource[],
+  candidate: CheckedRegistry,
+): PluginRegistrySource | undefined {
+  return sources.find(
+    (source) =>
+      source.registryId === candidate.probe.registryId &&
+      source.identityDigest === candidate.probe.identityDigest,
   );
 }
 

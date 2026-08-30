@@ -223,6 +223,120 @@ describe("critical spatial settling", () => {
     document.body.replaceChildren();
   });
 
+  test("uses the latest reader geometry and springs the camera into spatial mode", () => {
+    const camera = new THREE.PerspectiveCamera(48, 4 / 3, 0.1, 120);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -9);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const controlsElement = document.createElement("div");
+    const host = document.createElement("div");
+    const canvas = document.createElement("canvas");
+    const reader = document.createElement("main");
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    reader.append(message);
+    document.body.append(controlsElement, host, canvas, reader, card);
+    for (const element of [controlsElement, host, canvas]) {
+      mockRect(element, rect(0, 0, 800, 600));
+    }
+    mockRect(reader, rect(0, 0, 400, 600));
+    Object.defineProperties(controlsElement, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.defineProperties(card, {
+      offsetWidth: { configurable: true, value: 190 },
+      offsetHeight: { configurable: true, value: 100 },
+    });
+    const coordinates = new DomAnchorProvider(camera, canvas);
+    const conversation = new SpatialConversation(
+      host,
+      camera,
+      controlsElement,
+      coordinates,
+      { onInvalidate() {} },
+    );
+    const item = {
+      id: "stable-message",
+      role: "assistant" as const,
+      element: message,
+      cardElement: card,
+    };
+    const staleRect = rect(32, 72, 180, 84);
+    // The source is deliberately partly below the reader viewport: spatial
+    // entry must preserve its actual box instead of clamping it inward.
+    const freshRect = rect(116, 540, 236, 108);
+
+    conversation.sync([item], [{
+      id: item.id,
+      role: item.role,
+      rect: staleRect,
+      readerRect: reader.getBoundingClientRect(),
+      visible: true,
+    }]);
+    conversation.resize(800, 600);
+    conversation.setSpatialLayout(
+      new Map([[item.id, new THREE.Vector3(9, 4, -18)]]),
+    );
+    conversation.setReaderSeeds([{
+      id: item.id,
+      role: item.role,
+      rect: freshRect,
+      readerRect: reader.getBoundingClientRect(),
+      visible: true,
+    }]);
+    const expectedEntry = coordinates.screenToWorldAtZ(
+      freshRect.left + freshRect.width * 0.5,
+      freshRect.top + freshRect.height * 0.5,
+      coordinates.worldZ,
+    );
+    const readerCamera = camera.position.clone();
+    const object = conversation.scene.getObjectByName(
+      `spatial-primary:${item.id}`,
+    ) as THREE.Object3D;
+    object.quaternion.setFromEuler(new THREE.Euler(0.35, -0.2, 0.1));
+
+    conversation.setMode("helix");
+
+    expect(object.position.distanceTo(expectedEntry)).toBeLessThan(1e-8);
+    expect(object.scale.x).toBeCloseTo(
+      coordinates.worldPerPixelAtZ(coordinates.worldZ) *
+        freshRect.width / card.offsetWidth,
+      8,
+    );
+    expect(object.scale.y).toBeCloseTo(
+      coordinates.worldPerPixelAtZ(coordinates.worldZ) *
+        freshRect.height / card.offsetHeight,
+      8,
+    );
+    expect(object.scale.x).not.toBeCloseTo(object.scale.y, 3);
+    const projectedEntry = projectedCardBounds(
+      object,
+      card.offsetWidth,
+      card.offsetHeight,
+      camera,
+      rect(0, 0, 800, 600),
+    );
+    expect(projectedEntry.left).toBeCloseTo(freshRect.left, 6);
+    expect(projectedEntry.top).toBeCloseTo(freshRect.top, 6);
+    expect(projectedEntry.width).toBeCloseTo(freshRect.width, 6);
+    expect(projectedEntry.height).toBeCloseTo(freshRect.height, 6);
+    expect(
+      Math.abs(
+        object.quaternion.dot(
+          camera.getWorldQuaternion(new THREE.Quaternion()),
+        ),
+      ),
+    ).toBeCloseTo(1, 8);
+    expect(camera.position.distanceTo(readerCamera)).toBeLessThan(1e-10);
+
+    expect(conversation.update(1 / 60)).toBe(true);
+    expect(camera.position.distanceTo(readerCamera)).toBeGreaterThan(0);
+
+    conversation.dispose();
+  });
+
   test("uses meaningful deterministic depth and continuously faces the live camera", () => {
     const camera = new THREE.PerspectiveCamera(48, 4 / 3, 0.1, 100);
     camera.position.set(0, 0, 4);
@@ -490,6 +604,38 @@ function expectCentersInsideView(
     expect(projected.z).toBeGreaterThan(-1);
     expect(projected.z).toBeLessThan(1);
   }
+}
+
+function projectedCardBounds(
+  object: THREE.Object3D,
+  width: number,
+  height: number,
+  camera: THREE.PerspectiveCamera,
+  viewport: DOMRect,
+): DOMRect {
+  object.updateMatrixWorld(true);
+  camera.updateMatrixWorld();
+  const points = [
+    [-width * 0.5, -height * 0.5],
+    [width * 0.5, -height * 0.5],
+    [-width * 0.5, height * 0.5],
+    [width * 0.5, height * 0.5],
+  ].map(([x, y]) =>
+    new THREE.Vector3(x, y, 0).applyMatrix4(object.matrixWorld).project(camera)
+  );
+  const left = Math.min(
+    ...points.map((point) => viewport.left + (point.x + 1) * viewport.width * 0.5),
+  );
+  const right = Math.max(
+    ...points.map((point) => viewport.left + (point.x + 1) * viewport.width * 0.5),
+  );
+  const top = Math.min(
+    ...points.map((point) => viewport.top + (1 - point.y) * viewport.height * 0.5),
+  );
+  const bottom = Math.max(
+    ...points.map((point) => viewport.top + (1 - point.y) * viewport.height * 0.5),
+  );
+  return rect(left, top, right - left, bottom - top);
 }
 
 function mockRect(element: Element, value: DOMRect): void {

@@ -8,8 +8,10 @@ from typing import Any, Protocol
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+    SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     SequentialMoveLifecycleSnapshot,
     SequentialMoveRecord,
     SequentialMoveRole,
@@ -36,6 +38,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
 from branespace.kernel.domain.agents.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     parse_capability_invocation_trace_payload_union,
@@ -59,6 +62,16 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_model_inference_intent_payload,
     validate_agent_run_sequential_model_input_selection_payload,
     validate_agent_run_sequential_move_metadata_payload,
+)
+from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+    SequentialNativeToolBinding,
+)
+from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+    SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
+    SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
+    SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
+    sequential_native_tool_intent_payload,
+    sequential_native_tool_relation_participants,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -93,6 +106,8 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
+from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
 
 _MODEL_TERMINAL_EVENT_TYPES = (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -109,7 +124,23 @@ _FACT_EVENT_TYPES = (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
 )
+
+_NATIVE_TOOL_SPECS = {
+    SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE: (
+        "image_generation",
+        "image_generation_binding",
+        IMAGE_GENERATE_CAPABILITY_NAME,
+        "image_generation",
+    ),
+    SEQUENTIAL_WEB_SEARCH_MOVE_TYPE: (
+        "web_search",
+        "web_search_binding",
+        WEB_SEARCH_CAPABILITY_NAME,
+        "web_search",
+    ),
+}
 
 
 class SequentialTerminalIntegrityError(RuntimeError):
@@ -216,15 +247,28 @@ def require_sequential_inspection_move_facts(
             expected_job_id=delegation.scope.job_id,
         )
         return
-    _require_computer_facts(
-        evidence,
-        by_id=by_id,
-        relations=relations,
-        metadata=metadata,
-        move_metadata=move_metadata,
-        delegation=delegation,
-        operations=None,
-    )
+    if evidence.move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
+        _require_computer_facts(
+            evidence,
+            by_id=by_id,
+            relations=relations,
+            metadata=metadata,
+            move_metadata=move_metadata,
+            delegation=delegation,
+            operations=None,
+        )
+        return
+    if evidence.move.move_type in _NATIVE_TOOL_SPECS:
+        _require_native_tool_facts(
+            evidence,
+            by_id=by_id,
+            relations=relations,
+            metadata=metadata,
+            move_metadata=move_metadata,
+            expected_job_id=delegation.scope.job_id,
+        )
+        return
+    raise SequentialTerminalIntegrityError("Move type is not admitted by this profile.")
 
 
 def _require_lifecycle_facts(
@@ -295,7 +339,7 @@ def _require_lifecycle_facts(
                 earlier_moves=moves[: expected_sequence - 1],
                 expected_job_id=delegation.scope.job_id,
             )
-        else:
+        elif record.role is SequentialMoveRole.COMPUTER_EXECUTION:
             _require_computer_facts(
                 facts,
                 by_id=by_id,
@@ -306,6 +350,20 @@ def _require_lifecycle_facts(
                 operations=computer_operations,
             )
             computer_count += 1
+        elif record.role in {
+            SequentialMoveRole.IMAGE_GENERATION,
+            SequentialMoveRole.WEB_SEARCH,
+        }:
+            _require_native_tool_facts(
+                facts,
+                by_id=by_id,
+                relations=relations,
+                metadata=metadata,
+                move_metadata=move_metadata,
+                expected_job_id=delegation.scope.job_id,
+            )
+        else:
+            raise SequentialTerminalIntegrityError("Move role is not admitted by this profile.")
     if memory_count > 1 or (metadata["binding"]["memory_mode"] == "disabled" and memory_count):
         raise SequentialTerminalIntegrityError("Memory Recall Move cardinality is invalid.")
     _require_final_delegation_revision(delegation, completed_computer_count=computer_count)
@@ -335,13 +393,21 @@ def _evidence_from_record(
         if len(started) > 1:
             raise SequentialTerminalIntegrityError("model started fact is duplicated.")
         started_id = None if not started else started[0].id
+    native_tool = record.role in {
+        SequentialMoveRole.IMAGE_GENERATION,
+        SequentialMoveRole.WEB_SEARCH,
+    }
     return SequentialMoveFactEvidence(
         move=record.move,
         selection_event_id=selection_id,
         intent_event_id=record.intent.intent_event_id,
         started_event_id=started_id,
-        terminal_event_id=terminal_ids[0] if terminal_ids else None,
-        trace_event_id=terminal_ids[1] if len(terminal_ids) > 1 else None,
+        terminal_event_id=(None if native_tool or not terminal_ids else terminal_ids[0]),
+        trace_event_id=(
+            terminal_ids[0]
+            if native_tool and terminal_ids
+            else (terminal_ids[1] if len(terminal_ids) > 1 else None)
+        ),
         relation_id=record.terminal.relation_id,
     )
 
@@ -413,6 +479,21 @@ def _require_move_metadata(
             and value["computer_provider_plugin_id"] == computer["provider_plugin_id"]
             and value["resource_reference"] == computer["resource_reference"]
             and value["allowance_ordinal"] == (prior_computer_move_count or 0) + 1
+        )
+    elif move.move_type in _NATIVE_TOOL_SPECS:
+        role, binding_field, _capability_name, field_prefix = _NATIVE_TOOL_SPECS[move.move_type]
+        try:
+            tool_binding = SequentialNativeToolBinding(binding[binding_field])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SequentialTerminalIntegrityError("native-tool binding is unavailable.") from exc
+        tool = tool_binding.payload
+        exact_role = (
+            value["move_role"] == role
+            and value["role_binding_digest"] == tool_binding.digest
+            and value[f"{field_prefix}_provider_id"] == tool["provider_id"]
+            and value[f"{field_prefix}_provider_plugin_id"] == tool["provider_plugin_id"]
+            and value[f"{field_prefix}_model_id"] == tool["model_id"]
+            and value[f"{field_prefix}_authority_scope_digest"] == tool["authority_scope_digest"]
         )
     else:
         raise SequentialTerminalIntegrityError("Move type is not admitted by this profile.")
@@ -626,6 +707,148 @@ def _require_computer_facts(
         relations,
         facts,
         SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
+    )
+
+
+def _require_native_tool_facts(
+    facts: SequentialMoveFactEvidence,
+    *,
+    by_id: Mapping[str, Event],
+    relations: SequentialTerminalIntegrityRelations,
+    metadata: Mapping[str, Any],
+    move_metadata: Mapping[str, Any],
+    expected_job_id: str,
+) -> None:
+    if facts.move.move_type not in _NATIVE_TOOL_SPECS or any(
+        value is not None
+        for value in (
+            facts.selection_event_id,
+            facts.started_event_id,
+            facts.terminal_event_id,
+        )
+    ):
+        raise SequentialTerminalIntegrityError("native-tool fact shape is invalid.")
+    role, binding_field, capability_name, _field_prefix = _NATIVE_TOOL_SPECS[facts.move.move_type]
+    try:
+        tool_binding = SequentialNativeToolBinding(metadata["binding"][binding_field])
+        intent_event = by_id[facts.intent_event_id]
+        intent = sequential_native_tool_intent_payload(intent_event.payload)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SequentialTerminalIntegrityError("native-tool intent is invalid.") from exc
+    binding = tool_binding.payload
+    if (
+        intent_event.event_type != SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE
+        or intent_event.source != SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE
+        or intent_event.actor_id != metadata["agent_provider_plugin_id"]
+        or intent["invocation_id"] != metadata["invocation_id"]
+        or intent["job_id"] != expected_job_id
+        or intent["run_id"] != facts.move.run_id
+        or intent["move_id"] != facts.move.id
+        or intent["move_role"] != role
+        or intent["capability_name"] != capability_name
+        or intent["agent_provider_id"] != metadata["agent_provider_id"]
+        or intent["agent_provider_plugin_id"] != metadata["agent_provider_plugin_id"]
+        or intent["provider_id"] != binding["provider_id"]
+        or intent["provider_plugin_id"] != binding["provider_plugin_id"]
+        or intent["model_id"] != binding["model_id"]
+        or intent["execution_profile"] != metadata["execution_profile"]
+        or intent["binding_digest"] != metadata["binding_digest"]
+        or intent["role_binding_digest"] != tool_binding.digest
+        or intent["authority_scope_schema_id"] != binding["authority_scope_schema_id"]
+        or intent["authority_scope_digest"] != binding["authority_scope_digest"]
+        or intent["payload_persisted"] is not False
+        or intent["response_data_persisted"] is not False
+        or move_metadata["move_role"] != role
+        or move_metadata["role_binding_digest"] != tool_binding.digest
+    ):
+        raise SequentialTerminalIntegrityError("native-tool intent lineage is invalid.")
+
+    trace_event = None if facts.trace_event_id is None else by_id.get(facts.trace_event_id)
+    parsed_trace = None
+    if trace_event is not None:
+        try:
+            parsed_trace = parse_capability_invocation_trace_payload_union(trace_event.payload)
+        except Exception as exc:
+            raise SequentialTerminalIntegrityError("native-tool trace is invalid.") from exc
+        if (
+            trace_event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+            or trace_event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE
+            or trace_event.actor_id != metadata["agent_provider_plugin_id"]
+            or not intent_event.sequence < trace_event.sequence
+            or parsed_trace["schema_version"] != 1
+            or parsed_trace["invocation_id"] != facts.move.id
+            or parsed_trace["command_name"] != "capability.invoke"
+            or parsed_trace["command_origin"] != metadata["initiator"]["command_origin"]
+            or parsed_trace["caller_plugin_id"] != metadata["agent_provider_plugin_id"]
+            or parsed_trace["capability_name"] != capability_name
+            or parsed_trace["requested_provider_id"] != binding["provider_id"]
+            or parsed_trace["selected_provider_id"] != binding["provider_id"]
+            or parsed_trace["selected_provider_plugin_id"] != binding["provider_plugin_id"]
+            or parsed_trace["selected_capability_name"] != capability_name
+            or parsed_trace["selected_risk_class"] != "high"
+            or parsed_trace["payload_persisted"] is not False
+            or parsed_trace["response_data_persisted"] is not False
+        ):
+            raise SequentialTerminalIntegrityError("native-tool trace lineage is invalid.")
+
+    if facts.move.state is MoveState.COMPLETED:
+        if (
+            parsed_trace is None
+            or facts.relation_id is None
+            or parsed_trace["invocation_state"] != "succeeded"
+            or any(
+                parsed_trace[field] is not None
+                for field in (
+                    "provider_error_type",
+                    "provider_error_reason",
+                    "response_error",
+                )
+            )
+        ):
+            raise SequentialTerminalIntegrityError("completed native-tool Move lacks facts.")
+        _require_relation(
+            relations,
+            facts,
+            SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
+            sequential_native_tool_relation_participants(
+                move_id=facts.move.id,
+                intent_event_id=intent_event.id,
+                trace_event_id=trace_event.id,  # type: ignore[union-attr]
+            ),
+        )
+        return
+    if facts.move.state is MoveState.FAILED:
+        if parsed_trace is None or not _native_failure_trace_is_exact(parsed_trace):
+            raise SequentialTerminalIntegrityError("failed native-tool Move lacks its trace.")
+        _require_no_relation(relations, facts, SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE)
+        return
+    if facts.move.state is MoveState.RUNNING:
+        if trace_event is not None:
+            raise SequentialTerminalIntegrityError("running native-tool Move gained a trace.")
+        _require_no_relation(relations, facts, SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE)
+        return
+    raise SequentialTerminalIntegrityError("native-tool Move state is invalid.")
+
+
+def _native_failure_trace_is_exact(trace: Mapping[str, Any]) -> bool:
+    state = trace["invocation_state"]
+    provider_error_type = trace["provider_error_type"]
+    provider_error_reason = trace["provider_error_reason"]
+    response_error = trace["response_error"]
+    if state == "provider_failed":
+        return (
+            provider_error_type == CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE
+            and provider_error_reason is not None
+            and response_error is None
+        )
+    if state == "response_invalid":
+        return (
+            provider_error_type is None
+            and provider_error_reason is None
+            and response_error == "bound native-tool response invalid"
+        )
+    return state in {"admission_denied", "unavailable"} and all(
+        value is None for value in (provider_error_type, provider_error_reason, response_error)
     )
 
 
@@ -913,10 +1136,35 @@ def _require_outer_fact_cardinality(
         }
         and item.payload.get("invocation_id") == invocation_id
     }
+    native_move_ids = {
+        item.move.id for item in evidence if item.move.move_type in _NATIVE_TOOL_SPECS
+    }
+    expected_native_intents = {
+        item.intent_event_id for item in evidence if item.move.move_type in _NATIVE_TOOL_SPECS
+    }
+    actual_native_intents = {
+        item.id
+        for item in events
+        if item.event_type == SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE
+        and item.payload.get("invocation_id") == invocation_id
+    }
+    expected_native_traces = {
+        item.trace_event_id
+        for item in evidence
+        if item.move.move_type in _NATIVE_TOOL_SPECS and item.trace_event_id is not None
+    }
+    actual_native_traces = {
+        item.id
+        for item in events
+        if item.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+        and item.payload.get("invocation_id") in native_move_ids
+    }
     if (
         actual_memory != expected_memory
         or actual_model != expected_model
         or actual_computer != expected_computer
+        or actual_native_intents != expected_native_intents
+        or actual_native_traces != expected_native_traces
     ):
         raise SequentialTerminalIntegrityError("outer Move fact cardinality is invalid.")
 

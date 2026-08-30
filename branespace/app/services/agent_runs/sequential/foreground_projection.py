@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunNativeImageArtifactDrafts,
+)
+
 from .cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
     SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
@@ -81,6 +85,11 @@ def _project_execution_result(
             response=value.response if value.state == "succeeded" else None,
             terminalization=terminalization,
             observation=value.observation,
+            generated_artifacts=(
+                value.generated_artifacts
+                if value.state == "succeeded"
+                else AgentRunNativeImageArtifactDrafts()
+            ),
         )
     except Exception:
         return _worker_custody_unproven(job_id=job_id, run_id=run_id)

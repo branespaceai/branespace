@@ -5,14 +5,14 @@ import type {
   ContractProfileCatalog,
   PluginInventory,
 } from "../contracts/pluginSystem";
-import { SystemHealthPanel } from "./SystemHealthPanel";
-import { UiTooltip } from "./UiPrimitives";
+import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 interface SystemOverviewPanelProps {
   inventory: PluginInventory | undefined;
   inventoryError: string | undefined;
   settingsCatalog: ActivatedSettingsCatalog | undefined;
   profiles: ContractProfileCatalog | undefined;
+  loading: boolean;
 }
 
 export function SystemOverviewPanel(props: SystemOverviewPanelProps) {
@@ -40,7 +40,13 @@ export function SystemOverviewPanel(props: SystemOverviewPanelProps) {
 
   return (
     <>
-      <SystemHealthPanel />
+      <Show when={props.loading}>
+        <UiLoadingIndicator
+          class="system-empty"
+          label="Refreshing Core system projections…"
+          variant="linear"
+        />
+      </Show>
       <div class="system-overview-layout">
         <div class="system-metrics" aria-label="Core snapshot metrics">
           <Metric label="Discovered" value={discovered()} detail="Plugin manifests currently discovered from the configured local source roots." />

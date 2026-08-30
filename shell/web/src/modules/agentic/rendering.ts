@@ -1,7 +1,9 @@
 import type {
+  AgentRunAuthorityGrantKind,
   AgentSessionExecutionProfile,
   AgentSessionLiveActivity,
   AgentSessionLiveActivityItem,
+  AgentSessionOutputArtifact,
   AgentSessionTurn,
   AgentSessionView,
   DurableModelOnlyAgentRunCatalog,
@@ -12,9 +14,18 @@ import type {
   ModelOption,
   ProviderAccountModel,
   ProviderFailureCode,
+  ImportedLocalArtifact,
 } from "../../contracts/agentic";
+import type {
+  SequentialCompositionPreset,
+  SequentialCompositionPresetV2,
+  SequentialCompositionPresetV3,
+  SequentialCompositionPresetV4,
+} from "../../contracts/onboarding";
 import type { SpatialSemanticItem } from "../../contracts/spatial";
 import { ApiClientError } from "../../bridge/apiClient";
+import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
+import { setUiTooltip } from "../../host/tooltipOverlay";
 import {
   clearNode,
   element,
@@ -22,10 +33,15 @@ import {
   type WorkspaceElements,
 } from "./view";
 import { renderRichMarkdown } from "./markdown";
+import {
+  artifactPreviewKind,
+  attachmentTypeLabel,
+  humanFileSize,
+} from "./attachments";
 
 const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> = {
   authentication_failed:
-    "The model provider rejected this request's credential. Review Provider Settings.",
+    "The model provider rejected this request's credential. Review System → Settings → Provider Settings.",
   access_denied:
     "The model provider denied access for this request.",
   request_rejected:
@@ -43,7 +59,13 @@ const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> =
   provider_failed:
     "The selected model provider failed while processing this request.",
 };
+const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
+  "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
 const MAX_SPATIAL_HISTORY_ITEMS = 50;
+
+export interface AgentSessionActivityDisclosureState {
+  readonly open: boolean;
+}
 
 export function renderModelPending(
   elements: WorkspaceElements,
@@ -127,7 +149,7 @@ export function renderProviderAccountCatalog(
   elements.modelMessage.textContent =
     selectedModel === undefined
       ? "The configured account exposes no inference model supported by this adapter. " +
-        "Choose another provider or model in System Settings."
+        "Choose another provider or model in System → Settings → Provider Settings."
       : savedModel === undefined || savedModel.classification === "account_available"
         ? `The saved model is unavailable to this account. ${selectedModel.modelId} was selected ` +
           "for this run; authorize that exact model before sending."
@@ -153,8 +175,7 @@ export function renderAuthorityPending(
 ): void {
   renderAuthorizationCopy(elements);
   elements.runDetailsSummary.textContent = "Authorization pending";
-  elements.runDetails.hidden = true;
-  elements.runDetails.open = false;
+  renderAuthorityDormant(elements);
   elements.authorityStatus.textContent = message;
   elements.authorize.hidden = true;
   elements.revoke.hidden = true;
@@ -165,52 +186,80 @@ export function renderAuthority(
   preset: ModelOnlyCompositionPreset,
   authority: ModelOnlyRunAuthority,
 ): void {
-  renderAuthorizationCopy(elements);
-  elements.egress.textContent = humanEgress(authority.dataEgressClass);
+  const toolAware = isToolExecutionProfile(authority.executionProfile);
+  renderAuthorizationCopy(elements, toolAware);
+  elements.egress.textContent = toolAware
+    ? humanToolAwareEgress(authority)
+    : humanEgress(authority.dataEgressClass);
   if (authorityIsActiveForExecutionProfile(authority, authority.executionProfile)) {
-    elements.authorityStatus.textContent =
-      "Authorized for this exact profile, including bounded conversation-history text. " +
-      "Revoking conversation-history access leaves the separate leaf-model authorization active.";
-    elements.runDetailsSummary.textContent = "Conversation-history access active";
-    elements.runDetails.hidden = false;
-    elements.runDetails.open = true;
+    if (toolAware) {
+      elements.authorityStatus.textContent =
+        "Every grant required by this exact sequential profile is active. Each non-leaf grant remains independently revocable.";
+      elements.authorityGuidance.textContent =
+        "These grants apply only to the exact providers and models bound by the selected sequential profile.";
+      elements.runDetailsSummary.textContent = "Profile authorization active";
+      renderToolGrantManagement(elements, authority);
+      placeToolAuthorityInManagement(elements);
+    } else {
+      elements.authorityStatus.textContent =
+        "Authorized for this exact profile, including bounded conversation text and selected files. " +
+        "Revoking conversation-context access leaves the separate leaf-model authorization active.";
+      elements.authorityGuidance.textContent =
+        "This access applies only to the exact profile and model currently selected in the composer.";
+      elements.runDetailsSummary.textContent = "Conversation-context access active";
+      placeAuthorityInManagement(elements);
+    }
     elements.authorize.hidden = true;
-    elements.revoke.hidden = false;
+    elements.revoke.hidden = toolAware;
     return;
   }
+  if (toolAware) renderToolGrantManagement(elements, authority);
+  placeAuthorityInPrompt(
+    elements,
+    toolAware && authorityHasAnyActiveGrant(authority),
+  );
   elements.runDetailsSummary.textContent = "Authorization required";
   elements.runDetails.hidden = false;
   elements.runDetails.open = true;
-  elements.authorityStatus.textContent =
-    `Authorization required for ${preset.displayName}. ${historyDisclosure(authority)} ` +
-    "Prior attachments are excluded from that history. The conversation-history grant " +
-    `persists until revoked. ${grantSeparation(authority)} ` +
-    "Authorizing does not start a run.";
+  elements.authorityStatus.textContent = toolAware
+    ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected sequential profile: ${grantSeparation(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
+    : `Authorization required for ${preset.displayName}. ${historyDisclosure(authority)} ` +
+      "Eligible completed conversation files are included by default. The conversation-context grant " +
+      `persists until revoked. ${grantSeparation(authority)} ` +
+      "Authorizing does not start a run.";
   elements.authorize.hidden = false;
   elements.revoke.hidden = true;
 }
 
 function grantSeparation(authority: ModelOnlyRunAuthority): string {
-  const leaf = authority.requiredGrants.find((grant) => grant.kind === "leaf_model");
-  const history = authority.requiredGrants.find(
-    (grant) => grant.kind === "conversation_history",
-  );
-  return (
-    `Leaf-model authorization: ${leaf?.state ?? "missing"}. ` +
-    `Conversation-history authorization: ${history?.state ?? "missing"}.`
-  );
+  if (!isToolExecutionProfile(authority.executionProfile)) {
+    const leaf = authority.requiredGrants.find(
+      (grant) => grant.kind === "leaf_model",
+    );
+    const history = authority.requiredGrants.find(
+      (grant) => grant.kind === "conversation_history",
+    );
+    return (
+      `Leaf-model authorization is ${leaf?.state ?? "missing"}. ` +
+      `Conversation-context authorization is ${history?.state ?? "missing"}.`
+    );
+  }
+  return `${authority.requiredGrants
+    .map((grant) => `${authorityGrantLabel(grant.kind)} is ${grant.state}`)
+    .join("; ")}.`;
 }
 
 function historyDisclosure(authority: ModelOnlyRunAuthority): string {
   return ["external_provider", "cloud_api"].includes(authority.dataEgressClass)
-    ? "Authorizing permits a bounded selection of prior completed-turn text to be sent to the exact selected provider."
-    : "Authorizing permits this exact profile to use a bounded selection of prior completed-turn text.";
+    ? "Authorizing permits bounded prior conversation text and selected files to be sent to the exact selected provider."
+    : "Authorizing permits this exact profile to use bounded prior conversation text and selected files.";
 }
 
 export function renderAuthorityError(
   elements: WorkspaceElements,
   message: string,
 ): void {
+  placeAuthorityInPrompt(elements, false);
   elements.authorityHeading.textContent = "Authorization unavailable";
   elements.authorityGuidance.textContent =
     "Core could not inspect authorization for this exact profile. Refresh Core state or choose another available profile.";
@@ -222,10 +271,37 @@ export function renderAuthorityError(
   elements.revoke.hidden = true;
 }
 
+export function authorityInspectionRequiresProfileRepair(
+  error: unknown,
+): boolean {
+  return (
+    error instanceof ApiClientError &&
+    error.kind === "http" &&
+    error.status === 422
+  );
+}
+
+export function renderAuthorityProfileRepairRequired(
+  elements: WorkspaceElements,
+): void {
+  placeAuthorityInPrompt(elements, false);
+  elements.authorityHeading.textContent = "Run profile needs repair";
+  elements.authorityStatus.textContent =
+    "This exact run profile could not be prepared from its current plugin and runtime bindings.";
+  elements.authorityGuidance.textContent =
+    "Open System → Onboarding Wizard and apply the current setup to repair this run profile. Applying setup does not grant authorization or start a run.";
+  elements.runDetailsSummary.textContent = "Run profile repair required";
+  elements.runDetails.hidden = false;
+  elements.runDetails.open = true;
+  elements.authorize.hidden = true;
+  elements.revoke.hidden = true;
+}
+
 export function renderProfileUnavailable(
   elements: WorkspaceElements,
   message: string,
 ): void {
+  placeAuthorityInPrompt(elements, false);
   elements.runDetailsSummary.textContent = "Profile unavailable";
   elements.runDetails.hidden = false;
   elements.runDetails.open = true;
@@ -237,30 +313,189 @@ export function renderProfileUnavailable(
   elements.revoke.hidden = true;
 }
 
-function renderAuthorizationCopy(elements: WorkspaceElements): void {
-  elements.authorityHeading.textContent = "Model authorization";
+function renderAuthorizationCopy(
+  elements: WorkspaceElements,
+  toolAware = false,
+): void {
+  elements.authorityHeading.textContent = toolAware
+    ? "Sequential profile authorization"
+    : "Model authorization";
   elements.authorityGuidance.textContent =
     "Core requires an explicit decision for this exact profile before the run can start.";
 }
 
+export function renderAuthorityDormant(elements: WorkspaceElements): void {
+  placeAuthorityInPrompt(elements, false);
+  elements.runDetails.hidden = true;
+  elements.runDetails.open = false;
+}
+
+export function openAuthorityManagement(elements: WorkspaceElements): void {
+  if (
+    elements.manageAuthority.hidden ||
+    elements.manageAuthority.disabled ||
+    elements.authorityDialog.open
+  ) {
+    return;
+  }
+  if (typeof elements.authorityDialog.showModal === "function") {
+    elements.authorityDialog.showModal();
+  } else {
+    elements.authorityDialog.setAttribute("open", "");
+  }
+}
+
+export function closeAuthorityManagement(elements: WorkspaceElements): void {
+  if (!elements.authorityDialog.open) return;
+  if (typeof elements.authorityDialog.close === "function") {
+    elements.authorityDialog.close();
+  } else {
+    elements.authorityDialog.removeAttribute("open");
+  }
+}
+
+function placeAuthorityInPrompt(
+  elements: WorkspaceElements,
+  manageToolGrants: boolean,
+): void {
+  closeAuthorityManagement(elements);
+  elements.runDetails.append(elements.runDetailsBody);
+  elements.authorityGrantManagement.hidden = !manageToolGrants;
+  elements.manageAuthority.hidden = !manageToolGrants;
+}
+
+function placeAuthorityInManagement(elements: WorkspaceElements): void {
+  closeAuthorityManagement(elements);
+  elements.authorityGrantManagement.hidden = true;
+  elements.authorityDialogContent.append(elements.runDetailsBody);
+  elements.runDetails.hidden = true;
+  elements.runDetails.open = false;
+  elements.manageAuthority.hidden = false;
+}
+
+function placeToolAuthorityInManagement(elements: WorkspaceElements): void {
+  closeAuthorityManagement(elements);
+  elements.runDetails.append(elements.runDetailsBody);
+  elements.runDetails.hidden = true;
+  elements.runDetails.open = false;
+  elements.authorityGrantManagement.hidden = false;
+  elements.manageAuthority.hidden = false;
+}
+
+function renderToolGrantManagement(
+  elements: WorkspaceElements,
+  authority: ModelOnlyRunAuthority,
+): void {
+  clearNode(elements.authorityGrantList);
+  for (const grant of authority.requiredGrants) {
+    const row = element("div", "agentic-authority-grant-row");
+    row.setAttribute("role", "listitem");
+    const copy = element("div", "agentic-authority-grant-row__copy");
+    copy.append(
+      element(
+        "strong",
+        "agentic-authority-grant-row__label",
+        authorityGrantLabel(grant.kind),
+      ),
+      element(
+        "span",
+        `agentic-authority-grant-row__state agentic-authority-grant-row__state--${grant.state}`,
+        grant.state,
+      ),
+    );
+    row.append(copy);
+    if (grant.kind !== "leaf_model" && grant.state === "active") {
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className =
+        "agentic-secondary-action agentic-authority-grant-row__revoke";
+      revoke.dataset.authorityGrantKind = grant.kind;
+      revoke.textContent = `Revoke ${authorityGrantLabel(grant.kind)}`;
+      setUiTooltip(
+        revoke,
+        `Revoke ${authorityGrantLabel(grant.kind)} only; other grants remain active`,
+      );
+      row.append(revoke);
+    }
+    elements.authorityGrantList.append(row);
+  }
+}
+
+function authorityGrantLabel(kind: AgentRunAuthorityGrantKind): string {
+  if (kind === "leaf_model") return "Leaf model";
+  if (kind === "conversation_history") return "Conversation context";
+  if (kind === "memory_retention") return "Memory retention";
+  if (kind === "memory_embedding") return "Memory embedding";
+  if (kind === "image_generation") return "Image generation";
+  return "Web search";
+}
+
 export function authoritySelection(
-  preset: ModelOnlyCompositionPreset,
-  modelId: string,
-  executionProfile: AgentSessionExecutionProfile,
+  basePreset: ModelOnlyCompositionPreset,
+  preset: SequentialCompositionPreset,
+  attachmentCount: number,
 ): ModelOnlyRunAuthorityInput {
+  if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v1") {
+    return {
+      agentProviderId: basePreset.agentProviderId,
+      expectedAgentProviderPluginId: basePreset.agentProviderPluginId,
+      modelProviderId: basePreset.modelProviderId,
+      expectedModelProviderPluginId: basePreset.modelProviderPluginId,
+      modelId: preset.modelId,
+      executionProfile:
+        attachmentCount > 0
+          ? "agent.run.single_move.conversation_history.contextual.v1"
+          : "agent.run.single_move.conversation_history.model_only.v1",
+    };
+  }
+  if (
+    preset.family === "agent.run.composition_preset.sequential_trusted_host.v2" ||
+    preset.family === "agent.run.composition_preset.sequential_trusted_host.v3"
+  ) {
+    throw new TypeError(
+      "Retained sequential composition presets cannot authorize a new run.",
+    );
+  }
   return {
     agentProviderId: preset.agentProviderId,
     expectedAgentProviderPluginId: preset.agentProviderPluginId,
     modelProviderId: preset.modelProviderId,
     expectedModelProviderPluginId: preset.modelProviderPluginId,
-    modelId,
-    executionProfile,
+    modelId: preset.modelId,
+    executionProfile:
+      attachmentCount > 0
+        ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+        : "agent.run.sequential.conversation_tools_trusted_host.v4",
+    conversationAuthorityAgentProviderId: basePreset.agentProviderId,
+    expectedConversationAuthorityAgentProviderPluginId:
+      basePreset.agentProviderPluginId,
+    memoryMode: preset.memoryMode,
+    memoryPluginId: preset.memoryPluginId,
+    memoryRecallProviderId: preset.memoryRecallProviderId,
+    memoryObserveProviderId: preset.memoryObserveProviderId,
+    memoryScopeId: preset.memoryScopeId,
+    imageGenerationProviderId: preset.imageGenerationProviderId,
+    imageGenerationProviderPluginId: preset.imageGenerationProviderPluginId,
+    imageGenerationModelId: preset.imageGenerationModelId,
+    webSearchProviderId: preset.webSearchProviderId,
+    webSearchProviderPluginId: preset.webSearchProviderPluginId,
+    webSearchModelId: preset.webSearchModelId,
   };
 }
 
 export function agentSessionExecutionProfile(
+  preset: SequentialCompositionPreset,
   attachmentCount: number,
 ): AgentSessionExecutionProfile {
+  if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v2") {
+    return toolExecutionProfile(preset, attachmentCount);
+  }
+  if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v3") {
+    return toolExecutionProfile(preset, attachmentCount);
+  }
+  if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v4") {
+    return toolExecutionProfile(preset, attachmentCount);
+  }
   return attachmentCount > 0
     ? "agent.run.single_move.conversation_history.contextual.v1"
     : "agent.run.single_move.conversation_history.model_only.v1";
@@ -274,12 +509,66 @@ export function authorityIsActiveForExecutionProfile(
     authority?.state === "active" &&
     authority.conjunctionActive &&
     authority.executionProfile === executionProfile &&
-    authority.requiredGrants.length === 2 &&
+    authority.requiredGrants.length >= 2 &&
     authority.requiredGrants[0]?.kind === "leaf_model" &&
     authority.requiredGrants[0].state === "active" &&
     authority.requiredGrants[1]?.kind === "conversation_history" &&
-    authority.requiredGrants[1].state === "active"
+    authority.requiredGrants.every((grant) => grant.state === "active")
   );
+}
+
+export function authorityHasAnyActiveGrant(
+  authority: ModelOnlyRunAuthority | undefined,
+): boolean {
+  return authority?.requiredGrants.some((grant) => grant.state === "active") ?? false;
+}
+
+export function isToolExecutionProfile(
+  executionProfile: AgentSessionExecutionProfile,
+): boolean {
+  return (
+    executionProfile === "agent.run.sequential.conversation_tools_trusted_host.v2" ||
+    executionProfile ===
+      "agent.run.sequential.conversation_contextual_tools_trusted_host.v2" ||
+    executionProfile === "agent.run.sequential.conversation_tools_trusted_host.v3" ||
+    executionProfile ===
+      "agent.run.sequential.conversation_contextual_tools_trusted_host.v3" ||
+    executionProfile === "agent.run.sequential.conversation_tools_trusted_host.v4" ||
+    executionProfile ===
+      "agent.run.sequential.conversation_contextual_tools_trusted_host.v4" ||
+    executionProfile ===
+      "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+  );
+}
+
+function toolExecutionProfile(
+  preset:
+    | SequentialCompositionPresetV2
+    | SequentialCompositionPresetV3
+    | SequentialCompositionPresetV4,
+  attachmentCount: number,
+): AgentSessionExecutionProfile {
+  if (
+    preset.executionProfile ===
+    "agent.run.sequential.conversation_tools_trusted_host.v4"
+  ) {
+    return attachmentCount > 0
+      ? preset.family === "agent.run.composition_preset.sequential_trusted_host.v4"
+        ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+        : "agent.run.sequential.conversation_contextual_tools_trusted_host.v4"
+      : "agent.run.sequential.conversation_tools_trusted_host.v4";
+  }
+  if (
+    preset.executionProfile ===
+    "agent.run.sequential.conversation_tools_trusted_host.v3"
+  ) {
+    return attachmentCount > 0
+      ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v3"
+      : "agent.run.sequential.conversation_tools_trusted_host.v3";
+  }
+  return attachmentCount > 0
+    ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v2"
+    : "agent.run.sequential.conversation_tools_trusted_host.v2";
 }
 
 function humanEgress(dataEgressClass: string): string {
@@ -293,6 +582,44 @@ function humanEgress(dataEgressClass: string): string {
     return "Data use: delegated by the selected provider";
   }
   return "Data use: governed by the selected provider";
+}
+
+function humanToolAwareEgress(authority: ModelOnlyRunAuthority): string {
+  const grantEgress = authority.requiredGrants.flatMap((grant) =>
+    "dataEgressClass" in grant ? [grant.dataEgressClass] : [],
+  );
+  const staysLocal = [authority.dataEgressClass, ...grantEgress].every((value) =>
+    ["none", "local_only", "local_process"].includes(value),
+  );
+  if (staysLocal) {
+    return authority.requiredGrants.some((grant) =>
+      grant.kind === "memory_retention" || grant.kind === "memory_embedding"
+    )
+      ? "Data use: the exact model, bounded Memory processing, and bound native tools stay on this device"
+      : "Data use: the exact model and bound native tools stay on this device";
+  }
+  const crossings = ["bounded model context"];
+  if (
+    authority.requiredGrants.some(
+      (grant) =>
+        grant.kind === "memory_retention" || grant.kind === "memory_embedding",
+    )
+  ) {
+    crossings.push("bounded Memory processing");
+  }
+  if (authority.requiredGrants.some((grant) => grant.kind === "image_generation")) {
+    crossings.push("image-generation requests and results");
+  }
+  if (authority.requiredGrants.some((grant) => grant.kind === "web_search")) {
+    crossings.push("Web-search queries and results");
+  }
+  return `Data use: ${humanList(crossings)} may cross their exact bound provider connections`;
+}
+
+function humanList(values: readonly string[]): string {
+  if (values.length < 2) return values[0] ?? "bounded inputs";
+  if (values.length === 2) return `${values[0]} and ${values[1]}`;
+  return `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
 }
 
 export function appendTechnicalFact(
@@ -441,7 +768,16 @@ export function renderAgentSession(
   elements: WorkspaceElements,
   view: AgentSessionView,
   liveActivityByTurn: ReadonlyMap<string, AgentSessionLiveActivity> = new Map(),
+  includedArtifactVersionIds: ReadonlySet<string> = new Set(),
+  excludedArtifactVersionIds: ReadonlySet<string> = new Set(),
+  eligibleArtifactVersionIds: ReadonlySet<string> = new Set(),
+  activityDisclosureByTurn: ReadonlyMap<
+    string,
+    AgentSessionActivityDisclosureState
+  > = new Map(),
+  onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
 ): void {
+  const focusedActivityTurnId = focusedActivitySummaryTurnId(elements.history);
   elements.resultSection.classList.remove("agentic-result-card--notice");
   elements.resultSection.hidden = true;
   clearNode(elements.result);
@@ -495,24 +831,119 @@ export function renderAgentSession(
     }
   }
 
-  elements.historyStatus.textContent = view.hasMore
+  const historyStatus = view.hasMore
     ? `Showing ${view.turns.length} exchanges; more history is available.`
     : `${view.turns.length} ${view.turns.length === 1 ? "exchange" : "exchanges"}`;
+  if (elements.historyStatus.textContent !== historyStatus) {
+    elements.historyStatus.textContent = historyStatus;
+  }
   if (view.turns.length === 0) {
     elements.history.append(
       element("p", "agentic-empty", "No messages in this session yet."),
     );
     return;
   }
+  const earlierTurnArtifactVersionIds = new Set<string>();
   for (const turn of view.turns) {
-    elements.history.append(renderSessionMessage(turn, "user"));
+    const presentationTurn = turnAtFirstTurnArtifactVersionAppearances(
+      turn,
+      earlierTurnArtifactVersionIds,
+    );
     elements.history.append(
       renderSessionMessage(
-        turn,
-        "assistant",
-        liveActivityByTurn.get(turn.turnId),
+        presentationTurn,
+        "user",
+        undefined,
+        includedArtifactVersionIds,
+        excludedArtifactVersionIds,
+        eligibleArtifactVersionIds,
       ),
     );
+    elements.history.append(
+      renderSessionMessage(
+        presentationTurn,
+        "assistant",
+        liveActivityByTurn.get(turn.turnId),
+        includedArtifactVersionIds,
+        excludedArtifactVersionIds,
+        eligibleArtifactVersionIds,
+        activityDisclosureByTurn.get(turn.turnId),
+        onActivityDisclosureToggle,
+      ),
+    );
+  }
+  restoreActivitySummaryFocus(elements.history, focusedActivityTurnId);
+}
+
+function turnAtFirstTurnArtifactVersionAppearances(
+  turn: AgentSessionTurn,
+  earlierTurnVersionIds: Set<string>,
+): AgentSessionTurn {
+  // Accepted turns retain inherited context selectors, but their projection does
+  // not distinguish those from newly selected files. Keep that durable context
+  // untouched and suppress an exact immutable version only on later turns. An
+  // input and output in its originating turn remain distinct provenance roles.
+  const attachments = versionsAbsentFromEarlierTurns(
+    turn.attachments,
+    earlierTurnVersionIds,
+  );
+  const outputArtifacts = versionsAbsentFromEarlierTurns(
+    turn.outputArtifacts,
+    earlierTurnVersionIds,
+  );
+  for (const artifact of [...turn.attachments, ...turn.outputArtifacts]) {
+    earlierTurnVersionIds.add(artifact.versionId);
+  }
+  return {
+    ...turn,
+    attachments,
+    outputArtifacts,
+  };
+}
+
+function versionsAbsentFromEarlierTurns<T extends ImportedLocalArtifact>(
+  artifacts: readonly T[],
+  earlierTurnVersionIds: ReadonlySet<string>,
+): readonly T[] {
+  const sourceVersionIds = new Set<string>();
+  return artifacts.filter((artifact) => {
+    if (
+      earlierTurnVersionIds.has(artifact.versionId) ||
+      sourceVersionIds.has(artifact.versionId)
+    ) {
+      return false;
+    }
+    sourceVersionIds.add(artifact.versionId);
+    return true;
+  });
+}
+
+function focusedActivitySummaryTurnId(history: HTMLElement): string | undefined {
+  const focused = history.ownerDocument.activeElement;
+  if (
+    !(focused instanceof HTMLElement) ||
+    !history.contains(focused) ||
+    !focused.matches("summary.agentic-live-activity__summary")
+  ) {
+    return undefined;
+  }
+  return focused.closest<HTMLDetailsElement>("details.agentic-live-activity")
+    ?.dataset.turnId;
+}
+
+function restoreActivitySummaryFocus(
+  history: HTMLElement,
+  turnId: string | undefined,
+): void {
+  if (turnId === undefined) return;
+  for (const region of history.querySelectorAll<HTMLDetailsElement>(
+    "details.agentic-live-activity[data-turn-id]",
+  )) {
+    if (region.dataset.turnId !== turnId) continue;
+    region
+      .querySelector<HTMLElement>("summary.agentic-live-activity__summary")
+      ?.focus({ preventScroll: true });
+    return;
   }
 }
 
@@ -520,6 +951,11 @@ function renderSessionMessage(
   turn: AgentSessionTurn,
   role: "user" | "assistant",
   liveActivity?: AgentSessionLiveActivity,
+  includedArtifactVersionIds: ReadonlySet<string> = new Set(),
+  excludedArtifactVersionIds: ReadonlySet<string> = new Set(),
+  eligibleArtifactVersionIds: ReadonlySet<string> = new Set(),
+  activityDisclosure?: AgentSessionActivityDisclosureState,
+  onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
 ): HTMLElement {
   const isUser = role === "user";
   const card = element(
@@ -558,26 +994,32 @@ function renderSessionMessage(
   card.tabIndex = -1;
   card.setAttribute("aria-label", isUser ? "You" : "Assistant");
   const content = element("div", "agentic-session-message__content");
+  let turnState: HTMLElement | undefined;
   if (!isUser) {
-    const state = element(
-      "p",
+    turnState = element(
+      "span",
       `agentic-session-turn-state agentic-session-turn-state--${turn.state}`,
     );
-    state.dataset.state = turn.state;
-    state.setAttribute("aria-label", `Turn state: ${turn.state}`);
-    state.append(
+    turnState.dataset.state = turn.state;
+    turnState.setAttribute("aria-label", `Turn state: ${turn.state}`);
+    turnState.append(
       element("span", "agentic-session-turn-state__label", "State"),
       element("strong", "agentic-session-turn-state__value", turn.state),
     );
-    content.append(state);
   }
   if (!isUser && liveActivity !== undefined && liveActivity.items.length > 0) {
     content.append(
       renderLiveActivity(
+        turn.turnId,
+        turnState!,
         liveActivity.items,
         turnActive,
+        activityDisclosure?.open ?? turnActive,
+        onActivityDisclosureToggle,
       ),
     );
+  } else if (turnState !== undefined) {
+    content.append(turnState);
   }
   if (blocks.length > 0) {
     if (isUser) {
@@ -589,7 +1031,6 @@ function renderSessionMessage(
     }
   } else if (liveOutput.length > 0) {
     const output = element("div", "agentic-session-live-output", liveOutput);
-    output.setAttribute("aria-live", "polite");
     content.append(output);
   } else if (!isUser && turnActive && (liveActivity?.items.length ?? 0) > 0) {
     // The safe activity timeline already communicates progress; avoid a
@@ -608,7 +1049,29 @@ function renderSessionMessage(
     content.append(status);
   }
   if (isUser && turn.attachments.length > 0) {
-    content.append(renderTurnAttachments(turn));
+    content.append(
+      renderTurnAttachments(
+        turn,
+        includedArtifactVersionIds,
+        excludedArtifactVersionIds,
+        eligibleArtifactVersionIds,
+      ),
+    );
+  }
+  if (!isUser && turn.outputArtifacts.length > 0) {
+    content.append(
+      renderOutputArtifacts(
+        turn.outputArtifacts,
+        includedArtifactVersionIds,
+        excludedArtifactVersionIds,
+        eligibleArtifactVersionIds,
+      ),
+    );
+  }
+  if (!isUser && turn.outputArtifactsError !== null) {
+    content.append(
+      feedbackNotice(turn.outputArtifactsError, "error", "historical"),
+    );
   }
   card.append(content);
   const footer = element("footer", "agentic-session-message__footer");
@@ -642,19 +1105,32 @@ function renderSessionMessage(
 }
 
 function renderLiveActivity(
+  turnId: string,
+  turnState: HTMLElement,
   items: readonly AgentSessionLiveActivityItem[],
   active: boolean,
-): HTMLElement {
+  open: boolean,
+  onToggle?: (turnId: string, open: boolean) => void,
+): HTMLDetailsElement {
   const region = element(
-    "section",
+    "details",
     `agentic-live-activity${active ? "" : " agentic-live-activity--settled"}`,
   );
-  region.setAttribute("aria-label", "Agent activity");
-  region.setAttribute("aria-live", "polite");
-  const heading = element("div", "agentic-live-activity__heading");
+  region.open = open;
+  region.dataset.turnId = turnId;
+  region.setAttribute("aria-label", "Agent progress");
+  const summary = element("summary", "agentic-live-activity__summary");
+  const heading = element("span", "agentic-live-activity__heading");
   const pulse = element("span", "agentic-live-activity__pulse");
   pulse.setAttribute("aria-hidden", "true");
-  heading.append(pulse, element("span", "", "Activity"));
+  turnState.classList.add("agentic-session-turn-state--summary");
+  const itemCount = element(
+    "span",
+    "agentic-live-activity__count",
+    `${items.length} ${items.length === 1 ? "update" : "updates"}`,
+  );
+  heading.append(pulse, turnState, itemCount);
+  summary.append(heading);
   const list = element("ol", "agentic-session-activity");
   for (const item of items) {
     const row = element(
@@ -672,7 +1148,10 @@ function renderLiveActivity(
     row.append(icon, body);
     list.append(row);
   }
-  region.append(heading, list);
+  region.append(summary, list);
+  if (onToggle !== undefined) {
+    region.addEventListener("toggle", () => onToggle(turnId, region.open));
+  }
   return region;
 }
 
@@ -698,14 +1177,23 @@ function liveActivityLabel(item: AgentSessionLiveActivityItem): string {
   return `${item.toolName ?? "Tool"} · ${state}`;
 }
 
-function renderTurnAttachments(turn: AgentSessionTurn): HTMLElement {
+function renderTurnAttachments(
+  turn: AgentSessionTurn,
+  includedArtifactVersionIds: ReadonlySet<string>,
+  excludedArtifactVersionIds: ReadonlySet<string>,
+  eligibleArtifactVersionIds: ReadonlySet<string>,
+): HTMLElement {
   const list = element("ul", "agentic-turn-attachments");
   list.setAttribute("aria-label", "Files attached to this message");
   for (const attachment of turn.attachments) {
     const item = element("li", "agentic-turn-attachment");
-    item.title = `${attachment.displayName} · ${attachment.mediaType} · ${humanFileSize(attachment.contentSizeBytes)}`;
+    item.dataset.previewKind = artifactPreviewKind(attachment);
     item.append(
-      element("span", "agentic-turn-attachment__icon", "FILE"),
+      artifactPreviewVisual(
+        attachment,
+        turn.turnId,
+        "agentic-turn-attachment__icon",
+      ),
       element("span", "agentic-turn-attachment__name", attachment.displayName),
       element(
         "span",
@@ -713,15 +1201,201 @@ function renderTurnAttachments(turn: AgentSessionTurn): HTMLElement {
         humanFileSize(attachment.contentSizeBytes),
       ),
     );
+    const action = artifactContextControl(
+      attachment,
+      turn.turnId,
+      includedArtifactVersionIds,
+      excludedArtifactVersionIds,
+      eligibleArtifactVersionIds,
+    );
+    if (action !== null) item.append(action);
     list.append(item);
   }
   return list;
 }
 
-function humanFileSize(size: number): string {
-  if (size < 1_024) return `${size} ${size === 1 ? "byte" : "bytes"}`;
-  if (size < 1_024 * 1_024) return `${(size / 1_024).toFixed(1)} KiB`;
-  return `${(size / (1_024 * 1_024)).toFixed(1)} MiB`;
+function renderOutputArtifacts(
+  artifacts: readonly AgentSessionOutputArtifact[],
+  includedArtifactVersionIds: ReadonlySet<string>,
+  excludedArtifactVersionIds: ReadonlySet<string>,
+  eligibleArtifactVersionIds: ReadonlySet<string>,
+): HTMLElement {
+  const region = element("section", "agentic-output-artifacts");
+  region.setAttribute("aria-label", "Files created by the agent");
+  region.append(element("h4", "agentic-output-artifacts__heading", "Files created"));
+  const list = element("ul", "agentic-output-artifacts__list");
+  for (const artifact of artifacts) {
+    const item = element("li", "agentic-output-artifact");
+    item.dataset.previewKind = artifactPreviewKind(artifact);
+    const copy = element("div", "agentic-output-artifact__copy");
+    copy.append(
+      element("strong", "agentic-output-artifact__name", artifact.displayName),
+      element(
+        "span",
+        "agentic-output-artifact__meta",
+        `${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)}`,
+      ),
+    );
+    const actions = element("div", "agentic-output-artifact__actions");
+    actions.append(outputArtifactActionButton("preview", artifact, "Preview"));
+    actions.append(outputArtifactActionButton("download", artifact, "Download"));
+    if (artifact.mediaType === "application/pdf") {
+      actions.append(outputArtifactActionButton("print", artifact, "Print…"));
+    }
+    const action = artifactContextControl(
+      artifact,
+      artifact.turnId,
+      includedArtifactVersionIds,
+      excludedArtifactVersionIds,
+      eligibleArtifactVersionIds,
+    );
+    if (action !== null) actions.append(action);
+    item.append(
+      artifactPreviewVisual(
+        artifact,
+        artifact.turnId,
+        "agentic-output-artifact__icon",
+      ),
+      copy,
+      actions,
+    );
+    list.append(item);
+  }
+  region.append(list);
+  return region;
+}
+
+function artifactPreviewVisual(
+  artifact: ImportedLocalArtifact,
+  turnId: string,
+  className: string,
+): HTMLElement {
+  const label = attachmentTypeLabel(artifact);
+  const previewKind = artifactPreviewKind(artifact);
+  const visual = document.createElement("button");
+  visual.type = "button";
+  visual.className =
+    `${className} agentic-artifact-preview agentic-artifact-preview--${previewKind === "image" ? "image" : "file"}`;
+  visual.dataset.artifactPreviewAction = "open";
+  visual.dataset.artifactPreviewKind = previewKind;
+  visual.dataset.turnId = turnId;
+  visual.dataset.artifactVersionId = artifact.versionId;
+  visual.setAttribute("aria-label", `Preview file: ${artifact.displayName}`);
+  setUiTooltip(visual, `Preview ${artifact.displayName}`);
+  const fallback = element(
+    "span",
+    "agentic-artifact-preview__file-type",
+    label,
+  );
+  fallback.setAttribute("aria-hidden", "true");
+  visual.append(fallback);
+  if (previewKind === "image") {
+    const image = document.createElement("img");
+    image.className = "agentic-artifact-preview__image";
+    image.alt = "";
+    image.decoding = "async";
+    image.draggable = false;
+    image.hidden = true;
+    image.addEventListener("error", () => {
+      image.hidden = true;
+      fallback.hidden = false;
+      visual.dataset.previewState = "unavailable";
+    });
+    visual.append(image);
+  }
+  return visual;
+}
+
+function outputArtifactActionButton(
+  action: "preview" | "download" | "print",
+  artifact: AgentSessionOutputArtifact,
+  label: string,
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "agentic-output-artifact__action";
+  button.textContent = label;
+  button.dataset.outputArtifactAction = action;
+  button.dataset.turnId = artifact.turnId;
+  button.dataset.artifactVersionId = artifact.versionId;
+  button.setAttribute("aria-label", `${label}: ${artifact.displayName}`);
+  if (action === "print") {
+    setUiTooltip(
+      button,
+      "Open the system print dialog for this exact PDF. Printing occurs only after you confirm it there.",
+    );
+  } else {
+    setUiTooltip(button, `${label} ${artifact.displayName}`);
+  }
+  return button;
+}
+
+function artifactContextActionButton(
+  artifact: ImportedLocalArtifact,
+  turnId: string,
+  included: boolean,
+): HTMLButtonElement {
+  const label = included ? "Don’t use in next prompt" : "Use in next prompt";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className =
+    "agentic-output-artifact__action agentic-artifact-context-action";
+  button.dataset.artifactContextAction = included ? "exclude" : "include";
+  button.dataset.turnId = turnId;
+  button.dataset.artifactVersionId = artifact.versionId;
+  button.setAttribute("aria-pressed", String(included));
+  button.setAttribute("aria-label", `${label}: ${artifact.displayName}`);
+  setUiTooltip(
+    button,
+    included
+      ? "Don’t use this exact file version in the next prompt. It remains stored in this conversation."
+      : "Restore this exact file version to the next prompt.",
+  );
+  button.append(artifactContextActionIcon(included));
+  return button;
+}
+
+function artifactContextControl(
+  artifact: ImportedLocalArtifact,
+  turnId: string,
+  includedArtifactVersionIds: ReadonlySet<string>,
+  excludedArtifactVersionIds: ReadonlySet<string>,
+  eligibleArtifactVersionIds: ReadonlySet<string>,
+): HTMLButtonElement | null {
+  if (!eligibleArtifactVersionIds.has(artifact.versionId)) return null;
+  if (includedArtifactVersionIds.has(artifact.versionId)) {
+    return artifactContextActionButton(artifact, turnId, true);
+  }
+  if (excludedArtifactVersionIds.has(artifact.versionId)) {
+    return artifactContextActionButton(artifact, turnId, false);
+  }
+  return null;
+}
+
+function artifactContextActionIcon(included: boolean): SVGSVGElement {
+  const namespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(namespace, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("focusable", "false");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("stroke-width", "1.8");
+  const circle = document.createElementNS(namespace, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "8.5");
+  const horizontal = document.createElementNS(namespace, "path");
+  horizontal.setAttribute("d", "M8.5 12h7");
+  icon.append(circle, horizontal);
+  if (!included) {
+    const vertical = document.createElementNS(namespace, "path");
+    vertical.setAttribute("d", "M12 8.5v7");
+    icon.append(vertical);
+  }
+  return icon;
 }
 
 function messageActionButton(
@@ -737,7 +1411,7 @@ function messageActionButton(
   button.dataset.turnId = turnId;
   button.dataset.messageRole = role;
   button.setAttribute("aria-label", label);
-  button.title = label;
+  setUiTooltip(button, label);
   button.append(messageActionIcon(action));
   return button;
 }
@@ -781,6 +1455,15 @@ function formatMessageTime(timestamp: string): string {
 }
 
 function assistantFallback(turn: AgentSessionTurn): string {
+  if (
+    turn.state === "failed" &&
+    turn.reasonCode === "computer_operation_approval_expired"
+  ) {
+    // Older durable turns may contain the former generic safe reason. The
+    // exact closed failure code proves only that this operation did not start;
+    // earlier operations in the same Run may still have completed.
+    return COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE;
+  }
   if (turn.state === "failed" && turn.providerFailureCode !== null) {
     return PROVIDER_FAILURE_MESSAGES[turn.providerFailureCode];
   }
@@ -825,7 +1508,7 @@ function sessionRunFacts(
 export function renderNotice(
   target: HTMLElement,
   message: string,
-  state: "working" | "error",
+  state: "working" | "warning" | "error",
 ): void {
   const resultSection = target.closest<HTMLElement>(".agentic-result-card");
   if (resultSection !== null) {
@@ -838,14 +1521,14 @@ export function renderNotice(
 
 function feedbackNotice(
   message: string,
-  state: "working" | "error",
+  state: "working" | "warning" | "error",
   announcement: "live" | "historical" = "live",
 ): HTMLElement {
   const notice = element("div", `agentic-notice agentic-notice--${state}`);
   const icon = element(
     "span",
     "agentic-notice__icon",
-    state === "error" ? "!" : "i",
+    state === "error" || state === "warning" ? "!" : "i",
   );
   icon.setAttribute("aria-hidden", "true");
   notice.append(icon, element("span", "agentic-notice__message", message));
@@ -865,12 +1548,27 @@ export function queryError(error: unknown): string {
   if (error instanceof ApiClientError && error.kind === "aborted") {
     return "The bounded Core query was cancelled or timed out.";
   }
+  if (
+    error instanceof ApiClientError &&
+    (error.kind === "network" ||
+      error.status === 502 ||
+      error.status === 503 ||
+      error.status === 504)
+  ) {
+    return "Core is unavailable or restarting. Start or restart Core, then open the fresh trusted Shell URL it prints.";
+  }
+  if (error instanceof SequentialPresetCompatibilityError) {
+    return "Core uses a newer run-profile format than this Shell supports. Restart Branespace to load its matching Shell, then open a fresh Shell URL. If this persists, update Branespace.";
+  }
   return "The Core projection is unavailable or invalid.";
 }
 
 export function commandError(error: unknown): string {
   if (error instanceof ApiClientError && error.status === 401) {
     return "Command authority was invalidated before a usable response. Relaunch from Core.";
+  }
+  if (error instanceof ApiClientError && error.kind === "invalid_request") {
+    return "The message could not be prepared locally, so nothing was sent. Refresh the Shell and try again.";
   }
   if (error instanceof ApiClientError && error.status !== undefined) {
     return `Core rejected the command before a usable result (HTTP ${error.status}).`;
@@ -879,6 +1577,9 @@ export function commandError(error: unknown): string {
 }
 
 export function mutationOutcomeMayBeUnknown(error: unknown): boolean {
+  if (error instanceof ApiClientError && error.kind === "invalid_request") {
+    return false;
+  }
   return !(
     error instanceof ApiClientError &&
     error.kind === "http" &&

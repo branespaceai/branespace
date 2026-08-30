@@ -15,14 +15,34 @@ from branespace.app.services.agent_runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
+from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
+)
+from branespace.app.services.agent_sessions.sequential_runtime import (
+    ProductionAgentSessionSequentialRunner,
+)
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
+    AgentSessionTurnAttachment,
+    AgentSessionTurnRecord,
+    AgentSessionTurnSelection,
+    AgentSessionTurnState,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import (
@@ -51,6 +71,7 @@ CORE_PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
 EXTERNAL_PLUGIN_SOURCE_ROOT = PROJECT_ROOT.parent / "branespace_plugins"
 EXTERNAL_AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 EXTERNAL_AGENT_PROVIDER_ID = f"{EXTERNAL_AGENT_PLUGIN_ID}.agent_run"
+EXTERNAL_SEQUENTIAL_AGENT_PROVIDER_ID = f"{EXTERNAL_AGENT_PROVIDER_ID}.sequential_trusted_host"
 
 MODEL_PLUGIN_ID = "ai.branespace.fixture.external_history_model"
 MODEL_PROVIDER_ID = f"{MODEL_PLUGIN_ID}.default"
@@ -138,7 +159,7 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
                 with closing(connect_database(database_path(app_home))) as connection:
                     connection.execute("BEGIN")
                     try:
-                        authority_revalidator(connection)
+                        authority_revalidator(SQLiteScopedPermissionGrantStore(connection))
                         source = AgentRunConversationHistorySource(
                             messages=(
                                 AgentRunConversationHistorySourceMessage(
@@ -212,6 +233,95 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
                 1,
             )
 
+    def test_real_agentic_engine_revalidates_both_companion_history_profiles(self) -> None:
+        self.assertTrue(
+            (EXTERNAL_PLUGIN_SOURCE_ROOT / "agentic_engine" / "plugin.json").is_file(),
+            "the sibling branespace_plugins/agentic_engine checkout is required",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            fixture_source_root = root / "plugins"
+            call_log = root / "model-calls.jsonl"
+            _write_capturing_model_provider(fixture_source_root, call_log=call_log)
+            app_home = initialized_home(root)
+            install_enable_activate_plugin(app_home, MODEL_PLUGIN_ID, fixture_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                EXTERNAL_AGENT_PLUGIN_ID,
+                EXTERNAL_PLUGIN_SOURCE_ROOT,
+            )
+            source_roots = (
+                CORE_PLUGIN_SOURCE_ROOT,
+                fixture_source_root,
+                EXTERNAL_PLUGIN_SOURCE_ROOT,
+            )
+            runtime = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=source_roots,
+            )
+            external_profiles = {
+                requirement.execution_profile
+                for requirement in runtime.agent_run_model_requirements
+                if requirement.provider_id == EXTERNAL_AGENT_PROVIDER_ID
+            }
+            self.assertTrue(
+                {
+                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+                }.issubset(external_profiles),
+            )
+            self.assertTrue(
+                {
+                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+                }.isdisjoint(external_profiles),
+            )
+
+            for profile in (
+                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+            ):
+                granted = grant_agent_run_model_authority(
+                    home=app_home,
+                    runtime_snapshot=runtime,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    actor_id="local.node.operator",
+                    agent_provider_id=EXTERNAL_AGENT_PROVIDER_ID,
+                    expected_agent_provider_plugin_id=EXTERNAL_AGENT_PLUGIN_ID,
+                    model_provider_id=MODEL_PROVIDER_ID,
+                    expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
+                    model_id=MODEL_ID,
+                    execution_profile=profile,
+                )
+                self.assertTrue(granted.conjunction_active, (profile, granted))
+
+            runner = ProductionAgentSessionSequentialRunner(
+                app_home=app_home,
+                authority_scope="local.node",
+                host_generation_id=str(uuid.uuid4()),
+                shell_origin="http://127.0.0.1:5173",
+                presenter_registry=object(),  # type: ignore[arg-type]
+                runtime_snapshot=runtime,
+                challenge_custody=object(),  # type: ignore[arg-type]
+                command_coordinator=object(),  # type: ignore[arg-type]
+                generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
+            )
+            for contextual in (False, True):
+                with (
+                    self.subTest(contextual=contextual),
+                    closing(connect_database(database_path(app_home))) as connection,
+                ):
+                    connection.execute("BEGIN")
+                    try:
+                        runner.revalidate_conversation_history_authority(
+                            claimed=_queued_sequential_turn(contextual=contextual),
+                            grants=SQLiteScopedPermissionGrantStore(connection),
+                        )
+                        connection.execute("COMMIT")
+                    except Exception:
+                        connection.execute("ROLLBACK")
+                        raise
+
 
 def _assert_blocks_appear_once_in_order(
     case: unittest.TestCase,
@@ -227,6 +337,60 @@ def _assert_blocks_appear_once_in_order(
         case.assertEqual(len(matches), 1, (required, matches, input_blocks))
         positions.append(matches[0])
     case.assertEqual(positions, sorted(positions), input_blocks)
+
+
+def _queued_sequential_turn(*, contextual: bool) -> AgentSessionTurnRecord:
+    attachments = (
+        (
+            AgentSessionTurnAttachment(
+                position=1,
+                artifact_id="00000000-0000-4000-8000-000000000011",
+                artifact_version_id="00000000-0000-4000-8000-000000000012",
+                content_object_id="1" * 64,
+                display_name="context.txt",
+                media_type="text/plain",
+                size_bytes=7,
+            ),
+        )
+        if contextual
+        else ()
+    )
+    return AgentSessionTurnRecord(
+        turn_id=str(uuid.uuid4()),
+        conversation_id=str(uuid.uuid4()),
+        submitted_message_id=str(uuid.uuid4()),
+        submitted_content_object_id="2" * 64,
+        selection=AgentSessionTurnSelection(
+            preset_id="preset_11111111111111111111111111111111",
+            preset_revision="rev_" + "1" * 32,
+            preset_display_name="External Engine sequential test",
+            agent_provider_id=EXTERNAL_SEQUENTIAL_AGENT_PROVIDER_ID,
+            agent_provider_plugin_id=EXTERNAL_AGENT_PLUGIN_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            model_provider_plugin_id=MODEL_PLUGIN_ID,
+            model_id=MODEL_ID,
+        ),
+        state=AgentSessionTurnState.QUEUED,
+        revision=1,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        accepted_event_id=str(uuid.uuid4()),
+        accepted_event_sequence=1,
+        latest_event_id=str(uuid.uuid4()),
+        latest_event_sequence=1,
+        reason_code="accepted",
+        reason="Core durably accepted the turn for execution.",
+        created_at="2026-08-29T08:00:00.000Z",
+        updated_at="2026-08-29T08:00:00.000Z",
+        attachments=attachments,
+        attachment_egress_confirmed=contextual,
+        execution_profile=(
+            AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE
+            if contextual
+            else AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE
+        ),
+        conversation_authority_agent_provider_id=EXTERNAL_AGENT_PROVIDER_ID,
+        conversation_authority_agent_provider_plugin_id=EXTERNAL_AGENT_PLUGIN_ID,
+    )
 
 
 def _write_capturing_model_provider(source_root: Path, *, call_log: Path) -> None:

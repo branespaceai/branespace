@@ -13,6 +13,15 @@ Amends: ADR-074, ADR-081
 
 Builds on ADR-040, ADR-071, ADR-079, ADR-117, ADR-118, and ADR-127.
 
+Amended by ADR-148 on 2026-08-29 to keep image-generation and Web-search
+compatibility explicitly provider-owned and capability-specific. An account
+catalog record, model-family name, or successful text invocation proves
+neither new tool contract and cannot make a tool role bindable.
+
+ADR-148's 2026-08-29 in-place correction applies the same rule to current
+`image.generate.v2`: v1 compatibility does not imply v2 compatibility, and a
+provider must declare the exact capability/model pair independently.
+
 ## Context
 
 The existing `model.provider_options.v1` contribution answers whether a

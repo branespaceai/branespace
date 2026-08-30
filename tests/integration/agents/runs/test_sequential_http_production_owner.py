@@ -39,6 +39,9 @@ from branespace.app.services.agent_runs.sequential.preparation_results import (
     LocalHttpSequentialRunPreparationResult,
     PreparedLocalHttpSequentialRun,
 )
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _bind_sequential_agent_activity_sink,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterProof,
@@ -356,13 +359,22 @@ def _execution_result() -> AgentRunSequentialCommandResult:
 class _Executor:
     def __init__(self) -> None:
         self.calls: list[tuple[SequentialHttpConsumedRunIdentity, object, object]] = []
+        self.activity_sinks: list[object | None] = []
         self.result = _execution_result()
         self.expected_scope = None
 
-    def execute_consumed_run(self, *, identity, live_custody, live_control):
+    def execute_consumed_run(
+        self,
+        *,
+        identity,
+        live_custody,
+        live_control,
+        activity_sink=None,
+    ):
         if self.expected_scope is not None and not self.expected_scope.active:
             raise AssertionError("runtime scope closed before live execution")
         self.calls.append((identity, live_custody, live_control))
+        self.activity_sinks.append(activity_sink)
         return self.result
 
 
@@ -630,6 +642,7 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
         owner, result = self._prepared_owner()
         initialized = _consumed_initial_result(result)
         publication = object.__new__(SequentialHttpLiveControlPublication)
+        activity_sink = _bind_sequential_agent_activity_sink(lambda _kind, _payload: None)
         self.executor.expected_scope = owner._runtime_scope
         with patch.object(
             owner_module,
@@ -639,6 +652,7 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
             observed = owner.start(
                 SequentialHttpStartCommand(result.challenge_packet),
                 live_control=publication,
+                activity_sink=activity_sink,
             )
         self.assertEqual(observed, self.executor.result)
         consume.assert_called_once()
@@ -657,6 +671,7 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
         )
         self.assertIs(custody, initialized.live_custody)
         self.assertIs(supplied_publication, publication)
+        self.assertEqual(self.executor.activity_sinks, [activity_sink])
         self.assertTrue(owner._runtime_scope.active)
         owner.close()
         self.assertFalse(owner._runtime_scope.active)

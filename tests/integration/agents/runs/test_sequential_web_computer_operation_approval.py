@@ -8,8 +8,9 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event as ThreadEvent
-from threading import Lock, Thread
+from threading import Lock, RLock, Thread
 
+from branespace.app.services.agent_runs.sequential import computer_resource_profile
 from branespace.app.services.agent_runs.sequential.computer_operation_approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
@@ -19,6 +20,7 @@ from branespace.app.services.agent_runs.sequential.computer_operation_approval i
     SequentialComputerOperationApprovalOwnerIdentity,
 )
 from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+    SequentialRunComputerResourcePreparation,
     _SequentialRunWebPresenterContext,
 )
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
@@ -265,6 +267,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         self.delegation = _delegation()
         self._insert_run_root()
         self.utc = _MutableUtc("2026-07-26T12:00:00Z")
+        presenter_session_ids = iter((_id(14), _id(15), _id(16)))
         self.registry = InMemoryWebShellPresenterRegistry(
             host_generation_id=_id(4),
             shell_origin=_ORIGIN,
@@ -273,7 +276,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             handoff_code=_HANDOFF,
             utc_now=self.utc,
             random_bytes=lambda count: bytes((77,)) * count,
-            new_uuid=lambda: _id(14),
+            new_uuid=lambda: next(presenter_session_ids),
         )
         self.session = self.registry.redeem(
             bootstrap=WebShellPresenterBootstrap(handoff_code=_HANDOFF),
@@ -365,6 +368,110 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             self.delegations.get(self.delegation.delegation_id).allowance_reserved,
             1,
         )
+
+    def test_presenter_refresh_preserves_one_pending_operation_for_the_successor(self) -> None:
+        presenter = self._presenter()
+        observations: dict[str, object] = {}
+
+        def refresh_and_approve() -> None:
+            packet = self._wait_for_packet(presenter)
+            original_session_id = self.session.presenter_session_id
+            successor = self.registry.reissue_from_active_session(
+                presenter_session_id=original_session_id,
+                shell_origin=_ORIGIN,
+                actor_id=SEQUENTIAL_RUN_ACTOR_ID,
+                authority_scope=_SCOPE,
+                host_generation_id=_id(4),
+            )
+            observations["packet_session_id"] = packet.plan.payload["presenter_session_id"]
+            observations["old_state"] = presenter.get_computer_operation_approval(
+                presenter_session_id=original_session_id
+            ).state
+            refreshed = presenter.get_computer_operation_approval(
+                presenter_session_id=successor.presenter_session_id
+            )
+            observations["new_state"] = refreshed.state
+            proof = _proof(
+                packet,
+                decision=SequentialRunApprovalDecisionValue.APPROVE,
+                session_id=successor.presenter_session_id,
+                session_key=successor.presenter_session_key,
+                commitment=packet.approval_plan_commitment,
+                changes={},
+            )
+            observations["decision"] = presenter.decide_computer_operation_approval(
+                SequentialHttpOperationApprovalDecisionCommand(
+                    approval_id=packet.plan.payload["approval_id"],
+                    approval_plan_commitment=packet.approval_plan_commitment,
+                    decision=SequentialRunApprovalDecisionValue.APPROVE,
+                    presenter_proof=proof,
+                )
+            ).state
+
+        thread = Thread(target=refresh_and_approve)
+        thread.start()
+        custody = self._ceremony(presenter).approve_operation(
+            delegation=self.delegation,
+            preparation=self._preparation(_id(115)),
+            request=_request(),
+            callback_ordinal=1,
+            predicate_ordinal=1,
+        )
+        self._join(thread)
+
+        self.assertEqual(observations["packet_session_id"], self.session.presenter_session_id)
+        self.assertIs(
+            observations["old_state"],
+            SequentialHttpOperationApprovalQueryState.UNAVAILABLE,
+        )
+        self.assertIs(
+            observations["new_state"],
+            SequentialHttpOperationApprovalQueryState.PENDING,
+        )
+        self.assertIs(
+            observations["decision"],
+            SequentialHttpOperationApprovalDecisionState.APPROVED,
+        )
+        self.assertEqual(custody.operation_id, _id(115))
+
+    def test_presenter_refresh_before_t0_preserves_request_bound_root(self) -> None:
+        original_session_id = self.session.presenter_session_id
+        successor = self.registry.reissue_from_active_session(
+            presenter_session_id=original_session_id,
+            shell_origin=_ORIGIN,
+            actor_id=SEQUENTIAL_RUN_ACTOR_ID,
+            authority_scope=_SCOPE,
+            host_generation_id=_id(4),
+        )
+        preparation = SequentialRunComputerResourcePreparation(
+            _guard=computer_resource_profile._PROFILE_PREPARATION_GUARD,
+            app_home=self.app_home,
+            catalog=object(),  # type: ignore[arg-type]
+            prepared_resource=object(),  # type: ignore[arg-type]
+            binding={"resource_reference": _id(5)},
+            policy=object(),  # type: ignore[arg-type]
+            limits=object(),  # type: ignore[arg-type]
+            challenge_token=_TOKEN,
+            delegation_id=self.delegation.delegation_id,
+            operation_id=_id(116),
+            lock=RLock(),
+            web_presenter=self.context,
+        )
+
+        packet, approval = preparation.create_operation_approval(
+            delegation=self.delegation,
+            approval_id=_id(201),
+            worker_generation_id=_id(13),
+            callback_ordinal=1,
+            predicate_ordinal=1,
+            presenter_nonce=_nonce(201),
+            issued_at="2026-07-26T12:01:00Z",
+            request=_request(),
+        )
+
+        self.assertNotEqual(successor.presenter_session_id, original_session_id)
+        self.assertEqual(packet.plan.payload["presenter_session_id"], original_session_id)
+        self.assertEqual(approval.payload["presenter_session_id"], original_session_id)
 
     def test_web_deny_and_valid_replay_create_no_t1_facts(self) -> None:
         presenter = self._presenter()

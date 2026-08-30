@@ -10,6 +10,7 @@ import {
 import { Portal } from "solid-js/web";
 
 import { agenticRuntimeOperations } from "../bridge/agenticClient";
+import { samePluginViewCoordinate } from "../bridge/pluginViewClient";
 import { FrontendModuleCatalog } from "../composition/catalog";
 import type {
   FrontendModuleSnapshot,
@@ -31,6 +32,14 @@ import type {
   AgentSessionSummary,
 } from "../contracts/agentic";
 import type { SpatialSemanticNavigationTarget } from "../contracts/spatial";
+import type {
+  SpatialSemanticRecordOperations,
+} from "../contracts/spatial";
+import type { DomainRecordOperations } from "../contracts/domainRecords";
+import type {
+  PluginViewOperations,
+  PluginViewTypeDescriptor,
+} from "../contracts/pluginViews";
 import {
   AGENTIC_FRONTEND_MODULE_ID,
   AGENTIC_WORKSPACE_CONTRIBUTION_ID,
@@ -40,11 +49,26 @@ import {
   SPATIAL_FRONTEND_MODULE_ID,
   spatialModuleDescriptor,
 } from "../modules/spatial/descriptor";
+import { DomainRecordPresentationHost } from
+  "../modules/spatial/domainRecordPresentationHost";
 import { AgentSessionSummaryBroker } from "./agentSessionSummaryBroker";
 import { SemanticNavigationTargetBroker } from "./semanticNavigationTargetBroker";
 import { SpatialCandidateCorpusMonitor } from "./spatialCandidateCorpus";
+import {
+  PluginViewInfo,
+  PluginWorkspaceViewPane,
+  type PluginWorkspaceViewInstance,
+} from "./PluginWorkspaceView";
+import {
+  SandboxedPluginViewController,
+  type SandboxedPluginPresentationGateway,
+} from "./sandboxedPluginView";
+import { UiLoadingIndicator, UiPopoverMenu } from "./UiPrimitives";
 
-export type WorkspaceCommand = "toggle-spatial" | "toggle-safe-mode";
+export type WorkspaceCommand =
+  | "toggle-spatial"
+  | "toggle-safe-mode"
+  | "open-archive";
 
 export interface WorkspaceCommandRequest {
   readonly id: number;
@@ -52,6 +76,8 @@ export interface WorkspaceCommandRequest {
 }
 
 export interface WorkspaceUtilityState {
+  readonly archiveDialogOpen: boolean;
+  readonly archivedSessionCount: number;
   readonly busy: boolean;
   readonly safeMode: boolean;
   readonly spatialEnabled: boolean;
@@ -59,10 +85,14 @@ export interface WorkspaceUtilityState {
 
 interface ShellCompositionWorkspaceProps {
   agenticHost: AgenticHostOperations | undefined;
+  domainRecords?: DomainRecordOperations | undefined;
+  pluginViews?: PluginViewOperations | undefined;
+  spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
   compactControls?: boolean;
   coreConfigurationRevision?: number;
   preferredInferencePresetId?: string;
   onActivate?: () => void;
+  onArchiveDialogClose?: () => void;
   onUtilityStateChange?: (state: WorkspaceUtilityState) => void;
   openViewRequest?: number;
   showViewMenu?: boolean;
@@ -77,6 +107,12 @@ interface WorkspaceToast {
   readonly autoDismiss: boolean;
 }
 
+interface WorkspaceTabScrollState {
+  readonly overflowing: boolean;
+  readonly canScrollBackward: boolean;
+  readonly canScrollForward: boolean;
+}
+
 const WORKSPACE_TOAST_AUTO_DISMISS_MS = 5_000;
 const SESSION_MUTATION_DEADLINE_MS = 3_000;
 const SESSION_RECONCILIATION_DEADLINE_MS = 3_000;
@@ -85,7 +121,10 @@ const SEMANTIC_NAVIGATION_HIGHLIGHT_MS = 3_000;
 const SPATIAL_CANDIDATE_CORPUS_WAIT_MS = 15_000;
 const SPATIAL_CANDIDATE_CORPUS_REQUEST_DEADLINE_MS = 18_000;
 const SPATIAL_CANDIDATE_CORPUS_RETRY_MS = 1_000;
+const COMPUTER_OPERATION_ATTENTION_LABEL = "Approval";
+const PLUGIN_VIEW_CATALOG_RETRY_LABEL = "Retry";
 const SPATIAL_CANDIDATE_CORPUS_LIMIT = 100;
+const PLUGIN_VIEW_CATALOG_REFRESH_MS = 5_000;
 
 export function ShellCompositionWorkspace(
   props: ShellCompositionWorkspaceProps,
@@ -124,6 +163,8 @@ export function ShellCompositionWorkspace(
           subscribeSemanticNavigationTargets: (viewId, listener) =>
             semanticNavigationTargets.subscribe(viewId, listener),
           onSessionSnapshot: reconcileSessionSnapshot,
+          onComputerOperationApprovalAttentionChange:
+            observeComputerOperationApprovalAttention,
           onForkResponse: forkAgenticResponse,
           onNavigateSemanticTarget: navigateToAgenticSemanticTarget,
         });
@@ -133,7 +174,11 @@ export function ShellCompositionWorkspace(
       descriptor: spatialModuleDescriptor,
       load: async () => {
         const { createSpatialModule } = await import("../modules/spatial/module");
-        return createSpatialModule();
+        return createSpatialModule({
+          domainRecords: () => props.domainRecords,
+          semanticRecords: () => props.spatialSemanticRecords,
+          catalogRevision: () => props.coreConfigurationRevision ?? 0,
+        });
       },
     },
   ]);
@@ -166,17 +211,52 @@ export function ShellCompositionWorkspace(
   >([]);
   const [archivedInventoryLoading, setArchivedInventoryLoading] =
     createSignal(false);
+  const [archiveDialogOpen, setArchiveDialogOpen] = createSignal(false);
+  const [permanentDeletionCandidate, setPermanentDeletionCandidate] =
+    createSignal<AgentSessionSummary>();
   const [toast, setToast] = createSignal<WorkspaceToast>();
+  const [computerOperationApprovalAttention, setComputerOperationApprovalAttention] =
+    createSignal<ReadonlySet<string>>(new Set());
+  const [tabScrollState, setTabScrollState] =
+    createSignal<WorkspaceTabScrollState>({
+      overflowing: false,
+      canScrollBackward: false,
+      canScrollForward: false,
+    });
+  const [pluginViewCatalog, setPluginViewCatalog] = createSignal<
+    readonly PluginViewTypeDescriptor[]
+  >([]);
+  const [pluginViewCatalogLoading, setPluginViewCatalogLoading] =
+    createSignal(false);
+  const [pluginViewCatalogError, setPluginViewCatalogError] =
+    createSignal<string>();
+  const [pluginViewInstances, setPluginViewInstances] = createSignal(
+    new Map<string, PluginWorkspaceViewInstance>(),
+  );
+  const [activePluginViewId, setActivePluginViewId] = createSignal<string>();
   const viewIds = createMemo(() => [...viewSnapshots().keys()]);
-  const availableViews = catalog.listViews();
-  const singleAvailableView =
-    availableViews.length === 1 ? availableViews[0] : undefined;
+  const workspaceViewIds = createMemo(() => [
+    ...viewIds(),
+    ...pluginViewInstances().keys(),
+  ]);
+  const builtInAvailableViews = catalog.listViews();
   const tabElements = new Map<string, HTMLButtonElement>();
+  const pluginViewControllers = new Map<string, SandboxedPluginViewController>();
+  const pluginViewMountTargets = new Map<string, HTMLDivElement>();
   let viewMenu: HTMLDetailsElement | undefined;
+  let pluginViewCatalogController: AbortController | undefined;
+  let pluginViewCatalogTimer: number | undefined;
+  let pluginRecordPresentationHost: DomainRecordPresentationHost | undefined;
+  let pluginRecordPresentationToolbar: HTMLDivElement | undefined;
+  let archiveDialog: HTMLDialogElement | undefined;
+  let archiveDialogCloseButton: HTMLButtonElement | undefined;
+  let permanentDeletionConfirmButton: HTMLButtonElement | undefined;
+  let restoreArchiveTriggerOnClose = true;
   let nextToastId = 0;
   let destroyed = false;
   let restorationController: AbortController | undefined;
   let previousAgenticHost = props.agenticHost;
+  let previousPluginViews = props.pluginViews;
   let previousOpenViewRequest = props.openViewRequest ?? 0;
   let previousUtilityRequest = props.utilityRequest?.id ?? 0;
   let previousCoreConfigurationRevision = props.coreConfigurationRevision ?? 0;
@@ -189,6 +269,9 @@ export function ShellCompositionWorkspace(
   let spatialCandidateCorpusRevision: number | undefined;
   let spatialCandidateCorpusNeedsCatalogFence = true;
   let observedSessionWorkspace = props.agenticHost?.sessionWorkspace;
+  let tabList: HTMLDivElement | undefined;
+  let tabListResizeObserver: ResizeObserver | undefined;
+  let tabScrollAnimationFrame: number | undefined;
 
   function showToast(
     text: string,
@@ -204,6 +287,287 @@ export function ShellCompositionWorkspace(
 
   function dismissToast(): void {
     setToast(undefined);
+  }
+
+  const pluginPresentations: SandboxedPluginPresentationGateway = {
+    async presentCreate(reference, signal) {
+      return pluginRecordPresentationHost?.presentCreate(
+        reference,
+        undefined,
+        signal,
+      ) ?? "unavailable";
+    },
+    async presentUpdate(reference, recordId, signal) {
+      return pluginRecordPresentationHost?.presentUpdate(
+        reference,
+        recordId,
+        undefined,
+        signal,
+      ) ?? "unavailable";
+    },
+    async presentDelete(reference, recordId, signal) {
+      return pluginRecordPresentationHost?.presentDelete(
+        reference,
+        recordId,
+        undefined,
+        signal,
+      ) ?? "unavailable";
+    },
+  };
+
+  function stopPluginViewCatalogRefresh(): void {
+    pluginViewCatalogController?.abort();
+    pluginViewCatalogController = undefined;
+    if (pluginViewCatalogTimer !== undefined) {
+      window.clearTimeout(pluginViewCatalogTimer);
+      pluginViewCatalogTimer = undefined;
+    }
+  }
+
+  function schedulePluginViewCatalogRefresh(): void {
+    if (
+      destroyed ||
+      safeMode() ||
+      props.pluginViews === undefined ||
+      pluginViewInstances().size === 0 ||
+      pluginViewCatalogTimer !== undefined
+    ) {
+      return;
+    }
+    pluginViewCatalogTimer = window.setTimeout(() => {
+      pluginViewCatalogTimer = undefined;
+      void refreshPluginViewCatalog();
+    }, PLUGIN_VIEW_CATALOG_REFRESH_MS);
+  }
+
+  async function refreshPluginViewCatalog(): Promise<void> {
+    const operations = props.pluginViews;
+    if (destroyed || safeMode() || operations === undefined) {
+      setPluginViewCatalog([]);
+      setPluginViewCatalogError(undefined);
+      return;
+    }
+    pluginViewCatalogController?.abort();
+    const controller = new AbortController();
+    pluginViewCatalogController = controller;
+    setPluginViewCatalogLoading(true);
+    setPluginViewCatalogError(undefined);
+    try {
+      const response = await operations.listPluginViewTypes({
+        signal: controller.signal,
+      });
+      if (
+        destroyed ||
+        controller.signal.aborted ||
+        pluginViewCatalogController !== controller ||
+        props.pluginViews !== operations
+      ) {
+        return;
+      }
+      setPluginViewCatalog(response.viewTypes);
+      reconcilePluginViewCatalog(response.viewTypes);
+    } catch {
+      if (!controller.signal.aborted && !destroyed) {
+        setPluginViewCatalog([]);
+        setPluginViewCatalogError(
+          "Installed app views could not be read from Core.",
+        );
+      }
+    } finally {
+      if (pluginViewCatalogController === controller) {
+        pluginViewCatalogController = undefined;
+        setPluginViewCatalogLoading(false);
+      }
+      schedulePluginViewCatalogRefresh();
+    }
+  }
+
+  function reconcilePluginViewCatalog(
+    currentViews: readonly PluginViewTypeDescriptor[],
+  ): void {
+    for (const instance of pluginViewInstances().values()) {
+      const current = currentViews.find(
+        (candidate) =>
+          candidate.declaringPluginId === instance.view.declaringPluginId &&
+          candidate.viewTypeId === instance.view.viewTypeId,
+      );
+      if (
+        current === undefined ||
+        !samePluginViewCoordinate(current, instance.view)
+      ) {
+        failPluginView(
+          instance.id,
+          "This installed view release is no longer current. Close it and choose the current release from + View.",
+        );
+      }
+    }
+  }
+
+  function openPluginViewConsent(view: PluginViewTypeDescriptor): void {
+    if (
+      destroyed ||
+      safeMode() ||
+      props.pluginViews === undefined ||
+      props.domainRecords === undefined
+    ) {
+      showToast("Installed app views are not available right now.");
+      return;
+    }
+    const id = `installed-view-${crypto.randomUUID()}`;
+    setPluginViewInstances((current) => {
+      const next = new Map(current);
+      next.set(id, { id, view, state: "consent" });
+      return next;
+    });
+    props.onActivate?.();
+    setActivePluginViewId(id);
+    setSelectedSessionUrl(undefined);
+    viewMenu?.removeAttribute("open");
+    queueMicrotask(() => revealTab(id, true));
+    schedulePluginViewCatalogRefresh();
+  }
+
+  async function authorizePluginView(instanceId: string): Promise<void> {
+    const instance = pluginViewInstances().get(instanceId);
+    const pluginViews = props.pluginViews;
+    const domainRecords = props.domainRecords;
+    const mountTarget = pluginViewMountTargets.get(instanceId);
+    if (
+      destroyed ||
+      safeMode() ||
+      instance?.state !== "consent" ||
+      pluginViews === undefined ||
+      domainRecords === undefined ||
+      mountTarget === undefined ||
+      pluginRecordPresentationHost === undefined
+    ) {
+      failPluginView(
+        instanceId,
+        "The exact installed view could not be authorized in the current Shell.",
+      );
+      return;
+    }
+    updatePluginViewInstance(instanceId, { state: "loading", error: undefined });
+    const controller = new SandboxedPluginViewController({
+      view: instance.view,
+      pluginViews,
+      domainRecords,
+      presentations: pluginPresentations,
+      onTerminated: (message) => failPluginView(instanceId, message),
+    });
+    pluginViewControllers.set(instanceId, controller);
+    try {
+      await controller.mount(mountTarget);
+      if (
+        destroyed ||
+        pluginViewControllers.get(instanceId) !== controller
+      ) {
+        controller.dispose();
+        return;
+      }
+      updatePluginViewInstance(instanceId, {
+        state: "mounted",
+        error: undefined,
+      });
+    } catch (error) {
+      if (pluginViewControllers.get(instanceId) === controller) {
+        failPluginView(
+          instanceId,
+          error instanceof Error
+            ? error.message
+            : "The installed view could not be opened.",
+        );
+      }
+    }
+  }
+
+  function updatePluginViewInstance(
+    instanceId: string,
+    update: Pick<PluginWorkspaceViewInstance, "state" | "error">,
+  ): void {
+    setPluginViewInstances((current) => {
+      const instance = current.get(instanceId);
+      if (instance === undefined) return current;
+      const next = new Map(current);
+      next.set(instanceId, { ...instance, ...update });
+      return next;
+    });
+  }
+
+  function failPluginView(instanceId: string, message: string): void {
+    const instance = pluginViewInstances().get(instanceId);
+    if (instance === undefined) return;
+    const controller = pluginViewControllers.get(instanceId);
+    pluginViewControllers.delete(instanceId);
+    controller?.dispose();
+    updatePluginViewInstance(instanceId, { state: "failed", error: message });
+  }
+
+  function closePluginView(instanceId: string, announce = true): void {
+    const instance = pluginViewInstances().get(instanceId);
+    if (instance === undefined) return;
+    const orderedBeforeClose = workspaceViewIds();
+    const closedIndex = orderedBeforeClose.indexOf(instanceId);
+    pluginViewControllers.get(instanceId)?.dispose();
+    pluginViewControllers.delete(instanceId);
+    pluginViewMountTargets.delete(instanceId);
+    tabElements.delete(instanceId);
+    setPluginViewInstances((current) => {
+      const next = new Map(current);
+      next.delete(instanceId);
+      return next;
+    });
+    if (activePluginViewId() === instanceId) {
+      setActivePluginViewId(undefined);
+      const remaining = orderedBeforeClose.filter(
+        (candidate) => candidate !== instanceId,
+      );
+      const fallback = remaining[Math.min(closedIndex, remaining.length - 1)];
+      if (fallback !== undefined) {
+        queueMicrotask(() => activateWorkspaceView(fallback, true));
+      } else {
+        setSelectedSessionUrl(undefined);
+      }
+    }
+    if (announce) showToast("Installed app view closed and its consent retired.");
+    schedulePluginViewCatalogRefresh();
+  }
+
+  function closeAllPluginViews(): void {
+    stopPluginViewCatalogRefresh();
+    for (const controller of pluginViewControllers.values()) {
+      controller.dispose();
+    }
+    pluginViewControllers.clear();
+    pluginViewMountTargets.clear();
+    for (const instanceId of pluginViewInstances().keys()) {
+      tabElements.delete(instanceId);
+    }
+    setPluginViewInstances(new Map());
+    setActivePluginViewId(undefined);
+  }
+
+  function observeComputerOperationApprovalAttention(
+    viewId: string,
+    pending: boolean,
+  ): void {
+    if (destroyed) return;
+    let changed = false;
+    setComputerOperationApprovalAttention((current) => {
+      if (current.has(viewId) === pending) return current;
+      changed = true;
+      const next = new Set(current);
+      if (pending) next.add(viewId);
+      else next.delete(viewId);
+      return next;
+    });
+    if (changed && pending) {
+      queueMicrotask(() => {
+        if (computerOperationApprovalAttention().has(viewId)) {
+          revealTab(viewId, false);
+        }
+      });
+    }
   }
 
   function stopSpatialCandidateCorpusMonitor(): void {
@@ -310,8 +674,8 @@ export function ShellCompositionWorkspace(
       if (!controller.signal.aborted && !destroyed) {
         // A failed authenticated observation proves neither continued currency
         // nor a specific change. Retained semantic projections become stale
-        // immediately and recovery requires a successful catalog fence before
-        // any replacement projection may become current.
+        // immediately; a successful catalog fence is required before any
+        // replacement projection may become current.
         spatialCandidateCorpus.markUnavailable();
         spatialCandidateCorpusNeedsCatalogFence = true;
         retryDelay = SPATIAL_CANDIDATE_CORPUS_RETRY_MS;
@@ -519,6 +883,44 @@ export function ShellCompositionWorkspace(
     }
   }
 
+  function finishArchiveDialogClose(): void {
+    setArchiveDialogOpen(false);
+    setPermanentDeletionCandidate(undefined);
+    const restoreFocus = restoreArchiveTriggerOnClose;
+    restoreArchiveTriggerOnClose = true;
+    if (restoreFocus) {
+      queueMicrotask(() => {
+        props.onArchiveDialogClose?.();
+      });
+    }
+  }
+
+  function closeArchiveDialog(restoreFocus = true): void {
+    restoreArchiveTriggerOnClose = restoreFocus;
+    const dialog = archiveDialog;
+    if (dialog?.open && typeof dialog.close === "function") {
+      dialog.close();
+      return;
+    }
+    dialog?.removeAttribute("open");
+    finishArchiveDialogClose();
+  }
+
+  function openArchiveDialog(): void {
+    restoreArchiveTriggerOnClose = true;
+    setArchiveDialogOpen(true);
+    const dialog = archiveDialog;
+    if (dialog !== undefined && !dialog.open) {
+      if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+    }
+    queueMicrotask(() => archiveDialogCloseButton?.focus());
+    void refreshArchivedSessionInventory();
+  }
+
   function replaceViewSnapshots(snapshots: readonly FrontendViewSnapshot[]) {
     setViewSnapshots(
       new Map(snapshots.map((snapshot) => [snapshot.instance.id, snapshot])),
@@ -570,7 +972,8 @@ export function ShellCompositionWorkspace(
       );
       viewMenu?.removeAttribute("open");
       if (focusTab) {
-        queueMicrotask(() => tabElements.get(viewId)?.focus());
+        setActivePluginViewId(undefined);
+        queueMicrotask(() => revealTab(viewId, true));
       }
       return viewId;
     } catch {
@@ -783,7 +1186,7 @@ export function ShellCompositionWorkspace(
     if (workspace === undefined || destroyed || busy() || safeMode() || sessionChanging()) {
       if (workspace === undefined && !destroyed) {
         showToast(
-          "This page is read-only. Reopen Branespace from the fresh launch link printed by the local node.",
+          "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
         );
       }
       return;
@@ -834,7 +1237,7 @@ export function ShellCompositionWorkspace(
     ) {
       if (workspace === undefined && !destroyed) {
         showToast(
-          "This page is read-only. Reopen Branespace from the fresh launch link printed by the local node.",
+          "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
         );
       }
       return;
@@ -1001,7 +1404,7 @@ export function ShellCompositionWorkspace(
       await closeOperation;
       const finalActiveViewId = views.activeViewId;
       if (finalActiveViewId !== undefined) {
-        queueMicrotask(() => tabElements.get(finalActiveViewId)?.focus());
+        queueMicrotask(() => revealTab(finalActiveViewId, true));
       }
       return true;
     } catch {
@@ -1100,7 +1503,9 @@ export function ShellCompositionWorkspace(
     }
   }
 
-  async function restoreArchivedSession(summary: AgentSessionSummary): Promise<void> {
+  async function restoreArchivedSession(
+    summary: AgentSessionSummary,
+  ): Promise<void> {
     const workspace = props.agenticHost?.sessionWorkspace;
     if (
       workspace === undefined ||
@@ -1132,6 +1537,7 @@ export function ShellCompositionWorkspace(
       }
       applyRestoredSession(result.session);
       spatialCandidateCorpus.invalidate();
+      closeArchiveDialog(false);
       showToast(
         openRestoredSessionView(result.session)
           ? "Session restored."
@@ -1144,6 +1550,7 @@ export function ShellCompositionWorkspace(
       if (reconciled !== undefined && !destroyed) {
         applyRestoredSession(reconciled);
         spatialCandidateCorpus.invalidate();
+        closeArchiveDialog(false);
         showToast(
           openRestoredSessionView(reconciled)
             ? "Session restored after reconciling with Core."
@@ -1153,6 +1560,74 @@ export function ShellCompositionWorkspace(
         showToast(
           "The restore response was uncertain. Refresh Archived sessions to reconcile from Core before trying again.",
         );
+      }
+    } finally {
+      setSessionChanging(false);
+    }
+  }
+
+  function requestPermanentDeletion(summary: AgentSessionSummary): void {
+    if (sessionChanging() || archivedInventoryLoading()) return;
+    setPermanentDeletionCandidate(summary);
+    queueMicrotask(() => permanentDeletionConfirmButton?.focus());
+  }
+
+  async function deleteArchivedSessionPermanently(
+    summary: AgentSessionSummary,
+  ): Promise<void> {
+    const workspace = props.agenticHost?.sessionWorkspace;
+    if (
+      workspace === undefined ||
+      destroyed ||
+      sessionChanging() ||
+      archivedInventoryLoading() ||
+      !summary.archived
+    ) {
+      return;
+    }
+    setSessionChanging(true);
+    showToast("Deleting the conversation…", { persistent: true });
+    try {
+      const result = await runBoundedSessionOperation(
+        "Permanent Agent session deletion",
+        SESSION_MUTATION_DEADLINE_MS,
+        (signal) =>
+          workspace.deleteAgentSessionPermanently({
+            sessionId: summary.sessionId,
+            signal,
+          }),
+      );
+      if (destroyed) return;
+      if (result.sessionId !== summary.sessionId || result.deleted !== true) {
+        throw new TypeError("Agent session deletion response is stale.");
+      }
+      setPermanentDeletionCandidate(undefined);
+      setArchivedSessionSummaries((current) =>
+        current.filter((item) => item.sessionId !== summary.sessionId),
+      );
+      spatialCandidateCorpus.invalidate();
+      showToast(
+        result.contentCleanupPending
+          ? "Conversation deleted. Core will retry pending local content cleanup."
+          : "Conversation permanently deleted from this Branespace home.",
+      );
+    } catch {
+      if (!destroyed) {
+        await refreshArchivedSessionInventory();
+        const stillArchived = archivedSessionSummaries().some(
+          (item) => item.sessionId === summary.sessionId,
+        );
+        if (!stillArchived) {
+          setPermanentDeletionCandidate(undefined);
+          spatialCandidateCorpus.invalidate();
+          showToast(
+            "Conversation deletion completed, but Core's response was uncertain.",
+          );
+        } else {
+          showToast(
+            "Conversation was not deleted. Review its state before trying again.",
+          );
+        }
       }
     } finally {
       setSessionChanging(false);
@@ -1180,14 +1655,39 @@ export function ShellCompositionWorkspace(
 
   function activateAndFocus(viewId: string): void {
     props.onActivate?.();
+    setActivePluginViewId(undefined);
     views.activateView(viewId);
     const sessionId = sessionIdForView(viewSnapshots().get(viewId));
     if (sessionId !== undefined) setSelectedSessionUrl(sessionId);
-    tabElements.get(viewId)?.focus();
+    revealTab(viewId, true);
+  }
+
+  function activateWorkspaceView(viewId: string, focus: boolean): void {
+    const pluginInstance = pluginViewInstances().get(viewId);
+    if (pluginInstance === undefined) {
+      activateAndFocus(viewId);
+      return;
+    }
+    props.onActivate?.();
+    setActivePluginViewId(viewId);
+    setSelectedSessionUrl(undefined);
+    revealTab(viewId, focus);
+  }
+
+  function revealTab(viewId: string, focus: boolean): void {
+    const tab = tabElements.get(viewId);
+    if (tab === undefined) return;
+    if (focus) tab.focus({ preventScroll: true });
+    tab.scrollIntoView?.({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      block: "nearest",
+      inline: "nearest",
+    });
+    scheduleTabScrollStateUpdate();
   }
 
   function handleTabKey(event: KeyboardEvent, viewId: string): void {
-    const ordered = viewIds();
+    const ordered = workspaceViewIds();
     const index = ordered.indexOf(viewId);
     if (index < 0 || ordered.length === 0) {
       return;
@@ -1204,30 +1704,68 @@ export function ShellCompositionWorkspace(
     }
     if (target !== undefined) {
       event.preventDefault();
-      activateAndFocus(target);
+      activateWorkspaceView(target, true);
     }
   }
 
-  function positionTabMenu(
-    event: Event & { currentTarget: HTMLDetailsElement },
-  ): void {
-    const details = event.currentTarget;
-    if (!details.open) return;
-    const summary = details.querySelector<HTMLElement>(
-      ":scope > .workspace-tab-menu__summary",
+  function registerTabList(element: HTMLDivElement): void {
+    tabListResizeObserver?.disconnect();
+    tabList = element;
+    if (typeof ResizeObserver !== "undefined") {
+      tabListResizeObserver = new ResizeObserver(scheduleTabScrollStateUpdate);
+      tabListResizeObserver.observe(element);
+    }
+    scheduleTabScrollStateUpdate();
+  }
+
+  function scheduleTabScrollStateUpdate(): void {
+    if (destroyed) return;
+    if (typeof window.requestAnimationFrame !== "function") {
+      updateTabScrollState();
+      return;
+    }
+    if (tabScrollAnimationFrame !== undefined) {
+      window.cancelAnimationFrame(tabScrollAnimationFrame);
+    }
+    tabScrollAnimationFrame = window.requestAnimationFrame(() => {
+      tabScrollAnimationFrame = undefined;
+      updateTabScrollState();
+    });
+  }
+
+  function updateTabScrollState(): void {
+    const list = tabList;
+    if (list === undefined) return;
+    const maximumScroll = Math.max(0, list.scrollWidth - list.clientWidth);
+    const threshold = 1;
+    const next: WorkspaceTabScrollState = {
+      overflowing: maximumScroll > threshold,
+      canScrollBackward: list.scrollLeft > threshold,
+      canScrollForward: list.scrollLeft < maximumScroll - threshold,
+    };
+    setTabScrollState((current) =>
+      current.overflowing === next.overflowing &&
+      current.canScrollBackward === next.canScrollBackward &&
+      current.canScrollForward === next.canScrollForward
+        ? current
+        : next,
     );
-    const items = details.querySelector<HTMLElement>(
-      ":scope > .workspace-tab-menu__items",
-    );
-    if (summary === null || items === null) return;
-    const rect = summary.getBoundingClientRect();
-    const menuWidth = Math.min(230, window.innerWidth - 16);
-    const left = Math.min(
-      Math.max(8, rect.left),
-      Math.max(8, window.innerWidth - menuWidth - 8),
-    );
-    items.style.setProperty("--workspace-tab-menu-top", `${rect.bottom + 6}px`);
-    items.style.setProperty("--workspace-tab-menu-left", `${left}px`);
+  }
+
+  function scrollTabs(direction: -1 | 1): void {
+    const list = tabList;
+    if (list === undefined) return;
+    const distance = Math.max(160, Math.round(list.clientWidth * 0.72));
+    const left = direction * distance;
+    if (typeof list.scrollBy === "function") {
+      list.scrollBy({
+        left,
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+    } else {
+      list.scrollLeft += left;
+    }
+    scheduleTabScrollStateUpdate();
   }
 
   async function toggleSafeMode(): Promise<void> {
@@ -1244,6 +1782,7 @@ export function ShellCompositionWorkspace(
         showToast("Feature-module loading is available again.");
         restoreAgentic = true;
       } else {
+        closeAllPluginViews();
         await views.closeAll();
         await modules.enterSafeMode();
         setSafeMode(true);
@@ -1267,10 +1806,11 @@ export function ShellCompositionWorkspace(
     }
     setBusy(true);
     try {
+      closeAllPluginViews();
       await views.closeAll();
       await modules.disposeModule(AGENTIC_FRONTEND_MODULE_ID);
       showToast(
-        "Command authority ended, so command-capable feature views were closed. A newly opened Agentic view is read-only.",
+        "Command authority ended, so command-capable feature views were closed. For this development launch, restart Core and open the newly printed trusted URL.",
       );
     } catch {
       showToast("Command authority ended; feature cleanup reported a failure.");
@@ -1285,8 +1825,22 @@ export function ShellCompositionWorkspace(
       for (const listener of [...coreConfigurationListeners]) {
         listener(props.preferredInferencePresetId);
       }
+      void pluginRecordPresentationHost?.refreshCatalog();
+      void refreshPluginViewCatalog();
     }
     previousCoreConfigurationRevision = revision;
+  });
+
+  createEffect(() => {
+    const operations = props.pluginViews;
+    if (operations === previousPluginViews) return;
+    stopPluginViewCatalogRefresh();
+    setPluginViewCatalog([]);
+    setPluginViewCatalogError(undefined);
+    if (previousPluginViews !== undefined) {
+      closeAllPluginViews();
+    }
+    previousPluginViews = operations;
   });
 
   createEffect(() => {
@@ -1331,13 +1885,17 @@ export function ShellCompositionWorkspace(
     previousUtilityRequest = request.id;
     if (request.command === "toggle-spatial") {
       void toggleSpatialModule();
-    } else {
+    } else if (request.command === "toggle-safe-mode") {
       void toggleSafeMode();
+    } else {
+      openArchiveDialog();
     }
   });
 
   createEffect(() => {
     props.onUtilityStateChange?.({
+      archiveDialogOpen: archiveDialogOpen(),
+      archivedSessionCount: archivedSessionSummaries().length,
       busy: busy() || sessionChanging(),
       safeMode: safeMode(),
       spatialEnabled:
@@ -1356,7 +1914,28 @@ export function ShellCompositionWorkspace(
     onCleanup(() => window.clearTimeout(timeout));
   });
 
+  createEffect(() => {
+    const snapshots = viewSnapshots();
+    for (const viewId of workspaceViewIds()) {
+      void snapshots.get(viewId)?.instance.title;
+      void pluginViewInstances().get(viewId)?.view.title;
+    }
+    queueMicrotask(scheduleTabScrollStateUpdate);
+  });
+
   onMount(() => {
+    window.addEventListener("resize", scheduleTabScrollStateUpdate);
+    if (pluginRecordPresentationToolbar !== undefined) {
+      pluginRecordPresentationHost = new DomainRecordPresentationHost({
+        toolbar: pluginRecordPresentationToolbar,
+        overlayOwner: document.body,
+        operations: () => props.domainRecords,
+        onRecordsChanged: () => {
+          spatialCandidateCorpus.invalidate();
+          void pluginRecordPresentationHost?.refreshCatalog();
+        },
+      });
+    }
     void restoreAgenticViews();
     if (props.spatialEnabledByDefault === true) {
       void toggleSpatialModule(false);
@@ -1366,6 +1945,9 @@ export function ShellCompositionWorkspace(
   onCleanup(() => {
     destroyed = true;
     coreConfigurationListeners.clear();
+    closeAllPluginViews();
+    pluginRecordPresentationHost?.dispose();
+    pluginRecordPresentationHost = undefined;
     stopSpatialCandidateCorpusMonitor();
     clearSemanticNavigationTarget();
     restorationController?.abort();
@@ -1374,6 +1956,14 @@ export function ShellCompositionWorkspace(
     semanticNavigationTargets.dispose();
     agentSessionSummaries.dispose();
     spatialCandidateCorpus.dispose();
+    window.removeEventListener("resize", scheduleTabScrollStateUpdate);
+    tabListResizeObserver?.disconnect();
+    tabListResizeObserver = undefined;
+    tabList = undefined;
+    if (tabScrollAnimationFrame !== undefined) {
+      window.cancelAnimationFrame(tabScrollAnimationFrame);
+      tabScrollAnimationFrame = undefined;
+    }
     tabElements.clear();
     void views
       .closeAll()
@@ -1418,7 +2008,10 @@ export function ShellCompositionWorkspace(
         <span>
           Spatial: {moduleStateLabel(moduleSnapshots().get(SPATIAL_FRONTEND_MODULE_ID))}
         </span>
-        <span>{viewIds().length} open view{viewIds().length === 1 ? "" : "s"}</span>
+        <span>
+          {workspaceViewIds().length} open view
+          {workspaceViewIds().length === 1 ? "" : "s"}
+        </span>
         <span>{props.agenticHost === undefined ? "Read-only" : "Command authority active"}</span>
       </div>
 
@@ -1448,7 +2041,7 @@ export function ShellCompositionWorkspace(
       <Show
         when={
           props.tabMount !== undefined ||
-          viewIds().length > 0 ||
+          workspaceViewIds().length > 0 ||
           props.agenticHost?.sessionWorkspace !== undefined
         }
       >
@@ -1461,32 +2054,84 @@ export function ShellCompositionWorkspace(
         </Show>
       </Show>
 
+      <ArchivedSessionDialog />
+
+      <div
+        hidden
+        aria-hidden="true"
+        ref={(element) => {
+          pluginRecordPresentationToolbar = element;
+        }}
+      />
+
       <Show
-        when={viewIds().length > 0}
+        when={workspaceViewIds().length > 0}
         fallback={
-          <div class="workspace-empty">
-            <h3>{safeMode() ? "Feature modules paused" : "No workspace is open"}</h3>
-            <p>
+          <div class="workspace-empty" aria-busy={sessionChanging()}>
+            <h3>
               {safeMode()
-                ? "Leave safe mode to load a bundled feature module."
+                ? "Feature modules paused"
                 : sessionChanging()
-                  ? "Restoring workspaces…"
+                  ? "Restoring workspaces"
+                  : "No workspace is open"}
+            </h3>
+            <Show
+              when={!sessionChanging()}
+              fallback={
+                <UiLoadingIndicator
+                  class="workspace-empty__loading"
+                  label="Restoring workspaces…"
+                />
+              }
+            >
+              <p>
+                {safeMode()
+                  ? "Leave safe mode to load a bundled feature module."
                   : props.agenticHost === undefined
-                    ? "Open Branespace from a fresh launch link to create a view."
+                    ? "For this development launch, restart Core and open the newly printed trusted URL to create a view."
                     : "Use + View to start a conversation."}
-            </p>
+              </p>
+            </Show>
           </div>
         }
       >
         <div class="workspace-deck">
-          <For each={viewIds()}>
-            {(viewId) => (
-              <WorkspaceViewPane
-                viewId={viewId}
-                snapshot={viewSnapshots().get(viewId)}
-                views={views}
-              />
-            )}
+          <For each={workspaceViewIds()}>
+            {(viewId) => {
+              const pluginInstance = () => pluginViewInstances().get(viewId);
+              return (
+                <Show
+                  when={pluginInstance()}
+                  fallback={
+                    <WorkspaceViewPane
+                      viewId={viewId}
+                      snapshot={viewSnapshots().get(viewId)}
+                      active={
+                        activePluginViewId() === undefined &&
+                        viewSnapshots().get(viewId)?.active === true
+                      }
+                      views={views}
+                    />
+                  }
+                >
+                  {(instance) => (
+                    <PluginWorkspaceViewPane
+                      instance={instance()}
+                      active={activePluginViewId() === viewId}
+                      onAuthorize={() => void authorizePluginView(viewId)}
+                      onClose={() => closePluginView(viewId)}
+                      onMountTarget={(target) => {
+                        if (target === undefined) {
+                          pluginViewMountTargets.delete(viewId);
+                        } else {
+                          pluginViewMountTargets.set(viewId, target);
+                        }
+                      }}
+                    />
+                  )}
+                </Show>
+              );
+            }}
           </For>
         </div>
       </Show>
@@ -1496,85 +2141,174 @@ export function ShellCompositionWorkspace(
   function WorkspaceTabs() {
     return (
       <div class="workspace-tabs">
-        <div class="workspace-tab-list" role="tablist" aria-label="Open workspaces">
-          <For each={viewIds()}>
+        <Show when={tabScrollState().overflowing}>
+          <button
+            class="workspace-tab-scroll workspace-tab-scroll--backward"
+            type="button"
+            aria-label="Scroll workspace tabs left"
+            disabled={!tabScrollState().canScrollBackward}
+            onClick={() => scrollTabs(-1)}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="m12.5 4.5-5 5.5 5 5.5" />
+            </svg>
+          </button>
+        </Show>
+        <div
+          class="workspace-tab-list"
+          role="tablist"
+          aria-label="Open workspaces"
+          aria-orientation="horizontal"
+          ref={registerTabList}
+          onScroll={updateTabScrollState}
+        >
+          <For each={workspaceViewIds()}>
             {(viewId) => {
               const snapshot = () => viewSnapshots().get(viewId);
+              const pluginInstance = () => pluginViewInstances().get(viewId);
+              const title = () =>
+                pluginInstance()?.view.title ??
+                snapshot()?.instance.title ??
+                "Workspace";
+              const active = () =>
+                pluginInstance() === undefined
+                  ? activePluginViewId() === undefined &&
+                    snapshot()?.active === true
+                  : activePluginViewId() === viewId;
+              const approvalPending = () =>
+                pluginInstance() === undefined &&
+                computerOperationApprovalAttention().has(viewId);
+              const pluginStateLabel = () => {
+                const state = pluginInstance()?.state;
+                if (state === "consent") return "Authorize";
+                if (state === "loading") return "Opening";
+                if (state === "failed") return "Closed";
+                return undefined;
+              };
               const tabId = `workspace-tab-${viewId}`;
               const panelId = `workspace-panel-${viewId}`;
               return (
                 <div class="workspace-tab-wrap" role="presentation">
-                  <details
+                  <UiPopoverMenu
                     class="workspace-tab-menu"
-                    onToggle={positionTabMenu}
+                    panelClass="workspace-tab-menu__items"
+                    label={`${pluginInstance() === undefined ? "Session" : "View"} options for ${title()}`}
+                    tooltip={
+                      pluginInstance() === undefined
+                        ? "Session options"
+                        : "Installed view options"
+                    }
                   >
-                    <summary
-                      class="workspace-tab-menu__summary"
-                      aria-label={`Session options for ${snapshot()?.instance.title ?? "workspace"}`}
-                    >
-                      <span aria-hidden="true">•••</span>
-                    </summary>
-                    <div class="workspace-tab-menu__items">
-                      <button
-                        type="button"
-                        aria-label={`Close ${snapshot()?.instance.title ?? "workspace"} view without archiving`}
-                        disabled={sessionChanging()}
-                        onClick={() => void closeSessionView(viewId)}
+                    {() => (
+                      <Show
+                        when={pluginInstance()}
+                        fallback={
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              aria-label={`Close ${title()} view without archiving`}
+                              disabled={sessionChanging()}
+                              onClick={() => void closeSessionView(viewId)}
+                            >
+                              Close
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={sessionChanging()}
+                              onClick={() => void renameSessionView(viewId)}
+                            >
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              aria-label={`Archive ${title()} and preserve its history`}
+                              disabled={sessionChanging()}
+                              onClick={() => void archiveSessionView(viewId)}
+                            >
+                              Archive
+                            </button>
+                            <details class="workspace-tab-info">
+                              <summary role="menuitem">Info</summary>
+                              <SessionInfo snapshot={snapshot()} />
+                            </details>
+                          </>
+                        }
                       >
-                        Close
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sessionChanging()}
-                        onClick={() => void renameSessionView(viewId)}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Archive ${snapshot()?.instance.title ?? "workspace"} and preserve its history`}
-                        disabled={sessionChanging()}
-                        onClick={() => void archiveSessionView(viewId)}
-                      >
-                        Archive
-                      </button>
-                      <details class="workspace-tab-info">
-                        <summary>Info</summary>
-                        <SessionInfo snapshot={snapshot()} />
-                      </details>
-                    </div>
-                  </details>
+                        {(instance) => (
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => closePluginView(viewId)}
+                            >
+                              Close view
+                            </button>
+                            <details class="workspace-tab-info">
+                              <summary role="menuitem">Exact release info</summary>
+                              <PluginViewInfo view={instance().view} />
+                            </details>
+                          </>
+                        )}
+                      </Show>
+                    )}
+                  </UiPopoverMenu>
                   <button
                     ref={(element) => tabElements.set(viewId, element)}
                     id={tabId}
                     class="workspace-tab"
                     classList={{
-                      "workspace-tab--active": snapshot()?.active === true,
+                      "workspace-tab--active": active(),
+                      "workspace-tab--attention": approvalPending(),
                     }}
                     type="button"
                     role="tab"
-                    aria-selected={snapshot()?.active === true}
+                    aria-selected={active()}
                     aria-controls={panelId}
-                    tabIndex={snapshot()?.active === true ? 0 : -1}
-                    onClick={() => activateAndFocus(viewId)}
+                    aria-label={`${title()}${
+                      approvalPending()
+                        ? `, ${COMPUTER_OPERATION_ATTENTION_LABEL.toLowerCase()} needed`
+                        : ""
+                    }${pluginStateLabel() === undefined ? "" : `, ${pluginStateLabel()}`}`}
+                    tabIndex={active() ? 0 : -1}
+                    onClick={() => activateWorkspaceView(viewId, true)}
                     onKeyDown={(event) => handleTabKey(event, viewId)}
                   >
                     <span class="workspace-tab__label">
-                      {snapshot()?.instance.title ?? "Workspace"}
+                      {title()}
                     </span>
+                    <Show when={approvalPending()}>
+                      <span class="workspace-tab__attention" aria-hidden="true">
+                        {COMPUTER_OPERATION_ATTENTION_LABEL}
+                      </span>
+                    </Show>
+                    <Show when={pluginStateLabel()}>
+                      {(label) => (
+                        <span class="workspace-tab__state" aria-hidden="true">
+                          {label()}
+                        </span>
+                      )}
+                    </Show>
                   </button>
                 </div>
               );
             }}
           </For>
         </div>
-        <Show
-          when={
-            props.agenticHost?.sessionWorkspace !== undefined &&
-            (props.showViewMenu !== false || props.tabMount !== undefined)
-          }
-        >
-          <ArchivedSessionMenu />
+        <Show when={tabScrollState().overflowing}>
+          <button
+            class="workspace-tab-scroll workspace-tab-scroll--forward"
+            type="button"
+            aria-label="Scroll workspace tabs right"
+            disabled={!tabScrollState().canScrollForward}
+            onClick={() => scrollTabs(1)}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="m7.5 4.5 5 5.5-5 5.5" />
+            </svg>
+          </button>
         </Show>
         <Show when={props.tabMount !== undefined}>
           <WorkspaceViewMenu toolbar />
@@ -1583,79 +2317,188 @@ export function ShellCompositionWorkspace(
     );
   }
 
-  function ArchivedSessionMenu() {
+  function ArchivedSessionDialog() {
     const archivedCount = () => archivedSessionSummaries().length;
 
     return (
-      <details
-        class="workspace-view-menu workspace-view-menu--toolbar workspace-archived-sessions"
-        onToggle={(event) => {
-          if (event.currentTarget.open) {
-            void refreshArchivedSessionInventory();
-          }
+      <dialog
+        id="workspace-archive-dialog"
+        class="workspace-archive-dialog"
+        aria-modal="true"
+        aria-labelledby="workspace-archive-title"
+        aria-describedby="workspace-archive-description"
+        ref={(element) => {
+          archiveDialog = element;
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          closeArchiveDialog();
+        }}
+        onClose={() => finishArchiveDialogClose()}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) closeArchiveDialog();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          closeArchiveDialog();
         }}
       >
-        <summary
-          class="workspace-action"
-          aria-label={`Archived sessions, ${archivedCount()}`}
-        >
-          Archived {archivedCount()}
-        </summary>
-        <div
-          class="workspace-view-menu__items"
-          aria-busy={archivedInventoryLoading()}
-        >
-          <Show
-            when={!archivedInventoryLoading()}
-            fallback={<span role="status">Refreshing archived sessions…</span>}
+        <section class="workspace-archive-dialog__surface">
+          <header class="workspace-archive-dialog__header">
+            <div>
+              <p class="workspace-eyebrow">Session archive</p>
+              <h2 id="workspace-archive-title">Archived conversations</h2>
+              <p id="workspace-archive-description">
+                Restore a conversation to make it active again, or permanently
+                delete it from this Branespace home.
+              </p>
+            </div>
+            <button
+              ref={(element) => {
+                archiveDialogCloseButton = element;
+              }}
+              class="workspace-archive-dialog__close"
+              type="button"
+              aria-label="Close archived conversations"
+              onClick={() => closeArchiveDialog()}
+            >
+              <span aria-hidden="true">×</span>
+              <span>Close</span>
+            </button>
+          </header>
+          <div
+            class="workspace-archive-dialog__body"
+            aria-busy={archivedInventoryLoading()}
           >
             <Show
-              when={archivedCount() > 0}
-              fallback={<span>No archived sessions.</span>}
+              when={!archivedInventoryLoading()}
+              fallback={
+                <UiLoadingIndicator
+                  class="workspace-archive-dialog__status"
+                  label="Refreshing archived conversations…"
+                  variant="linear"
+                />
+              }
             >
-              <For each={archivedSessionSummaries()}>
-                {(summary) => {
-                  const identity = () =>
-                    archivedSessionIdentity(
-                      summary.sessionId,
-                      archivedSessionSummaries(),
-                    );
-                  return (
-                    <button
-                      type="button"
-                      aria-label={`Restore archived session ${summary.title}, ID ${identity()}`}
-                      disabled={sessionChanging()}
-                      onClick={(event) => {
-                        const details =
-                          event.currentTarget.closest<HTMLDetailsElement>(
-                            "details",
-                          );
-                        const toggle =
-                          details?.querySelector<HTMLElement>(":scope > summary");
-                        details?.removeAttribute("open");
-                        toggle?.focus();
-                        void restoreArchivedSession(summary);
-                      }}
-                    >
-                      <strong>{summary.title}</strong>
-                      <span>
-                        {summary.turnCount} durable turn
-                        {summary.turnCount === 1 ? "" : "s"} · ID {identity()} ·
-                        Restore
-                      </span>
-                    </button>
-                  );
-                }}
-              </For>
+              <Show
+                when={archivedCount() > 0}
+                fallback={
+                  <p class="workspace-archive-dialog__status">
+                    No archived conversations.
+                  </p>
+                }
+              >
+                <div class="workspace-archive-dialog__list">
+                  <For each={archivedSessionSummaries()}>
+                    {(summary) => {
+                      const identity = () =>
+                        archivedSessionIdentity(
+                          summary.sessionId,
+                          archivedSessionSummaries(),
+                        );
+                      return (
+                        <article class="workspace-archive-dialog__item">
+                          <div class="workspace-archive-dialog__item-copy">
+                            <h3>{summary.title}</h3>
+                            <p>
+                              {summary.turnCount} durable turn
+                              {summary.turnCount === 1 ? "" : "s"} · ID{" "}
+                              {identity()}
+                            </p>
+                          </div>
+                          <div class="workspace-archive-dialog__item-actions">
+                            <button
+                              class="ui-action ui-action--primary"
+                              type="button"
+                              aria-label={`Restore and open archived session ${summary.title}, ID ${identity()}`}
+                              disabled={sessionChanging()}
+                              onClick={() =>
+                                void restoreArchivedSession(summary)
+                              }
+                            >
+                              Restore and open
+                            </button>
+                            <button
+                              class="ui-action ui-action--danger workspace-archive-dialog__delete"
+                              type="button"
+                              aria-label={`Delete archived session permanently ${summary.title}, ID ${identity()}`}
+                              disabled={sessionChanging()}
+                              onClick={() => requestPermanentDeletion(summary)}
+                            >
+                              Delete permanently
+                            </button>
+                          </div>
+                          <Show
+                            when={
+                              permanentDeletionCandidate()?.sessionId ===
+                              summary.sessionId
+                            }
+                          >
+                            <section
+                              class="workspace-archive-dialog__confirmation"
+                              role="alertdialog"
+                              aria-labelledby={`delete-archived-title-${summary.sessionId}`}
+                              aria-describedby={`delete-archived-description-${summary.sessionId}`}
+                            >
+                              <h4 id={`delete-archived-title-${summary.sessionId}`}>
+                                Delete “{summary.title}” permanently?
+                              </h4>
+                              <p id={`delete-archived-description-${summary.sessionId}`}>
+                                This removes the conversation, its turn and message
+                                graph, and unshared local message text from this
+                                Branespace home. It cannot be undone. Durable
+                                lifecycle records, independent run facts, shared
+                                objects, attachments, backups, and external-provider
+                                copies are not erased.
+                              </p>
+                              <div class="workspace-archive-dialog__confirmation-actions">
+                                <button
+                                  class="ui-action"
+                                  type="button"
+                                  disabled={sessionChanging()}
+                                  onClick={() =>
+                                    setPermanentDeletionCandidate(undefined)
+                                  }
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  ref={(element) => {
+                                    permanentDeletionConfirmButton = element;
+                                  }}
+                                  class="ui-action ui-action--danger workspace-archive-dialog__delete-confirm"
+                                  type="button"
+                                  disabled={sessionChanging()}
+                                  onClick={() =>
+                                    void deleteArchivedSessionPermanently(summary)
+                                  }
+                                >
+                                  Delete permanently
+                                </button>
+                              </div>
+                            </section>
+                          </Show>
+                        </article>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
             </Show>
-          </Show>
-        </div>
-      </details>
+          </div>
+          <footer class="workspace-archive-dialog__footer">
+            Closing this window leaves every remaining archived conversation
+            unchanged.
+          </footer>
+        </section>
+      </dialog>
     );
   }
 
   function WorkspaceViewMenu(menuProps: { toolbar?: boolean }) {
     const openDescriptor = (descriptor: ResolvedFrontendViewDescriptor) => {
+      viewMenu?.removeAttribute("open");
       if (descriptor.moduleId === AGENTIC_FRONTEND_MODULE_ID) {
         void openAgenticView();
       } else {
@@ -1664,57 +2507,95 @@ export function ShellCompositionWorkspace(
     };
 
     return (
-      <Show
-        when={singleAvailableView}
-        fallback={
-          <details
-            class="workspace-view-menu"
-            classList={{
-              "workspace-view-menu--toolbar": menuProps.toolbar === true,
-            }}
-            ref={(element) => {
-              viewMenu = element;
-            }}
-          >
-            <summary
-              class="workspace-action workspace-action--primary"
-              aria-label="Open a view"
-            >
-              <span aria-hidden="true">+</span> View
-            </summary>
-            <div class="workspace-view-menu__items" role="menu">
-              <For each={availableViews}>
-                {(descriptor) => (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={busy() || safeMode() || sessionChanging()}
-                    onClick={() => openDescriptor(descriptor)}
-                  >
-                    <strong>{descriptor.title}</strong>
-                    <span>{descriptor.description}</span>
-                  </button>
-                )}
-              </For>
-            </div>
-          </details>
-        }
+      <details
+        class="workspace-view-menu"
+        classList={{
+          "workspace-view-menu--toolbar": menuProps.toolbar === true,
+        }}
+        ref={(element) => {
+          viewMenu = element;
+        }}
+        onToggle={(event) => {
+          if (event.currentTarget.open) void refreshPluginViewCatalog();
+        }}
       >
-        {(descriptor) => (
-          <button
-            class="workspace-action workspace-action--primary"
-            classList={{
-              "workspace-view-menu--toolbar": menuProps.toolbar === true,
-            }}
-            type="button"
-            disabled={busy() || safeMode() || sessionChanging()}
-            aria-label={`Open ${descriptor().title}`}
-            onClick={() => openDescriptor(descriptor())}
+        <summary
+          class="workspace-action workspace-action--primary"
+          aria-label="Choose a view type"
+        >
+          <span aria-hidden="true">+</span> View
+        </summary>
+        <div class="workspace-view-menu__items" role="menu">
+          <p class="workspace-view-menu__label">Built in</p>
+          <For each={builtInAvailableViews}>
+            {(descriptor) => (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy() || safeMode() || sessionChanging()}
+                onClick={() => openDescriptor(descriptor)}
+              >
+                <strong>
+                  {descriptor.moduleId === AGENTIC_FRONTEND_MODULE_ID
+                    ? "Conversation"
+                    : descriptor.title}
+                </strong>
+                <span>{descriptor.description}</span>
+              </button>
+            )}
+          </For>
+          <Show
+            when={
+              pluginViewCatalogLoading() ||
+              pluginViewCatalogError() !== undefined ||
+              pluginViewCatalog().length > 0
+            }
           >
-            <span aria-hidden="true">+</span> View
-          </button>
-        )}
-      </Show>
+            <div class="workspace-view-menu__divider" role="separator" />
+            <p class="workspace-view-menu__label">Installed modules</p>
+          </Show>
+          <Show when={pluginViewCatalogLoading()}>
+            <UiLoadingIndicator
+              class="workspace-view-menu__status"
+              label="Checking installed app views…"
+            />
+          </Show>
+          <Show when={pluginViewCatalogError()}>
+            {(message) => (
+              <div class="workspace-view-menu__error" role="alert">
+                <span>{message()}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshPluginViewCatalog()}
+                >
+                  {PLUGIN_VIEW_CATALOG_RETRY_LABEL}
+                </button>
+              </div>
+            )}
+          </Show>
+          <For each={pluginViewCatalog()}>
+            {(view) => (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={
+                  busy() ||
+                  safeMode() ||
+                  props.pluginViews === undefined ||
+                  props.domainRecords === undefined
+                }
+                onClick={() => openPluginViewConsent(view)}
+              >
+                <strong>{view.title}</strong>
+                <span>{view.description}</span>
+                <small>
+                  {view.pluginName} · {view.pluginVersion}
+                </small>
+              </button>
+            )}
+          </For>
+        </div>
+      </details>
     );
   }
 
@@ -1761,6 +2642,7 @@ export function ShellCompositionWorkspace(
 interface WorkspaceViewPaneProps {
   readonly viewId: string;
   readonly snapshot: FrontendViewSnapshot | undefined;
+  readonly active?: boolean;
   readonly views: FrontendViewManager;
 }
 
@@ -1787,18 +2669,30 @@ export function WorkspaceViewPane(props: WorkspaceViewPaneProps) {
       class="workspace-pane"
       role="tabpanel"
       aria-labelledby={`workspace-tab-${props.viewId}`}
-      hidden={props.snapshot?.active !== true}
+      hidden={(props.active ?? props.snapshot?.active) !== true}
+      aria-busy={viewStateIsLoading(props.snapshot)}
     >
       <Show when={props.snapshot?.state !== "mounted"}>
-        <div
-          class="workspace-pane__status"
-          classList={{
-            "workspace-pane__status--error": props.snapshot?.state === "failed",
-          }}
-          role={props.snapshot?.state === "failed" ? "alert" : "status"}
+        <Show
+          when={!viewStateIsLoading(props.snapshot)}
+          fallback={
+            <UiLoadingIndicator
+              class="workspace-pane__status"
+              label={viewStateLabel(props.snapshot)}
+              variant="linear"
+            />
+          }
         >
-          {viewStateLabel(props.snapshot)}
-        </div>
+          <div
+            class="workspace-pane__status"
+            classList={{
+              "workspace-pane__status--error": props.snapshot?.state === "failed",
+            }}
+            role={props.snapshot?.state === "failed" ? "alert" : "status"}
+          >
+            {viewStateLabel(props.snapshot)}
+          </div>
+        </Show>
       </Show>
       <div
         class="workspace-pane__mount"
@@ -1833,6 +2727,16 @@ function viewStateLabel(snapshot: FrontendViewSnapshot | undefined): string {
     return "Closing workspace…";
   }
   return "";
+}
+
+function viewStateIsLoading(
+  snapshot: FrontendViewSnapshot | undefined,
+): boolean {
+  return (
+    snapshot === undefined ||
+    snapshot.state === "created" ||
+    snapshot.state === "loading"
+  );
 }
 
 function spatialActionLabel(snapshot: FrontendModuleSnapshot | undefined): string {

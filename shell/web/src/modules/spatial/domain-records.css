@@ -1,0 +1,282 @@
+.domain-record-create-menu {
+  position: relative;
+  pointer-events: auto;
+}
+
+.domain-record-create-menu[hidden] {
+  display: none;
+}
+
+.domain-record-create-menu__summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--shell-border);
+  border-radius: 7px;
+  color: var(--shell-text);
+  background: var(--shell-control-bg);
+  cursor: pointer;
+  font-size: 0.69rem;
+  font-weight: 780;
+  list-style: none;
+  user-select: none;
+}
+
+.domain-record-create-menu__summary::-webkit-details-marker {
+  display: none;
+}
+
+.domain-record-create-menu__panel {
+  position: absolute;
+  z-index: 180;
+  top: calc(100% + 7px);
+  right: 0;
+  display: grid;
+  min-width: 210px;
+  max-width: min(320px, calc(100vw - 28px));
+  padding: 6px;
+  border: 1px solid var(--shell-menu-border);
+  border-radius: 10px;
+  color: var(--shell-menu-text);
+  background: var(--shell-menu-bg);
+  box-shadow: var(--shell-shadow);
+}
+
+.domain-record-create-menu:not([open]) .domain-record-create-menu__panel {
+  display: none;
+}
+
+.domain-record-create-menu__item {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--shell-menu-text);
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.76rem;
+  font-weight: 680;
+  text-align: left;
+}
+
+.domain-record-create-menu__item:hover,
+.domain-record-create-menu__item:focus-visible {
+  color: var(--shell-menu-hover-text);
+  background: var(--shell-menu-hover-bg);
+}
+
+.domain-record-dialog {
+  width: min(620px, calc(100vw - 28px));
+  max-height: min(760px, calc(100vh - 36px));
+  padding: 0;
+  border: 1px solid var(--shell-border);
+  border-radius: 16px;
+  color: var(--shell-text);
+  background: var(--shell-panel);
+  box-shadow: var(--shell-shadow);
+}
+
+.domain-record-dialog::backdrop {
+  background: color-mix(in srgb, var(--shell-bg) 58%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.domain-record-dialog__surface {
+  display: grid;
+  gap: 16px;
+  max-height: inherit;
+  overflow: auto;
+  padding: 20px;
+  pointer-events: auto;
+}
+
+.domain-record-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.domain-record-dialog__header h2,
+.domain-record-dialog__header p {
+  margin: 0;
+}
+
+.domain-record-dialog__header h2 {
+  font-size: 1.08rem;
+}
+
+.domain-record-dialog__header p,
+.domain-record-dialog__metadata,
+.domain-record-dialog__status {
+  color: var(--shell-muted);
+  font-size: 0.78rem;
+}
+
+.domain-record-dialog__header p {
+  margin-top: 4px;
+}
+
+.domain-record-dialog__close {
+  min-width: 34px;
+  padding: 4px 9px;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.domain-record-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.domain-record-fields--read > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.32fr) minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.domain-record-fields--read dt {
+  color: var(--shell-muted);
+  font-size: 0.72rem;
+  font-weight: 720;
+}
+
+.domain-record-fields--read dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.domain-record-field {
+  display: grid;
+  gap: 5px;
+  color: var(--shell-text);
+  font-size: 0.76rem;
+  font-weight: 680;
+}
+
+.domain-record-field :is(input, textarea, select) {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--shell-border);
+  border-radius: 8px;
+  color: var(--shell-text);
+  background: var(--shell-input-bg);
+  font: inherit;
+  font-weight: 450;
+}
+
+.domain-record-field textarea {
+  resize: vertical;
+}
+
+.domain-record-field small {
+  color: var(--shell-muted);
+  font-size: 0.65rem;
+  font-weight: 450;
+}
+
+.domain-record-field :is(input, textarea, select):focus-visible,
+.domain-record-action:focus-visible,
+.domain-record-create-menu__summary:focus-visible,
+.domain-record-create-menu__item:focus-visible {
+  outline: 2px solid var(--shell-focus);
+  outline-offset: 2px;
+}
+
+.domain-record-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.domain-record-action {
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--shell-border);
+  border-radius: 8px;
+  color: var(--shell-text);
+  background: var(--shell-control-bg);
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 730;
+}
+
+.domain-record-action--primary {
+  color: var(--shell-on-accent);
+  border-color: transparent;
+  background: var(--shell-accent);
+}
+
+.domain-record-action--danger {
+  color: var(--shell-on-danger);
+  border-color: transparent;
+  background: var(--shell-danger);
+}
+
+.domain-record-action:disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
+  cursor: not-allowed;
+}
+
+.domain-record-confirmation {
+  padding: 12px;
+  border: 1px solid var(--shell-warn);
+  border-radius: 10px;
+  color: var(--shell-warn);
+  background: var(--shell-warn-bg);
+}
+
+.domain-record-confirmation p {
+  margin: 0;
+}
+
+.domain-record-confirmation p + p {
+  margin-top: 7px;
+  font-size: 0.72rem;
+}
+
+.domain-record-loading {
+  color: var(--shell-muted);
+}
+
+.domain-record-loading::before {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 8px;
+  border: 2px solid var(--shell-border);
+  border-top-color: var(--shell-accent);
+  border-radius: 50%;
+  content: "";
+  vertical-align: -0.1em;
+  animation: domain-record-spin 700ms linear infinite;
+}
+
+@keyframes domain-record-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .domain-record-loading::before {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .domain-record-dialog__surface {
+    padding: 15px;
+  }
+
+  .domain-record-fields--read > div {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+}

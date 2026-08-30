@@ -1,6 +1,7 @@
 import {
   ApiClientError,
   deleteJson,
+  fetchBinary,
   fetchJson,
   fetchTextEventStream,
   patchJson,
@@ -28,8 +29,23 @@ import { createPluginLifecycleOperations } from "./pluginLifecycleClient";
 import { createPluginRegistryOperations } from "./pluginRegistryClient";
 import { createOnboardingOperations } from "./onboardingClient";
 import { createAgenticHostOperations } from "./agenticClient";
+import { createMemoryManagerOperations } from "./memoryManagerClient";
+import { createDomainRecordOperations } from "./domainRecordClient";
+import { createSpatialSemanticRecordOperations } from "./spatialSemanticRecordClient";
+import { createPluginViewOperations } from "./pluginViewClient";
+import { createDefaultConnectionCredentialOperations } from "./defaultConnectionCredentialClient";
+import {
+  signWebShellPresenterProof,
+  type UnsignedWebShellPresenterProof,
+  type WebShellPresenterProof,
+} from "../presenter/presenterProof";
 import type { AgenticHostOperations } from "../contracts/agentic";
 import type { OnboardingOperations } from "../contracts/onboarding";
+import type { MemoryManagerOperations } from "../contracts/memoryManager";
+import type { DefaultConnectionCredentialOperations } from "../contracts/defaultConnectionCredential";
+import type { DomainRecordOperations } from "../contracts/domainRecords";
+import type { SpatialSemanticRecordOperations } from "../contracts/spatial";
+import type { PluginViewOperations } from "../contracts/pluginViews";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
@@ -50,7 +66,12 @@ export interface TrustedCommandOperations
     PluginLifecycleOperations,
     PluginRegistryOperations,
     OnboardingOperations,
-    AgenticHostOperations {}
+    AgenticHostOperations,
+    DomainRecordOperations,
+    SpatialSemanticRecordOperations,
+    PluginViewOperations,
+    MemoryManagerOperations,
+    DefaultConnectionCredentialOperations {}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -64,6 +85,8 @@ interface TrustedSessionOptions {
   fetchImpl?: typeof fetch;
 }
 
+const MAX_EXPIRY_TIMER_DELAY_MS = 2_147_000_000;
+
 /**
  * Owns both credentials inside one closure. Callers receive only the fixed,
  * typed host operations admitted by Core; no raw bearer, key, signer, or
@@ -75,11 +98,16 @@ export function createTrustedShellSession(
   presenterKey: CryptoKey,
   options: TrustedSessionOptions = {},
 ): TrustedShellSession {
+  const presenterExpiresAt = Date.parse(presenterMetadata.expiresAt);
+  if (!Number.isFinite(presenterExpiresAt)) {
+    throw new Error("Web Shell presenter expiry is invalid.");
+  }
   let retainedAuthorityToken: string | undefined = authorityToken;
   let retainedPresenterMetadata: WebShellPresenterSessionMetadata | undefined =
     presenterMetadata;
   let retainedPresenterKey: CryptoKey | undefined = presenterKey;
   let clearAgenticAttempts: () => void = () => undefined;
+  let expiryTimer: number | undefined;
   const invalidationListeners = new Set<() => void>();
 
   // Best-effort release of the factory arguments. JavaScript strings cannot be
@@ -88,30 +116,66 @@ export function createTrustedShellSession(
   presenterMetadata = undefined as never;
   presenterKey = undefined as never;
 
-  function invalidate(): void {
-    if (
-      retainedAuthorityToken === undefined &&
-      retainedPresenterMetadata === undefined &&
-      retainedPresenterKey === undefined
-    ) {
-      return;
-    }
-    retainedAuthorityToken = undefined;
-    retainedPresenterMetadata = undefined;
-    retainedPresenterKey = undefined;
-    clearAgenticAttempts();
-    for (const listener of invalidationListeners) {
-      listener();
-    }
-    invalidationListeners.clear();
-  }
-
-  function isActive(): boolean {
+  function hasRetainedAuthority(): boolean {
     return (
       retainedAuthorityToken !== undefined &&
       retainedPresenterMetadata !== undefined &&
       retainedPresenterKey !== undefined
     );
+  }
+
+  function invalidate(): void {
+    if (!hasRetainedAuthority()) {
+      return;
+    }
+    if (expiryTimer !== undefined) {
+      window.clearTimeout(expiryTimer);
+      expiryTimer = undefined;
+    }
+    retainedAuthorityToken = undefined;
+    retainedPresenterMetadata = undefined;
+    retainedPresenterKey = undefined;
+    clearAgenticAttempts();
+    const listeners = [...invalidationListeners];
+    invalidationListeners.clear();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        // Credential retirement must notify every subscriber exactly once;
+        // one disposable presentation listener cannot retain authority or
+        // prevent the remaining listeners from observing invalidation.
+      }
+    }
+  }
+
+  function expireIfNeeded(): void {
+    if (hasRetainedAuthority() && Date.now() >= presenterExpiresAt) {
+      invalidate();
+    }
+  }
+
+  function scheduleExpiry(): void {
+    if (!hasRetainedAuthority()) {
+      return;
+    }
+    const remaining = presenterExpiresAt - Date.now();
+    if (remaining <= 0) {
+      invalidate();
+      return;
+    }
+    expiryTimer = window.setTimeout(() => {
+      expiryTimer = undefined;
+      expireIfNeeded();
+      scheduleExpiry();
+    }, Math.min(remaining, MAX_EXPIRY_TIMER_DELAY_MS));
+  }
+
+  function isActive(): boolean {
+    // Timers may be delayed while a browser is suspended. Every authority
+    // check therefore revalidates the absolute presenter expiry as well.
+    expireIfNeeded();
+    return hasRetainedAuthority();
   }
 
   function subscribeInvalidation(listener: () => void): () => void {
@@ -150,6 +214,18 @@ export function createTrustedShellSession(
     get(path: string, requestOptions: TrustedRouteRequestOptions = {}) {
       return withAuthority(() =>
         fetchJson<unknown>(path, {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: requestOptions.signal,
+          headers: authorizedHeaders(requestOptions.headers),
+          acceptedStatuses: requestOptions.acceptedStatuses,
+          maxResponseBytes: requestOptions.maxResponseBytes,
+        }),
+      );
+    },
+    getBinary(path: string, requestOptions: TrustedRouteRequestOptions = {}) {
+      return withAuthority(() =>
+        fetchBinary(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
           signal: requestOptions.signal,
@@ -253,7 +329,34 @@ export function createTrustedShellSession(
       );
     },
   });
-  const agentic = createAgenticHostOperations(routeClient);
+  const agentic = createAgenticHostOperations(routeClient, {
+    currentMetadata() {
+      const metadata = retainedPresenterMetadata;
+      if (!isActive() || metadata === undefined) {
+        throw new Error("Presenter authority unavailable.");
+      }
+      return metadata;
+    },
+    async sign(
+      unsigned: UnsignedWebShellPresenterProof,
+    ): Promise<WebShellPresenterProof> {
+      const metadata = retainedPresenterMetadata;
+      const key = retainedPresenterKey;
+      if (
+        !isActive() ||
+        metadata === undefined ||
+        key === undefined ||
+        unsigned.target_kind !== "computer_operation" ||
+        unsigned.presenter_session_id !== metadata.presenterSessionId ||
+        unsigned.actor_id !== metadata.actorId ||
+        unsigned.authority_scope !== metadata.authorityScope ||
+        unsigned.shell_origin !== metadata.shellOrigin
+      ) {
+        throw new Error("Presenter authority unavailable.");
+      }
+      return signWebShellPresenterProof(unsigned, key);
+    },
+  });
   clearAgenticAttempts = agentic.clear;
   const commands: TrustedCommandOperations = Object.freeze({
     ...createCapabilityInvocationOperations(routeClient),
@@ -263,8 +366,15 @@ export function createTrustedShellSession(
     ...createPluginRegistryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
     ...createOnboardingOperations(routeClient),
+    ...createMemoryManagerOperations(routeClient),
+    ...createDefaultConnectionCredentialOperations(routeClient),
+    ...createDomainRecordOperations(routeClient),
+    ...createSpatialSemanticRecordOperations(routeClient),
+    ...createPluginViewOperations(routeClient),
     ...agentic.operations,
   });
+
+  scheduleExpiry();
 
   return Object.freeze({
     commands,

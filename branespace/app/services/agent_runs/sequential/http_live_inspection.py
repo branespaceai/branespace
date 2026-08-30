@@ -28,11 +28,11 @@ from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialInspectionStructuralError,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
-    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 
@@ -513,7 +513,7 @@ def _probe_matches_coherent_rows(
 ) -> bool:
     try:
         probe._revalidate()
-        metadata = validate_sequential_agent_run_job_metadata(rows.job.payload)
+        metadata = validate_recorded_sequential_agent_run_job_metadata(rows.job.payload)
     except Exception:
         return False
     scope = rows.delegation.scope

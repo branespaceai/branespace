@@ -27,6 +27,23 @@ contextual model-inference contract. It exposes only exact contract objects
 and bounds, with no artifact access or materialization, egress authority,
 routing, registry, generic invocation, or broader SDK surface.
 
+Amended by ADR-148 on 2026-08-29 to add exactly two versioned plugin-author
+leaves for the closed `image.generate.v1` and `web.search.v1` contracts. They
+expose exact contract objects, bounds, and scope values only; no generic tool,
+provider protocol, registry, invoker, service locator, or ambient authority is
+admitted.
+
+ADR-148's 2026-08-29 in-place correction preserves the image v1 leaf and adds
+one exact `image_generate_v2` leaf for the additive chunked image contract.
+The Web-search leaf remains v1; no existing facade identity is mutated.
+
+Amended by ADR-150 on 2026-08-29 to make the abstract durable-facts rule
+concrete for one closed plugin-authored domain-record family. The host alone
+validates the activated inert schema, creates stable and version branes,
+relates exact content objects, appends declaration-selected lifecycle facts,
+and maintains the rebuildable current projection. Plugin code receives no raw
+writer, store, database, service locator, route, or mutation handler.
+
 ## Context
 
 branespace must allow plugins to complement, substitute, and compose with one
@@ -125,6 +142,9 @@ production plugin artifacts:
 | `branespace.plugin_api.contracts.computer.trusted_host_v1` | `COMPUTER_EXECUTE_CAPABILITY_NAME`, `COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST`, `COMPUTER_EXECUTE_REQUIRED_RISK_CLASS`, `COMPUTER_EXECUTE_MAX_STREAM_BYTES`, `COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION`, `ComputerExecutionRequest`, `ComputerExecutionResponse`, `COMPUTER_EXECUTION_LIMITS_SCHEMA_ID`, `COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID`, `ComputerExecutionLimits`, `ComputerResourceAffordances`, `ComputerResourceDescriptorDeclaration`, `ComputerResourceShellProfile` |
 | `branespace.plugin_api.runtime.computer.execution_v1` | `ComputerExecutionProviderContext` |
 | `branespace.plugin_api.runtime.provider_failure_v1` | `CapabilityProviderFailure`, `CapabilityProviderFailureCode` |
+| `branespace.plugin_api.contracts.tools.image_generate_v1` | `IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID`, `IMAGE_GENERATE_CAPABILITY_NAME`, `IMAGE_GENERATE_CONTRACT_DIGEST`, `IMAGE_GENERATE_CONTRACT_ID`, `IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID`, `IMAGE_GENERATE_MAX_BASE64_CHARACTERS`, `IMAGE_GENERATE_MAX_CONTENT_BYTES`, `IMAGE_GENERATE_MEDIA_TYPES`, `IMAGE_GENERATE_REQUEST_SCHEMA_ID`, `IMAGE_GENERATE_REQUIRED_RISK_CLASS`, `IMAGE_GENERATE_RESPONSE_SCHEMA_ID`, `IMAGE_GENERATE_SEMANTIC_PROFILE_ID`, `ImageGenerationContractValidationError`, `ImageGenerationRequest`, `ImageGenerationResponse`, `validate_image_generate_request_payload`, `validate_image_generate_response_for_request`, `validate_image_generate_response_payload` |
+| `branespace.plugin_api.contracts.tools.image_generate_v2` | `IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID`, `IMAGE_GENERATE_CAPABILITY_NAME`, `IMAGE_GENERATE_CONTRACT_DIGEST`, `IMAGE_GENERATE_CONTRACT_ID`, `IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID`, `IMAGE_GENERATE_MAX_BASE64_CHUNK_CHARACTERS`, `IMAGE_GENERATE_MAX_CONTENT_BYTES`, `IMAGE_GENERATE_MAX_CONTENT_CHUNK_BYTES`, `IMAGE_GENERATE_MAX_CONTENT_CHUNKS`, `IMAGE_GENERATE_MEDIA_TYPES`, `IMAGE_GENERATE_REQUEST_SCHEMA_ID`, `IMAGE_GENERATE_REQUIRED_RISK_CLASS`, `IMAGE_GENERATE_RESPONSE_SCHEMA_ID`, `IMAGE_GENERATE_SEMANTIC_PROFILE_ID`, `ImageGenerationContractValidationError`, `ImageGenerationRequest`, `ImageGenerationResponse`, `validate_image_generate_request_payload`, `validate_image_generate_response_for_request`, `validate_image_generate_response_payload` |
+| `branespace.plugin_api.contracts.tools.web_search_v1` | `WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID`, `WEB_SEARCH_CAPABILITY_NAME`, `WEB_SEARCH_CONTRACT_DIGEST`, `WEB_SEARCH_CONTRACT_ID`, `WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID`, `WEB_SEARCH_MAX_ANSWER_CHARACTERS`, `WEB_SEARCH_MAX_ANSWER_UTF8_BYTES`, `WEB_SEARCH_MAX_SOURCE_TITLE_CHARACTERS`, `WEB_SEARCH_MAX_SOURCE_TITLE_UTF8_BYTES`, `WEB_SEARCH_MAX_SOURCE_URL_BYTES`, `WEB_SEARCH_MAX_SOURCES`, `WEB_SEARCH_REQUEST_SCHEMA_ID`, `WEB_SEARCH_REQUIRED_RISK_CLASS`, `WEB_SEARCH_RESPONSE_SCHEMA_ID`, `WEB_SEARCH_SEMANTIC_PROFILE_ID`, `WebSearchContractValidationError`, `WebSearchRequest`, `WebSearchResponse`, `normalize_web_search_source_url`, `validate_web_search_request_payload`, `validate_web_search_response_for_request`, `validate_web_search_response_payload` |
 
 Every named export is the exact underlying Core object, not a copy, subclass,
 wrapper, or independently maintained constant. Each versioned leaf declares a
@@ -134,7 +154,7 @@ closed `__all__`; every intermediate `plugin_api` package declares an empty
 dependency direction is external plugin artifact to versioned facade leaf to
 canonical private Core owner. External production plugin artifacts must not
 import any `branespace.kernel.*` path; their only approved Core plugin-author
-import surface is the six exact versioned leaves above.
+import surface is the nine exact versioned leaves above.
 
 This is a narrow import facade, not a broad plugin SDK. It exposes no generic
 `RiskClass`, registry, loader, mounted runtime, app service, store, port,
@@ -173,6 +193,26 @@ handle, materializer, connection, secret, egress grant, provider route,
 registry, invoker, or generic plugin context. Import availability alone proves
 neither provider compatibility nor authority, disclosure admission, native
 encoding correctness, or successful materialization.
+
+## Amendment — ADR-148 Explicit Native Tool Contract Facades (2026-08-29)
+
+**Old rule:** the six then-current leaves exposed model, contextual-model,
+embedding, computer, computer-context, and provider-failure objects only. A
+conforming external image-generation or Web-search provider would have needed
+a private Core import or duplicate contract identities.
+
+**New rule:** the two tool-contract leaves in the table above are the seventh
+and eighth exact versioned leaves. Their closed exports are aliases to the
+canonical request/response values, validators, identities, literal bounds,
+and authority schema-id constants. They expose no authority-scope value,
+descriptor, grant sealer, provider context, connection reader, generic tool,
+invoker, service locator, provider protocol, or artifact publisher.
+
+ADR-148's additive image v2 correction makes
+`branespace.plugin_api.contracts.tools.image_generate_v2` the ninth exact
+leaf. The v1 leaf remains byte-exact for providers pinned to the historical
+contract; the v2 leaf exposes only the chunk bounds and exact v2 objects named
+in the table.
 
 ## Consequences
 

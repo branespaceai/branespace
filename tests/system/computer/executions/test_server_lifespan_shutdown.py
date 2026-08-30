@@ -68,6 +68,23 @@ _SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS
 
 
 class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runtime_ready_reconciliation_precedes_background_workers(self) -> None:
+        events: list[str] = []
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=_LifecycleWakeWorker(events),
+            computer_executions=_LifecycleComputerExecution(events),
+            runtime_ready_reconciliation=lambda: events.append("runtime.reconcile"),
+        )
+
+        await lifespan.start()
+        await lifespan.stop()
+
+        self.assertEqual(
+            events[:3],
+            ["runtime.start", "runtime.reconcile", "wake.start"],
+        )
+
     async def test_incomplete_sequential_settlement_blocks_lower_teardown_and_retries(
         self,
     ) -> None:

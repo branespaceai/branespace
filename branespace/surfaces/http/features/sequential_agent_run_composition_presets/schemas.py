@@ -41,6 +41,14 @@ class SequentialAgentRunCompositionPresetDocumentRequest(BaseModel):
     )
     memory_scope_id: str | None = Field(default=None, min_length=1, max_length=255)
     computer_resource_reference: str = Field(pattern=_CANONICAL_UUID_PATTERN)
+    image_generation_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    image_generation_provider_plugin_id: str | None = Field(
+        default=None, min_length=1, max_length=255
+    )
+    image_generation_model_id: str | None = Field(default=None, min_length=1, max_length=255)
+    web_search_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    web_search_provider_plugin_id: str | None = Field(default=None, min_length=1, max_length=255)
+    web_search_model_id: str | None = Field(default=None, min_length=1, max_length=255)
 
     @model_validator(mode="after")
     def validate_memory_cross_product(
@@ -56,6 +64,28 @@ class SequentialAgentRunCompositionPresetDocumentRequest(BaseModel):
             raise ValueError("disabled Memory requires null Memory selections.")
         if self.memory_mode == "bound" and any(value is None for value in selections):
             raise ValueError("bound Memory requires every Memory selection.")
+        for label, tool_selections in (
+            (
+                "image generation",
+                (
+                    self.image_generation_provider_id,
+                    self.image_generation_provider_plugin_id,
+                    self.image_generation_model_id,
+                ),
+            ),
+            (
+                "web search",
+                (
+                    self.web_search_provider_id,
+                    self.web_search_provider_plugin_id,
+                    self.web_search_model_id,
+                ),
+            ),
+        ):
+            if not all(value is None for value in tool_selections) and any(
+                value is None for value in tool_selections
+            ):
+                raise ValueError(f"{label} selection must be entirely null or selected.")
         return self
 
 
@@ -113,8 +143,85 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
     def from_projection(
         cls,
         projection: SequentialAgentRunCompositionPresetProjection,
-    ) -> SequentialAgentRunCompositionPresetResponse:
+    ) -> (
+        SequentialAgentRunCompositionPresetResponse
+        | SequentialAgentRunCompositionPresetResponseV2
+        | SequentialAgentRunCompositionPresetResponseV3
+        | SequentialAgentRunCompositionPresetResponseV4
+    ):
+        if projection.family == "agent.run.composition_preset.sequential_trusted_host.v2":
+            return SequentialAgentRunCompositionPresetResponseV2(**asdict(projection))
+        if projection.family == "agent.run.composition_preset.sequential_trusted_host.v3":
+            return SequentialAgentRunCompositionPresetResponseV3(**asdict(projection))
+        if projection.family == "agent.run.composition_preset.sequential_trusted_host.v4":
+            return SequentialAgentRunCompositionPresetResponseV4(**asdict(projection))
         return cls(**asdict(projection))
+
+
+class SequentialAgentRunCompositionPresetResponseV2(BaseModel):
+    family: Literal["agent.run.composition_preset.sequential_trusted_host.v2"]
+    execution_profile: Literal["agent.run.sequential.conversation_tools_trusted_host.v3"]
+    preset_id: str
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: Literal["disabled", "bound"]
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_resource_reference: str
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+    revision: str
+    status: Literal["active", "deleted"]
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+    availability: Literal["available", "unavailable", "indeterminate"]
+    availability_reason: str | None
+
+
+class SequentialAgentRunCompositionPresetResponseV3(BaseModel):
+    family: Literal["agent.run.composition_preset.sequential_trusted_host.v3"]
+    execution_profile: Literal["agent.run.sequential.conversation_tools_trusted_host.v4"]
+    preset_id: str
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: Literal["disabled", "bound"]
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_resource_reference: str
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+    revision: str
+    status: Literal["active", "deleted"]
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+    availability: Literal["available", "unavailable", "indeterminate"]
+    availability_reason: str | None
+
+
+class SequentialAgentRunCompositionPresetResponseV4(SequentialAgentRunCompositionPresetResponseV3):
+    family: Literal["agent.run.composition_preset.sequential_trusted_host.v4"]
 
 
 class SequentialAgentRunCompositionPresetDefaultResponse(BaseModel):
@@ -135,7 +242,12 @@ class SequentialAgentRunCompositionPresetDefaultResponse(BaseModel):
 
 
 class SequentialAgentRunCompositionPresetMutationResponse(BaseModel):
-    preset: SequentialAgentRunCompositionPresetResponse
+    preset: (
+        SequentialAgentRunCompositionPresetResponse
+        | SequentialAgentRunCompositionPresetResponseV2
+        | SequentialAgentRunCompositionPresetResponseV3
+        | SequentialAgentRunCompositionPresetResponseV4
+    )
     changed: bool
 
     @classmethod
@@ -177,7 +289,11 @@ class SequentialAgentRunCompositionPresetListResponse(BaseModel):
     returned_count: int
     next_after_preset_id: str | None
     default: SequentialAgentRunCompositionPresetDefaultResponse | None
-    presets: list[SequentialAgentRunCompositionPresetResponse]
+    presets: list[
+        SequentialAgentRunCompositionPresetResponse
+        | SequentialAgentRunCompositionPresetResponseV2
+        | SequentialAgentRunCompositionPresetResponseV3
+    ]
 
     @classmethod
     def from_projection(

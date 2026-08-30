@@ -12,17 +12,21 @@ from branespace.kernel.ports.transactions import TransactionScope
 SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE = "agent.run.memory_recall.v1"
 SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE = "agent.run.model_inference.v1"
 SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE = "agent.run.computer_execution.v1"
+SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE = "agent.run.image_generation.v1"
+SEQUENTIAL_WEB_SEARCH_MOVE_TYPE = "agent.run.web_search.v1"
 
 SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON = "sequential agent Move lifecycle is unavailable."
 SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON = "sequential agent Move outcome is unknown."
 
 
 class SequentialMoveRole(StrEnum):
-    """The three ADR-123 roles owned by this lifecycle slice."""
+    """The closed callback roles owned by this lifecycle slice."""
 
     MEMORY_RECALL = "memory_recall"
     MODEL_INFERENCE = "model_inference"
     COMPUTER_EXECUTION = "computer_execution"
+    IMAGE_GENERATION = "image_generation"
+    WEB_SEARCH = "web_search"
 
     @property
     def move_type(self) -> str:
@@ -30,7 +34,13 @@ class SequentialMoveRole(StrEnum):
             return SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE
         if self is SequentialMoveRole.MODEL_INFERENCE:
             return SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
-        return SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+        if self is SequentialMoveRole.COMPUTER_EXECUTION:
+            return SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+        if self is SequentialMoveRole.IMAGE_GENERATION:
+            return SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE
+        if self is SequentialMoveRole.WEB_SEARCH:
+            return SEQUENTIAL_WEB_SEARCH_MOVE_TYPE
+        raise ValueError("sequential Move role is unsupported.")
 
 
 class SequentialMoveLifecycleError(RuntimeError):
@@ -324,6 +334,80 @@ class SequentialComputerExecutionMoveFacts(Protocol):
     ) -> None: ...
 
 
+class SequentialImageGenerationMoveFacts(Protocol):
+    """Exact image-generation fact adapter; it owns no provider dispatch."""
+
+    def append_image_generation_intent_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        callback_ordinal: int,
+    ) -> SequentialMoveIntentEvidence: ...
+
+    def require_image_generation_intent_readback(
+        self,
+        *,
+        move: Move,
+        evidence: SequentialMoveIntentEvidence,
+    ) -> None: ...
+
+    def append_image_generation_terminal_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+    ) -> SequentialMoveTerminalEvidence: ...
+
+    def require_image_generation_terminal_readback(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None: ...
+
+
+class SequentialWebSearchMoveFacts(Protocol):
+    """Exact web-search fact adapter; it owns no provider dispatch."""
+
+    def append_web_search_intent_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        callback_ordinal: int,
+    ) -> SequentialMoveIntentEvidence: ...
+
+    def require_web_search_intent_readback(
+        self,
+        *,
+        move: Move,
+        evidence: SequentialMoveIntentEvidence,
+    ) -> None: ...
+
+    def append_web_search_terminal_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+    ) -> SequentialMoveTerminalEvidence: ...
+
+    def require_web_search_terminal_readback(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None: ...
+
+
 class SequentialMemoryRecallExecutor[ValueT](Protocol):
     def __call__(
         self,
@@ -343,6 +427,24 @@ class SequentialModelInferenceExecutor[ValueT](Protocol):
 
 
 class SequentialComputerExecutionExecutor[ValueT](Protocol):
+    def __call__(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+    ) -> SequentialMoveEffect[ValueT]: ...
+
+
+class SequentialImageGenerationExecutor[ValueT](Protocol):
+    def __call__(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+    ) -> SequentialMoveEffect[ValueT]: ...
+
+
+class SequentialWebSearchExecutor[ValueT](Protocol):
     def __call__(
         self,
         *,

@@ -253,7 +253,12 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         app_service_paths = tuple(
             path
             for path in sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
-            if path.name not in {"onboarding.py", "secret_cleanup.py"}
+            if path.name
+            not in {
+                "default_credentials.py",
+                "onboarding.py",
+                "secret_cleanup.py",
+            }
         )
         data_layer_paths = tuple(
             sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "connections").glob("*.py"))
@@ -285,10 +290,16 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
     def test_secret_lifecycle_does_not_add_http_or_web_shell_mutation(
         self,
     ) -> None:
-        http_secret_route_paths = ("/secrets", "/connections/onboard")
+        http_secret_route_paths = (
+            "/secrets",
+            "/connections/default-credential",
+            "/connections/onboard",
+        )
         shell_web_forbidden_symbols = (
             "/api/v1/secrets",
             "/secrets",
+            "/api/v1/connections/default-credential",
+            "/connections/default-credential",
             "/api/v1/connections/onboard",
             "/connections/onboard",
             "context.get_secret",
@@ -313,6 +324,14 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.ts",
             SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.test.ts",
         }
+        default_credential_route_literals = (
+            "/api/v1/connections/default-credential-status",
+            "/api/v1/connections/default-credential",
+        )
+        default_credential_bridge_paths = {
+            SHELL_WEB_SRC_ROOT / "bridge" / "defaultConnectionCredentialClient.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "defaultConnectionCredentialClient.test.ts",
+        }
 
         for path in (*http_paths, *server_paths):
             offenders.extend(
@@ -329,6 +348,9 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             if path in onboarding_bridge_paths:
                 source = source.replace(onboarding_route_literal, "")
+            if path in default_credential_bridge_paths:
+                for route_literal in default_credential_route_literals:
+                    source = source.replace(route_literal, "")
             offenders.extend(
                 text_symbol_references(
                     path,

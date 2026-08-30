@@ -5,7 +5,6 @@ from pathlib import Path
 from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
-    _MODEL_INFER_CONTRACT_IDENTITY,
     _AgentRunMemoryAwareAgentRoleEvidence,
     _AgentRunMemoryAwareModelRoleEvidence,
     _AgentRunMemoryAwareOuterEvidence,
@@ -196,6 +195,8 @@ def _resolve_model_role(
     source: _AgentRunMemoryAwareSourceEvidence,
     provider_id: str,
     model_id: str,
+    model_contract_id: str = MODEL_INFER_CONTRACT_ID,
+    model_contract_digest: str = MODEL_INFER_CONTRACT_DIGEST,
 ) -> _AgentRunMemoryAwareModelRoleEvidence:
     provider = _exact_provider(
         runtime=runtime,
@@ -212,11 +213,15 @@ def _resolve_model_role(
         runtime=runtime,
         provider=provider,
         activation=activation,
+        contract_id=model_contract_id,
+        contract_digest=model_contract_digest,
     )
     _require_exact_model_contract_reference(
         catalog=source.catalog,
         declaring_plugin_id=plugin_id,
         direction=CapabilityContractReferenceDirection.PROVIDES,
+        contract_id=model_contract_id,
+        contract_digest=model_contract_digest,
     )
     load_result = _exact_loaded_result(runtime=runtime, provider=provider, sidecar=sidecar)
     authority = _exact_model_authority(runtime=runtime, provider=provider)
@@ -514,6 +519,8 @@ def _exact_model_contract_sidecar(
     runtime: PluginRuntimeLoadingResult,
     provider: ActiveCapabilityProviderDescriptor,
     activation: ActivatedPluginManifestDigest,
+    contract_id: str = MODEL_INFER_CONTRACT_ID,
+    contract_digest: str = MODEL_INFER_CONTRACT_DIGEST,
 ) -> ProviderContractSidecarResult:
     matches = tuple(
         candidate
@@ -531,8 +538,8 @@ def _exact_model_contract_sidecar(
             provider.provider_plugin_id,
             provider.capability_name,
             MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-            MODEL_INFER_CONTRACT_ID,
-            MODEL_INFER_CONTRACT_DIGEST,
+            contract_id,
+            contract_digest,
         )
     )
     if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:
@@ -545,8 +552,8 @@ def _exact_model_contract_sidecar(
         activated_manifest_digest=activation.manifest_digest,
         runtime_artifact_revision=activation.runtime_artifact_revision or "",
         steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=MODEL_INFER_CONTRACT_ID,
-        contract_digest=MODEL_INFER_CONTRACT_DIGEST,
+        contract_id=contract_id,
+        contract_digest=contract_digest,
     )
     if sidecar != exact:
         raise _unavailable()
@@ -606,6 +613,9 @@ def _require_source_activation(
 
 def _require_exact_model_contract_package(
     catalog: DeclaredCapabilityContractCatalog,
+    *,
+    contract_id: str = MODEL_INFER_CONTRACT_ID,
+    contract_digest: str = MODEL_INFER_CONTRACT_DIGEST,
 ) -> DeclaredCapabilityContractPackage:
     matches = tuple(
         package
@@ -616,7 +626,12 @@ def _require_exact_model_contract_package(
             package.contract_digest,
             package.capability_name,
         )
-        == (*_MODEL_INFER_CONTRACT_IDENTITY, MODEL_INFER_CAPABILITY_NAME)
+        == (
+            MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+            contract_id,
+            contract_digest,
+            MODEL_INFER_CAPABILITY_NAME,
+        )
     )
     if len(matches) != 1 or type(matches[0]) is not DeclaredCapabilityContractPackage:
         raise _unavailable()
@@ -628,6 +643,8 @@ def _require_exact_model_contract_reference(
     catalog: DeclaredCapabilityContractCatalog,
     declaring_plugin_id: str,
     direction: CapabilityContractReferenceDirection,
+    contract_id: str = MODEL_INFER_CONTRACT_ID,
+    contract_digest: str = MODEL_INFER_CONTRACT_DIGEST,
 ) -> DeclaredCapabilityContractReference:
     matches = tuple(
         reference
@@ -644,7 +661,9 @@ def _require_exact_model_contract_reference(
             declaring_plugin_id,
             direction,
             MODEL_INFER_CAPABILITY_NAME,
-            *_MODEL_INFER_CONTRACT_IDENTITY,
+            MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+            contract_id,
+            contract_digest,
         )
     )
     if len(matches) != 1 or type(matches[0]) is not DeclaredCapabilityContractReference:
@@ -653,7 +672,7 @@ def _require_exact_model_contract_reference(
     if (
         not reference.reference_resolved
         or reference.failure_codes != ()
-        or reference.available_contract_digest != MODEL_INFER_CONTRACT_DIGEST
+        or reference.available_contract_digest != contract_digest
     ):
         raise _unavailable()
     return reference

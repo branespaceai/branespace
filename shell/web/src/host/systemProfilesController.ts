@@ -28,6 +28,7 @@ const QUERY_DEADLINE_MS = 8_000;
 export interface SystemProfilesControllerProps {
   profiles: ContractProfileCatalog | undefined;
   error: string | undefined;
+  loading: boolean;
   operations: OnboardingOperations | undefined;
   agenticHost: AgenticHostOperations | undefined;
 }
@@ -73,6 +74,8 @@ export function createSystemProfilesController(
   const [embeddingOptions, setEmbeddingOptions] = createSignal<
     readonly EmbeddingModelOption[]
   >([]);
+  const [providersLoading, setProvidersLoading] = createSignal(false);
+  const [presetsLoading, setPresetsLoading] = createSignal(false);
   const [busyPresetId, setBusyPresetId] = createSignal<string>();
   const [deleteConfirmation, setDeleteConfirmation] = createSignal<string>();
   const [agenda, setAgenda] = createSignal<
@@ -83,7 +86,6 @@ export function createSystemProfilesController(
   let mutationController: AbortController | undefined;
   let optionController: AbortController | undefined;
   let presetSequence = 0;
-  let sequentialOptionProviderId = "";
   let disposed = false;
 
   onMount(() => {
@@ -111,27 +113,13 @@ export function createSystemProfilesController(
       setCompositionPresets(undefined);
       setSequentialPresets(undefined);
       setEmbeddingPresets(undefined);
+      setPresetsLoading(false);
       setCompositionPresetError(undefined);
       setSequentialPresetError(undefined);
       setEmbeddingPresetError(undefined);
       return;
     }
     void refreshPresets(operations);
-  });
-
-  createEffect(() => {
-    const providerId = agentProviderId();
-    const operations = props.operations;
-    if (
-      runFamily() !== "sequential" ||
-      operations === undefined ||
-      !providerId ||
-      sequentialOptionProviderId === providerId
-    ) {
-      return;
-    }
-    sequentialOptionProviderId = providerId;
-    void discoverSequentialOptions(false);
   });
 
   async function refreshProviders() {
@@ -143,6 +131,7 @@ export function createSystemProfilesController(
       QUERY_DEADLINE_MS,
     );
     setProviderError(undefined);
+    setProvidersLoading(true);
     try {
       const catalog = await agenticRuntimeOperations.listProviders({
         signal: controller.signal,
@@ -200,6 +189,7 @@ export function createSystemProfilesController(
       window.clearTimeout(timeout);
       if (providerController === controller) {
         providerController = undefined;
+        setProvidersLoading(false);
       }
     }
   }
@@ -215,6 +205,7 @@ export function createSystemProfilesController(
       () => controller.abort(),
       QUERY_DEADLINE_MS,
     );
+    setPresetsLoading(true);
     setCompositionPresetError(undefined);
     setSequentialPresetError(undefined);
     setEmbeddingPresetError(undefined);
@@ -255,7 +246,6 @@ export function createSystemProfilesController(
         setComputerResourceReference(
           defaultSequential.computerResourceReference,
         );
-        sequentialOptionProviderId = "";
       } else if (firstLoad && defaultComposition !== undefined) {
         setRunFamily("model-only");
         setAgentProviderId(defaultComposition.agentProviderId);
@@ -282,6 +272,9 @@ export function createSystemProfilesController(
       window.clearTimeout(timeout);
       if (presetController === controller) {
         presetController = undefined;
+      }
+      if (sequence === presetSequence) {
+        setPresetsLoading(false);
       }
     }
   }
@@ -1101,8 +1094,10 @@ export function createSystemProfilesController(
     modelOptions,
     modelProviderId,
     providerError,
+    providersLoading,
     refreshPresets,
     refreshProviders,
+    presetsLoading,
     replaceCompositionPreset,
     replaceEmbeddingPreset,
     replaceSequentialPreset,
@@ -1134,7 +1129,6 @@ export function createSystemProfilesController(
     setSequentialOptions,
     setSequentialPresetError,
     invalidateSequentialOptions() {
-      sequentialOptionProviderId = "";
       setSequentialOptions(undefined);
     },
   };

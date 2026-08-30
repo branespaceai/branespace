@@ -10,13 +10,19 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.secrets.contracts import (
     ConnectionOnboardingCommandProjection,
+    DefaultConnectionCredentialCommandProjection,
+    DefaultConnectionCredentialStatusProjection,
     SecretCommand,
     SecretCommandProjection,
     SecretCommandRejected,
+    SecretCommandUnavailable,
 )
 from branespace.surfaces.http.features.secrets.schemas import (
     ConnectionOnboardingCommandResponse,
     ConnectionOnboardRequest,
+    DefaultConnectionCredentialCommandResponse,
+    DefaultConnectionCredentialConfigureRequest,
+    DefaultConnectionCredentialStatusResponse,
     SecretCommandResponse,
     SecretDeleteRequest,
     SecretStoreRequest,
@@ -27,6 +33,79 @@ from branespace.surfaces.http.transport.request_validation import parse_bounded_
 
 router = APIRouter(prefix="/api/v1", tags=["secrets"])
 MAX_SECRET_REQUEST_BYTES = 131_072
+
+
+@router.get(
+    "/connections/default-credential-status",
+    response_model=DefaultConnectionCredentialStatusResponse,
+)
+def get_default_connection_credential_status(
+    connection_type_id: str,
+    requirement_name: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    command = require_secret_command(services)
+    try:
+        projection = command.inspect_default_connection_credential(
+            connection_type_id=require_unpadded_request_string(
+                "connection_type_id",
+                connection_type_id,
+            ),
+            requirement_name=require_unpadded_request_string(
+                "requirement_name",
+                requirement_name,
+            ),
+        )
+    except SecretCommandUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Default connection credential service is unavailable.",
+        ) from None
+    except SecretCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return default_connection_credential_status_response(projection)
+
+
+@router.put(
+    "/connections/default-credential",
+    response_model=DefaultConnectionCredentialCommandResponse,
+)
+async def put_default_connection_credential(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    validated_idempotency_key = require_exact_idempotency_key(services, idempotency_key)
+    command = require_secret_command(services)
+    body = await parse_json_body(request)
+    credential_request = validate_default_connection_credential_configure_request(body)
+
+    try:
+        projection = command.configure_default_connection_credential(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_type_id=require_unpadded_request_string(
+                "connection_type_id",
+                credential_request.connection_type_id,
+            ),
+            requirement_name=require_unpadded_request_string(
+                "requirement_name",
+                credential_request.requirement_name,
+            ),
+            secret_value=credential_request.secret_value,
+        )
+    except SecretCommandUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Default connection credential service is unavailable.",
+        ) from None
+    except SecretCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return default_connection_credential_command_response(projection)
 
 
 @router.post(
@@ -264,6 +343,18 @@ def validate_onboard_request(body: object) -> ConnectionOnboardRequest:
         ) from exc
 
 
+def validate_default_connection_credential_configure_request(
+    body: object,
+) -> DefaultConnectionCredentialConfigureRequest:
+    try:
+        return DefaultConnectionCredentialConfigureRequest.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+        ) from exc
+
+
 def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:
     return [
         {
@@ -311,8 +402,29 @@ def connection_onboarding_command_response(
     )
 
 
+def default_connection_credential_status_response(
+    projection: DefaultConnectionCredentialStatusProjection,
+) -> JSONResponse:
+    response = DefaultConnectionCredentialStatusResponse.from_projection(projection)
+    return JSONResponse(status_code=200, content=response.model_dump(mode="json"))
+
+
+def default_connection_credential_command_response(
+    projection: DefaultConnectionCredentialCommandProjection,
+) -> JSONResponse:
+    response = DefaultConnectionCredentialCommandResponse.from_projection(projection)
+    return JSONResponse(
+        status_code=status_code_for_projection(projection),
+        content=response.model_dump(mode="json"),
+    )
+
+
 def status_code_for_projection(
-    projection: SecretCommandProjection | ConnectionOnboardingCommandProjection,
+    projection: (
+        SecretCommandProjection
+        | ConnectionOnboardingCommandProjection
+        | DefaultConnectionCredentialCommandProjection
+    ),
     *,
     create: bool = False,
 ) -> int:
@@ -320,6 +432,8 @@ def status_code_for_projection(
         return 409
     if projection.result_state == "duplicate_in_progress":
         return 202
+    if projection.result_state == "outcome_unknown":
+        return 503
     if projection.result_state == "duplicate_completed":
         return 200
     if create and projection.result_state == "completed":

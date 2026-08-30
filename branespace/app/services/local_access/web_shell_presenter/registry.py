@@ -76,6 +76,7 @@ class InMemoryWebShellPresenterRegistry:
         "_new_uuid",
         "_random_bytes",
         "_sessions",
+        "_successors",
         "_shell_origin",
         "_authority_scope",
         "_utc_now",
@@ -119,6 +120,7 @@ class InMemoryWebShellPresenterRegistry:
         self._handoff_consumed = False
         self._closed = False
         self._sessions: dict[str, _PresenterSessionRecord] = {}
+        self._successors: dict[str, str] = {}
         self._lock = threading.Lock()
 
     @property
@@ -211,8 +213,68 @@ class InMemoryWebShellPresenterRegistry:
             retired = self._sessions.pop(exact_session_id, None)
             if retired is None:
                 raise _unavailable()
+            self._successors[exact_session_id] = session.presenter_session_id
             retired.wipe()
             return session
+
+    def resolve_active_successor(
+        self,
+        *,
+        presenter_session_id: str,
+        shell_origin: str,
+        actor_id: str,
+        authority_scope: str,
+        host_generation_id: str,
+        minimum_remaining_seconds: int = 0,
+        minimum_expires_at: str | None = None,
+    ) -> WebShellPresenterSessionBinding | None:
+        """Resolve an exact active session or its authenticated rotation successor."""
+
+        exact_session_id = _uuid("presenter_session_id", presenter_session_id)
+        exact_origin = _shell_origin(shell_origin)
+        exact_actor = _text("actor_id", actor_id)
+        exact_scope = _authority_scope(authority_scope)
+        exact_generation = _uuid("host_generation_id", host_generation_id)
+        if (
+            type(minimum_remaining_seconds) is not int
+            or not 0 <= minimum_remaining_seconds <= WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS
+        ):
+            raise WebShellPresenterValidationError("minimum_remaining_seconds is invalid.")
+        absolute_minimum_expiry = (
+            None
+            if minimum_expires_at is None
+            else _timestamp("minimum_expires_at", minimum_expires_at)
+        )
+        with self._lock:
+            now = self._utc_snapshot()
+            minimum_expiry = now + timedelta(seconds=minimum_remaining_seconds)
+            if absolute_minimum_expiry is not None and absolute_minimum_expiry > minimum_expiry:
+                minimum_expiry = absolute_minimum_expiry
+            visited: set[str] = set()
+            candidate = exact_session_id
+            while candidate not in visited:
+                visited.add(candidate)
+                record = self._active_record(candidate, now=now)
+                if record is not None:
+                    binding = record.binding
+                    if not _binding_matches(
+                        binding,
+                        shell_origin=exact_origin,
+                        actor_id=exact_actor,
+                        authority_scope=exact_scope,
+                        host_generation_id=exact_generation,
+                    ):
+                        return None
+                    return (
+                        binding
+                        if _timestamp("expires_at", binding.expires_at) > minimum_expiry
+                        else None
+                    )
+                successor = self._successors.get(candidate)
+                if successor is None:
+                    return None
+                candidate = successor
+            return None
 
     def resolve_session(
         self,
@@ -312,6 +374,7 @@ class InMemoryWebShellPresenterRegistry:
             for record in self._sessions.values():
                 record.wipe()
             self._sessions.clear()
+            self._successors.clear()
 
     def _active_record(
         self,

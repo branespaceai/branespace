@@ -146,7 +146,12 @@ class SequentialRunChallengePacketSchema(StrictSchema):
 class SequentialRunDisplayedPlanSchema(StrictSchema):
     schema_id: Literal["agent.run.plan.sequential_trusted_host.v1"]
     schema_version: ExactOne
-    execution_profile: Literal["agent.run.sequential.trusted_host.v1"]
+    execution_profile: Literal[
+        "agent.run.sequential.trusted_host.v1",
+        "agent.run.sequential.contextual_trusted_host.v1",
+        "agent.run.sequential.conversation_trusted_host.v1",
+        "agent.run.sequential.conversation_contextual_trusted_host.v1",
+    ]
     challenge_id: CanonicalUuid
     invocation_id: CanonicalUuid
     host_generation_id: CanonicalUuid

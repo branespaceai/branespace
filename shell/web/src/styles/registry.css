@@ -604,64 +604,8 @@
   min-width: 0;
 }
 
-.registry-inventory__scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--system-border);
-  border-radius: 10px;
-  background: var(--system-panel);
-}
-
-.registry-inventory__scroll:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--system-cyan) 72%, transparent);
-  outline-offset: 2px;
-}
-
 .registry-inventory__table {
-  width: 100%;
   min-width: 820px;
-  border-collapse: collapse;
-  color: var(--system-text);
-  font-size: 0.65rem;
-  text-align: left;
-}
-
-.registry-inventory__table > caption.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
-.registry-inventory__table th,
-.registry-inventory__table td {
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--system-border);
-  vertical-align: middle;
-}
-
-.registry-inventory__table thead th {
-  color: var(--system-muted);
-  background: color-mix(in srgb, var(--system-panel-strong) 62%, var(--system-panel));
-  font-size: 0.56rem;
-  font-weight: 750;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.registry-inventory__table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.registry-inventory__table tbody tr:hover {
-  background: color-mix(in srgb, var(--system-cyan) 4%, transparent);
 }
 
 .registry-inventory__identity {

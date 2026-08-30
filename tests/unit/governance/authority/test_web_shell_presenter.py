@@ -21,6 +21,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
 
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
 SESSION_ID = "2aaaaaaa-0000-4000-8000-000000000002"
+SUCCESSOR_SESSION_ID = "2aaaaaaa-0000-4000-8000-000000000004"
 TARGET_ID = "30000000-0000-4000-8000-000000000003"
 SHELL_ORIGIN = "http://127.0.0.1:8766"
 ACTOR_ID = "local.node.operator"
@@ -222,6 +223,7 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
         self.assertFalse(hasattr(presenter, "list_sessions"))
         self.assertFalse(hasattr(presenter, "refresh_session"))
         self.assertFalse(hasattr(presenter, "recover_session"))
+        self.assertFalse(hasattr(presenter, "resolve_sole_active_session"))
         with self.assertRaises(WebShellPresenterUnavailableError):
             presenter.redeem(
                 bootstrap=bootstrap,
@@ -232,6 +234,114 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
             )
         with self.assertRaises(WebShellPresenterUnavailableError):
             _ = presenter.handoff_code
+
+    def test_exact_active_session_or_authenticated_successor_requires_runway(self) -> None:
+        utc = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
+        session_ids = iter((SESSION_ID, SUCCESSOR_SESSION_ID))
+        presenter = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            handoff_code=HANDOFF_CODE,
+            monotonic_now=MonotonicClock(10.0),
+            utc_now=utc,
+            random_bytes=lambda count: b"k" * count,
+            new_uuid=lambda: next(session_ids),
+        )
+        original = presenter.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+
+        exact = presenter.resolve_active_successor(
+            presenter_session_id=original.presenter_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+            minimum_remaining_seconds=2_100,
+        )
+        self.assertIsNotNone(exact)
+        assert exact is not None
+        self.assertEqual(exact.presenter_session_id, SESSION_ID)
+
+        successor = presenter.reissue_from_active_session(
+            presenter_session_id=original.presenter_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+        resolved_successor = presenter.resolve_active_successor(
+            presenter_session_id=original.presenter_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+            minimum_remaining_seconds=2_100,
+        )
+        self.assertIsNotNone(resolved_successor)
+        assert resolved_successor is not None
+        self.assertEqual(resolved_successor.presenter_session_id, successor.presenter_session_id)
+
+        self.assertIsNotNone(
+            presenter.resolve_active_successor(
+                presenter_session_id=original.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+                minimum_expires_at="2026-08-02T17:59:59Z",
+            )
+        )
+        self.assertIsNone(
+            presenter.resolve_active_successor(
+                presenter_session_id=original.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+                minimum_expires_at="2026-08-02T18:00:00Z",
+            )
+        )
+
+        utc.value = datetime(2026, 8, 2, 17, 24, 59, tzinfo=UTC)
+        self.assertIsNotNone(
+            presenter.resolve_active_successor(
+                presenter_session_id=original.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+                minimum_remaining_seconds=2_100,
+            )
+        )
+        utc.value = datetime(2026, 8, 2, 17, 25, 0, tzinfo=UTC)
+        self.assertIsNone(
+            presenter.resolve_active_successor(
+                presenter_session_id=original.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+                minimum_remaining_seconds=2_100,
+            )
+        )
+
+        with self.assertRaises(WebShellPresenterValidationError):
+            presenter.resolve_active_successor(
+                presenter_session_id=original.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+                minimum_remaining_seconds=True,
+            )
+        presenter.close()
 
     def test_wrong_context_or_code_does_not_consume_valid_handoff(self) -> None:
         presenter = registry()

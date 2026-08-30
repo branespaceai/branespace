@@ -7,7 +7,7 @@ currentness remain delegated to the already-bound session/lifecycle adapters.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, suppress
 from threading import RLock, get_ident
 from typing import Any, final
@@ -32,6 +32,8 @@ from branespace.app.services.agent_runs.sequential.host_session_execution import
 from branespace.app.services.agent_runs.sequential.host_session_values import (
     _callback_terminal_move,
     _generation,
+    _image_generation_request,
+    _image_generation_result,
     _InitializedSessionPredicate,
     _json_object,
     _MemoryCallback,
@@ -43,6 +45,8 @@ from branespace.app.services.agent_runs.sequential.host_session_values import (
     _resolved_model_layout,
     _terminal_move_matches,
     _text_blocks,
+    _web_search_request,
+    _web_search_result,
 )
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveLifecycleSnapshot,
@@ -58,6 +62,15 @@ from branespace.app.services.agent_runs.sequential.memory_callback import (
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SequentialAgentModelCallbackUnavailable,
 )
+from branespace.app.services.agent_runs.sequential.native_tool_callback import (
+    SequentialImageGenerationCallback,
+    SequentialNativeToolCallbackUnavailable,
+    SequentialWebSearchCallback,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
+)
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialCallbackError,
     AgentRunSequentialMemoryRecallSizeShadow,
@@ -70,9 +83,12 @@ _OPERATIONS = frozenset(
     {
         "seal_base",
         "seal_transient",
+        "emit_activity",
         "memory_recall",
         "model_inference",
         "computer_execution",
+        "image_generation",
+        "web_search",
     }
 )
 
@@ -83,6 +99,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
 
     __slots__ = (
         "_authority_scope_digest",
+        "_activity_sink",
         "_base_text",
         "_binding_digest",
         "_cancellation_freeze_proof",
@@ -93,6 +110,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         "_freeze_proof",
         "_frozen",
         "_host_generation_id",
+        "_image_generation_callback",
         "_last_fatal_callback",
         "_last_fatal_failure_code",
         "_lifecycle",
@@ -115,6 +133,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         "_semantic_operation_count",
         "_session_id",
         "_transient_text",
+        "_web_search_callback",
         "_worker_generation_id",
     )
 
@@ -135,6 +154,9 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         model_callback: _ModelCallback,
         memory_callback: _MemoryCallback | None,
         computer_callback: SequentialAgentComputerCallback,
+        image_generation_callback: SequentialImageGenerationCallback | None = None,
+        web_search_callback: SequentialWebSearchCallback | None = None,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> None:
         _require_host_collaborators(
             run=run,
@@ -150,7 +172,13 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             model_callback=model_callback,
             memory_callback=memory_callback,
             computer_callback=computer_callback,
+            image_generation_callback=image_generation_callback,
+            web_search_callback=web_search_callback,
         )
+        try:
+            exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+        except TypeError:
+            raise TypeError(_UNAVAILABLE_MESSAGE) from None
 
         self._run = run
         self._session_id = session_id
@@ -165,6 +193,9 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._model_callback = model_callback
         self._memory_callback = memory_callback
         self._computer_callback = computer_callback
+        self._image_generation_callback = image_generation_callback
+        self._web_search_callback = web_search_callback
+        self._activity_sink = exact_activity_sink
         self._owner_thread_id = get_ident()
         self._bind_worker_execution(
             job_id=run.job_id,
@@ -605,6 +636,221 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             result=result,
         )
 
+    def generate_bound_image(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """Invoke the one optional sealed image-generation role."""
+
+        self._begin_operation("image_generation", operation_ordinal)
+        try:
+            prompt, display_name = _image_generation_request(payload)
+        except Exception:
+            return self._finish_failure(
+                operation="image_generation",
+                semantic_ordinal=operation_ordinal,
+                role="image_generation",
+                reason="protocol_invalid",
+            )
+        callback = self._image_generation_callback
+        return self._invoke_native_tool_callback(
+            operation_ordinal=operation_ordinal,
+            role=SequentialMoveRole.IMAGE_GENERATION,
+            callback=callback,
+            invoke=(
+                None
+                if callback is None
+                else lambda: callback.invoke(prompt=prompt, display_name=display_name)
+            ),
+            validate=lambda returned: _image_generation_result(
+                returned,
+                expected_display_name=display_name,
+            ),
+        )
+
+    def search_bound_web(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """Invoke the one optional sealed Web-search role."""
+
+        self._begin_operation("web_search", operation_ordinal)
+        try:
+            query = _web_search_request(payload)
+        except Exception:
+            return self._finish_failure(
+                operation="web_search",
+                semantic_ordinal=operation_ordinal,
+                role="web_search",
+                reason="protocol_invalid",
+            )
+        callback = self._web_search_callback
+        return self._invoke_native_tool_callback(
+            operation_ordinal=operation_ordinal,
+            role=SequentialMoveRole.WEB_SEARCH,
+            callback=callback,
+            invoke=None if callback is None else lambda: callback.invoke(query=query),
+            validate=_web_search_result,
+        )
+
+    def _invoke_native_tool_callback(
+        self,
+        *,
+        operation_ordinal: int,
+        role: SequentialMoveRole,
+        callback: SequentialImageGenerationCallback | SequentialWebSearchCallback | None,
+        invoke: Callable[[], Mapping[str, Any]] | None,
+        validate: Callable[[Mapping[str, Any]], dict[str, Any]],
+    ) -> Mapping[str, Any]:
+        operation = role.value
+        with self._lock:
+            if callback is None or invoke is None:
+                return self._finish_failure_locked(
+                    operation=operation,
+                    semantic_ordinal=operation_ordinal,
+                    role=operation,
+                    reason="unavailable",
+                )
+            durable_ordinal = self._next_durable_ordinal_locked()
+        try:
+            returned = invoke()
+        except SequentialMoveOutcomeUnknown:
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason="outcome_unknown",
+                outcome_unknown=True,
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        except SequentialNativeToolCallbackUnavailable as exc:
+            outcome_unknown = exc.reason_code == "outcome_unknown"
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason=exc.reason_code,
+                outcome_unknown=outcome_unknown,
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        except SequentialMoveLifecycleUnavailable:
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason="unavailable",
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        except Exception:
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason="outcome_unknown",
+                outcome_unknown=True,
+                durable_ordinal=durable_ordinal,
+                terminal_move=_callback_terminal_move(callback),
+            )
+        terminal_move = _callback_terminal_move(callback)
+        if not _terminal_move_matches(
+            terminal_move,
+            run_id=self._run.id,
+            role=role,
+            durable_ordinal=durable_ordinal,
+        ):
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason="outcome_unknown",
+                outcome_unknown=True,
+                durable_ordinal=durable_ordinal,
+                terminal_move=terminal_move,
+            )
+        try:
+            result = validate(returned)
+        except Exception:
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason="response_invalid",
+                durable_ordinal=durable_ordinal,
+                terminal_move=terminal_move,
+            )
+        if terminal_move.state is not MoveState.COMPLETED:
+            return self._finish_failure(
+                operation=operation,
+                semantic_ordinal=operation_ordinal,
+                role=operation,
+                reason="response_invalid",
+                durable_ordinal=durable_ordinal,
+                terminal_move=terminal_move,
+            )
+        return self._finish_success(
+            operation=operation,
+            semantic_ordinal=operation_ordinal,
+            role=role,
+            durable_ordinal=durable_ordinal,
+            requires_durable_currentness=True,
+            result=result,
+        )
+
+    def emit_activity(
+        self,
+        *,
+        operation_ordinal: int,
+        payload: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """Forward one already-admitted transient item without affecting the Run."""
+
+        self._begin_operation("emit_activity", operation_ordinal)
+        try:
+            value = _json_object(payload)
+            if set(value) != {"kind", "payload"} or type(value["payload"]) is not dict:
+                raise ValueError
+            kind = value["kind"]
+            activity_payload = value["payload"]
+            expected_fields = {
+                "status": {"message"},
+                "reasoning_summary": {"summary"},
+                "tool_started": {"tool_name", "summary"},
+                "tool_progress": {"tool_name", "summary"},
+                "tool_completed": {"tool_name", "summary"},
+                "tool_failed": {"tool_name", "summary"},
+            }.get(kind)
+            if expected_fields is None or set(activity_payload) != expected_fields:
+                raise ValueError
+            if any(
+                type(activity_payload[field]) is not str or not activity_payload[field].strip()
+                for field in expected_fields
+            ):
+                raise ValueError
+        except Exception:
+            self._finish_raised_protocol_failure(
+                operation="emit_activity",
+                semantic_ordinal=operation_ordinal,
+            )
+        sink = self._activity_sink
+        if sink is not None:
+            with suppress(BaseException):
+                sink.emit(kind, activity_payload)
+        return self._finish_success(
+            operation="emit_activity",
+            semantic_ordinal=operation_ordinal,
+            role=None,
+            durable_ordinal=None,
+            requires_durable_currentness=False,
+            result={},
+        )
+
     def callback_delivery_window(
         self,
         *,
@@ -687,6 +933,13 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                 if callback is not None:
                     with suppress(BaseException):
                         callback.retire_for_host_freeze()
+                for native_callback in (
+                    self._image_generation_callback,
+                    self._web_search_callback,
+                ):
+                    if native_callback is not None:
+                        with suppress(BaseException):
+                            native_callback.freeze()
                 self._clear_content_locked()
             if active_computer_operation_id is not None:
                 with suppress(BaseException):
@@ -723,6 +976,12 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                 self._predicate.freeze()
                 self._model_callback.freeze()
                 self._computer_callback.freeze()
+                image_generation_callback = self._image_generation_callback
+                if image_generation_callback is not None:
+                    image_generation_callback.freeze()
+                web_search_callback = self._web_search_callback
+                if web_search_callback is not None:
+                    web_search_callback.freeze()
                 callback = self._memory_callback
                 if callback is not None:
                     callback.retire_for_host_freeze()
@@ -931,6 +1190,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._outcome_unknown = self._outcome_unknown or outcome_unknown
 
     def _clear_content_locked(self) -> None:
+        self._activity_sink = None
         self._original_input = ()
         self._base_text = None
         self._memory_text = ()

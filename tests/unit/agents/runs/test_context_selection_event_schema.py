@@ -3,6 +3,10 @@ from __future__ import annotations
 import copy
 import unittest
 
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION,
@@ -66,6 +70,19 @@ class ContextSelectionEventSchemaTests(unittest.TestCase):
 
         self.assertEqual(payload["selected_pairs"], [])
         self.assertFalse(payload["truncated"])
+
+    def test_accepts_retired_artifact_profiles_for_historical_event_readback(self) -> None:
+        for profile in (
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+        ):
+            with self.subTest(profile=profile):
+                value = valid_context_selection_payload()
+                value["execution_profile"] = profile
+
+                payload = context_selection_event_payload(value)
+
+                self.assertEqual(payload["execution_profile"], profile)
 
     def test_rejects_unknown_or_content_bearing_fields_at_every_level(self) -> None:
         invalid_values = []

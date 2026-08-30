@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -29,10 +29,12 @@ from branespace.surfaces.http.features.agent_sessions.schemas import (
     AgentSessionCorpusRevisionResponse,
     AgentSessionCreateRequest,
     AgentSessionCreateResponse,
+    AgentSessionDeletionResponse,
     AgentSessionListResponse,
     AgentSessionMutationResponse,
     AgentSessionRenameRequest,
     AgentSessionResponse,
+    AgentSessionSequentialChallengeResponse,
     AgentSessionSummaryResponse,
     AgentSessionTurnCancellationResponse,
     AgentSessionTurnResponse,
@@ -43,6 +45,10 @@ from branespace.surfaces.http.transport.idempotency import require_idempotency_k
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     sanitized_validation_errors,
+)
+from branespace.surfaces.http.transport.trusted_shell_headers import (
+    require_exact_presenter_session_id,
+    require_shell_origin,
 )
 
 router = APIRouter(prefix="/api/v1/agent-sessions", tags=["agent-sessions"])
@@ -263,6 +269,39 @@ async def restore_agent_session(
     )
 
 
+@router.post(
+    "/{session_id}/delete-permanently",
+    response_model=AgentSessionDeletionResponse,
+)
+async def delete_agent_session_permanently(
+    session_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    key = require_exact_idempotency_key(services, idempotency_key)
+    endpoint = require_endpoint(services)
+    try:
+        projection = await run_in_threadpool(
+            endpoint.delete_permanently,
+            session_id=session_id,
+            authority_scope=authority_scope,
+            idempotency_key=key,
+        )
+    except AgentSessionEndpointNotFound as exc:
+        raise_error(404, str(exc))
+    except AgentSessionEndpointBusy as exc:
+        raise_error(409, str(exc))
+    except AgentSessionEndpointRejected as exc:
+        raise_error(409, str(exc))
+    except AgentSessionEndpointOutcomeUnknown as exc:
+        raise_error(503, str(exc))
+    except AgentSessionEndpointUnavailable as exc:
+        raise_error(503, str(exc))
+    return json_response(AgentSessionDeletionResponse.from_projection(projection))
+
+
 @router.get("/{session_id}", response_model=AgentSessionResponse)
 async def get_agent_session(
     session_id: str,
@@ -372,6 +411,66 @@ async def get_agent_session_turn(
     return json_response(AgentSessionTurnResponse.from_projection(projection))
 
 
+@router.get(
+    "/{session_id}/turns/{turn_id}/sequential-challenge",
+    response_model=AgentSessionSequentialChallengeResponse,
+)
+async def get_agent_session_sequential_challenge(
+    session_id: str,
+    turn_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    endpoint = require_endpoint(services)
+    try:
+        projection = await run_in_threadpool(
+            endpoint.get_sequential_challenge,
+            session_id=session_id,
+            turn_id=turn_id,
+        )
+    except AgentSessionEndpointNotFound as exc:
+        raise_error(404, str(exc))
+    except AgentSessionEndpointRejected as exc:
+        raise_error(422, str(exc))
+    except AgentSessionEndpointUnavailable as exc:
+        raise_error(503, str(exc))
+    return json_response(AgentSessionSequentialChallengeResponse.from_projection(projection))
+
+
+@router.get("/{session_id}/turns/{turn_id}/artifacts/{artifact_version_id}/content")
+async def get_agent_session_artifact_content(
+    session_id: str,
+    turn_id: str,
+    artifact_version_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> Response:
+    require_authority(services, authorization)
+    endpoint = require_endpoint(services)
+    try:
+        projection = await run_in_threadpool(
+            endpoint.read_artifact_content,
+            session_id=session_id,
+            turn_id=turn_id,
+            artifact_version_id=artifact_version_id,
+        )
+    except AgentSessionEndpointNotFound as exc:
+        raise_error(404, str(exc))
+    except AgentSessionEndpointRejected as exc:
+        raise_error(422, str(exc))
+    except AgentSessionEndpointUnavailable as exc:
+        raise_error(503, str(exc))
+    return Response(
+        content=projection.content,
+        media_type=projection.media_type,
+        headers={
+            **NO_STORE_HEADERS,
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.post(
     "/{session_id}/turns",
     response_model=AgentSessionTurnSubmissionResponse,
@@ -382,6 +481,11 @@ async def submit_agent_session_turn(
     services: Annotated[HttpServices, Depends(get_http_services)],
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
     idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
+    origin: Annotated[list[str] | None, Header(alias="Origin")] = None,
+    presenter_session_id: Annotated[
+        list[str] | None,
+        Header(alias="Branespace-Presenter-Session-Id"),
+    ] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
     key = require_exact_idempotency_key(services, idempotency_key)
@@ -391,6 +495,17 @@ async def submit_agent_session_turn(
         headers=NO_STORE_HEADERS,
     )
     command = validate_turn_request(body)
+    if command.sequential_preset_id is None:
+        if presenter_session_id is not None:
+            raise_error(
+                422,
+                "Branespace-Presenter-Session-Id is valid only for a sequential turn.",
+            )
+        web_presenter_session_id = None
+        shell_origin = None
+    else:
+        shell_origin = require_shell_origin(origin, required=True)
+        web_presenter_session_id = require_exact_presenter_session_id(presenter_session_id)
     endpoint = require_endpoint(services)
     try:
         projection = await run_in_threadpool(
@@ -398,6 +513,10 @@ async def submit_agent_session_turn(
             session_id=session_id,
             preset_id=command.preset_id,
             preset_revision=command.preset_revision,
+            sequential_preset_id=command.sequential_preset_id,
+            sequential_preset_revision=command.sequential_preset_revision,
+            web_presenter_session_id=web_presenter_session_id,
+            shell_origin=shell_origin,
             model_id=command.model_id,
             text_blocks=tuple(block.text for block in command.goal),
             attachments=tuple(

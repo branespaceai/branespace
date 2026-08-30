@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import traceback
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +25,7 @@ from branespace.app.services.agent_runs.sequential.coordinator_preparation impor
     _prepare_consumed_live_sequential_agent_run_execution,
     _prepare_consumed_live_sequential_agent_run_execution_into_response_construction_handoff,
     _SequentialAgentRunExecutionCustody,
+    _worker_strategy_request,
 )
 from branespace.app.services.agent_runs.sequential.currentness_prelaunch import (
     capture_sequential_agent_prelaunch_failure_currentness_custody,
@@ -80,18 +83,32 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunConsumedChallengeClaim,
     SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    agent_run_sequential_execution_profile_supports_native_tools,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 _LAUNCH_CLAIM_GUARD = object()
 _CLAIMED_LAUNCH_GUARD = object()
 _PRODUCTION_PREPARATION_UNAVAILABLE = "consumed sequential Run execution preparation unavailable."
+_LOGGER = logging.getLogger(__name__)
+
+
+def _log_launch_failure(stage: str, error: BaseException) -> None:
+    _LOGGER.error(
+        "Sequential Agent Run production launch failed; stage=%s "
+        "exception_type=%s traceback_frames=%s",
+        stage,
+        type(error).__name__,
+        tuple(
+            (frame.filename, frame.lineno, frame.name)
+            for frame in traceback.extract_tb(error.__traceback__)
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -335,7 +352,8 @@ def _launch_and_prepare_claimed_sequential_run(
         semantic_start_preflight = _preflight_agent_run_sequential_worker_semantic_start(
             semantic_input
         )
-    except Exception:
+    except Exception as error:
+        _log_launch_failure("prelaunch", error)
         _revoke_memory(memory=memory, runtime=memory_runtime)
         return _SequentialRunProductionLaunchResult(state="outcome_unknown")
 
@@ -372,7 +390,8 @@ def _launch_and_prepare_claimed_sequential_run(
             state=("outcome_unknown" if terminal.state == "outcome_unknown" else "unavailable"),
             terminalization=terminal,
         )
-    except BaseException:
+    except BaseException as error:
+        _log_launch_failure("worker_launch", error)
         _revoke_memory(memory=memory, runtime=memory_runtime)
         return _SequentialRunProductionLaunchResult(state="outcome_unknown")
 
@@ -401,6 +420,8 @@ def _launch_and_prepare_claimed_sequential_run(
             computer=composition.computer,
             computer_process_gates=computer_process_gates,
             model=composition.model,
+            image_generation=composition.image_generation,
+            web_search=composition.web_search,
             memory_currentness=(None if memory_runtime is None else memory_runtime.currentness),
             memory_recall_owner=(None if memory_runtime is None else memory_runtime.recall_owner),
             memory_recall_revalidate=(
@@ -410,7 +431,8 @@ def _launch_and_prepare_claimed_sequential_run(
         )
         worker = None
         return _SequentialRunProductionLaunchResult(state="prepared", custody=custody)
-    except Exception:
+    except Exception as error:
+        _log_launch_failure("postlaunch_preparation", error)
         if worker is not None:
             with suppress(BaseException):
                 worker.terminate()
@@ -564,6 +586,8 @@ def _launch_and_prepare_sequential_response_construction_execution(
             computer=launch.computer,
             computer_process_gates=computer_process_gates,
             model=launch.model,
+            image_generation=launch.image_generation,
+            web_search=launch.web_search,
             memory_currentness=(None if memory_runtime is None else memory_runtime.currentness),
             memory_recall_owner=(None if memory_runtime is None else memory_runtime.recall_owner),
             memory_recall_revalidate=(
@@ -648,17 +672,31 @@ def _semantic_input_for_consumed_session(
     composition: _SequentialRunLiveComposition,
     session: InitializedSequentialAgentSessionClaim,
 ) -> AgentRunSequentialWorkerSemanticInput:
+    provider_context = {
+        "schema_id": "agent.run.sequential.provider_context.v1",
+        "schema_version": 1,
+        "execution_profile": composition.binding.payload["execution_profile"],
+        "binding_digest": composition.binding.digest,
+        "memory_mode": composition.binding.payload["memory_mode"],
+        "plugin_settings": to_json_compatible(composition.worker_settings.payload),
+        "computer_plan": to_json_compatible(composition.computer_plan.payload),
+    }
+    if agent_run_sequential_execution_profile_supports_native_tools(
+        composition.binding.payload["execution_profile"]
+    ):
+        provider_context.update(
+            {
+                "image_generation_available": (
+                    composition.binding.payload["image_generation_binding"] is not None
+                ),
+                "web_search_available": (
+                    composition.binding.payload["web_search_binding"] is not None
+                ),
+            }
+        )
     return AgentRunSequentialWorkerSemanticInput(
-        request=composition.request.payload,
-        provider_context={
-            "schema_id": "agent.run.sequential.provider_context.v1",
-            "schema_version": 1,
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            "binding_digest": composition.binding.digest,
-            "memory_mode": composition.binding.payload["memory_mode"],
-            "plugin_settings": to_json_compatible(composition.worker_settings.payload),
-            "computer_plan": to_json_compatible(composition.computer_plan.payload),
-        },
+        request=_worker_strategy_request(composition.request),
+        provider_context=provider_context,
         run_id=session.run.id,
         session_id=str(uuid4()),
     )

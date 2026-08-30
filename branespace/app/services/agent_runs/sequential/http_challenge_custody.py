@@ -3,12 +3,14 @@
 The request pool indexes only opaque challenge/job identifiers to dedicated
 owner lanes. Sensitive packets are returned once and never enter an index,
 durable record, log, or duplicate response. The closed lane vocabulary lives
-in :mod:`http_challenge_lane`; no arbitrary cross-thread callable is admitted.
+in :mod:`http_challenge_lane`; the sole callable custody is an exact redacted
+process-local wrapper for optional Core-owned transient activity.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from threading import Event, Lock
 from time import monotonic
 from typing import Any, NoReturn
@@ -70,6 +72,9 @@ from branespace.app.services.agent_runs.sequential.http_challenge_lane import (
     _SequentialHttpChallengeLane,
     _TypedReply,
 )
+from branespace.app.services.agent_runs.sequential.http_challenge_lane_contracts import (
+    _SequentialHttpConversationPreparation,
+)
 from branespace.app.services.agent_runs.sequential.http_challenge_live_control import (
     SequentialHttpLiveControlPublication,
 )
@@ -89,6 +94,10 @@ from branespace.app.services.agent_runs.sequential.http_response_construction_tr
 )
 from branespace.app.services.agent_runs.sequential.inspection import (
     SequentialAgentRunInspection,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
@@ -202,12 +211,32 @@ class SequentialHttpChallengeCustodyManager:
     ) -> SequentialHttpChallengePreparationResult:
         """Create a lane and return sensitive preparation material exactly once."""
 
-        exact_request = revalidate_prepare_request(request)
+        return self._prepare_initial(revalidate_prepare_request(request))
+
+    def prepare_conversation(
+        self,
+        request: SequentialRunPrepareRequest,
+        *,
+        artifact_inputs: tuple[Mapping[str, Any], ...] = (),
+    ) -> SequentialHttpChallengePreparationResult:
+        """Create a lane through the process-local session-owned request route."""
+
+        return self._prepare_initial(
+            _SequentialHttpConversationPreparation(
+                request=revalidate_prepare_request(request),
+                artifact_inputs=artifact_inputs,
+            )
+        )
+
+    def _prepare_initial(
+        self,
+        request: SequentialRunPrepareRequest | _SequentialHttpConversationPreparation,
+    ) -> SequentialHttpChallengePreparationResult:
         reply: _TypedReply[SequentialHttpChallengePreparationResult] = _TypedReply()
         lane = _SequentialHttpChallengeLane(
             manager=self,
             factory=self._factory,
-            request=exact_request,
+            request=request,
             preparation_reply=reply,
             utc_now=self._utc_now,
             max_wake_seconds=self._max_wake_seconds,
@@ -366,12 +395,21 @@ class SequentialHttpChallengeCustodyManager:
         *,
         preflight: SequentialHttpStartPreflight,
         reservation: SequentialHttpIdempotencyReservationEvidence,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> AgentRunSequentialCommandResult:
         if type(preflight) is not SequentialHttpStartPreflight:
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         try:
+            exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+        except TypeError:
+            raise TypeError(HTTP_OWNER_UNAVAILABLE) from None
+        try:
             lane = self._challenge_lane(preflight.idempotency_input.challenge_id)
-            reply = lane.submit_start(preflight, reservation)
+            reply = lane.submit_start(
+                preflight,
+                reservation,
+                activity_sink=exact_activity_sink,
+            )
         except SequentialHttpChallengeOwnerUnavailableError:
             raise SequentialHttpChallengeStartError(
                 SequentialHttpChallengeStartDisposition.CLASSIFY_DURABLE_STATE

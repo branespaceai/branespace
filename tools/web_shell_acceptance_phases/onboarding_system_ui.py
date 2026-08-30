@@ -536,8 +536,9 @@ class ProductUi:
             time.sleep(_POLL_SECONDS)
 
 
-def open_system(ui: ProductUi, *, menu_item: str = "System Settings") -> None:
+def open_system(ui: ProductUi, *, menu_item: str = "All settings") -> None:
     ui.click('summary[aria-label="Open System menu"]')
+    ui.click(".system-menu__settings > summary")
     ui.click_text(menu_item, root=".system-menu__popover")
     ui.wait_element("dialog.system-modal[open]")
     ui.wait_text(".system-surface", "Branespace Settings")

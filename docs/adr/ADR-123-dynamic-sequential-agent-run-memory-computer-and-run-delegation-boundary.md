@@ -16,6 +16,48 @@ sink for sanitized engine summaries and tool lifecycle while preserving
 plugin-owned decomposition and Core-owned durable Run truth. It does not expose
 raw reasoning, arguments, results, or secrets.
 
+Amended by ADR-147 on 2026-08-27 so a Core-owned durable conversation may use
+this trusted-host machinery through an additive conversation-specific profile,
+with a refreshable per-operation presenter and an operation-local output
+workspace. The outer challenge may be consumed without a second user prompt
+only when every computer predicate remains exact `per_operation`; every actual
+effect still requires its fresh one-use decision. ADR-147's 2026-08-28
+in-place amendment additionally requires each Web turn to seal its exact
+request-bound presenter-session selector and prove sufficient preparation
+runway before acceptance. Later custody may resolve only that session or its
+authenticated rotation successor, never a singleton, latest, or otherwise
+inferred presenter session. Its later 2026-08-28 amendment keeps the submitted
+current-turn blocks as the sole operative goal and allocates the exact additive
+profiles `agent.run.sequential.conversation_trusted_host.v1` and
+`agent.run.sequential.conversation_contextual_trusted_host.v1`, semantic
+profiles `agent.run.semantics.sequential.conversation_trusted_host.v1` and
+`agent.run.semantics.sequential.conversation_contextual_trusted_host.v1`, and
+request schemas
+`agent.run.request.sequential_conversation.v1` and
+`agent.run.request.sequential_conversation_contextual.v1`. The existing generic
+sequential contracts, profiles, schemas, and digests remain unchanged and are
+not selected for ordinary durable conversations.
+
+Amended by ADR-148 on 2026-08-29 to add two explicit typed callbacks to
+additive tool-capable conversation profiles: one bound image-generation role
+and one bound Web-search role. The Engine still receives no generic capability
+invoker, provider identities, service locator, or ambient tool registry, and
+every invocation remains one just-in-time Move.
+
+ADR-148's 2026-08-30 immutable-package correction restores ADR-147's two
+conversation-v1 packages to their first-published request-schema and package
+bytes. The widened conversation-history text rule receives text request-schema
+v2/profile v4 and contextual request-schema v3/profile v5 identities. The
+contextual v5 request carries no artifact bytes; Core retains those exact bytes
+in private challenge-affine custody for every contextual model callback.
+Conversation v1, tool-capable v2/v3, and contextual v4 profiles remain exact
+historical packages but leave live source registration and cannot be newly
+bound. A bounded historical validator may recognize only their already-recorded
+exact profile,
+request-schema, component-digest, and package-digest coordinates; that path is
+read-only and cannot make a provider eligible, prepare or dispatch a Run, or
+confer current authority.
+
 Accepted on 2026-07-26.
 
 Normative companion: docs/adr/companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md
@@ -513,6 +555,17 @@ The existing model-only and Memory-aware profiles, the ADR-122 platform
 packages, and the direct-supervised normative companion remain unchanged.
 Any incompatible callback, authority, trust, lifecycle, or resumption
 semantic requires a new versioned profile or contract.
+
+That rule also applies to request validation. The byte-exact generic
+`agent.run.sequential.trusted_host.v1` and generic contextual v1 packages remain
+live for their already-admitted CLI/HTTP callers. The live conversation set is
+only the additive text-v4/contextual-v5 pair. Frozen conversation v1,
+tool-capable v2/v3, and contextual v4 are historical. Their validation is a distinct, non-authorizing parser selected
+only by an already-recorded immutable package coordinate. It cannot participate
+in source discovery, provider compatibility, preset availability, preparation,
+dispatch, or retry. New free-form conversation-history text uses only the
+current text-v4/contextual-v5 coordinates fixed by ADR-148; it never changes
+a v1 component under the same identity.
 
 Kernel domain/services own closed values, generic policy and grants, lifecycle
 validation, facts, and relations. The exact agent-run application coordinator

@@ -8,6 +8,7 @@ import unittest
 import uuid
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,14 +22,30 @@ from branespace.app.services.agent_run_composition_presets import (
 from branespace.app.services.agent_sessions import (
     AgentSessionBusy,
     AgentSessionConflict,
+    AgentSessionNotFound,
+    AgentSessionOutcomeUnknown,
     AgentSessionService,
     AgentSessionUnavailable,
 )
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
+from branespace.app.services.agent_sessions.sequential_runtime import (
+    AgentSessionSequentialRunResult,
+)
 from branespace.app.services.artifacts import import_artifact
+from branespace.app.services.artifacts.publication import (
+    CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+    CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+)
 from branespace.app.services.conversations.contracts import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
+from branespace.app.services.sequential_agent_run_composition_presets import (
+    create_sequential_agent_run_composition_preset_v3,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -38,20 +55,32 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunArtifactDraft,
+    AgentRunArtifactPublication,
+    AgentRunNativeImageArtifactDrafts,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
     agent_run_execution_profile_is_contextual,
 )
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+    AGENT_SESSION_DELETED_EVENT_TYPE,
     AGENT_SESSION_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+    CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
+    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
     CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
     AgentSessionTurnAttachment,
     AgentSessionTurnRecord,
@@ -62,6 +91,11 @@ from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIG
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionRollbackOutcomeUnknownError,
 )
 from branespace.surfaces.http.features.agent_runs.contracts import AgentRunCommandProjection
 from tests.support.agents.session_run_facts import (
@@ -74,9 +108,520 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 CORE_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT / "plugins"
 AUTHORITY_SCOPE = "test:agent-sessions"
 PRESET_ID = "preset_11111111111111111111111111111111"
+WEB_PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000148"
+
+create_sequential_agent_run_composition_preset = partial(
+    create_sequential_agent_run_composition_preset_v3,
+    image_generation_provider_id=None,
+    image_generation_provider_plugin_id=None,
+    image_generation_model_id=None,
+    web_search_provider_id=None,
+    web_search_provider_plugin_id=None,
+    web_search_model_id=None,
+)
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
+    def test_sequential_completion_publishes_with_optional_v4_tool_bindings(self) -> None:
+        for tools_profile in (False, True):
+            with self.subTest(tools_profile=tools_profile), tempfile.TemporaryDirectory() as tmpdir:
+                service, preset_id, preset_revision = configured_service(Path(tmpdir))
+                preset_kwargs = {
+                    "home": service.app_home,
+                    "display_name": "Sequential publication test",
+                    "agent_provider_id": "ai.example.agent.sequential_trusted_host",
+                    "agent_provider_plugin_id": "ai.example.agent",
+                    "model_provider_id": "ai.example.model.default",
+                    "model_provider_plugin_id": "ai.example.model",
+                    "model_id": "example-model",
+                    "memory_mode": "bound",
+                    "memory_plugin_id": "ai.example.memory",
+                    "memory_recall_provider_id": "ai.example.memory.recall",
+                    "memory_observe_provider_id": "ai.example.memory.observe",
+                    "memory_scope_id": "default",
+                    "computer_resource_reference": ("00000000-0000-4000-8000-000000000147"),
+                    "command_origin": "local.cli",
+                }
+                sequential = create_sequential_agent_run_composition_preset_v3(
+                    **preset_kwargs,
+                    image_generation_provider_id=(
+                        "ai.example.model.image" if tools_profile else None
+                    ),
+                    image_generation_provider_plugin_id=(
+                        "ai.example.model" if tools_profile else None
+                    ),
+                    image_generation_model_id=("example-model" if tools_profile else None),
+                    web_search_provider_id=None,
+                    web_search_provider_plugin_id=None,
+                    web_search_model_id=None,
+                ).preset
+                created = service.create_session(
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"sequential-publication-{tools_profile}-create",
+                )
+                submitted = service.submit_turn(
+                    session_id=created.session.session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    web_presenter_preacceptance=lambda: None,
+                    model_id=None,
+                    text_blocks=("Publish the proven result.",),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"sequential-publication-{tools_profile}-submit",
+                ).turn
+                generation_id = new_worker_generation_id()
+                claimed = service.claim_next_turn(generation_id=generation_id)
+                self.assertIsNotNone(claimed)
+                assert claimed is not None
+                with closing(connect_database(database_path(service.app_home))) as connection:
+                    runtime = SQLiteRuntimeStore(connection)
+                    job = runtime.create_job(
+                        job_type="test.sequential.publication",
+                        payload={},
+                    )
+                    run = runtime.create_run(job_id=job.id)
+                    move = runtime.create_move(
+                        run_id=run.id,
+                        move_type="agent.test.output",
+                        payload={},
+                    )
+                    connection.commit()
+                artifacts = (
+                    AgentRunArtifactPublication(
+                        generic_artifacts=(),
+                        native_image_artifacts=AgentRunNativeImageArtifactDrafts(
+                            (
+                                AgentRunArtifactDraft(
+                                    position=1,
+                                    display_name="generated.png",
+                                    media_type="image/png",
+                                    content=(
+                                        b"\x89PNG\r\n\x1a\n" + b"x" * ((2 * 1024 * 1024 + 1) - 8)
+                                    ),
+                                ),
+                            )
+                        ),
+                    )
+                    if tools_profile
+                    else None
+                )
+
+                with patch(
+                    "branespace.app.services.agent_sessions.commands."
+                    "_require_proven_sequential_completion"
+                ) as proof:
+                    completed = service.complete_sequential_turn(
+                        claimed=claimed,
+                        generation_id=generation_id,
+                        response_payload={
+                            "schema_id": "agent.run.sequential.response.v1",
+                            "schema_version": 1,
+                            "job_id": job.id,
+                            "run_id": run.id,
+                            "move_count": 1,
+                            "final_move_id": move.id,
+                            "output": [{"type": "text", "text": "Published."}],
+                        },
+                        agent_run_invocation_id=str(uuid.uuid4()),
+                        artifacts=artifacts,
+                    )
+                reopened = service.get_turn(
+                    session_id=submitted.session_id,
+                    turn_id=submitted.turn_id,
+                )
+                reopened_content_size = None
+                if tools_profile:
+                    artifact = reopened.output_artifacts[0]
+                    content = service.read_artifact_content(
+                        session_id=submitted.session_id,
+                        turn_id=submitted.turn_id,
+                        artifact_version_id=artifact.artifact_version_id,
+                    )
+                    reopened_content_size = len(content.content)
+
+            proof.assert_called_once()
+            self.assertEqual(completed.state, AgentSessionTurnState.COMPLETED)
+            self.assertEqual(reopened.state, AgentSessionTurnState.COMPLETED.value)
+            self.assertEqual(reopened.output_text_blocks, ("Published.",))
+            self.assertEqual(
+                claimed.execution_profile,
+                AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            )
+            self.assertEqual(
+                tuple(item.display_name for item in reopened.output_artifacts),
+                (("generated.png",) if tools_profile else ()),
+            )
+            self.assertIsNone(reopened.output_artifacts_error)
+            if tools_profile:
+                artifact = reopened.output_artifacts[0]
+                self.assertEqual(artifact.size_bytes, 2 * 1024 * 1024 + 1)
+                self.assertEqual(reopened_content_size, 2 * 1024 * 1024 + 1)
+
+    def test_sequential_completion_maps_commit_and_rollback_uncertainty_exactly(self) -> None:
+        for error_type in (
+            TransactionCommitOutcomeUnknownError,
+            TransactionRollbackOutcomeUnknownError,
+        ):
+            with (
+                self.subTest(error_type=error_type.__name__),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                service, preset_id, preset_revision = configured_service(Path(tmpdir))
+                sequential = create_sequential_agent_run_composition_preset(
+                    home=service.app_home,
+                    display_name="Sequential uncertainty test",
+                    agent_provider_id="ai.example.agent.sequential_trusted_host",
+                    agent_provider_plugin_id="ai.example.agent",
+                    model_provider_id="ai.example.model.default",
+                    model_provider_plugin_id="ai.example.model",
+                    model_id="example-model",
+                    memory_mode="bound",
+                    memory_plugin_id="ai.example.memory",
+                    memory_recall_provider_id="ai.example.memory.recall",
+                    memory_observe_provider_id="ai.example.memory.observe",
+                    memory_scope_id="default",
+                    computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                    command_origin="local.cli",
+                ).preset
+                created = service.create_session(
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"sequential-unknown-{error_type.__name__}-create",
+                )
+                submitted = service.submit_turn(
+                    session_id=created.session.session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    web_presenter_preacceptance=lambda: None,
+                    model_id=None,
+                    text_blocks=("Publish this result.",),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"sequential-unknown-{error_type.__name__}-submit",
+                ).turn
+                generation_id = new_worker_generation_id()
+                claimed = service.claim_next_turn(generation_id=generation_id)
+                self.assertIsNotNone(claimed)
+                assert claimed is not None
+
+                with (
+                    patch(
+                        "branespace.app.services.agent_sessions.commands."
+                        "_require_proven_sequential_completion"
+                    ),
+                    patch(
+                        "branespace.app.services.agent_sessions.commands."
+                        "SQLiteUnitOfWork.transaction",
+                        side_effect=error_type("injected transaction uncertainty"),
+                    ),
+                    self.assertRaises(AgentSessionOutcomeUnknown),
+                ):
+                    service.complete_sequential_turn(
+                        claimed=claimed,
+                        generation_id=generation_id,
+                        response_payload={
+                            "schema_id": "agent.run.sequential.response.v1",
+                            "schema_version": 1,
+                            "job_id": str(uuid.uuid4()),
+                            "run_id": str(uuid.uuid4()),
+                            "move_count": 1,
+                            "final_move_id": str(uuid.uuid4()),
+                            "output": [{"type": "text", "text": "Published."}],
+                        },
+                        agent_run_invocation_id=str(uuid.uuid4()),
+                    )
+
+                reopened = service.get_turn(
+                    session_id=submitted.session_id,
+                    turn_id=submitted.turn_id,
+                )
+                self.assertEqual(reopened.state, AgentSessionTurnState.RUNNING.value)
+
+    def test_v3_sequential_preset_uses_v4_tools_profile_for_new_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset_v3(
+                home=service.app_home,
+                display_name="Standard agent with native tools",
+                agent_provider_id="ai.example.agent.sequential_trusted_host",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                image_generation_provider_id="ai.example.model.image",
+                image_generation_provider_plugin_id="ai.example.model",
+                image_generation_model_id="example-model",
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-v2-create",
+            )
+            submission = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Use the selected native tools when needed.",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-v2-submit",
+            )
+            claimed = service.claim_next_turn(
+                generation_id=new_worker_generation_id(),
+            )
+
+        self.assertFalse(submission.duplicate)
+        self.assertIsNotNone(claimed)
+        assert claimed is not None
+        self.assertEqual(
+            claimed.execution_profile,
+            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        )
+        self.assertEqual(claimed.selection.preset_id, sequential.preset_id)
+        self.assertEqual(claimed.selection.preset_revision, sequential.revision)
+
+    def test_explicit_standard_v4_sequential_preset_is_sealed_for_the_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset_v3(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.sequential_trusted_host",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference=("00000000-0000-4000-8000-000000000147"),
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-create",
+            )
+            submission = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Inspect the input and produce the requested output.",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-submit",
+            )
+            duplicate = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                model_id=None,
+                text_blocks=("Inspect the input and produce the requested output.",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-submit",
+            )
+            with self.assertRaises(AgentSessionConflict):
+                service.submit_turn(
+                    session_id=created.session.session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id="00000000-0000-4000-8000-000000000149",
+                    model_id=None,
+                    text_blocks=("Inspect the input and produce the requested output.",),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key="sequential-submit",
+                )
+
+            reopened_service = AgentSessionService(
+                app_home=service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            )
+            generation_id = new_worker_generation_id()
+            claimed = reopened_service.claim_next_turn(generation_id=generation_id)
+            assert claimed is not None
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                accepted_event = SQLiteEventStore(connection).get_event(claimed.accepted_event_id)
+
+        self.assertFalse(submission.duplicate)
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(duplicate.turn.turn_id, submission.turn.turn_id)
+        self.assertEqual(submission.turn.selection.preset_id, sequential.preset_id)
+        self.assertIsNotNone(accepted_event)
+        assert accepted_event is not None
+        self.assertEqual(
+            accepted_event.payload["web_presenter_session_id"],
+            WEB_PRESENTER_SESSION_ID,
+        )
+        self.assertEqual(
+            claimed.execution_profile,
+            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        )
+        self.assertEqual(
+            claimed.selection.agent_provider_id,
+            "ai.example.agent.sequential_trusted_host",
+        )
+        self.assertEqual(
+            claimed.conversation_authority_agent_provider_id,
+            "ai.example.agent.default",
+        )
+        self.assertEqual(
+            claimed.conversation_authority_agent_provider_plugin_id,
+            "ai.example.agent",
+        )
+        self.assertEqual(claimed.web_presenter_session_id, WEB_PRESENTER_SESSION_ID)
+        self.assertEqual(claimed.selection.preset_revision, sequential.revision)
+
+    def test_web_presenter_binding_is_required_only_for_local_http_sequential_turns(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.sequential_trusted_host",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="presenter-cross-product-create",
+            )
+            common = {
+                "session_id": created.session.session_id,
+                "preset_id": preset_id,
+                "preset_revision": preset_revision,
+                "model_id": None,
+                "text_blocks": ("Inspect the input.",),
+                "authority_scope": AUTHORITY_SCOPE,
+            }
+
+            with self.assertRaisesRegex(
+                AgentSessionConflict,
+                "presenter session selection is required",
+            ):
+                service.submit_turn(
+                    **common,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    idempotency_key="presenter-missing",
+                )
+            with self.assertRaisesRegex(AgentSessionConflict, "canonical UUID"):
+                service.submit_turn(
+                    **common,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id="AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    idempotency_key="presenter-noncanonical",
+                )
+            with self.assertRaisesRegex(
+                AgentSessionConflict,
+                "only for local HTTP sequential turns",
+            ):
+                service.submit_turn(
+                    **common,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    idempotency_key="presenter-nonsequential",
+                )
+            with self.assertRaisesRegex(
+                AgentSessionConflict,
+                "only for local HTTP sequential turns",
+            ):
+                service.submit_turn(
+                    **common,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    command_origin="local.cli",
+                    idempotency_key="presenter-non-http",
+                )
+            with self.assertRaisesRegex(
+                AgentSessionUnavailable,
+                "presenter preacceptance is unavailable",
+            ):
+                service.submit_turn(
+                    **common,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    idempotency_key="presenter-no-preacceptance",
+                )
+            accepted_after_preacceptance_failure = service.submit_turn(
+                **common,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                idempotency_key="presenter-no-preacceptance",
+            )
+
+            reopened = service.get_session(session_id=created.session.session_id)
+
+        self.assertFalse(accepted_after_preacceptance_failure.duplicate)
+        self.assertEqual(reopened.summary.turn_count, 1)
+        self.assertEqual(
+            reopened.turns[0].turn_id,
+            accepted_after_preacceptance_failure.turn.turn_id,
+        )
+
     def test_ready_schema_is_verified_once_per_service_generation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             configured, _, _ = configured_service(Path(tmpdir))
@@ -93,6 +638,160 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
         self.assertEqual(inspect.call_count, 1)
 
+    def test_historical_artifact_turn_publishes_reopens_and_reads_exact_pdf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="artifact-create",
+            )
+            with patch(
+                "branespace.app.services.agent_sessions.commands."
+                "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
+                AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            ):
+                submitted = service.submit_turn(
+                    session_id=created.session.session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    model_id=None,
+                    text_blocks=("Create a one-page PDF about John von Neumann.",),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key="artifact-submit",
+                ).turn
+            generation_id = new_worker_generation_id()
+            claimed = service.claim_next_turn(generation_id=generation_id)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+            self.assertEqual(
+                claimed.execution_profile,
+                AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            )
+            history = service.read_bounded_conversation_history(
+                claimed=claimed,
+                generation_id=generation_id,
+                authority_revalidator=lambda _permissions: None,
+            )
+            with patch(
+                "branespace.app.services.agent_runs.core.bindings."
+                "AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES",
+                AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
+            ):
+                fixture = begin_canonical_agent_run(
+                    app_home=service.app_home,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"agent-session-turn-{claimed.turn_id}",
+                    agent_provider_id=claimed.selection.agent_provider_id,
+                    model_provider_id=claimed.selection.model_provider_id,
+                    model_id=claimed.selection.model_id,
+                    execution_profile=claimed.execution_profile,
+                    request_payload={
+                        "schema_version": 1,
+                        "goal": [
+                            {
+                                "type": "text",
+                                "text": "Create a one-page PDF about John von Neumann.",
+                            }
+                        ],
+                    },
+                )
+            result = finish_canonical_agent_run(fixture, outcome="completed")
+            lifecycle = result.lifecycle
+            pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n"
+            service.complete_turn(
+                claimed=claimed,
+                generation_id=generation_id,
+                response_payload={
+                    "schema_version": 1,
+                    "job_id": lifecycle.job_id,
+                    "run_id": lifecycle.run_id,
+                    "move_id": lifecycle.move_id,
+                    "output": [
+                        {
+                            "type": "text",
+                            "text": "Created and attached john-von-neumann.pdf.",
+                        }
+                    ],
+                    "artifacts": [
+                        {
+                            "display_name": "john-von-neumann.pdf",
+                            "media_type": "application/pdf",
+                            "content_base64": base64.b64encode(pdf).decode("ascii"),
+                        }
+                    ],
+                },
+                agent_run_invocation_id=result.invocation_id,
+                model_invocation_terminal_event_id=result.model_terminal_event_id,
+                model_input_message_ids=tuple(message.message_id for message in history.messages),
+                agent_run_authority_scope=AUTHORITY_SCOPE,
+            )
+
+            reopened_service = AgentSessionService(
+                app_home=service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            )
+            reopened = reopened_service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+            self.assertIsNone(reopened.output_artifacts_error)
+            self.assertEqual(len(reopened.output_artifacts), 1)
+            artifact = reopened.output_artifacts[0]
+            content = reopened_service.read_artifact_content(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+                artifact_version_id=artifact.artifact_version_id,
+            )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                grouping_relations_before_delete = connection.execute(
+                    "SELECT COUNT(*) FROM relations WHERE relation_type = ?",
+                    (CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,),
+                ).fetchone()[0]
+            reopened_service.archive_session(
+                session_id=submitted.session_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="artifact-archive",
+            )
+            deletion = reopened_service.delete_archived_session(
+                session_id=submitted.session_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="artifact-delete",
+            )
+            with self.assertRaises(AgentSessionNotFound):
+                reopened_service.get_turn(
+                    session_id=submitted.session_id,
+                    turn_id=submitted.turn_id,
+                )
+            retained_content = LocalObjectStore(root=service.app_home / "objects").get(
+                ObjectId(artifact.content_object_id)
+            )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                grouping_relations_after_delete = connection.execute(
+                    "SELECT COUNT(*) FROM relations WHERE relation_type = ?",
+                    (CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,),
+                ).fetchone()[0]
+                artifact_relations_after_delete = connection.execute(
+                    "SELECT COUNT(*) FROM relations WHERE relation_type IN (?, ?)",
+                    (
+                        CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+                        CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    ),
+                ).fetchone()[0]
+
+        self.assertEqual(artifact.display_name, "john-von-neumann.pdf")
+        self.assertEqual(artifact.media_type, "application/pdf")
+        self.assertEqual(artifact.size_bytes, len(pdf))
+        self.assertEqual(content.content, pdf)
+        self.assertEqual(grouping_relations_before_delete, 1)
+        self.assertFalse(deletion.content_cleanup_pending)
+        self.assertEqual(grouping_relations_after_delete, 0)
+        self.assertEqual(artifact_relations_after_delete, 2)
+        self.assertEqual(retained_content, pdf)
+
     def test_contextual_turn_requires_confirmation_and_materializes_exact_local_artifact(
         self,
     ) -> None:
@@ -104,6 +803,15 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
                 content=content,
                 display_name="evidence.png",
+                media_type="image/png",
+                command_origin="local.cli",
+                actor_id="local.node.operator",
+            )
+            foreign = import_artifact(
+                home=service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+                content=b"foreign private attachment bytes",
+                display_name="foreign.png",
                 media_type="image/png",
                 command_origin="local.cli",
                 actor_id="local.node.operator",
@@ -159,13 +867,85 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 claimed=claimed,
                 generation_id=generation_id,
             )
-            reopened = AgentSessionService(
+            reopened_service = AgentSessionService(
                 app_home=service.app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            ).get_turn(
+            )
+            reopened = reopened_service.get_turn(
                 session_id=created.session.session_id,
                 turn_id=submitted.turn.turn_id,
             )
+            attachment_content = reopened_service.read_artifact_content(
+                session_id=created.session.session_id,
+                turn_id=submitted.turn.turn_id,
+                artifact_version_id=attachment.artifact_version_id,
+            )
+            with self.assertRaises(AgentSessionNotFound):
+                reopened_service.read_artifact_content(
+                    session_id=created.session.session_id,
+                    turn_id=submitted.turn.turn_id,
+                    artifact_version_id=foreign.version_id,
+                )
+            other = reopened_service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="contextual-foreign-session",
+            )
+            foreign_turn = reopened_service.submit_turn(
+                session_id=other.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                model_id=None,
+                text_blocks=("A different session turn.",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="contextual-foreign-turn",
+            ).turn
+            with self.assertRaises(AgentSessionNotFound):
+                reopened_service.read_artifact_content(
+                    session_id=created.session.session_id,
+                    turn_id=foreign_turn.turn_id,
+                    artifact_version_id=attachment.artifact_version_id,
+                )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                relations = SQLiteRelationStore(connection)
+                input_relations = relations.list_relations_for_target_by_types(
+                    target_type="brane",
+                    target_id=submitted.turn.turn_id,
+                    relation_types=(CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,),
+                    limit=2,
+                )
+                self.assertEqual(len(input_relations), 1)
+                with connection:
+                    connection.execute(
+                        """
+                        UPDATE relation_participants
+                        SET target_id = ?
+                        WHERE relation_id = ? AND role = 'artifact_version'
+                        """,
+                        (
+                            foreign.version_id,
+                            input_relations[0].id,
+                        ),
+                    )
+            with self.assertRaises(AgentSessionUnavailable) as drifted:
+                reopened_service.read_artifact_content(
+                    session_id=created.session.session_id,
+                    turn_id=submitted.turn.turn_id,
+                    artifact_version_id=attachment.artifact_version_id,
+                )
+            reopened_service.archive_session(
+                session_id=created.session.session_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="contextual-content-archive",
+            )
+            with self.assertRaises(AgentSessionNotFound):
+                reopened_service.read_artifact_content(
+                    session_id=created.session.session_id,
+                    turn_id=submitted.turn.turn_id,
+                    artifact_version_id=attachment.artifact_version_id,
+                )
 
         self.assertEqual(
             claimed.execution_profile,
@@ -184,6 +964,10 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(request_blocks[1]["type"], "artifact")
         self.assertEqual(request_blocks[1]["artifact_version_id"], imported.version_id)
         self.assertEqual(base64.b64decode(request_blocks[1]["data"]), content)
+        self.assertEqual(attachment_content.content, content)
+        self.assertEqual(attachment_content.display_name, "evidence.png")
+        self.assertEqual(attachment_content.media_type, "image/png")
+        self.assertNotIn(content.decode("ascii"), str(drifted.exception))
 
     def test_session_rename_archive_and_restore_survive_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -229,6 +1013,199 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertTrue(including_archived[0].archived)
         self.assertFalse(restored.session.archived)
         self.assertEqual(restored.session.revision, 4)
+
+    def test_permanent_deletion_requires_archive_and_removes_unshared_message_graph(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            shared_text = "The same local message content"
+            session_ids: list[str] = []
+            turn_ids: list[str] = []
+            content_ids: list[str] = []
+            for index in range(2):
+                created = service.create_session(
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"delete-create-{index}",
+                )
+                session_id = created.session.session_id
+                submitted = service.submit_turn(
+                    session_id=session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    model_id=None,
+                    text_blocks=(shared_text,),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"delete-submit-{index}",
+                ).turn
+                if index == 0:
+                    with self.assertRaisesRegex(
+                        AgentSessionConflict,
+                        "must be archived",
+                    ):
+                        service.delete_archived_session(
+                            session_id=session_id,
+                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                            authority_scope=AUTHORITY_SCOPE,
+                            idempotency_key="delete-active-rejected",
+                        )
+                    service.archive_session(
+                        session_id=session_id,
+                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                        authority_scope=AUTHORITY_SCOPE,
+                        idempotency_key=f"delete-archive-{index}",
+                    )
+                    with self.assertRaisesRegex(
+                        AgentSessionBusy,
+                        "active turn",
+                    ):
+                        service.delete_archived_session(
+                            session_id=session_id,
+                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                            authority_scope=AUTHORITY_SCOPE,
+                            idempotency_key="delete-busy-rejected",
+                        )
+                    service.cancel_turn(
+                        session_id=session_id,
+                        turn_id=submitted.turn_id,
+                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                        authority_scope=AUTHORITY_SCOPE,
+                        idempotency_key=f"delete-cancel-{index}",
+                    )
+                else:
+                    service.cancel_turn(
+                        session_id=session_id,
+                        turn_id=submitted.turn_id,
+                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                        authority_scope=AUTHORITY_SCOPE,
+                        idempotency_key=f"delete-cancel-{index}",
+                    )
+                    service.archive_session(
+                        session_id=session_id,
+                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                        authority_scope=AUTHORITY_SCOPE,
+                        idempotency_key=f"delete-archive-{index}",
+                    )
+                session_ids.append(session_id)
+                turn_ids.append(submitted.turn_id)
+
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                content_ids = [
+                    row["submitted_content_object_id"]
+                    for row in connection.execute(
+                        "SELECT submitted_content_object_id "
+                        "FROM conversation_agent_turns WHERE turn_id IN (?, ?) "
+                        "ORDER BY accepted_event_sequence",
+                        tuple(turn_ids),
+                    ).fetchall()
+                ]
+
+            self.assertEqual(content_ids[0], content_ids[1])
+            objects = LocalObjectStore(root=service.app_home / "objects")
+            content_id = ObjectId(content_ids[0])
+            self.assertTrue(objects.exists(content_id))
+
+            first = service.delete_archived_session(
+                session_id=session_ids[0],
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="delete-first",
+            )
+            duplicate = service.delete_archived_session(
+                session_id=session_ids[0],
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="delete-first",
+            )
+            self.assertTrue(objects.exists(content_id))
+            with self.assertRaises(AgentSessionNotFound):
+                service.get_session(session_id=session_ids[0])
+
+            second = service.delete_archived_session(
+                session_id=session_ids[1],
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="delete-second",
+            )
+
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                deleted_events = connection.execute(
+                    "SELECT COUNT(*) FROM events WHERE event_type = ?",
+                    (AGENT_SESSION_DELETED_EVENT_TYPE,),
+                ).fetchone()[0]
+                remaining_owned_branes = connection.execute(
+                    "SELECT COUNT(*) FROM branes WHERE id IN (?, ?, ?, ?)",
+                    (*session_ids, *turn_ids),
+                ).fetchone()[0]
+                pending_cleanup = connection.execute(
+                    "SELECT COUNT(*) FROM conversation_agent_session_content_deletions"
+                ).fetchone()[0]
+
+            self.assertFalse(first.duplicate)
+            self.assertFalse(first.content_cleanup_pending)
+            self.assertTrue(duplicate.duplicate)
+            self.assertFalse(second.content_cleanup_pending)
+            self.assertFalse(objects.exists(content_id))
+            self.assertEqual(service.list_sessions(include_archived=True), ())
+            self.assertEqual(deleted_events, 2)
+            self.assertEqual(remaining_owned_branes, 0)
+            self.assertEqual(pending_cleanup, 0)
+
+    def test_permanent_deletion_commits_and_retries_interrupted_content_cleanup(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            submitted = create_and_submit(
+                service,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                suffix="delete-cleanup-retry",
+            )
+            service.cancel_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="delete-cleanup-cancel",
+            )
+            service.archive_session(
+                session_id=submitted.session_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="delete-cleanup-archive",
+            )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                content_id = ObjectId(
+                    connection.execute(
+                        "SELECT submitted_content_object_id "
+                        "FROM conversation_agent_turns WHERE turn_id = ?",
+                        (submitted.turn_id,),
+                    ).fetchone()[0]
+                )
+            objects = LocalObjectStore(root=service.app_home / "objects")
+
+            with patch.object(LocalObjectStore, "delete", side_effect=OSError("busy")):
+                deleted = service.delete_archived_session(
+                    session_id=submitted.session_id,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key="delete-cleanup-confirmed",
+                )
+
+            self.assertTrue(deleted.content_cleanup_pending)
+            self.assertTrue(objects.exists(content_id))
+            with self.assertRaises(AgentSessionNotFound):
+                service.get_session(session_id=submitted.session_id)
+
+            reopened = AgentSessionService(
+                app_home=service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            )
+            self.assertEqual(reopened.reconcile_pending_content_deletions(), 0)
+            self.assertFalse(objects.exists(content_id))
 
     def test_queued_cancellation_is_terminal_idempotent_and_never_dispatched(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -524,6 +1501,790 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
 
 class DurableAgentSessionWorkerTests(unittest.TestCase):
+    def test_sequential_worker_records_preparation_failure_as_known(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.default",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-preparation-failure-create",
+            )
+            submitted = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Prompt with trailing space ",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-preparation-failure-submit",
+            ).turn
+            one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            sequential_runner = _PreparationUnavailableSequentialRunner()
+            worker = AgentSessionWorker(
+                service=service,
+                command=one_move,
+                sequential_runner=sequential_runner,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(200):
+                        current = service.get_turn(
+                            session_id=submitted.session_id,
+                            turn_id=submitted.turn_id,
+                        )
+                        if current.state == AgentSessionTurnState.FAILED.value:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("preparation failure remained nonterminal")
+                finally:
+                    await worker.stop()
+
+            asyncio.run(exercise())
+            reopened = service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+
+        self.assertEqual(one_move.invocation_count, 0)
+        self.assertEqual(sequential_runner.invocation_count, 1)
+        self.assertEqual(reopened.state, AgentSessionTurnState.FAILED.value)
+        self.assertEqual(reopened.reason_code, "sequential_run_preparation_unavailable")
+        self.assertEqual(
+            reopened.reason,
+            "The sequential Agent Run could not be prepared before dispatch.",
+        )
+
+    def test_sequential_worker_reports_a_safe_computer_approval_expiry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.default",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-approval-expiry-create",
+            )
+            submitted = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Use the computer.",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-approval-expiry-submit",
+            ).turn
+            one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            sequential_runner = _ExpiredComputerApprovalSequentialRunner()
+            worker = AgentSessionWorker(
+                service=service,
+                command=one_move,
+                sequential_runner=sequential_runner,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(200):
+                        current = service.get_turn(
+                            session_id=submitted.session_id,
+                            turn_id=submitted.turn_id,
+                        )
+                        if current.state == AgentSessionTurnState.FAILED.value:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail(
+                        "approval-expired sequential turn remained nonterminal: "
+                        f"state={current.state}, reason={current.reason_code}"
+                    )
+                finally:
+                    await worker.stop()
+
+            asyncio.run(exercise())
+            reopened = service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+
+        self.assertEqual(one_move.invocation_count, 0)
+        self.assertEqual(sequential_runner.invocation_count, 1)
+        self.assertEqual(reopened.state, AgentSessionTurnState.FAILED.value)
+        self.assertEqual(reopened.reason_code, "computer_operation_approval_expired")
+        self.assertEqual(
+            reopened.reason,
+            "The approval request expired before this computer operation started, so "
+            "that operation did not run. Review the turn activity before deciding "
+            "whether to submit a new request.",
+        )
+        self.assertIsNone(reopened.move_id)
+
+    def test_sequential_worker_does_not_strand_an_unpublishable_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.default",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-unpublishable-create",
+            )
+            submitted = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Hi",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-unpublishable-submit",
+            ).turn
+            one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            sequential_runner = _UnpublishableSuccessfulSequentialRunner()
+            worker = AgentSessionWorker(
+                service=service,
+                command=one_move,
+                sequential_runner=sequential_runner,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(200):
+                        current = service.get_turn(
+                            session_id=submitted.session_id,
+                            turn_id=submitted.turn_id,
+                        )
+                        if current.state == AgentSessionTurnState.FAILED.value:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("unpublishable sequential success remained nonterminal")
+                finally:
+                    await worker.stop()
+
+            with patch(
+                "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+            ) as logged:
+                asyncio.run(exercise())
+            reopened = service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+
+        self.assertEqual(one_move.invocation_count, 0)
+        self.assertEqual(sequential_runner.invocation_count, 1)
+        logged.assert_called_once()
+        self.assertEqual(reopened.state, AgentSessionTurnState.FAILED.value)
+        self.assertEqual(reopened.reason_code, "sequential_turn_publication_failed")
+        self.assertIsNone(reopened.agent_run_invocation_id)
+        self.assertIsNone(reopened.job_id)
+        self.assertIsNone(reopened.run_id)
+        self.assertIsNone(reopened.move_id)
+
+    def test_sequential_worker_preserves_transaction_completion_uncertainty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.default",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-uncertain-create",
+            )
+            submitted = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Hi",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-uncertain-submit",
+            ).turn
+            one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                runtime = SQLiteRuntimeStore(connection)
+                job = runtime.create_job(
+                    job_type="test.sequential.uncertain-publication",
+                    payload={},
+                )
+                run = runtime.create_run(job_id=job.id)
+                move = runtime.create_move(
+                    run_id=run.id,
+                    move_type="agent.test.output",
+                    payload={},
+                )
+                connection.commit()
+            sequential_runner = _PublishableSuccessfulSequentialRunner(
+                job_id=job.id,
+                run_id=run.id,
+                move_id=move.id,
+            )
+            worker = AgentSessionWorker(
+                service=service,
+                command=one_move,
+                sequential_runner=sequential_runner,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(200):
+                        current = service.get_turn(
+                            session_id=submitted.session_id,
+                            turn_id=submitted.turn_id,
+                        )
+                        if current.state == AgentSessionTurnState.OUTCOME_UNKNOWN.value:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("uncertain sequential completion remained nonterminal")
+                finally:
+                    await worker.stop()
+
+            with (
+                patch.object(
+                    service,
+                    "complete_sequential_turn",
+                    side_effect=AgentSessionOutcomeUnknown("injected transaction uncertainty"),
+                ),
+                patch(
+                    "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                ) as logged,
+            ):
+                asyncio.run(exercise())
+            reopened = service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+
+        self.assertEqual(one_move.invocation_count, 0)
+        self.assertEqual(sequential_runner.invocation_count, 1)
+        logged.assert_called_once()
+        self.assertEqual(reopened.state, AgentSessionTurnState.OUTCOME_UNKNOWN.value)
+        self.assertEqual(reopened.reason_code, "sequential_turn_completion_uncertain")
+        self.assertEqual(
+            reopened.agent_run_invocation_id,
+            sequential_runner.invocation_id,
+        )
+        self.assertEqual(reopened.job_id, sequential_runner.job_id)
+        self.assertEqual(reopened.run_id, sequential_runner.run_id)
+        self.assertEqual(reopened.move_id, sequential_runner.move_id)
+
+    def test_sequential_worker_fails_known_publication_unavailability_without_output(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.default",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-publication-unavailable-create",
+            )
+            submitted = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Hi",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-publication-unavailable-submit",
+            ).turn
+            one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                runtime = SQLiteRuntimeStore(connection)
+                job = runtime.create_job(
+                    job_type="test.sequential.known-publication-failure",
+                    payload={},
+                )
+                run = runtime.create_run(job_id=job.id)
+                move = runtime.create_move(
+                    run_id=run.id,
+                    move_type="agent.test.output",
+                    payload={},
+                )
+                connection.commit()
+            sequential_runner = _PublishableSuccessfulSequentialRunner(
+                job_id=job.id,
+                run_id=run.id,
+                move_id=move.id,
+            )
+            worker = AgentSessionWorker(
+                service=service,
+                command=one_move,
+                sequential_runner=sequential_runner,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(200):
+                        current = service.get_turn(
+                            session_id=submitted.session_id,
+                            turn_id=submitted.turn_id,
+                        )
+                        if current.state == AgentSessionTurnState.FAILED.value:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("known sequential publication failure remained nonterminal")
+                finally:
+                    await worker.stop()
+
+            with (
+                patch.object(
+                    service,
+                    "complete_sequential_turn",
+                    side_effect=AgentSessionUnavailable("injected known publication failure"),
+                ),
+                patch(
+                    "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                ) as logged,
+            ):
+                asyncio.run(exercise())
+            reopened = service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                output_relations = SQLiteRelationStore(
+                    connection
+                ).list_relations_for_target_by_types(
+                    target_type="brane",
+                    target_id=submitted.turn_id,
+                    relation_types=(
+                        CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
+                        CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+                    ),
+                    limit=10,
+                )
+
+        self.assertEqual(one_move.invocation_count, 0)
+        self.assertEqual(sequential_runner.invocation_count, 1)
+        logged.assert_called_once()
+        self.assertEqual(reopened.state, AgentSessionTurnState.FAILED.value)
+        self.assertEqual(reopened.reason_code, "sequential_turn_publication_failed")
+        self.assertIsNone(reopened.agent_run_invocation_id)
+        self.assertIsNone(reopened.job_id)
+        self.assertIsNone(reopened.run_id)
+        self.assertIsNone(reopened.move_id)
+        self.assertIsNone(reopened.output_message_id)
+        self.assertEqual(reopened.output_artifacts, ())
+        self.assertEqual(output_relations, ())
+
+    def test_sequential_worker_rejects_shared_artifact_collisions_and_count_as_known(self) -> None:
+        for conflict_kind in ("duplicate_name", "combined_count"):
+            with self.subTest(conflict_kind=conflict_kind), tempfile.TemporaryDirectory() as tmpdir:
+                service, preset_id, preset_revision = configured_service(Path(tmpdir))
+                sequential = create_sequential_agent_run_composition_preset_v3(
+                    home=service.app_home,
+                    display_name="Standard agent with native tools",
+                    agent_provider_id="ai.example.agent.sequential_trusted_host",
+                    agent_provider_plugin_id="ai.example.agent",
+                    model_provider_id="ai.example.model.default",
+                    model_provider_plugin_id="ai.example.model",
+                    model_id="example-model",
+                    memory_mode="bound",
+                    memory_plugin_id="ai.example.memory",
+                    memory_recall_provider_id="ai.example.memory.recall",
+                    memory_observe_provider_id="ai.example.memory.observe",
+                    memory_scope_id="default",
+                    computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                    image_generation_provider_id="ai.example.model.image",
+                    image_generation_provider_plugin_id="ai.example.model",
+                    image_generation_model_id="example-model",
+                    web_search_provider_id=None,
+                    web_search_provider_plugin_id=None,
+                    web_search_model_id=None,
+                    command_origin="local.cli",
+                ).preset
+                created = service.create_session(
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"sequential-artifact-{conflict_kind}-create",
+                )
+                submitted = service.submit_turn(
+                    session_id=created.session.session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    web_presenter_preacceptance=lambda: None,
+                    model_id=None,
+                    text_blocks=("Create bounded artifacts.",),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=f"sequential-artifact-{conflict_kind}-submit",
+                ).turn
+                one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+                with closing(connect_database(database_path(service.app_home))) as connection:
+                    runtime = SQLiteRuntimeStore(connection)
+                    artifact_job = runtime.create_job(
+                        job_type="test.sequential.artifact_output",
+                        payload={},
+                    )
+                    artifact_run = runtime.create_run(job_id=artifact_job.id)
+                    artifact_move = runtime.create_move(
+                        run_id=artifact_run.id,
+                        move_type="agent.test.output",
+                        payload={},
+                    )
+                    connection.commit()
+                sequential_runner = _ConflictingArtifactSuccessfulSequentialRunner(
+                    conflict_kind=conflict_kind,
+                    job_id=artifact_job.id,
+                    run_id=artifact_run.id,
+                    move_id=artifact_move.id,
+                )
+                worker = AgentSessionWorker(
+                    service=service,
+                    command=one_move,
+                    sequential_runner=sequential_runner,
+                    authority_scope=AUTHORITY_SCOPE,
+                    generation_id=new_worker_generation_id(),
+                    poll_seconds=0.01,
+                )
+
+                async def exercise(
+                    current_worker: AgentSessionWorker,
+                    current_service: AgentSessionService,
+                    current_submitted: AgentSessionTurnRecord,
+                ) -> None:
+                    await current_worker.start()
+                    try:
+                        for _ in range(200):
+                            current = current_service.get_turn(
+                                session_id=current_submitted.session_id,
+                                turn_id=current_submitted.turn_id,
+                            )
+                            if current.state == AgentSessionTurnState.FAILED.value:
+                                return
+                            await asyncio.sleep(0.01)
+                        self.fail("invalid shared artifact output remained nonterminal")
+                    finally:
+                        await current_worker.stop()
+
+                with patch(
+                    "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                ) as logged:
+                    asyncio.run(exercise(worker, service, submitted))
+                reopened = service.get_turn(
+                    session_id=submitted.session_id,
+                    turn_id=submitted.turn_id,
+                )
+                with closing(connect_database(database_path(service.app_home))) as connection:
+                    artifact_relations = SQLiteRelationStore(
+                        connection
+                    ).list_relations_for_target_by_types(
+                        target_type="brane",
+                        target_id=submitted.turn_id,
+                        relation_types=(
+                            CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+                        ),
+                        limit=10,
+                    )
+
+            self.assertEqual(one_move.invocation_count, 0)
+            self.assertEqual(sequential_runner.invocation_count, 1)
+            logged.assert_called_once()
+            self.assertEqual(reopened.state, AgentSessionTurnState.FAILED.value)
+            self.assertEqual(reopened.reason_code, "sequential_artifact_output_invalid")
+            self.assertEqual(
+                reopened.reason,
+                "The sequential Agent Run completed, but its artifact output "
+                "could not be safely published.",
+            )
+            self.assertEqual(
+                reopened.agent_run_invocation_id,
+                sequential_runner.invocation_id,
+            )
+            self.assertEqual(reopened.job_id, sequential_runner.job_id)
+            self.assertEqual(reopened.run_id, sequential_runner.run_id)
+            self.assertEqual(reopened.move_id, sequential_runner.move_id)
+            self.assertIsNone(reopened.output_message_id)
+            self.assertEqual(reopened.output_artifacts, ())
+            self.assertEqual(artifact_relations, ())
+
+    def test_sequential_worker_materializes_attachments_without_using_one_move_dispatch(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            sequential = create_sequential_agent_run_composition_preset(
+                home=service.app_home,
+                display_name="Standard agent",
+                agent_provider_id="ai.example.agent.default",
+                agent_provider_plugin_id="ai.example.agent",
+                model_provider_id="ai.example.model.default",
+                model_provider_plugin_id="ai.example.model",
+                model_id="example-model",
+                memory_mode="bound",
+                memory_plugin_id="ai.example.memory",
+                memory_recall_provider_id="ai.example.memory.recall",
+                memory_observe_provider_id="ai.example.memory.observe",
+                memory_scope_id="default",
+                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                command_origin="local.cli",
+            ).preset
+            content = b"exact accepted image bytes"
+            imported = import_artifact(
+                home=service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+                content=content,
+                display_name="photograph.png",
+                media_type="image/png",
+                command_origin="local.cli",
+                actor_id="local.node.operator",
+            )
+            created = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-worker-create",
+            )
+            prior = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                model_id=None,
+                text_blocks=("Prior request",),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-worker-prior",
+            ).turn
+            prior_generation_id = new_worker_generation_id()
+            prior_claimed = service.claim_next_turn(
+                generation_id=prior_generation_id,
+            )
+            self.assertIsNotNone(prior_claimed)
+            assert prior_claimed is not None
+            prior_history = service.read_bounded_conversation_history(
+                claimed=prior_claimed,
+                generation_id=prior_generation_id,
+                authority_revalidator=lambda _grants: None,
+            )
+            prior_fixture = begin_canonical_agent_run(
+                app_home=service.app_home,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key=f"agent-session-turn-{prior.turn_id}",
+                agent_provider_id=prior_claimed.selection.agent_provider_id,
+                model_provider_id=prior_claimed.selection.model_provider_id,
+                model_id=prior_claimed.selection.model_id,
+                execution_profile=prior_claimed.execution_profile,
+                request_payload={
+                    "schema_version": 1,
+                    "goal": [{"type": "text", "text": "Prior request"}],
+                },
+            )
+            prior_result = finish_canonical_agent_run(
+                prior_fixture,
+                outcome="completed",
+            )
+            service.complete_turn(
+                claimed=prior_claimed,
+                generation_id=prior_generation_id,
+                response_payload={
+                    "schema_version": 1,
+                    "job_id": prior_result.lifecycle.job_id,
+                    "run_id": prior_result.lifecycle.run_id,
+                    "move_id": prior_result.lifecycle.move_id,
+                    "output": [{"type": "text", "text": "Prior answer"}],
+                    "artifacts": [],
+                },
+                agent_run_invocation_id=prior_result.invocation_id,
+                model_invocation_terminal_event_id=prior_result.model_terminal_event_id,
+                model_input_message_ids=tuple(
+                    message.message_id for message in prior_history.messages
+                ),
+                agent_run_authority_scope=AUTHORITY_SCOPE,
+            )
+            submitted = service.submit_turn(
+                session_id=created.session.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                sequential_preset_id=sequential.preset_id,
+                sequential_preset_revision=sequential.revision,
+                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                web_presenter_preacceptance=lambda: None,
+                model_id=None,
+                text_blocks=("Thanks.",),
+                attachments=(
+                    AgentSessionTurnAttachment(
+                        position=1,
+                        artifact_id=imported.artifact_id,
+                        artifact_version_id=imported.version_id,
+                        content_object_id=imported.content_object_id,
+                        display_name=imported.display_name,
+                        media_type=imported.media_type,
+                        size_bytes=imported.content_size_bytes,
+                    ),
+                ),
+                attachment_egress_confirmed=True,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="sequential-worker-submit",
+            ).turn
+            one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            sequential_runner = _RecordingSequentialRunner()
+            worker = AgentSessionWorker(
+                service=service,
+                command=one_move,
+                sequential_runner=sequential_runner,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(200):
+                        current = service.get_turn(
+                            session_id=submitted.session_id,
+                            turn_id=submitted.turn_id,
+                        )
+                        if current.state == AgentSessionTurnState.FAILED.value:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("sequential turn did not reach its known terminal state")
+                finally:
+                    await worker.stop()
+
+            asyncio.run(exercise())
+            reopened = service.get_turn(
+                session_id=submitted.session_id,
+                turn_id=submitted.turn_id,
+            )
+            self.assertEqual(len(sequential_runner.calls), 1, reopened)
+            call = sequential_runner.calls[0]
+            goal = call["goal_text_blocks"]
+            history = call["conversation_history"]
+            workspace = call["workspace"]
+            materialized_content = (workspace.inputs / "01-photograph.png").read_bytes()
+
+        self.assertEqual(one_move.invocation_count, 0)
+        self.assertEqual(reopened.reason_code, "test_sequential_stop")
+        self.assertEqual(
+            tuple((message.role, message.text_blocks) for message in history.messages),
+            (("user", ("Prior request",)), ("assistant", ("Prior answer",))),
+        )
+        self.assertEqual(
+            goal,
+            ("Thanks.",),
+        )
+        self.assertNotIn(repr(content), repr(goal))
+        self.assertEqual(materialized_content, content)
+
     def test_worker_selects_prior_completed_pairs_and_records_exact_input_lineage(
         self,
     ) -> None:
@@ -841,6 +2602,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     "run_id": first_lifecycle.run_id,
                     "move_id": first_lifecycle.move_id,
                     "output": [{"type": "text", "text": "a" * 6_001}],
+                    "artifacts": [],
                 },
                 agent_run_invocation_id=first_result.invocation_id,
                 model_invocation_terminal_event_id=(first_result.model_terminal_event_id),
@@ -1159,6 +2921,59 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(reopened.turns[0].output_text_blocks, ("durable model output",))
         self.assertEqual(reopened.turns[0].job_id, command.job_id)
 
+    def test_activity_sink_failure_does_not_strand_turns_or_stop_the_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            first = create_and_submit(
+                service,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                suffix="activity-failure-first",
+            )
+            second = create_and_submit(
+                service,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                suffix="activity-failure-second",
+            )
+            command = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            activity_hub = _ThrowingActivityHub()
+            worker = AgentSessionWorker(
+                service=service,
+                command=command,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                activity_hub=activity_hub,
+                poll_seconds=0.01,
+            )
+
+            async def exercise() -> None:
+                await worker.start()
+                try:
+                    for _ in range(300):
+                        states = tuple(
+                            service.get_turn(
+                                session_id=turn.session_id,
+                                turn_id=turn.turn_id,
+                            ).state
+                            for turn in (first, second)
+                        )
+                        if states == (
+                            AgentSessionTurnState.COMPLETED.value,
+                            AgentSessionTurnState.COMPLETED.value,
+                        ):
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("activity sink failure stranded a durable conversation turn")
+                finally:
+                    await worker.stop()
+
+            asyncio.run(exercise())
+
+        self.assertEqual(command.invocation_count, 2)
+        self.assertGreaterEqual(activity_hub.sink_calls, 4)
+        self.assertGreaterEqual(activity_hub.delivery_attempts, 4)
+
     def test_worker_persists_safe_specific_agent_run_failure_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
@@ -1356,6 +3171,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                         "run_id": unrelated_lifecycle.run_id,
                         "move_id": unrelated_lifecycle.move_id,
                         "output": [{"type": "text", "text": "unrelated output"}],
+                        "artifacts": [],
                     },
                     agent_run_invocation_id=unrelated.invocation_id,
                     model_invocation_terminal_event_id=(unrelated.model_terminal_event_id),
@@ -1456,6 +3272,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             "run_id": lifecycle.run_id,
                             "move_id": lifecycle.move_id,
                             "output": [{"type": "text", "text": "must not commit"}],
+                            "artifacts": [],
                         },
                         agent_run_invocation_id=result.invocation_id,
                         model_invocation_terminal_event_id=terminal_event_id,
@@ -1646,6 +3463,7 @@ def _completed_turn_and_claimed_successor(
             "run_id": lifecycle.run_id,
             "move_id": lifecycle.move_id,
             "output": [{"type": "text", "text": "Completed answer"}],
+            "artifacts": [],
         },
         agent_run_invocation_id=result.invocation_id,
         model_invocation_terminal_event_id=result.model_terminal_event_id,
@@ -1846,6 +3664,7 @@ class _SuccessfulAgentRunCommand:
                 "run_id": lifecycle.run_id,
                 "move_id": lifecycle.move_id,
                 "output": [{"type": "text", "text": "durable model output"}],
+                "artifacts": [],
             }
             if self.result_state == "completed"
             else None
@@ -1878,6 +3697,196 @@ class _SuccessfulAgentRunCommand:
             trace_event_sequence=result.outer_trace_event_sequence,
             model_invocation_terminal_event_id=result.model_terminal_event_id,
             model_input_message_ids=tuple(message.message_id for message in history.messages),
+        )
+
+
+class _ThrowingActivityHub:
+    def __init__(self) -> None:
+        self.sink_calls = 0
+        self.delivery_attempts = 0
+
+    def sink_for(self, **_kwargs):
+        self.sink_calls += 1
+
+        def fail(_kind, _payload) -> None:
+            self.delivery_attempts += 1
+            raise MemoryError("transient activity sink unavailable")
+
+        return fail
+
+
+class _RecordingSequentialRunner:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def revalidate_conversation_history_authority(self, **_kwargs) -> None:
+        return None
+
+    def invoke(self, **kwargs) -> AgentSessionSequentialRunResult:
+        self.calls.append(dict(kwargs))
+        return AgentSessionSequentialRunResult(
+            state="failed",
+            reason_code="test_sequential_stop",
+        )
+
+
+class _ExpiredComputerApprovalSequentialRunner:
+    def __init__(self) -> None:
+        self.invocation_count = 0
+
+    def revalidate_conversation_history_authority(self, **_kwargs) -> None:
+        return None
+
+    def invoke(self, **_kwargs) -> AgentSessionSequentialRunResult:
+        self.invocation_count += 1
+        return AgentSessionSequentialRunResult(
+            state="failed",
+            reason_code="computer_operation_approval_expired",
+        )
+
+
+class _PreparationUnavailableSequentialRunner:
+    def __init__(self) -> None:
+        self.invocation_count = 0
+
+    def revalidate_conversation_history_authority(self, **_kwargs) -> None:
+        return None
+
+    def invoke(self, **_kwargs) -> AgentSessionSequentialRunResult:
+        self.invocation_count += 1
+        return AgentSessionSequentialRunResult(
+            state="unavailable",
+            reason_code="sequential_run_preparation_unavailable",
+        )
+
+
+class _UnpublishableSuccessfulSequentialRunner:
+    def __init__(self) -> None:
+        self.invocation_count = 0
+        self.invocation_id = str(uuid.uuid4())
+        self.job_id = str(uuid.uuid4())
+        self.run_id = str(uuid.uuid4())
+
+    def revalidate_conversation_history_authority(self, **_kwargs) -> None:
+        return None
+
+    def invoke(self, **_kwargs) -> AgentSessionSequentialRunResult:
+        self.invocation_count += 1
+        return AgentSessionSequentialRunResult(
+            state="succeeded",
+            reason_code="succeeded",
+            agent_run_invocation_id=self.invocation_id,
+            response_payload={
+                "schema_id": "agent.run.sequential.response.v1",
+                "schema_version": 1,
+                "job_id": self.job_id,
+                "run_id": self.run_id,
+                "move_count": 0,
+                "final_move_id": None,
+                "output": [{"type": "text", "text": "Hello."}],
+            },
+        )
+
+
+class _PublishableSuccessfulSequentialRunner:
+    def __init__(self, *, job_id: str, run_id: str, move_id: str) -> None:
+        self.invocation_count = 0
+        self.invocation_id = str(uuid.uuid4())
+        self.job_id = job_id
+        self.run_id = run_id
+        self.move_id = move_id
+
+    def revalidate_conversation_history_authority(self, **_kwargs) -> None:
+        return None
+
+    def invoke(self, **_kwargs) -> AgentSessionSequentialRunResult:
+        self.invocation_count += 1
+        return AgentSessionSequentialRunResult(
+            state="succeeded",
+            reason_code="succeeded",
+            agent_run_invocation_id=self.invocation_id,
+            job_id=self.job_id,
+            run_id=self.run_id,
+            response_payload={
+                "schema_id": "agent.run.sequential.response.v1",
+                "schema_version": 1,
+                "job_id": self.job_id,
+                "run_id": self.run_id,
+                "move_count": 1,
+                "final_move_id": self.move_id,
+                "output": [{"type": "text", "text": "Hello."}],
+            },
+        )
+
+
+class _ConflictingArtifactSuccessfulSequentialRunner:
+    def __init__(
+        self,
+        *,
+        conflict_kind: str,
+        job_id: str,
+        run_id: str,
+        move_id: str,
+    ) -> None:
+        if conflict_kind not in {"duplicate_name", "combined_count"}:
+            raise ValueError("invalid artifact conflict fixture")
+        self.conflict_kind = conflict_kind
+        self.invocation_count = 0
+        self.invocation_id = str(uuid.uuid4())
+        self.job_id = job_id
+        self.run_id = run_id
+        self.move_id = move_id
+
+    def revalidate_conversation_history_authority(self, **_kwargs) -> None:
+        return None
+
+    def invoke(self, **kwargs) -> AgentSessionSequentialRunResult:
+        self.invocation_count += 1
+        workspace = kwargs["workspace"]
+        if type(workspace) is not AgentSessionOperationWorkspace:
+            raise AssertionError("exact operation workspace was not provided")
+        if self.conflict_kind == "duplicate_name":
+            (workspace.outputs / "generated.png").write_bytes(b"workspace")
+            generated = AgentRunNativeImageArtifactDrafts(
+                (
+                    AgentRunArtifactDraft(
+                        1,
+                        "generated.png",
+                        "image/png",
+                        b"\x89PNG\r\n\x1a\nnative",
+                    ),
+                )
+            )
+        else:
+            for ordinal in range(1, 4):
+                (workspace.outputs / f"workspace-{ordinal}.txt").write_bytes(b"workspace")
+            generated = AgentRunNativeImageArtifactDrafts(
+                tuple(
+                    AgentRunArtifactDraft(
+                        ordinal,
+                        f"generated-{ordinal}.png",
+                        "image/png",
+                        b"\x89PNG\r\n\x1a\nnative",
+                    )
+                    for ordinal in range(1, 3)
+                )
+            )
+        return AgentSessionSequentialRunResult(
+            state="succeeded",
+            reason_code="succeeded",
+            agent_run_invocation_id=self.invocation_id,
+            job_id=self.job_id,
+            run_id=self.run_id,
+            response_payload={
+                "schema_id": "agent.run.sequential.response.v1",
+                "schema_version": 1,
+                "job_id": self.job_id,
+                "run_id": self.run_id,
+                "move_count": 1,
+                "final_move_id": self.move_id,
+                "output": [{"type": "text", "text": "Done."}],
+            },
+            generated_artifacts=generated,
         )
 
 

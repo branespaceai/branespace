@@ -68,6 +68,7 @@ def _model_identity(
         model_authority_scope_digest=child.authority_scope.digest,
         memory_mode=binding["memory_mode"],
         worker_generation_id=prepared.worker.worker_generation_id,
+        execution_profile=binding["execution_profile"],
     )
 
 

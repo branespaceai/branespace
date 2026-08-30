@@ -1,5 +1,5 @@
 .ui-alert {
-  --ui-alert-accent: var(--shell-focus, #1d5fd1);
+  --ui-alert-accent: var(--shell-focus);
   --ui-alert-bg: color-mix(in srgb, var(--ui-alert-accent) 9%, transparent);
   --ui-alert-border: color-mix(in srgb, var(--ui-alert-accent) 28%, transparent);
   display: flex;
@@ -10,22 +10,22 @@
   padding: 9px 10px;
   border: 1px solid var(--ui-alert-border);
   border-radius: 9px;
-  color: var(--system-text, var(--shell-text, #eef9fa));
+  color: var(--system-text, var(--shell-text));
   background: var(--ui-alert-bg);
   font-size: 0.74rem;
   line-height: 1.45;
 }
 
 .ui-alert--success {
-  --ui-alert-accent: var(--system-green, var(--shell-pass, #147d4f));
+  --ui-alert-accent: var(--system-green, var(--shell-pass));
 }
 
 .ui-alert--warning {
-  --ui-alert-accent: var(--system-amber, var(--shell-warn, #9a5b00));
+  --ui-alert-accent: var(--system-amber, var(--shell-warn));
 }
 
 .ui-alert--error {
-  --ui-alert-accent: var(--system-red, var(--shell-fail, #b42318));
+  --ui-alert-accent: var(--system-red, var(--shell-fail));
 }
 
 .ui-alert__icon {
@@ -65,7 +65,7 @@
   min-width: 0;
   color: color-mix(
     in srgb,
-    var(--system-text, var(--shell-text, #eef9fa)) 78%,
+    var(--system-text, var(--shell-text)) 78%,
     var(--ui-alert-accent) 22%
   );
   overflow-wrap: anywhere;
@@ -115,6 +115,170 @@
   background: var(--shell-control-hover);
 }
 
+.ui-loading-indicator {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--shell-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.ui-loading-indicator[hidden] {
+  display: none;
+}
+
+.ui-loading-indicator__graphic {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.ui-loading-indicator__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ui-loading-indicator--circular .ui-loading-indicator__graphic {
+  width: 18px;
+  height: 18px;
+  border: 2px solid color-mix(in srgb, var(--shell-accent) 22%, var(--shell-border));
+  border-top-color: var(--shell-accent);
+  border-radius: 50%;
+  animation: ui-loading-indicator-spin 720ms linear infinite;
+}
+
+.ui-loading-indicator--circular .ui-loading-indicator__bar {
+  display: none;
+}
+
+.ui-loading-indicator--linear {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: 6px;
+}
+
+.ui-loading-indicator--linear .ui-loading-indicator__label {
+  order: -1;
+}
+
+.ui-loading-indicator--linear .ui-loading-indicator__graphic {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--shell-accent) 16%, var(--shell-border));
+}
+
+.ui-loading-indicator--linear .ui-loading-indicator__bar {
+  position: absolute;
+  inset: 0 auto 0 -36%;
+  width: 36%;
+  border-radius: inherit;
+  background: var(--shell-accent);
+  animation: ui-loading-indicator-slide 1.15s ease-in-out infinite;
+}
+
+@keyframes ui-loading-indicator-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ui-loading-indicator-slide {
+  0% {
+    transform: translateX(0);
+  }
+
+  55% {
+    transform: translateX(245%);
+  }
+
+  100% {
+    transform: translateX(380%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-loading-indicator--circular .ui-loading-indicator__graphic {
+    border-right-color: var(--shell-accent);
+    animation: none;
+  }
+
+  .ui-loading-indicator--linear .ui-loading-indicator__bar {
+    inset-inline-start: 0;
+    width: 42%;
+    animation: none;
+    transform: none;
+  }
+}
+
+/* Shared semantic actions. Feature styles may adjust geometry, but the
+ * foreground/background pair always comes from the active Shell theme. */
+.ui-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--shell-border);
+  border-radius: 8px;
+  color: var(--shell-text);
+  background: var(--shell-control-bg);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 750;
+}
+
+.ui-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--shell-accent) 48%, var(--shell-border));
+  background: var(--shell-control-hover);
+}
+
+.ui-action--primary {
+  color: var(--shell-on-accent);
+  border-color: var(--shell-accent);
+  background: var(--shell-accent);
+}
+
+.ui-action--primary:hover:not(:disabled) {
+  color: var(--shell-on-accent);
+  border-color: var(--shell-accent);
+  background: var(--shell-accent);
+  filter: brightness(1.06);
+}
+
+.ui-action--danger {
+  color: var(--shell-on-danger);
+  border-color: var(--shell-danger);
+  background: var(--shell-danger);
+}
+
+.ui-action--danger:hover:not(:disabled) {
+  color: var(--shell-on-danger);
+  border-color: var(--shell-danger);
+  background: var(--shell-danger);
+  filter: brightness(1.08);
+}
+
+.ui-action:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--shell-focus), transparent 60%);
+  outline-offset: 2px;
+}
+
+.ui-action:disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
+  box-shadow: none;
+  cursor: not-allowed;
+  filter: none;
+  opacity: 1;
+}
+
 .ui-tooltip-anchor {
   display: inline-flex;
   min-width: 0;
@@ -123,28 +287,25 @@
 .ui-tooltip {
   position: fixed;
   z-index: 10000;
+  box-sizing: border-box;
   width: max-content;
   max-width: min(260px, calc(100vw - 16px));
   padding: 5px 8px;
-  border: 1px solid rgba(138, 199, 216, 0.2);
+  border: 1px solid var(--shell-tooltip-border);
   border-radius: 6px;
-  color: #edf7fa;
-  background: rgba(26, 37, 43, 0.98);
+  color: var(--shell-tooltip-text);
+  background: var(--shell-tooltip-bg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
   font-size: 0.68rem;
   font-weight: 570;
   line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
   opacity: 0;
   pointer-events: none;
   transform: translateY(2px) scale(0.98);
   transform-origin: center bottom;
   transition: opacity 90ms ease, transform 90ms ease;
-}
-
-.ui-tooltip[data-theme="light"] {
-  border-color: rgba(25, 48, 58, 0.14);
-  color: #f6fbfc;
-  background: rgba(34, 43, 48, 0.96);
 }
 
 .ui-tooltip[data-placement="bottom"] {
@@ -235,24 +396,15 @@
   z-index: 10020;
   top: auto;
   right: auto;
-  color: #edf7fa;
-  border-color: rgba(103, 232, 249, 0.24);
-  background: rgba(10, 23, 31, 0.985);
+  color: var(--shell-menu-text);
+  border-color: var(--shell-menu-border);
+  background: var(--shell-menu-bg);
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.5);
 }
 
-.ui-popover-menu__panel[data-theme="light"] {
-  color: #182b34;
-  border-color: rgba(42, 91, 109, 0.22);
-  background: rgba(252, 254, 255, 0.995);
-  box-shadow: 0 18px 44px rgba(35, 62, 75, 0.22);
-}
-
 .ui-popover-menu__panel[data-theme="windows98"] {
-  color: #000000;
   border: 2px outset #ffffff;
   border-radius: 0;
-  background: #c0c0c0;
   box-shadow: 2px 2px 0 #000000;
 }
 
@@ -272,18 +424,8 @@
 
 .entity-card-menu__panel > button:hover:not(:disabled),
 .entity-card-menu__panel > button:focus-visible {
-  background: color-mix(in srgb, var(--shell-accent) 8%, transparent);
-}
-
-.ui-popover-menu__panel[data-theme="light"] > button:hover:not(:disabled),
-.ui-popover-menu__panel[data-theme="light"] > button:focus-visible {
-  background: rgba(23, 127, 145, 0.1);
-}
-
-.ui-popover-menu__panel[data-theme="windows98"] > button:hover:not(:disabled),
-.ui-popover-menu__panel[data-theme="windows98"] > button:focus-visible {
-  color: #ffffff;
-  background: #000080;
+  color: var(--shell-menu-hover-text);
+  background: var(--shell-menu-hover-bg);
 }
 
 .entity-card-menu__panel > button:disabled {
@@ -296,32 +438,16 @@
 .entity-card-menu__divider {
   height: 1px;
   margin: 6px 2px;
-  background: var(--system-border, var(--shell-border));
-}
-
-.ui-popover-menu__panel[data-theme="light"] .entity-card-menu__divider {
-  background: rgba(48, 80, 96, 0.18);
-}
-
-.ui-popover-menu__panel[data-theme="windows98"] .entity-card-menu__divider {
-  background: #808080;
+  background: var(--shell-menu-border);
 }
 
 .entity-card-menu__heading {
   margin: 3px 7px 7px;
-  color: var(--system-muted, var(--shell-muted));
+  color: var(--shell-menu-muted);
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-}
-
-.ui-popover-menu__panel[data-theme="light"] .entity-card-menu__heading {
-  color: #5f7481;
-}
-
-.ui-popover-menu__panel[data-theme="windows98"] .entity-card-menu__heading {
-  color: #333333;
 }
 
 .system-search {

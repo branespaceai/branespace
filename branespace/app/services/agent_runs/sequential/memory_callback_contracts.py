@@ -15,6 +15,10 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
 from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_move_metadata_payload,
 )
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
+)
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     parse_memory_operation_intent_payload,
     parse_memory_operation_outcome_payload,
@@ -29,7 +33,7 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.ports.transactions import TransactionScope
 
-SEQUENTIAL_AGENT_EXECUTION_PROFILE = "agent.run.sequential.trusted_host.v1"
+SEQUENTIAL_AGENT_EXECUTION_PROFILE = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
 SEQUENTIAL_MEMORY_RECALL_MOVE_METADATA_SCHEMA_ID = "agent.run.sequential.move_metadata.v1"
 SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE = "core.move.attempted_memory_recall"
 SEQUENTIAL_MEMORY_RECALL_RESULT_SCHEMA_ID = "agent.run.sequential.memory_recall_result.v1"
@@ -81,6 +85,7 @@ class SequentialMemoryRecallIdentity:
     memory_plugin_id: str
     memory_binding_digest: str
     memory_authority_scope_digest: str
+    execution_profile: str = SEQUENTIAL_AGENT_EXECUTION_PROFILE
 
     def __post_init__(self) -> None:
         _require_uuid("invocation_id", self.invocation_id)
@@ -107,6 +112,8 @@ class SequentialMemoryRecallIdentity:
             "memory_authority_scope_digest",
             self.memory_authority_scope_digest,
         )
+        if self.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+            raise ValueError("execution_profile is not a supported sequential profile.")
 
     def move_metadata(self) -> Mapping[str, Any]:
         return validate_agent_run_sequential_move_metadata_payload(
@@ -116,7 +123,7 @@ class SequentialMemoryRecallIdentity:
                 "invocation_id": self.invocation_id,
                 "agent_provider_id": self.agent_provider_id,
                 "agent_provider_plugin_id": self.agent_provider_plugin_id,
-                "execution_profile": SEQUENTIAL_AGENT_EXECUTION_PROFILE,
+                "execution_profile": self.execution_profile,
                 "binding_digest": self.binding_digest,
                 "authority_scope_schema_id": self.authority_scope_schema_id,
                 "authority_scope_digest": self.authority_scope_digest,

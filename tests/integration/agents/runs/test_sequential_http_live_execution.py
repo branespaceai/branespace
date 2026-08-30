@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from threading import Event, Thread
@@ -11,6 +13,9 @@ from branespace.app.services.agent_runs.sequential.cancellation import (
 )
 from branespace.app.services.agent_runs.sequential.foreground_execution import (
     _execute_consumed_sequential_agent_run_foreground,
+)
+from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
 )
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     SequentialHttpCancellationCommand,
@@ -41,8 +46,16 @@ from branespace.app.services.agent_runs.sequential.live_cancellation import (
 from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
     SequentialWebComputerOperationApprovalPresenter,
 )
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunArtifactDraft,
+    AgentRunNativeImageArtifactDrafts,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
@@ -352,6 +365,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             verified_authority_scope=alias_scope,
             computer_process_gates=ComputerExecutionProcessGates(),
             metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
+            generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
         )
         with (
             patch(
@@ -399,6 +413,86 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         self.assertEqual(preflight.authority_scope, alias_scope)
         self.assertTrue(slot.closed)
 
+    def test_executor_hands_success_artifacts_outside_the_exact_http_wire_result(self) -> None:
+        identity = _identity()
+        result = _successful_start_result()
+        slot = _Slot()
+        handoff = SequentialGeneratedArtifactHandoff()
+        draft = AgentRunArtifactDraft(
+            position=1,
+            display_name="generated.png",
+            media_type="image/png",
+            content=b"\x89PNG\r\n\x1a\nexact image bytes",
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            app_home = ensure_home(Path(temporary) / ".branespace")
+            workspace = AgentSessionOperationWorkspace.prepare(
+                home=app_home,
+                turn_id=_id(15),
+                attachments=(),
+            )
+            handoff.expect(
+                invocation_id=identity.invocation_id,
+                operation_workspace=workspace,
+            )
+
+            def execute(**kwargs):
+                self.assertIs(kwargs["output_workspace"], workspace)
+                return SimpleNamespace(
+                    job_id=identity.job_id,
+                    run_id=identity.run_id,
+                    generated_artifacts=AgentRunNativeImageArtifactDrafts((draft,)),
+                )
+
+            executor = ProductionSequentialHttpConsumedRunExecutor(
+                app_home=app_home,
+                verified_authority_scope=f"app_home:{app_home}",
+                computer_process_gates=ComputerExecutionProcessGates(),
+                metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
+                generated_artifact_handoff=handoff,
+            )
+            with (
+                patch(
+                    "branespace.app.services.agent_runs.sequential.http_live_execution."
+                    "_open_sequential_http_live_execution_slot",
+                    return_value=slot,
+                ),
+                patch(
+                    "branespace.app.services.agent_runs.sequential.http_live_execution."
+                    "connect_existing_database",
+                    return_value=_Connection(),
+                ),
+                patch(
+                    "branespace.app.services.agent_runs.sequential.http_live_execution."
+                    "_execute_consumed_sequential_agent_run_foreground",
+                    side_effect=execute,
+                ),
+                patch(
+                    "branespace.app.services.agent_runs.sequential.http_live_execution."
+                    "project_sequential_execution_start_result",
+                    return_value=result,
+                ),
+            ):
+                actual = executor.execute_consumed_run(
+                    identity=identity,
+                    live_custody=object.__new__(SequentialRunConsumedLiveCustody),
+                    live_control=object.__new__(SequentialHttpLiveControlPublication),
+                )
+
+            wire_payload = actual.to_payload()
+            self.assertEqual(len(wire_payload), 14)
+            self.assertNotIn("artifacts", wire_payload)
+            self.assertNotIn("generated.png", json.dumps(wire_payload))
+            self.assertEqual(
+                handoff.claim_proven_success(
+                    invocation_id=identity.invocation_id,
+                    job_id=identity.job_id,
+                    run_id=identity.run_id,
+                ),
+                (draft,),
+            )
+        self.assertTrue(slot.closed)
+
     def test_executor_identity_drift_closes_presenter_slot_and_settlement(self) -> None:
         identity = _identity()
         slot = _Slot()
@@ -429,6 +523,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             verified_authority_scope=("app_home:/private/tmp/brane-http-live-test"),
             computer_process_gates=ComputerExecutionProcessGates(),
             metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
+            generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
         )
         with (
             patch(
@@ -560,6 +655,36 @@ def _start_result(
             "duplicate_state": None,
             "resource_quarantined": False,
             "response": None,
+            "observation_lane_state": "disabled",
+        },
+        command_namespace=AgentRunSequentialCommandNamespace.START,
+    )
+
+
+def _successful_start_result() -> AgentRunSequentialCommandResult:
+    return parse_agent_run_sequential_command_result(
+        {
+            "schema_id": AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
+            "schema_version": AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
+            "state": "succeeded",
+            "lifecycle_present": True,
+            "challenge_id": _id(1),
+            "invocation_id": _id(2),
+            "job_id": _id(3),
+            "run_id": _id(4),
+            "delegation_id": _id(5),
+            "reason_code": None,
+            "duplicate_state": None,
+            "resource_quarantined": False,
+            "response": {
+                "schema_id": "agent.run.sequential.response.v1",
+                "schema_version": 1,
+                "job_id": _id(3),
+                "run_id": _id(4),
+                "move_count": 1,
+                "final_move_id": _id(8),
+                "output": [{"type": "text", "text": "Done."}],
+            },
             "observation_lane_state": "disabled",
         },
         command_namespace=AgentRunSequentialCommandNamespace.START,

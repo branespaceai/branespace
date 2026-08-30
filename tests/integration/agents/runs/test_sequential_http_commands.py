@@ -106,6 +106,7 @@ class _Manager:
         )
         self.start_preflight_calls = 0
         self.start_calls = 0
+        self.start_activity_sink = None
         self.cancellation_preflight_calls = 0
         self.cancellation_calls = 0
         self.cancellation_signal_calls = 0
@@ -128,9 +129,10 @@ class _Manager:
             verified_authority_scope=verified_authority_scope,
         )
 
-    def start_run(self, *, preflight, reservation):
+    def start_run(self, *, preflight, reservation, activity_sink=None):
         del preflight, reservation
         self.start_calls += 1
+        self.start_activity_sink = activity_sink
         if self.start_error is not None:
             raise self.start_error
         return self.start_result
@@ -655,6 +657,26 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
                 self.assertIs(row.state, row_state)
                 self.assertEqual(result.response is not None, state == "succeeded")
                 self.assertEqual(manager.start_calls, 1)
+
+    def test_fresh_start_forwards_only_the_process_local_activity_sink(self) -> None:
+        _, manager, _, _, coordinator = self._harness()
+        emitted = []
+
+        def activity_sink(kind, payload) -> None:
+            emitted.append((kind, dict(payload)))
+
+        result = coordinator.start(
+            command=self.start_command,
+            verified_authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="fresh-start-with-activity",
+            activity_sink=activity_sink,
+        )
+
+        self.assertIs(result.state, AgentRunSequentialCommandResultState.FAILED)
+        self.assertEqual(emitted, [])
+        assert manager.start_activity_sink is not None
+        manager.start_activity_sink.emit("status", {"message": "forwarded"})
+        self.assertEqual(emitted, [("status", {"message": "forwarded"})])
 
     def test_fresh_cancellation_disposition_table_is_exact(self) -> None:
         cases = {

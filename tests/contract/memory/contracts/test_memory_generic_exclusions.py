@@ -37,6 +37,10 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.memory.memory_management import (
+    MEMORY_ITEM_FORGET_CAPABILITY_NAME,
+    MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
@@ -48,6 +52,8 @@ TYPED_CAPABILITY_NAMES = (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
+    MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
+    MEMORY_ITEM_FORGET_CAPABILITY_NAME,
 )
 OTHER_CAPABILITY_NAME = "fixture.echo"
 CALLER_PLUGIN_ID = "ai.example.caller"

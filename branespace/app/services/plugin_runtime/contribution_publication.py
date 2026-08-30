@@ -492,12 +492,16 @@ def sequential_worker_facet_validation_failures_for(
             and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
         }
 
-        facets_by_provider_id: dict[str, list[AgentRunSequentialWorkerRuntimeFacet]] = {}
+        facets_by_handler_key: dict[
+            tuple[str, str], list[AgentRunSequentialWorkerRuntimeFacet]
+        ] = {}
         for facet in contribution.agent_run_sequential_worker_facets:
             if type(facet) is not AgentRunSequentialWorkerRuntimeFacet:
                 failures.setdefault(plugin_id, "sequential agent worker facet is malformed")
                 continue
-            facets_by_provider_id.setdefault(facet.provider_id, []).append(facet)
+            facets_by_handler_key.setdefault(
+                (facet.provider_id, facet.runtime_requirement.execution_profile), []
+            ).append(facet)
             matching = agent_providers_by_id.get(facet.provider_id, ())
             if len(matching) != 1 or facet.provider != matching[0]:
                 failures.setdefault(
@@ -515,11 +519,12 @@ def sequential_worker_facet_validation_failures_for(
                     plugin_id,
                     "sequential agent worker provider cannot publish an in-process handler",
                 )
-        for provider_id, facets in facets_by_provider_id.items():
+        for (provider_id, execution_profile), facets in facets_by_handler_key.items():
             if provider_id not in agent_providers_by_id or len(facets) != 1:
                 failures.setdefault(
                     plugin_id,
-                    f"sequential agent worker facet must match one unique provider: {provider_id}.",
+                    "sequential agent worker facet must match one unique provider and "
+                    f"execution profile: {provider_id} / {execution_profile}.",
                 )
     return failures
 

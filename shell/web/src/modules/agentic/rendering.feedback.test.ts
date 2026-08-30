@@ -1,7 +1,20 @@
 import { afterEach, describe, expect, test } from "vitest";
 
-import type { AgentSessionView } from "../../contracts/agentic";
-import { renderAgentSession, renderNotice } from "./rendering";
+import type {
+  AgentSessionView,
+  ModelOnlyCompositionPreset,
+  ModelOnlyRunAuthority,
+} from "../../contracts/agentic";
+import { ApiClientError } from "../../bridge/apiClient";
+import {
+  authorityInspectionRequiresProfileRepair,
+  queryError,
+  renderAgentSession,
+  renderAuthority,
+  renderAuthorityError,
+  renderAuthorityProfileRepairRequired,
+  renderNotice,
+} from "./rendering";
 import { buildWorkspace } from "./view";
 
 describe("agentic conversation feedback", () => {
@@ -19,16 +32,107 @@ describe("agentic conversation feedback", () => {
     renderNotice(
       target,
       "The acceptance response was uncertain. Core will be reread.",
-      "error",
+      "warning",
     );
 
     const alert = target.querySelector<HTMLElement>(".agentic-notice");
     expect(section.hidden).toBe(false);
     expect(section.classList.contains("agentic-result-card--notice")).toBe(true);
-    expect(alert?.getAttribute("role")).toBe("alert");
-    expect(alert?.getAttribute("aria-live")).toBe("assertive");
+    expect(alert?.classList.contains("agentic-notice--warning")).toBe(true);
+    expect(alert?.getAttribute("role")).toBe("status");
+    expect(alert?.getAttribute("aria-live")).toBe("polite");
     expect(alert?.querySelector(".agentic-notice__icon")?.textContent).toBe("!");
     expect(alert?.textContent).toContain("Core will be reread");
+  });
+
+  test("renders the two bound Memory grants as independently revocable egress", () => {
+    const elements = buildWorkspace("memory-authority");
+    document.body.append(elements.root);
+    renderAuthority(elements, modelPreset(), memoryToolAuthority());
+
+    expect(elements.egress.textContent).toContain("bounded Memory processing");
+    expect(
+      Array.from(
+        elements.authorityGrantList.querySelectorAll<HTMLButtonElement>(
+          "button[data-authority-grant-kind]",
+        ),
+      ).map((button) => [button.dataset.authorityGrantKind, button.textContent]),
+    ).toEqual([
+      ["conversation_history", "Revoke Conversation context"],
+      ["memory_retention", "Revoke Memory retention"],
+      ["memory_embedding", "Revoke Memory embedding"],
+      ["image_generation", "Revoke Image generation"],
+      ["web_search", "Revoke Web search"],
+    ]);
+  });
+
+  test("distinguishes a rejected exact profile from an authority projection outage", () => {
+    const elements = buildWorkspace("authority-inspection-failure");
+    document.body.append(elements.root);
+
+    expect(
+      authorityInspectionRequiresProfileRepair(
+        new ApiClientError("rejected", "http", 422),
+      ),
+    ).toBe(true);
+    expect(
+      authorityInspectionRequiresProfileRepair(
+        new ApiClientError("unavailable", "http", 503),
+      ),
+    ).toBe(false);
+
+    renderAuthorityProfileRepairRequired(elements);
+
+    expect(elements.runDetailsSummary.textContent).toBe(
+      "Run profile repair required",
+    );
+    expect(elements.authorityHeading.textContent).toBe(
+      "Run profile needs repair",
+    );
+    expect(elements.authorityStatus.textContent).toContain(
+      "current plugin and runtime bindings",
+    );
+    expect(elements.authorityGuidance.textContent).toContain(
+      "System → Onboarding Wizard",
+    );
+    expect(elements.authorityGuidance.textContent).toContain(
+      "apply the current setup",
+    );
+    expect(elements.authorityGuidance.textContent).not.toContain(
+      "Core could not inspect authorization",
+    );
+    expect(elements.authorize.hidden).toBe(true);
+    expect(elements.revoke.hidden).toBe(true);
+
+    renderAuthorityError(
+      elements,
+      "The Core projection is unavailable or invalid.",
+    );
+
+    expect(elements.runDetailsSummary.textContent).toBe(
+      "Authorization unavailable",
+    );
+    expect(elements.authorityGuidance.textContent).toContain(
+      "Core could not inspect authorization",
+    );
+  });
+
+  test("gives bounded recovery guidance when Core is unavailable", () => {
+    const expected =
+      "Core is unavailable or restarting. Start or restart Core, then open the fresh trusted Shell URL it prints.";
+    const unavailableErrors = [
+      new ApiClientError("private network detail", "network"),
+      new ApiClientError("private proxy detail", "http", 502),
+      new ApiClientError("private service detail", "http", 503),
+      new ApiClientError("private gateway detail", "http", 504),
+    ];
+
+    for (const error of unavailableErrors) {
+      expect(queryError(error)).toBe(expected);
+    }
+    expect(queryError(new ApiClientError("other failure", "http", 500))).toBe(
+      "The Core projection is unavailable or invalid.",
+    );
   });
 
   test("renders a durable failed turn as a non-live historical error note", () => {
@@ -72,6 +176,8 @@ describe("agentic conversation feedback", () => {
           outputMessageId: null,
           outputTextBlocks: [],
           outputContentError: null,
+          outputArtifacts: [],
+          outputArtifactsError: null,
           agentRunInvocationId: "44444444-4444-4444-8444-444444444444",
           jobId: "55555555-5555-4555-8555-555555555555",
           runId: "66666666-6666-4666-8666-666666666666",
@@ -123,5 +229,139 @@ describe("agentic conversation feedback", () => {
     );
     expect(generic?.textContent).not.toContain("req_secret_123");
     expect(generic?.textContent).not.toContain("503");
+
+    renderAgentSession(elements, {
+      ...session,
+      turns: [
+        {
+          ...session.turns[0]!,
+          reasonCode: "computer_operation_approval_expired",
+          reason: "The sequential Agent Run did not complete this turn.",
+          providerFailureCode: null,
+          moveId: null,
+        },
+      ],
+    });
+    const expiredApproval = elements.history.querySelector<HTMLElement>(
+      ".agentic-session-message--assistant .agentic-notice--error",
+    );
+    expect(expiredApproval?.textContent).toContain(
+      "approval request expired before this computer operation started",
+    );
+    expect(expiredApproval?.textContent).toContain("operation did not run");
+    expect(expiredApproval?.textContent).not.toContain(
+      "The sequential Agent Run did not complete this turn",
+    );
   });
 });
+
+function modelPreset(): ModelOnlyCompositionPreset {
+  return {
+    presetId: `preset_${"a".repeat(32)}`,
+    displayName: "OpenAI inference — gpt-5.6",
+    agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+    agentProviderPluginId: "ai.branespace.core.agentic_engine",
+    modelProviderId: "ai.branespace.provider.openai.inference",
+    modelProviderPluginId: "ai.branespace.provider.openai",
+    modelId: "gpt-5.6",
+    revision: `rev_${"b".repeat(32)}`,
+    availability: "available",
+    availabilityReason: null,
+  };
+}
+
+function memoryToolAuthority(): ModelOnlyRunAuthority {
+  const grant = (
+    kind:
+      | "leaf_model"
+      | "conversation_history"
+      | "memory_retention"
+      | "memory_embedding"
+      | "image_generation"
+      | "web_search",
+    callerPluginId: string,
+    capabilityName:
+      | "model.infer"
+      | "model.embed"
+      | "image.generate"
+      | "web.search",
+    authorityScopeSchemaId:
+      | "model.infer.authority_scope.v1"
+      | "model.embed.authority_scope.v1"
+      | "agent.run.conversation_context_egress_authority_scope.v2"
+      | "image.generate.authority_scope.v1"
+      | "web.search.authority_scope.v1",
+  ) => ({
+    kind,
+    state: "active" as const,
+    authorityScopeSchemaId,
+    authorityScopeDigest: `sha256:${kind.charCodeAt(0).toString(16).repeat(64).slice(0, 64)}`,
+    callerPluginId,
+    capabilityName,
+    riskClass: "high" as const,
+    providerId: `ai.branespace.provider.${kind}`,
+    providerPluginId: "ai.branespace.provider.openai",
+    modelId: "gpt-5.6",
+    providerClass: "cloud_api",
+    dataEgressClass: "external_provider",
+    connectionTypeId: "ai.branespace.provider.openai.connection.account",
+  });
+  const agentPlugin = "ai.branespace.core.agentic_engine";
+  const memoryPlugin = "ai.branespace.memory";
+  return {
+    operation: "inspect",
+    state: "active",
+    reason: "all grants active",
+    agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+    agentProviderPluginId: agentPlugin,
+    modelProviderId: "ai.branespace.provider.openai.inference",
+    modelProviderPluginId: "ai.branespace.provider.openai",
+    modelId: "gpt-5.6",
+    providerClass: "cloud_api",
+    dataEgressClass: "external_provider",
+    connectionTypeId: "ai.branespace.provider.openai.connection.account",
+    callerPluginId: agentPlugin,
+    capabilityName: "model.infer",
+    riskClass: "high",
+    executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v2",
+    bindingDigest: `sha256:${"1".repeat(64)}`,
+    requiredGrants: [
+      grant("leaf_model", agentPlugin, "model.infer", "model.infer.authority_scope.v1"),
+      grant(
+        "conversation_history",
+        agentPlugin,
+        "model.infer",
+        "agent.run.conversation_context_egress_authority_scope.v2",
+      ),
+      grant(
+        "memory_retention",
+        memoryPlugin,
+        "model.infer",
+        "model.infer.authority_scope.v1",
+      ),
+      grant(
+        "memory_embedding",
+        memoryPlugin,
+        "model.embed",
+        "model.embed.authority_scope.v1",
+      ),
+      grant(
+        "image_generation",
+        agentPlugin,
+        "image.generate",
+        "image.generate.authority_scope.v1",
+      ),
+      grant(
+        "web_search",
+        agentPlugin,
+        "web.search",
+        "web.search.authority_scope.v1",
+      ),
+    ],
+    conjunctionActive: true,
+    alreadyGranted: false,
+    reactivated: false,
+    grantFound: false,
+    alreadyRevoked: false,
+  };
+}

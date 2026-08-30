@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import unittest
 from dataclasses import replace as dataclass_replace
@@ -16,6 +17,10 @@ from branespace.data_layer.sqlite.agent_run_delegations import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.serialization.json_codec import (
+    decode_json,
+    encode_canonical_json,
+)
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
@@ -23,8 +28,22 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     create_intent_sequential_run_computer_operation,
     sequential_run_computer_operation_request_commitment,
 )
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     reserve_sequential_run_delegation_operation,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
+    SequentialAgentSessionMetadataValidationError,
+    validate_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.extensions.runtime import (
+    JOB_CREATED_EVENT_TYPE,
+    RUNTIME_EVENT_SOURCE,
 )
 from branespace.kernel.ports.computer_executions import (
     ComputerChallengePreparationState,
@@ -50,11 +69,402 @@ from tests.support.computer.execution_sqlite import (
     _uuid,
 )
 
+_RECORDED_PROFILE_TEST_VECTORS = (
+    (
+        "agent.run.sequential.trusted_host.v1",
+        "sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6",
+        "model.infer.v1",
+        "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        "sha256:5e8632ada70a37e51e0fcddaa35fa7674b4f329f25ad332163de9a3c8ed110f1",
+        None,
+    ),
+    (
+        "agent.run.sequential.contextual_trusted_host.v1",
+        "sha256:b8880b2dc5ca8fd8638157dc7bab088c15cd0f673428f470394b7efb0e92a279",
+        "model.infer.contextual.v1",
+        "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+        "sha256:4a81fd84305c561437065f59453651c9a83c023a1941591e6ed14478a8bd7203",
+        None,
+    ),
+    (
+        "agent.run.sequential.conversation_trusted_host.v1",
+        "sha256:6ebd32c39dbda0ae9943390be4f1a8eadb2e388d0b9b11bb79582ac0e735bf33",
+        "model.infer.v1",
+        "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        "sha256:c2324646c570dcb4cea19e631ae324ba22d90f31daecbdb2f97653c3a3a8a6e5",
+        None,
+    ),
+    (
+        "agent.run.sequential.conversation_contextual_trusted_host.v1",
+        "sha256:8a1f8ca6f222b8b10233c25408ea4e7c4bc21520392f46829a42cdcae9030e71",
+        "model.infer.contextual.v1",
+        "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+        "sha256:1b9e8cc7e877e3a13acc9820f45f4b83c95ebc9d436a7337d465cfe388166736",
+        None,
+    ),
+    (
+        "agent.run.sequential.conversation_tools_trusted_host.v2",
+        "sha256:76715e6209aca4b6c4132f6b656fed4abe070503d18232db658e39e6bc6f5a95",
+        "model.infer.v1",
+        "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        "sha256:28331488af1fcbb0675d379f697efa8b25075f45728ab003a862aa5d6b0a2e31",
+        1,
+    ),
+    (
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v2",
+        "sha256:9f7a07d03e644194ac774cbefeeed2cd8243bdc89c659b344af050c2e3881c9d",
+        "model.infer.contextual.v1",
+        "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+        "sha256:6ca4fc86d7c2ba9bd9b33985155b4888b6a270904b2c0ee34e3ebafaf0e3ee4c",
+        1,
+    ),
+    (
+        "agent.run.sequential.conversation_tools_trusted_host.v3",
+        "sha256:bf11d6b8a127ea292282b397fa13f9d5aaf1cd723a03860db92ec199c25798b8",
+        "model.infer.v1",
+        "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        "sha256:72d94c3037a7db3b96c305af94cc047c4daf14c8c975c2037c108d80ddcdd97b",
+        2,
+    ),
+    (
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v3",
+        "sha256:0c26e10f178613d8fa2fb0f187b3d33ae3246ea614e0ec6887cced530f3d2782",
+        "model.infer.contextual.v1",
+        "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+        "sha256:83fc70377022c5059cb5e55bd9fec749a8d65e0acf961e60433bf6c5109d47e1",
+        2,
+    ),
+    (
+        "agent.run.sequential.conversation_tools_trusted_host.v4",
+        "sha256:6678deddf8650658e2be8030a6a8eaae9812f374874b96f5930a3d6e084d02eb",
+        "model.infer.v1",
+        "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        "sha256:847846539a54e38963f7c25f6dc45f3e82e0b4c7370136674aad5dc963471d15",
+        2,
+    ),
+    (
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v4",
+        "sha256:de6d765cc45977e8eb5a8ef00baef8b9c4b8ba42115b94f00e152064d9b84afb",
+        "model.infer.contextual.v1",
+        "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+        "sha256:743d2d886c0c265eacb992486d22dcbcce87d2d42615aecf88128da8775e63b9",
+        2,
+    ),
+    (
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+        "sha256:f2fbd06e444113f12bc998137a10a1236f95dcd9112c4ab84bf3826f32afc0d0",
+        "model.infer.contextual.v1",
+        "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+        "sha256:b8a5c69456a603fe0feb854e8946a1dbef4c1e904a8081b19e32cd2cc34b8531",
+        2,
+    ),
+)
+
 
 class SequentialRunComputerOperationSQLiteIntegrityTests(
     _SequentialRunComputerOperationSQLiteFixture,
     unittest.TestCase,
 ):
+    def test_completed_historical_run_survives_current_contract_digest_drift(
+        self,
+    ) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("a" * 64),
+            identity=910,
+        )
+        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
+        assert job is not None
+
+        with patch(
+            "branespace.kernel.domain.agents.sequential_requirements."
+            "AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST",
+            "sha256:" + ("f" * 64),
+        ):
+            with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+                validate_sequential_agent_run_job_metadata(job.payload)
+            self.assertEqual(
+                validate_recorded_sequential_agent_run_job_metadata(job.payload),
+                job.payload,
+            )
+            self._reopen_database()
+            self.assertNotIn(
+                terminal.payload["physical_resource_lock_id"],
+                self.store.list_quarantining_physical_resource_lock_ids(),
+            )
+
+    def test_recorded_job_parser_retains_exact_v1_through_v4_packages(self) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("b" * 64),
+            identity=920,
+        )
+        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
+        assert job is not None
+
+        for (
+            profile,
+            agent_contract_digest,
+            model_contract_id,
+            model_contract_digest,
+            runtime_requirement_digest,
+            image_version,
+        ) in _RECORDED_PROFILE_TEST_VECTORS:
+            with self.subTest(profile=profile):
+                payload = dict(job.payload)
+                binding = dict(payload["binding"])
+                binding.update(
+                    {
+                        "execution_profile": profile,
+                        "agent_contract_id": profile,
+                        "agent_contract_digest": agent_contract_digest,
+                        "agent_runtime_sidecar_contract_id": profile,
+                        "agent_runtime_sidecar_contract_digest": agent_contract_digest,
+                        "model_contract_id": model_contract_id,
+                        "model_contract_digest": model_contract_digest,
+                        "model_runtime_sidecar_contract_id": model_contract_id,
+                        "model_runtime_sidecar_contract_digest": model_contract_digest,
+                        "runtime_requirement_digest": runtime_requirement_digest,
+                    }
+                )
+                if image_version is None:
+                    del binding["image_generation_binding"]
+                    del binding["web_search_binding"]
+                else:
+                    binding["image_generation_binding"] = _recorded_image_binding(
+                        version=image_version
+                    )
+                    binding["web_search_binding"] = _recorded_web_search_binding()
+                payload["execution_profile"] = profile
+                payload["binding"] = binding
+                payload["binding_digest"] = _recorded_binding_digest(binding)
+
+                self.assertEqual(
+                    validate_recorded_sequential_agent_run_job_metadata(payload),
+                    payload,
+                )
+
+                for primary, sidecar in (
+                    ("agent_contract_digest", "agent_runtime_sidecar_contract_digest"),
+                    ("model_contract_digest", "model_runtime_sidecar_contract_digest"),
+                ):
+                    forged = dict(binding)
+                    forged[primary] = "sha256:" + ("7" * 64)
+                    forged[sidecar] = "sha256:" + ("7" * 64)
+                    self._assert_recorded_binding_rejected(payload, forged)
+
+                forged = dict(binding)
+                forged["runtime_requirement_digest"] = "sha256:" + ("7" * 64)
+                self._assert_recorded_binding_rejected(payload, forged)
+
+                if image_version is not None:
+                    missing = dict(binding)
+                    del missing["image_generation_binding"]
+                    self._assert_recorded_binding_rejected(payload, missing)
+
+                    wrong_schema = dict(binding)
+                    wrong_schema["image_generation_binding"] = _recorded_image_binding(
+                        version=2 if image_version == 1 else 1
+                    )
+                    self._assert_recorded_binding_rejected(payload, wrong_schema)
+
+                    for field_name in ("image_generation_binding", "web_search_binding"):
+                        forged_tool = dict(binding[field_name])
+                        forged_tool["contract_digest"] = "sha256:" + ("7" * 64)
+                        forged_tool["runtime_sidecar_contract_digest"] = "sha256:" + ("7" * 64)
+                        forged = dict(binding)
+                        forged[field_name] = forged_tool
+                        self._assert_recorded_binding_rejected(payload, forged)
+
+    def test_recorded_job_parser_requires_exact_computer_contract_by_platform(self) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("f" * 64),
+            identity=925,
+        )
+        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
+        assert job is not None
+
+        for platform, contract_id, contract_digest in (
+            (
+                "posix",
+                "computer.execute.trusted_host.posix_argv.v1",
+                "sha256:5f3e7cc852e6b57e0b670d3bb3b52aaac0d50364a1ef3c06c7618f07617c267c",
+            ),
+            (
+                "windows",
+                "computer.execute.trusted_host.windows_create_process.v1",
+                "sha256:fe203dd7519ca4a26a861f6bfbe87d69a69d6a602e5afee5e232d135290d531b",
+            ),
+        ):
+            with self.subTest(platform=platform):
+                payload = dict(job.payload)
+                binding = dict(payload["binding"])
+                computer = dict(binding["computer_binding"])
+                computer.update(
+                    {
+                        "platform_family": platform,
+                        "contract_id": contract_id,
+                        "contract_digest": contract_digest,
+                        "runtime_sidecar_contract_id": contract_id,
+                        "runtime_sidecar_contract_digest": contract_digest,
+                    }
+                )
+                binding["computer_binding"] = computer
+                payload["binding"] = binding
+                payload["binding_digest"] = _recorded_binding_digest(binding)
+                self.assertEqual(
+                    validate_recorded_sequential_agent_run_job_metadata(payload),
+                    payload,
+                )
+
+                forged_computer = dict(computer)
+                forged_computer["contract_digest"] = "sha256:" + ("7" * 64)
+                forged_computer["runtime_sidecar_contract_digest"] = "sha256:" + ("7" * 64)
+                forged = dict(binding)
+                forged["computer_binding"] = forged_computer
+                self._assert_recorded_binding_rejected(payload, forged)
+
+    def test_recorded_job_parser_keeps_dynamic_release_pins_syntactic(self) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("9" * 64),
+            identity=927,
+        )
+        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
+        assert job is not None
+        payload = dict(job.payload)
+        binding = dict(payload["binding"])
+        binding.update(
+            {
+                "agent_manifest_digest": "sha256:" + ("1" * 64),
+                "agent_runtime_artifact_revision": "sha256:" + ("2" * 64),
+                "model_manifest_digest": "sha256:" + ("3" * 64),
+                "model_runtime_artifact_revision": "sha256:" + ("4" * 64),
+            }
+        )
+        computer = dict(binding["computer_binding"])
+        computer["activated_manifest_digest"] = "sha256:" + ("5" * 64)
+        computer["runtime_artifact_revision"] = "sha256:" + ("6" * 64)
+        binding["computer_binding"] = computer
+        payload["binding"] = binding
+        payload["binding_digest"] = _recorded_binding_digest(binding)
+
+        self.assertEqual(
+            validate_recorded_sequential_agent_run_job_metadata(payload),
+            payload,
+        )
+
+    def _assert_recorded_binding_rejected(
+        self,
+        payload: dict[str, object],
+        binding: dict[str, object],
+    ) -> None:
+        forged = dict(payload)
+        forged["binding"] = binding
+        forged["binding_digest"] = _recorded_binding_digest(binding)
+        with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+            validate_recorded_sequential_agent_run_job_metadata(forged)
+
+    def test_mutated_job_row_cannot_clear_completed_run_quarantine(self) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("c" * 64),
+            identity=930,
+        )
+        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
+        assert job is not None
+        mutated = dict(job.payload)
+        mutated["authority_scope_digest"] = "sha256:" + ("e" * 64)
+        self.connection.execute(
+            "UPDATE jobs SET payload_json = ? WHERE id = ?",
+            (encode_canonical_json(mutated), job.id),
+        )
+        self.connection.commit()
+        self._reopen_database()
+
+        self.assertIn(
+            terminal.payload["physical_resource_lock_id"],
+            self.store.list_quarantining_physical_resource_lock_ids(),
+        )
+
+    def test_duplicate_job_created_event_cannot_clear_completed_run_quarantine(
+        self,
+    ) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("d" * 64),
+            identity=940,
+        )
+        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
+        self.events.append(
+            event_type=JOB_CREATED_EVENT_TYPE,
+            actor_id=row["actor_id"],
+            source=RUNTIME_EVENT_SOURCE,
+            payload=decode_json(row["payload_json"]),
+        )
+        self.connection.commit()
+        self._reopen_database()
+
+        self.assertIn(
+            terminal.payload["physical_resource_lock_id"],
+            self.store.list_quarantining_physical_resource_lock_ids(),
+        )
+
+    def test_late_job_created_event_cannot_clear_completed_run_quarantine(self) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("e" * 64),
+            identity=950,
+        )
+        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
+        self.connection.execute("DROP TRIGGER events_no_delete")
+        self.connection.execute("DELETE FROM events WHERE id = ?", (row["id"],))
+        self.events.append(
+            event_type=JOB_CREATED_EVENT_TYPE,
+            actor_id=row["actor_id"],
+            source=RUNTIME_EVENT_SOURCE,
+            payload=decode_json(row["payload_json"]),
+        )
+        self.connection.commit()
+        self._reopen_database()
+
+        self.assertIn(
+            terminal.payload["physical_resource_lock_id"],
+            self.store.list_quarantining_physical_resource_lock_ids(),
+        )
+
+    def test_wrong_job_created_actor_cannot_clear_completed_run_quarantine(self) -> None:
+        fixture = self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + ("f" * 64),
+            identity=960,
+        )
+        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
+        self.connection.execute("DROP TRIGGER events_no_update")
+        self.connection.execute(
+            "UPDATE events SET actor_id = ? WHERE id = ?",
+            ("plugin.operator.forged", row["id"]),
+        )
+        self.connection.commit()
+        self._reopen_database()
+
+        self.assertIn(
+            terminal.payload["physical_resource_lock_id"],
+            self.store.list_quarantining_physical_resource_lock_ids(),
+        )
+
+    def _job_created_event_row(self, *, job_id: str) -> sqlite3.Row:
+        rows = self.connection.execute(
+            """
+            SELECT id, actor_id, payload_json
+            FROM events
+            WHERE event_type = ?
+              AND source = ?
+              AND json_extract(payload_json, '$.job_id') = ?
+            """,
+            (JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE, job_id),
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
     def test_private_terminal_inspection_requires_exact_active_successor_reservation(
         self,
     ) -> None:
@@ -519,6 +929,70 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
         quarantining = self.store.list_quarantining_physical_resource_lock_ids()
         for lock_id in locks:
             self.assertIn(lock_id, quarantining)
+
+
+def _recorded_binding_digest(binding: dict[str, object]) -> str:
+    envelope = {
+        "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
+        "digest_protocol": SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
+        "binding": binding,
+    }
+    return "sha256:" + hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
+
+
+def _recorded_image_binding(*, version: int) -> dict[str, object]:
+    contract_id = f"image.generate.v{version}"
+    digest = (
+        "sha256:3d2a6587bc4aeb7fe3f65a79be3e21cc64f875a9282a9803f6aa04d3f67ecbbd"
+        if version == 1
+        else "sha256:1667c849d3ac0ea6fcb2088ebe2fe818fe311e809ca32ddd0b1123d0473653ad"
+    )
+    return {
+        "schema_id": f"agent.run.sequential.image_generation_binding.v{version}",
+        "schema_version": version,
+        "capability_name": "image.generate",
+        "provider_id": "fixture.image",
+        "provider_plugin_id": "fixture.tools",
+        "model_id": "fixture-image-model",
+        "activated_manifest_digest": "sha256:" + ("4" * 64),
+        "runtime_artifact_revision": "sha256:" + ("3" * 64),
+        "contract_steward_plugin_id": "ai.branespace.core.tools",
+        "contract_id": contract_id,
+        "contract_digest": digest,
+        "runtime_sidecar_steward_plugin_id": "ai.branespace.core.tools",
+        "runtime_sidecar_contract_id": contract_id,
+        "runtime_sidecar_contract_digest": digest,
+        "provider_class": "remote",
+        "data_egress_class": "bounded",
+        "connection_type_id": "fixture.connection",
+        "authority_scope_schema_id": f"image.generate.authority_scope.v{version}",
+        "authority_scope_digest": "sha256:" + ("6" * 64),
+    }
+
+
+def _recorded_web_search_binding() -> dict[str, object]:
+    digest = "sha256:9e8298d087b08ca3f51e9a92ded965a5bdf2d4db119a26051c902740246a9f4f"
+    return {
+        "schema_id": "agent.run.sequential.web_search_binding.v1",
+        "schema_version": 1,
+        "capability_name": "web.search",
+        "provider_id": "fixture.search",
+        "provider_plugin_id": "fixture.tools",
+        "model_id": "fixture-search-index",
+        "activated_manifest_digest": "sha256:" + ("4" * 64),
+        "runtime_artifact_revision": "sha256:" + ("3" * 64),
+        "contract_steward_plugin_id": "ai.branespace.core.tools",
+        "contract_id": "web.search.v1",
+        "contract_digest": digest,
+        "runtime_sidecar_steward_plugin_id": "ai.branespace.core.tools",
+        "runtime_sidecar_contract_id": "web.search.v1",
+        "runtime_sidecar_contract_digest": digest,
+        "provider_class": "remote",
+        "data_egress_class": "bounded",
+        "connection_type_id": "fixture.connection",
+        "authority_scope_schema_id": "web.search.authority_scope.v1",
+        "authority_scope_digest": "sha256:" + ("6" * 64),
+    }
 
 
 if __name__ == "__main__":

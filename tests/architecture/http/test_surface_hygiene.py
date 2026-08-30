@@ -203,6 +203,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/{job_id}/cancel",
                 "post",
             ): 1,
+            (
+                "features/memory/manager_routes.py",
+                "/query",
+                "post",
+            ): 1,
+            (
+                "features/memory/manager_routes.py",
+                "/forget",
+                "post",
+            ): 1,
             ("features/plugin_management/routes.py", "/{plugin_id}", "put"): 1,
             (
                 "features/plugin_management/routes.py",
@@ -272,6 +282,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             (
                 "features/agent_sessions/routes.py",
+                "/{session_id}/delete-permanently",
+                "post",
+            ): 1,
+            (
+                "features/agent_sessions/routes.py",
                 "/{session_id}/turns",
                 "post",
             ): 1,
@@ -282,6 +297,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             ("features/onboarding/routes.py", "/apply", "post"): 1,
             ("features/onboarding/routes.py", "/prepare-provider", "post"): 1,
+            ("features/secrets/routes.py", "/connections/default-credential", "put"): 1,
             ("features/secrets/routes.py", "/connections/onboard", "post"): 1,
             ("features/secrets/routes.py", "/secrets/delete", "post"): 1,
             ("features/secrets/routes.py", "/secrets/store", "post"): 1,
@@ -309,6 +325,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (
                 "features/spatial_semantic_neighborhoods/routes.py",
                 "/query",
+                "post",
+            ): 1,
+            (
+                "features/spatial_semantic_record_neighborhoods/routes.py",
+                "/query",
+                "post",
+            ): 1,
+            ("features/domain_records/routes.py", "/domain-records/query", "post"): 1,
+            ("features/domain_records/routes.py", "/domain-records/read", "post"): 1,
+            ("features/domain_records/routes.py", "/domain-records/create", "post"): 1,
+            ("features/domain_records/routes.py", "/domain-records/replace", "post"): 1,
+            (
+                "features/domain_records/routes.py",
+                "/domain-records/tombstone",
+                "post",
+            ): 1,
+            (
+                "features/plugin_views/routes.py",
+                "/plugin-view-assets/read",
                 "post",
             ): 1,
         }
@@ -364,7 +399,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            111,
+            127,
         )
         self.assertEqual(
             tuple(

@@ -52,6 +52,7 @@ from branespace.app.services.agent_runs.sequential.http_challenge_lane_contracts
     _ResponseConstructionStartEnvelope,
     _ResponseConstructionStartPreflightEnvelope,
     _SequentialHttpChallengeManagerPort,
+    _SequentialHttpConversationPreparation,
     _StartEnvelope,
     _StartPreflightEnvelope,
     _TypedReply,
@@ -136,7 +137,11 @@ class _SequentialHttpChallengeLane(
         *,
         manager: _SequentialHttpChallengeManagerPort,
         factory: SequentialHttpChallengeOwnerFactory,
-        request: (SequentialRunPrepareRequest | SequentialRunResponseConstructionPrepareRequest),
+        request: (
+            SequentialRunPrepareRequest
+            | _SequentialHttpConversationPreparation
+            | SequentialRunResponseConstructionPrepareRequest
+        ),
         preparation_reply: _TypedReply[Any],
         utc_now: Any,
         max_wake_seconds: float,
@@ -330,6 +335,17 @@ class _SequentialHttpChallengeLane(
             if type(self._request) is SequentialRunPrepareRequest:
                 _require_owner(owner, selected=False)
                 preparation = revalidate_challenge_preparation(owner.prepare(self._request))
+                prepared = (
+                    preparation.state is SequentialRunInitialChallengePreparationState.PREPARED
+                )
+            elif type(self._request) is _SequentialHttpConversationPreparation:
+                _require_owner(owner, selected=False, conversation=True)
+                preparation = revalidate_challenge_preparation(
+                    owner.prepare_conversation(
+                        self._request.request,
+                        artifact_inputs=self._request.artifact_inputs,
+                    )
+                )
                 prepared = (
                     preparation.state is SequentialRunInitialChallengePreparationState.PREPARED
                 )
@@ -682,10 +698,15 @@ class _SequentialHttpChallengeLane(
         with self._lock:
             self._state = SequentialHttpChallengeLaneState.CLAIMED
         try:
+            start_arguments: dict[str, Any] = {
+                "live_control": SequentialHttpLiveControlPublication(self._live_control),
+            }
+            if envelope.activity_sink is not None:
+                start_arguments["activity_sink"] = envelope.activity_sink
             result = revalidate_command_result(
                 owner.start(
                     command,
-                    live_control=SequentialHttpLiveControlPublication(self._live_control),
+                    **start_arguments,
                 ),
                 namespace=AgentRunSequentialCommandNamespace.START,
             )
@@ -890,8 +911,13 @@ def _start_input_from_preparation(
     )
 
 
-def _require_owner(value: object, *, selected: bool) -> None:
-    if type(selected) is not bool:
+def _require_owner(
+    value: object,
+    *,
+    selected: bool,
+    conversation: bool = False,
+) -> None:
+    if type(selected) is not bool or type(conversation) is not bool or selected and conversation:
         raise TypeError(HTTP_OWNER_UNAVAILABLE)
     family = (
         (
@@ -903,7 +929,7 @@ def _require_owner(value: object, *, selected: bool) -> None:
         )
         if selected
         else (
-            "prepare",
+            "prepare_conversation" if conversation else "prepare",
             "decide_initial_approval",
             "classify_initial_approval",
             "preflight_start",

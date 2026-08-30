@@ -8,6 +8,30 @@ describe("SystemHealthPanel typed Core projection", () => {
     document.body.replaceChildren();
   });
 
+  test("renders the shared loading indicator while Core health is pending", async () => {
+    const pendingStatus = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValue(pendingStatus.promise);
+    vi.stubGlobal("fetch", fetchImpl);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <SystemHealthPanel />, host);
+
+    await waitFor(() => fetchImpl.mock.calls.length === 1);
+    const indicator = host.querySelector<HTMLElement>(".ui-loading-indicator");
+    expect(indicator?.getAttribute("role")).toBe("status");
+    expect(indicator?.textContent).toBe(
+      "Reading current node health from Core…",
+    );
+    expect(host.querySelector(".system-health")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+
+    pendingStatus.resolve(jsonResponse({ healthy: true, checks: [] }));
+    await waitFor(() => host.textContent?.includes("Healthy"));
+    expect(host.querySelector(".ui-loading-indicator")).toBeNull();
+    dispose();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -45,7 +69,19 @@ describe("SystemHealthPanel typed Core projection", () => {
     expect(host.textContent).toContain("brane registry");
     expect(host.textContent).not.toContain("/private/path");
     expect(host.textContent).not.toContain("private configuration");
-    expect(host.querySelectorAll('[aria-label="Node health checks"] li')).toHaveLength(2);
+    expect(
+      Array.from(
+        host.querySelectorAll(".system-health__table thead th"),
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Check", "Status"]);
+    expect(
+      host.querySelectorAll('[aria-label="Node health checks"] tbody tr'),
+    ).toHaveLength(2);
+    expect(
+      host.querySelector('[data-state="pass"] .system-health__status')
+        ?.textContent,
+    ).toBe("Pass");
 
     dispose();
   });
@@ -154,6 +190,17 @@ function jsonResponse(value: unknown): Response {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T | PromiseLike<T>) => void;
+} {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }
 
 async function waitFor(predicate: () => boolean | undefined): Promise<void> {

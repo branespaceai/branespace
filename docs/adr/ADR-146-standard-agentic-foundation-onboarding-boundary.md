@@ -1,0 +1,303 @@
+# ADR-146: Standard Agentic Foundation Onboarding Boundary
+
+Date: 2026-08-27
+
+## Status
+
+Accepted
+
+Accepted on 2026-08-27 after manual product testing showed that a completed
+first-run wizard could leave the Agentic Engine without Memory or a computer
+resource and therefore unable to perform ordinary complex work.
+
+Amends: ADR-133, ADR-135
+
+Builds on ADR-016, ADR-040, ADR-042, ADR-118, ADR-121, ADR-122, ADR-123,
+ADR-128, and ADR-130.
+
+Amended by ADR-147 on 2026-08-27 so the ready standard sequential preset is
+actually used by ordinary durable conversations. Onboarding still grants no
+effect authority; each computer operation requires its exact runtime decision.
+
+In-place amended on 2026-08-27 after restart testing exposed that ADR-122
+computer resource references deliberately die with their mounted generation.
+The old rule created the standard preset once from the onboarding generation.
+The corrected rule eventfully rebinds only that exact standard default to the
+new generation's sole ready local-computer resource before conversation workers
+start. General and user-authored presets retain ADR-135's no-substitution rule.
+
+Amended by ADR-148 on 2026-08-29 so standard onboarding may select exact
+image-generation and Web-search roles when their contracts, runtime providers,
+connections, credentials, and explicit compatibility are ready. Onboarding
+still grants no model, context, image, search, or computer effect authority.
+
+ADR-148's 2026-08-30 immutable-package correction keeps preset family v2 and
+its v3 execution profiles as exact historical configuration. Newly created or
+reconciled managed-standard presets use family
+`agent.run.composition_preset.sequential_trusted_host.v4`, current text-v4,
+and current contextual-v5 execution profiles. One deterministic managed default
+may move from historical family v2 or v3 to family v4 only through canonical compare-and-swap
+events after every exact bound provider is current and runtime-ready. No row is
+silently reinterpreted, no custom preset is upgraded, and onboarding still
+grants no effect.
+
+ADR-148's 2026-08-29 independent-provider clarification removes the incidental
+assumption that an optional tool provider must be owned by the selected model
+provider plugin. Standard selection prefers one exact compatible same-plugin
+route; when none is ready, it may select only one ready independent provider
+with one exact provider-owned target. Multiple independent routes or targets
+remain ambiguous and require deliberate profile configuration. Selection still
+grants no authority.
+
+In-place corrected on 2026-08-29 so a versioned deterministic preset id derived
+by the onboarding host from the exact inference-default preset id is the sole
+proof of a managed standard preset. Apply creates, reuses, or replaces only
+that identity. Startup and post-credential reconciliation mutate it only while
+it remains the sequential default. An equal-shaped or null-tool custom preset
+is never adopted, replaced, or rebound; old random standard-looking identities
+receive no compatibility migration.
+
+ADR-148's 2026-08-29 readiness correction also applies here. An optional
+connection-bound tool is selected only while its exact activated connection
+type and exact usable default connection agree and every declared required
+credential is present. An unconfigured optional provider is omitted so the
+standard model/Memory/computer composition remains usable. After a proven
+credential mutation, the host may synchronously reconcile a newly ready absent
+role on only the managed default and reports the sanitized follow-up state
+admitted by ADR-074; credential success is not rewritten if that follow-up
+cannot complete.
+
+ADR-133's 2026-08-29 in-place delta-closure correction also applies to this
+resource-bearing branch. An unrelated registration-only runtime already mounted
+by the host may remain only when its exact activated identity and normalized
+non-callable contribution projection are unchanged. It cannot be newly loaded,
+replaced, remounted, or replayed by standard-foundation onboarding.
+
+In-place corrected on 2026-08-30 after an immutable Memory plugin upgrade left
+an otherwise unchanged onboarding-managed settings document bound to the prior
+release identity. Apply and readiness now require the settings snapshot's exact
+activated plugin version and manifest digest, not merely equal setting values
+or row existence. Before conversation workers start, the existing managed
+standard reconciliation may compare-and-swap rebind that same complete document
+to the current activated schema only after the deterministic managed default,
+current inference and embedding defaults, and exact unchanged selector values
+are all proved. Missing or different settings, custom defaults, ambiguity, or
+inspection failure receives no mutation, fallback, authority, or model effect.
+
+## Context
+
+ADR-133 made model providers, the Agentic Engine, and local spatial semantics
+usable during first-run without restarting Core. It deliberately excluded
+Memory active-generation resolvers and computer-resource facets because those
+contributions need process-local mount and cleanup ownership. ADR-135 made a
+complete model, Memory, and computer selection durable, but onboarding did not
+create that standard sequential composition.
+
+The resulting product state is internally consistent but not acceptable: a
+user can finish onboarding, enter a goal that requires local computation or a
+physical effect, and receive a refusal because the normal first-run path did
+not install or mount the capabilities the shipped Agentic Engine was designed
+to use. Asking a first-time user to discover plugin topology, add a nested
+source root, configure Memory selectors, create a sequential profile, and
+restart Core exposes implementation mechanics as product setup.
+
+The admission gate is met. The change affects activation, process-generation
+ownership, computer cleanup custody, standard durable configuration, and the
+meaning of onboarding readiness. Manual restart, eager startup activation,
+generic hot reload, and one closed monotonic foundation expansion are
+materially different choices. The participating first-party identities and
+their existing contracts are exact.
+
+## Decision
+
+The standard local onboarding offering includes these additional foundations:
+
+```text
+ai.branespace.core.memory                         source contract
+ai.branespace.core.computer_resources             source contract
+ai.branespace.memory.local_vector                  mounted runtime
+ai.branespace.provider.computer.local_macos        mounted runtime
+```
+
+They join the existing Agentic Engine, selected model providers, and local
+spatial provider. An official bundle must expose all of these sources through
+its declared catalog roots; development source topology may remain explicit.
+
+### One Closed Monotonic Foundation Expansion
+
+ADR-133's onboarding expansion may now construct and publish a complete
+candidate containing the exact local Memory runtime and exact local macOS
+computer runtime. This is not generic hot reload. The closed foundation-addition
+set is:
+
+```text
+ai.branespace.core.agentic_engine
+ai.branespace.provider.openai
+ai.branespace.provider.ollama
+ai.branespace.spatial.local_lexical
+ai.branespace.memory.local_vector
+ai.branespace.provider.computer.local_macos
+```
+
+Exact unrelated registration-only runtimes already mounted by Core may coexist
+under ADR-133's retained-identity and contribution-projection checks; they are
+not members of this addition set.
+
+The resource-bearing publication branch is selected whenever the candidate
+introduces the exact computer facet into a generation with no computer facet or
+mounted computer resource. The exact local Memory resolvers may already be
+present and are retained without replay; their presence must not divert the new
+computer facet through the registration-only publication path.
+
+The resource-bearing branch is admissible only when:
+
+- every existing ADR-133 identity and monotonicity check passes;
+- the current mounted computer catalog contains no resource;
+- no computer operation, preparation, worker, supervisor, quarantine, or
+  lifecycle hook has been published from that empty catalog;
+- the candidate contributes exactly the local macOS computer resolver and the
+  local Memory active-generation resolvers admitted here;
+- the candidate contributes no application lifecycle hook;
+- Core constructs the replacement computer catalog under the existing host
+  operation-scope registry before publication; and
+- one generation-locked publication replaces the immutable runtime result and
+  empty computer catalog together.
+
+Failure before publication stops the unpublished candidate catalog and leaves
+the current generation unchanged. After publication, Core stops the replaced
+empty catalog. A cleanup acknowledgement that cannot be proven is an onboarding
+failure and must not be reported as ready. Existing non-resource ADR-133
+expansion retains its earlier path.
+
+This mechanism cannot replace an already mounted resource, add a second
+computer provider, change an activated loaded identity, replay lifecycle
+signals, or expand an arbitrary Memory or computer plugin. Those cases still
+require a separately governed generation transition or process restart.
+
+### Complete Standard Configuration
+
+After the complete candidate is mounted, onboarding:
+
+1. stores local Memory's retention selector from the chosen inference target;
+2. stores local Memory's embedding selector from the chosen embedding target;
+3. derives the versioned host-managed sequential preset id from the exact
+   inference-default preset id and creates, reuses, or compare-and-swap replaces
+   only that ADR-135 identity in current family
+   `agent.run.composition_preset.sequential_trusted_host.v4`, mapped to the
+   text-v4 or contextual-v5 execution profile, with the Agentic Engine, chosen
+   model, local Memory `default` scope, mounted local computer, and ready
+   optional tools; and
+4. makes that preset the default of the current sequential family.
+
+Repeating Apply is idempotent for the same exact selections under the same exact
+activated Memory release identity. Equal selector values bound to a prior
+plugin version or manifest digest are compare-and-swap replaced through the
+ordinary settings command against the current activated schema. A later
+deliberate onboarding choice may replace the Memory selectors and create or
+select the managed identity derived from its selected inference default. It
+does not scan for, adopt, replace, or delete a user-created preset merely
+because its document is equal. A deleted managed identity or an incompatible
+document at that identity fails closed without a random fallback; explicit
+reinitialization, not a compatibility heuristic, is required.
+
+Onboarding readiness is `ready` only when every standard source and runtime is
+current, the Memory settings snapshot matches the exact activated Memory
+plugin version and manifest digest, and a sequential family default exists.
+Saved inference and embedding defaults or a stale settings row alone are not
+readiness.
+
+### Generation-Local Standard Resource Rebinding
+
+ADR-122's opaque computer resource reference is scoped to one mounted process
+generation and cannot be reused after restart. A CLI-launched Core server
+therefore performs one bounded standard-foundation reconciliation after its
+mounted runtime starts and before durable conversation workers start.
+
+Reconciliation is eligible only when the current inference-default pointer has
+the exact current inference-preset revision and the sequential default points
+to the versioned managed id derived from that inference-preset id. An already
+current managed record must be active family v4 and retain the standard Agentic
+Engine, exact inference provider/model, bound local Memory `default` scope,
+closed optional-tool shape, and current text-v4/contextual-v5 execution-profile mapping. Document
+shape is a consistency guard after identity proves ownership; it is never
+ownership evidence. The active runtime must expose exactly one
+`computer.execute` provider owned by the local computer plugin and exactly one
+ready mounted resource. Core then performs a compare-and-swap replacement of
+only the managed record's changed generation-local resource or newly ready
+absent optional role and refreshes the default's exact revision through the
+existing canonical preset events.
+
+That same eligible reconciliation first proves the embedding-default pointer's
+exact current preset revision and derives the complete standard Memory settings
+document from the exact current inference and embedding targets. If the stored
+document has exactly those values but names a prior Memory plugin version or
+manifest digest, Core may compare-and-swap replace those unchanged values under
+the exact activated settings schema and current mounted runtime. A current
+snapshot is a no-op. A missing snapshot, different selector value, stale or
+missing default revision, unavailable schema, or settings conflict blocks the
+whole managed reconciliation; no partial preset rebind or inferred setting is
+performed.
+
+A default at the deterministic managed identity may instead still be an exact
+active historical family-v2 record mapped to v3 execution profiles. Core may
+upgrade that record to family v4 only after it proves the current exact Agent
+provider declares and is ready for the current profile package, the selected model, Memory,
+and mounted computer providers are current and ready, and every non-null native
+tool provider, contract, connection, credential, and target is current and
+ready. The source revision and default revision must both match. The host then
+appends the ordinary canonical preset-replaced and default-set events in one
+compare-and-swap transition; it never edits or reinterprets the historical row
+in place. Any missing, stale, ambiguous, or incompatible participant leaves
+the v2 record exact and unavailable for new execution, reports repair-required
+readiness, and performs no fallback or partial upgrade.
+
+A custom default, including an equal-shaped or explicit null-tool custom
+preset, a stale inference-default revision, a different provider or Memory
+shape, a conflicting bound tool, no ready resource, multiple providers, or
+multiple ready resources causes no mutation or fallback. A bound optional tool
+whose credential later disappears is not removed; ADR-135 availability marks
+that profile unavailable until the credential is restored or the user edits
+the profile. Family v2 remains readable only as historical configuration and
+cannot become a new default or execution selection. Rebinding performs no
+model request, computer operation, authority grant, approval, or external
+effect. A later Run still seals and revalidates the current generation and
+requires every ADR-123 operation-local decision.
+
+### Authority Is Unchanged
+
+Installation, activation, mounting, settings, and preset selection grant no
+model, Memory, computer, filesystem, network, physical-effect, or plugin
+authority. Every Run still performs its governing binding, policy, approval,
+and provenance flow. The wizard may explain the standard capabilities but may
+not silently authorize them.
+
+## Alternatives Considered
+
+### Require A Manual Restart And Second Apply
+
+Rejected because it makes ordinary first-run success depend on an operator
+understanding process generations and repeating configuration.
+
+### Activate Standard Plugins Before Consent At Every Server Start
+
+Rejected because source presence or first-party authorship is not activation
+authority and would bypass durable lifecycle intent.
+
+### Add Memory And Computer To The Existing Registration-Only Swap
+
+Rejected because replacing only the loading result would omit computer mount,
+supervisor, stop, and Memory resolver custody.
+
+### Admit Generic Runtime Reload
+
+Rejected because replacement, unload, lifecycle replay, active effects,
+quarantine, and arbitrary plugin cleanup are far beyond first-run need.
+
+## Consequences
+
+A user can finish the normal wizard with the shipped Agentic Engine, selected
+model targets, local Memory, and local computer composition ready in the same
+Core process. The cost is one narrowly proved resource-bearing generation swap
+and stricter onboarding readiness. This decision does not itself connect the
+durable conversation surface to the sequential tool loop or weaken any
+effect-time approval.

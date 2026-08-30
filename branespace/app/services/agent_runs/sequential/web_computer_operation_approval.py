@@ -21,6 +21,7 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterProofTarget,
+    WebShellPresenterSessionBinding,
     WebShellPresenterUnavailableError,
     WebShellPresenterValidationError,
 )
@@ -186,11 +187,11 @@ class _SettledApproval:
     def target(
         self,
         *,
-        context: _SequentialRunWebPresenterContext,
+        session: WebShellPresenterSessionBinding,
+        shell_origin: str,
         decision: SequentialRunApprovalDecisionValue,
     ) -> WebShellPresenterProofTarget:
         record = self.approval.payload
-        session = context.session
         return WebShellPresenterProofTarget(
             presenter_session_id=session.presenter_session_id,
             target_kind="computer_operation",
@@ -200,7 +201,7 @@ class _SettledApproval:
             fingerprint=record["fingerprint"],
             actor_id=session.actor_id,
             authority_scope=session.authority_scope,
-            shell_origin=context.shell_origin,
+            shell_origin=shell_origin,
             presenter_nonce=record["presenter_nonce"],
             issued_at=record["issued_at"],
             expires_at=record["expires_at"],
@@ -282,7 +283,7 @@ class SequentialWebComputerOperationApprovalPresenter:
 
         exact = _revalidate_packet(packet)
         self._require_packet_owner(exact)
-        if not self._session_is_current():
+        if self._current_session() is None:
             raise SequentialComputerOperationApprovalUnavailable(
                 "Web computer operation presenter session is unavailable."
             )
@@ -332,14 +333,16 @@ class SequentialWebComputerOperationApprovalPresenter:
             )
         except TypeError, ValueError:
             return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
-        if exact_session_id != self.presenter_session_id:
-            return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
         try:
-            session_current = self._session_is_current()
+            current_session = self._current_session()
         except Exception:
             return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
         with self._condition:
-            if self._closed or not session_current:
+            if (
+                self._closed
+                or current_session is None
+                or exact_session_id != current_session.presenter_session_id
+            ):
                 return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
             pending = self._pending
             if pending is None or self._wake is not _PresenterWake.WAITING:
@@ -357,10 +360,10 @@ class SequentialWebComputerOperationApprovalPresenter:
         """Snapshot only content-free affinity while the exact Web packet is live."""
 
         try:
-            session_current = self._session_is_current()
+            current_session = self._current_session()
         except Exception:
             return None
-        if not session_current:
+        if current_session is None:
             return None
         with self._condition:
             if self._closed:
@@ -393,7 +396,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 approval_id=approval_id,
                 approval_state=approval_state,
                 worker_generation_id=self._identity.worker_generation_id,
-                presenter_session_id=self._context.session.presenter_session_id,
+                presenter_session_id=current_session.presenter_session_id,
                 prior_effect_or_commit_uncertainty_recorded=(self._inspection_uncertainty_recorded),
                 _guard=_INSPECTION_ATTESTATION_GUARD,
             )
@@ -414,6 +417,12 @@ class SequentialWebComputerOperationApprovalPresenter:
                 )
             pending = self._pending
             settled = self._settled.get(command.approval_id)
+            current_session = self._current_session()
+            if current_session is None:
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+                )
             if pending is not None and (
                 pending.packet.plan.payload["approval_id"] == command.approval_id
             ):
@@ -426,7 +435,8 @@ class SequentialWebComputerOperationApprovalPresenter:
                     )
                 target = _target_from_packet(
                     packet,
-                    context=self._context,
+                    session=current_session,
+                    shell_origin=self._context.shell_origin,
                     decision=command.decision,
                 )
                 durable = partial(self._decide_pending, packet, command)
@@ -436,7 +446,8 @@ class SequentialWebComputerOperationApprovalPresenter:
             ):
                 wakes_current_pending = False
                 target = settled.target(
-                    context=self._context,
+                    session=current_session,
+                    shell_origin=self._context.shell_origin,
                     decision=command.decision,
                 )
                 durable = partial(self._classify_replay, settled)
@@ -639,17 +650,14 @@ class SequentialWebComputerOperationApprovalPresenter:
                 "Web computer operation packet owner changed."
             )
 
-    def _session_is_current(self) -> bool:
+    def _current_session(self) -> WebShellPresenterSessionBinding | None:
         session = self._context.session
-        return (
-            self._context.registry.resolve_session(
-                presenter_session_id=session.presenter_session_id,
-                shell_origin=self._context.shell_origin,
-                actor_id=session.actor_id,
-                authority_scope=session.authority_scope,
-                host_generation_id=session.host_generation_id,
-            )
-            == session
+        return self._context.registry.resolve_active_successor(
+            presenter_session_id=session.presenter_session_id,
+            shell_origin=self._context.shell_origin,
+            actor_id=session.actor_id,
+            authority_scope=session.authority_scope,
+            host_generation_id=session.host_generation_id,
         )
 
     def __repr__(self) -> str:
@@ -701,11 +709,11 @@ def build_sequential_web_computer_operation_approval_presenter(
 def _target_from_packet(
     packet: SequentialComputerOperationApprovalPacket,
     *,
-    context: _SequentialRunWebPresenterContext,
+    session: WebShellPresenterSessionBinding,
+    shell_origin: str,
     decision: SequentialRunApprovalDecisionValue,
 ) -> WebShellPresenterProofTarget:
     plan = packet.plan.payload
-    session = context.session
     return WebShellPresenterProofTarget(
         presenter_session_id=session.presenter_session_id,
         target_kind="computer_operation",
@@ -715,7 +723,7 @@ def _target_from_packet(
         fingerprint=packet.fingerprint,
         actor_id=session.actor_id,
         authority_scope=session.authority_scope,
-        shell_origin=context.shell_origin,
+        shell_origin=shell_origin,
         presenter_nonce=plan["presenter_nonce"],
         issued_at=plan["issued_at"],
         expires_at=plan["expires_at"],

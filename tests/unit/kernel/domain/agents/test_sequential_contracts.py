@@ -7,6 +7,7 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_CALLBACK_ERROR_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_COMPUTER_PLAN_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_INSPECTION_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_RESULT_SCHEMA_ID,
@@ -21,6 +22,7 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_OBSERVATION_TERMINAL_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_WORKER_SETTINGS_SCHEMA_ID,
     AgentRunSequentialContractValidationError,
     AgentRunSequentialMemoryRecallResult,
@@ -579,6 +581,54 @@ class SequentialContractTests(unittest.TestCase):
         model["started_event_id"] = None
         with self.assertRaises(AgentRunSequentialContractValidationError):
             validate_agent_run_sequential_move_inspection_item_payload(model)
+
+    def test_native_tool_move_items_use_the_trace_as_terminal_proof(self) -> None:
+        for move_type in (
+            AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+            AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+        ):
+            with self.subTest(move_type=move_type, state="completed"):
+                completed = _move_item()
+                completed.update(
+                    move_type=move_type,
+                    terminal_event_id=None,
+                    trace_event_id=_id(201),
+                )
+                self.assertEqual(
+                    validate_agent_run_sequential_move_inspection_item_payload(completed)[
+                        "validation_state"
+                    ],
+                    "valid",
+                )
+
+            with self.subTest(move_type=move_type, state="failed"):
+                failed = _move_item(state="running")
+                failed.update(
+                    move_type=move_type,
+                    state="failed",
+                    trace_event_id=_id(201),
+                    validation_state="valid",
+                    reason_code="failed_tail",
+                )
+                self.assertEqual(
+                    validate_agent_run_sequential_move_inspection_item_payload(failed)[
+                        "trace_event_id"
+                    ],
+                    _id(201),
+                )
+
+            with self.subTest(move_type=move_type, state="running"):
+                running = _move_item(state="running")
+                running["move_type"] = move_type
+                self.assertEqual(
+                    validate_agent_run_sequential_move_inspection_item_payload(running)[
+                        "reason_code"
+                    ],
+                    "move_in_progress",
+                )
+                running["trace_event_id"] = _id(201)
+                with self.assertRaises(AgentRunSequentialContractValidationError):
+                    validate_agent_run_sequential_move_inspection_item_payload(running)
 
     def test_move_page_proves_contiguous_bounded_snapshot(self) -> None:
         page = _move_page(total=2, items=[_move_item(sequence=1), _move_item(sequence=2)])

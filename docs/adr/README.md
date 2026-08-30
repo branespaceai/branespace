@@ -146,54 +146,74 @@ spine authority.
 
 ```text
 kernel truth, storage, and package boundaries
-ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005
+ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005 -> ADR-143
+                              -> ADR-150
 
 human-facing local surfaces
-ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130
-                                                                -> ADR-133 -> ADR-134 -> ADR-138
+ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153
+                                                                -> ADR-133 -> ADR-134 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148 -> ADR-143
 
 plugin source, registry authority, lifecycle, runtime, and contracts
-ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064
-        -> ADR-117 -> ADR-118 -> ADR-133 -> ADR-140
+ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR-152 -> ADR-153
+        -> ADR-117 -> ADR-118 -> ADR-133 -> ADR-140 -> ADR-151
+                                        -> ADR-146
                               -> ADR-139
                               -> ADR-141
 ADR-007 -> ADR-129 -> ADR-130
+ADR-004 -> ADR-117 -> ADR-118 -> ADR-148
 
 permission and capability execution
-ADR-010 -> ADR-023 -> ADR-028 -> ADR-034 -> ADR-079 -> ADR-138
+ADR-010 -> ADR-023 -> ADR-028 -> ADR-034 -> ADR-079 -> ADR-138 -> ADR-148
                                        -> ADR-139
                                        -> ADR-141
+ADR-040 -> ADR-149
 
 authorized candidate-information construction and release
 ADR-004 -> ADR-023 -> ADR-034 -> ADR-097 -> ADR-117 -> ADR-118 -> ADR-124
         -> ADR-125
         -> ADR-141
 
-artifact substrate and bounded local import
-ADR-065 -> ADR-132 -> ADR-136
+artifact substrate, bounded local import, and Agent-authored output
+ADR-065 -> ADR-132 -> ADR-136 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
 
 connections and model inference
 ADR-003 -> ADR-074 -> ADR-071 -> ADR-079 -> ADR-081 -> ADR-131 -> ADR-136 -> ADR-138
                                                                            -> ADR-139
+                                                     -> ADR-148
 
 conversation truth, context, binding, and provenance
-ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105 -> ADR-134 -> ADR-136 -> ADR-138
+ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105 -> ADR-134 -> ADR-136 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
                                                                -> ADR-137
                                                                -> ADR-139
-                                                               -> ADR-140
+                                                               -> ADR-140 -> ADR-143
 
 composite providers, durable agent runs, and plugin-owned Memory
-ADR-115 -> ADR-116 -> ADR-121 -> ADR-123 -> ADR-134 -> ADR-136 -> ADR-138
+ADR-115 -> ADR-116 -> ADR-121 -> ADR-123 -> ADR-134 -> ADR-136 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
                                              -> ADR-137
+                    -> ADR-149
 
 contract-specific Agentic and embedding composition presets
 ADR-097 -> ADR-116 -> ADR-127 -> ADR-128
-                    -> ADR-123 -> ADR-135
+                    -> ADR-123 -> ADR-135 -> ADR-146 -> ADR-147 -> ADR-148
                     -> ADR-131
 
 plugin-owned computer execution
-ADR-004 -> ADR-097 -> ADR-122 -> ADR-123
+ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147
+
+plugin-authored domain records, spatial semantics, and inert presentation
+ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153
 ```
+
+ADR-148's terminal position in the conversation, native-tool, and artifact
+lanes means that compatible ordinary durable conversations select its additive
+text-v4/contextual-v5 tool-capable profiles through current composition-preset
+family v4. Contextual v4/request-schema v2, tool-capable v2/v3 profiles, and
+preset families v2/v3 remain
+immutable historical coordinates outside live registration and new binding.
+ADR-148 does not supersede or widen ADR-147's first-published v1 conversation
+profiles; it makes them exact historical-only coordinates. ADR-123's generic
+sequential/contextual v1 contracts remain live, byte-exact, and available to
+their already-admitted explicit CLI/HTTP callers.
 
 ADR-097 distinguishes installed multiplicity, durable binding profiles, and
 operation-scoped plans. A deterministic binding may select one provider or an
@@ -214,6 +234,21 @@ and complete scope from the sealed runtime; presets never grant authority, a
 grant never runs the profile, and generic HTTP permission or model authority
 remains unadmitted.
 
+ADR-074's 2026-08-29 in-place amendment admits one exact ref-free
+default-credential manager ceremony. It returns only whether one declared
+required credential is configured and can create or rotate it through the
+existing connection/vault lifecycle. Automatic default creation is limited to
+an exact activated type whose empty settings are valid and whose sole required
+secret is the requested requirement; unusable defaults, read-only refs,
+replays, and uncertain effects fail closed without substitution or automatic
+retry. It creates no secret-value read, ref enumeration, generic connection
+editor, plugin dispatcher, runtime authority, or grant.
+After a proven credential mutation, command schema v2 may also report only the
+sanitized `completed`, `not_applicable`, or `required` state of bounded
+host-owned managed-profile reconciliation. That follow-up never changes the
+proven credential outcome, reveals a preset/provider/secret identity, grants
+profile mutation authority, or authorizes automatic credential retry.
+
 ADR-121 admits plugin-private Memory observation/recall, a separate embedding
 contract, exact vector-space identity, revectorization, inert settings actions,
 one distinct Memory-aware agent profile, a typed provider-owned content-free
@@ -226,6 +261,45 @@ provider-owned connection type whose secret-requirement set is empty, through
 that existing typed provider-options facet. This creates no kernel Memory
 service, generic metadata/private-SQL inspection, wider secret-capable provider
 context, or change to the model-only profile.
+
+ADR-149 adds two dedicated high-risk operations over one exact active
+provider-private corpus: a bounded, local, model-free item inventory and an
+idempotent exact-revision logical forget. Forget creates a private content-free
+tombstone that excludes the item from recall and revectorization; it is not
+physical deletion, portable Memory, future semantic suppression, or forensic
+erasure. The bundled Shell may expose the typed operations under System Modules
+without admitting arbitrary installed-plugin frontend code or a generic plugin
+dispatcher. Its 2026-08-29 in-place amendment recognizes Memory and Brave
+Search as the two concrete consumers of a compile-time bundled-manager
+convention. Each manager remains bound to exact backend dependencies and a
+narrow host-authored facade; plugin installation cannot contribute frontend
+bytes, transport authority, or an opaque dispatch payload.
+
+ADR-150 admits the inert `domain_record_types` manifest family and one closed
+host-owned create/query/full-replace/logical-tombstone state machine over exact
+activated declarations. Plugins own every domain identity, closed record
+schema, and bounded display or semantic-field selection; Core owns stable and
+version branes, exact content-object relations, lifecycle facts, revision and
+idempotency semantics, and a generic rebuildable current projection. Plugin
+code receives no shared-store writer or mutation handler. A record declaration
+creates no UI, spatial result, model context, Agent tool, egress, physical
+deletion, or schema migration authority.
+
+ADR-152 admits one inert `domain_record_presentations` family for host-rendered
+create, read, update, and logical-delete interactions. The trusted Shell owns
+the DOM, accessibility, theme, confirmation, and typed record facade. Installed
+plugins supply no JavaScript, HTML, CSS, URL, generic transport, or executable
+frontend authority.
+
+ADR-153 admits the inert `view_types` family and one separately trusted
+installed-plugin application class. Exact verified local JavaScript and
+optional CSS run only in a host-generated opaque-origin iframe with one closed
+same-manifest domain-record bridge. Query/read require ephemeral exact-view
+data-release consent; create/update/delete requests open ADR-152 host forms and
+never give the iframe raw mutation. Compile-time `bundled-trusted` modules stay
+same-realm and separate. Opened tabs, ports, grants, DOM, and layout remain
+disposable. The sandbox is authority reduction, not a confidentiality,
+process-isolation, or availability guarantee against malicious JavaScript.
 
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
@@ -276,7 +350,10 @@ digests, references, sidecars, pins, and conformance evidence remain required
 before any provider can claim or execute the profile. Implementation artifacts,
 source candidates, surfaces, pins, matrices, and release evidence demonstrate
 conformance only for their exact coordinates. They do not amend or broaden the
-accepted architecture by themselves.
+accepted architecture by themselves. ADR-147 therefore leaves that generic
+package unchanged and allocates separate conversation-specific profiles and
+request schemas for ordinary durable turns rather than passing conversation
+metadata through the generic request contract.
 
 ADR-124 admits one shared kernel construction-flow family for bounded,
 synchronous, one-shot, linear transformation of immutable candidate
@@ -360,7 +437,13 @@ without a manual Core restart. Candidate construction still uses the exact
 activation-matched runtime loader and publishes atomically; it admits no generic
 runtime route, replacement, unload, lifecycle replay, arbitrary plugin, or
 Ollama daemon/model management. ADR-140 adds only its exact first-party local
-lexical provider as the fourth eligible registration-only runtime.
+lexical provider as the fourth eligible registration-only runtime. Its
+2026-08-29 in-place amendment makes the closed set a delta boundary: an
+unrelated registration-only runtime already mounted by Core may remain only
+with the exact same activated identity and normalized non-callable
+contribution projection, but onboarding cannot newly load, replace, remount,
+or replay it. A host-owned pre-import include set limits mounted candidates to
+current plus requested IDs and keeps the ephemeral path wholly closed.
 
 ADR-134 admits a Core-owned durable Agentic session over the existing
 conversation identity and the first explicit conversation-turn brane and state
@@ -372,10 +455,11 @@ retried. Its 2026-08-22 in-place amendment adds event-backed rename/archive
 metadata, one-session-per-Agentic-view restoration, reconnectable lifecycle
 snapshots, and cancellation that fences output without claiming provider
 rollback. Its 2026-08-25 clarification permits an archived session to appear
-only in an exact-identity Restore inventory; while archived, it is not a view,
-conversation/history selector, or alternate model-context source. Durable
-history does not silently become model context, and the underlying Agent Run
-profile remains unchanged.
+in a bounded exact-identity inventory; ADR-143 adds separately confirmed
+permanent deletion alongside Restore. While archived, the session is not a
+view, conversation/history selector, or alternate model-context source.
+Durable history does not silently become model context, and the underlying
+Agent Run profile remains unchanged.
 
 ADR-136 admits the separate attachment-aware
 `agent.run.single_move.contextual.v1` and `model.infer.contextual.v1`
@@ -390,16 +474,12 @@ lifecycle facts remain canonical.
 ADR-138 replaces isolated ordinary durable-session turns with two additive,
 session-owned conversation-history profiles. The exact bound agent provider
 owns role mapping, framing, and layout through one restricted operation source,
-while Core deterministically selects the newest bounded whole completed-text
-pairs before decode, records the metadata-only selection, and proves exact
-message-to-child-model lineage. The contextual variant adds only ADR-136's
-current-turn attachments. Both history profiles require the unchanged exact
-leaf-model grant and a second exact, profile-and-binding-scoped history-egress
-grant before materialization and again before model custody; neither grant can
-substitute for the other, and legacy profiles retain their old authority
-meaning. There is no third context provider or preset family, prior attachment,
-failed output, ambient Shell transcript, summarization, truncation, silent
-fallback, or automatic retry.
+while Core deterministically selects bounded whole completed-text pairs and
+proves exact lineage. The contextual variant accepts only exact ADR-136
+selectors submitted for that turn. Both profiles require leaf-model authority
+and the exact v2 conversation-context grant; neither substitutes for the other.
+Core discovers no ambient artifact, third context provider, failed output,
+hidden Shell transcript, silent fallback, or automatic retry.
 
 ADR-139 admits one immutable provider-authored alternate outcome containing
 only a closed provider-independent failure code. The generic invocation remains
@@ -418,6 +498,119 @@ never merge sessions, enter model context, create graph truth, reuse private
 Memory state, expose raw vectors, or fabricate semantic particles. That exact
 local, stateless provider is the only ADR-140 addition to ADR-133's closed
 onboarding runtime set; alternate spatial providers inherit no eligibility.
+
+ADR-151 adds a separate bounded semantic neighborhood from canonical
+conversation focus to active ADR-150 domain records. Core derives ranking text
+only from the declaration's `semantic_fields`, releases only validated bounded
+label and summary display fields, and seals exact record revision, content,
+declaration, provider, and dual-corpus freshness. The Shell may render generic
+typed targets, but receives no arbitrary brane query, raw record, model context,
+domain branch, mutation authority, or plugin frontend bytes.
+
+ADR-143 adds one explicitly confirmed permanent deletion for an exact archived
+conversation. Core removes that session's active graph projection and retries
+cleanup of only unshared local message-content objects; append-only lifecycle
+events, independent execution facts, shared content, artifacts, backups, and
+external-provider copies are outside its erasure claim. Deletion advances the
+conversation corpus and invalidates ADR-140 projections.
+
+ADR-144 admits bounded Agent-authored artifact drafts and Core-owned atomic
+publication into the durable artifact graph beside a completed conversation
+turn. ADR-145 makes eligible exact input and output versions from completed
+turns bounded default context for the next Web Shell composition. Transcript
+cards expose disposable exact **Don't use** exclusions; incomplete bounded
+reads fail closed, and the v2 context scope prevents reuse of narrower grants.
+ADR-145's 2026-08-29 in-place amendment uses the surviving
+`conversation_history` model-only and contextual profiles for every new live
+selection. The retired `conversation_artifacts` pair remains reserved and
+readable as historical durable identity but cannot be newly registered or
+bound.
+
+ADR-146 makes local Memory and the local macOS computer standard onboarding
+foundations, admits one exact resource-bearing monotonic generation expansion,
+configures Memory from the selected model targets, and creates a complete
+default sequential preset. Its 2026-08-27 in-place amendment eventfully rebinds
+only that exact standard default to a new generation's sole ready local
+computer before conversation workers start; custom or ambiguous selections are
+never substituted. Its 2026-08-29 correction inherits ADR-133's exact
+delta-closure rule for a pre-mounted unrelated registration-only runtime. It
+also derives one deterministic managed preset id from the exact inference
+default and makes that id, never document shape, the sole ownership proof for
+startup and post-credential reconciliation. Optional unconfigured tools are
+omitted; a newly ready role may be added only to that managed default, while a
+bound role that loses credentials remains stored and makes the preset
+unavailable. Credential follow-up reports only ADR-074's sanitized state and
+grants no runtime effect authority. Its 2026-08-30 correction makes Memory
+settings readiness release-aware and permits startup to compare-and-swap rebind
+only unchanged standard selector values from a prior immutable Memory release
+after deterministic managed ownership and both exact current model defaults are
+proved. Missing, custom, different, ambiguous, or uninspectable settings remain
+repair-required and receive no mutation or authority.
+
+ADR-147 connects the ready standard sequential preset to ordinary durable
+conversations without moving user-goal semantics into Core. The Agentic Engine
+continues to own arbitrary planning, decomposition, tool choice, verification,
+and replanning. A server-owned turn and process-local exact-operation presenter
+survive browser refresh; every actual computer effect remains an exact,
+one-use runtime decision. A bounded operation workspace converges successful
+regular-file outputs into ADR-144's existing atomic artifact publication and
+ADR-145's default next-turn context. Core restart never reconstructs or retries
+a possibly dispatched operation. Its 2026-08-27 in-place amendment seals the
+distinct companion one-Move Agent provider identity used to revalidate the
+existing conversation-context grant instead of substituting the sequential
+execution provider id. Its 2026-08-29 in-place amendment selects the exact
+generic `conversation_history` companion profile from the accepted attachment
+shape, while preserving the retired `conversation_artifacts` pair only for
+historical readback. Its 2026-08-28 in-place amendment seals the exact
+request-bound Web presenter-session selector and requires sufficient
+preparation runway before turn acceptance. Later custody resolves only that
+session or its authenticated rotation successor, never a singleton, latest,
+or otherwise inferred presenter session. Its later 2026-08-28 amendment keeps
+the exact current submitted user blocks as the sole operative goal and moves
+generic operation-workspace custody into separate closed host metadata; prior
+conversation, Memory, artifacts, workspace availability, and tool evidence
+cannot independently reactivate completed work. Its package-boundary amendment
+allocates only
+`agent.run.sequential.conversation_trusted_host.v1` and
+`agent.run.sequential.conversation_contextual_trusted_host.v1` to ordinary
+durable conversations, with semantic profiles
+`agent.run.semantics.sequential.conversation_trusted_host.v1` and
+`agent.run.semantics.sequential.conversation_contextual_trusted_host.v1` and
+request schemas `agent.run.request.sequential_conversation.v1` and
+`agent.run.request.sequential_conversation_contextual.v1`. The generic
+sequential identities and digests remain unchanged. ADR-148's 2026-08-30
+immutable-package correction restores the two conversation-v1 packages to
+their first-published component/package vectors. Their prior-message text stays
+non-empty and unpadded; they are historical-only. The intended free-form rule
+uses text request-schema v2/profile v4 and contextual request-schema v3/profile
+v5. The latter carries no artifact bytes in the fixed-size Agent request; Core
+keeps the exact accepted blocks in private challenge-affine custody for every
+contextual model callback. Historical validation of conversation v1, retired
+tool v2/v3, and contextual v4 packages is exact, read-only, and
+non-authorizing. Generic sequential/contextual v1 remain separately live.
+
+ADR-148 admits exactly two provider-neutral high-risk native-tool contracts:
+current `image.generate.v2` and unchanged `web.search.v1`; immutable image v1
+remains available only to exact historical bindings. Each has its own exact
+provider, model, egress, and connection authority and one typed Agent role in
+the current text-v4/contextual-v5 conversation pair; there is no generic tool
+or capability invoker. Current managed configuration uses preset family v4.
+Families v2/v3 map only to immutable historical profiles and cannot
+be newly registered, bound, or defaulted. The deterministic managed-default
+upgrade is eventful and occurs only after every exact current bound provider is
+ready; custom or partial states are untouched. Image v2 carries at most eleven
+canonical chunks and 8,388,608 joined
+bytes, while ADR-144's generic 786,432-byte/2-MiB artifact limits remain exact.
+Image bytes remain Run-scoped until they converge through ADR-144's existing
+atomic artifact publication. Search answers and ordered normalized source
+records are bounded untrusted live evidence; ordinary Markdown links do not
+create a durable citation graph. Account model listings and family names never
+prove tool compatibility. A connection-bound role is ready only with the exact
+usable default connection and presence of every declared required credential,
+checked without reading secret values or returning refs. Onboarding omits an
+unconfigured optional role and may add it later only through ADR-146's managed
+identity reconciliation; a credential loss makes a bound preset unavailable
+without silently rewriting it. Selection grants no effect.
 
 ADR-141 admits one domain-agnostic, construction-only
 `construction.transform` capability and typed runtime registration marker.
@@ -453,7 +646,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `143`.
+permanently reserved. The next eligible number is `154`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.
@@ -494,6 +687,16 @@ Also review when:
 - one ADR accumulates three semantic amendments;
 - rollout, smoke, audit, or surface documents begin acting as authority; or
 - a milestone closes and chronology obscures the current contract.
+
+A read-only spine and consolidation review was completed on 2026-08-28 because
+ADR-147 had accumulated three semantic amendments. No consolidation,
+supersession, new ADR, companion split, or identity retirement is justified:
+ADR-147 still owns one coherent durable-conversation tool-loop boundary, its
+single exact ADR-123 companion already holds the mechanical cross-profile
+detail, and the Current Decision Spine already terminates each affected lane at
+ADR-147. Splitting the decision would duplicate authority and obscure the
+deliberate generic-versus-conversation contract separation. Review again at the
+next ordinary trigger above.
 
 When accepting, amending, superseding, or consolidating a decision:
 

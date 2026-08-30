@@ -39,7 +39,12 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
 )
-from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+)
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
     PROVIDER_CLASS_COMPOSITE_MODEL,
@@ -95,10 +100,11 @@ def _resolve_memory_retention_dependency_from_settings(
         ):
             return None
 
-        selector = _retention_selector(
+        selector = _memory_model_selector(
             home=home,
             source_roots=source_roots,
             memory_activation=memory_activation,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
         )
         model_provider = _exact_provider(
             runtime_snapshot,
@@ -164,11 +170,12 @@ def _resolve_memory_retention_dependency_from_settings(
         raise _unavailable() from None
 
 
-def _retention_selector(
+def _memory_model_selector(
     *,
     home: Path | None,
     source_roots: tuple[Path, ...],
     memory_activation: ActivatedPluginManifestDigest,
+    capability_name: str,
 ) -> PluginSettingsModelSelector:
     artifact = resolve_activated_plugin_settings_schema(
         home=home,
@@ -201,7 +208,7 @@ def _retention_selector(
     selectors = tuple(
         selector
         for selector in document.model_selectors
-        if selector.capability_name == MODEL_INFER_CAPABILITY_NAME
+        if selector.capability_name == capability_name
     )
     if len(selectors) != 1 or type(selectors[0]) is not PluginSettingsModelSelector:
         raise _unavailable()
@@ -252,7 +259,13 @@ def _exact_sidecar(
     matches = tuple(
         sidecar
         for sidecar in runtime.provider_contract_sidecars
-        if sidecar.provider_id == provider_id
+        if (
+            sidecar.provider_id == provider_id
+            and sidecar.capability_name == MODEL_INFER_CAPABILITY_NAME
+            and sidecar.steward_plugin_id == MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
+            and sidecar.contract_id == MODEL_INFER_CONTRACT_ID
+            and sidecar.contract_digest == MODEL_INFER_CONTRACT_DIGEST
+        )
     )
     if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:
         raise _unavailable()

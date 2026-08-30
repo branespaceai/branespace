@@ -10,6 +10,7 @@ from branespace.app.services.capabilities.invocation_traces import (
 from branespace.app.services.models.inference import (
     invoke_local_model_inference,
     local_model_inference_request_payload,
+    local_model_inference_request_payload_from_text_blocks,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_events_by_type
@@ -52,10 +53,6 @@ class LocalModelInferenceInvocationTests(unittest.TestCase):
         )
 
     def test_request_payload_builds_multiple_text_blocks_contract(self) -> None:
-        from branespace.app.services.models.inference import (
-            local_model_inference_request_payload_from_text_blocks,
-        )
-
         payload = local_model_inference_request_payload_from_text_blocks(
             input_text_blocks=("prior context", "submitted text"),
             model_id="deterministic.echo",
@@ -83,16 +80,29 @@ class LocalModelInferenceInvocationTests(unittest.TestCase):
             },
         )
 
-    def test_request_payload_rejects_empty_multiple_text_blocks_without_echoing(self) -> None:
-        from branespace.app.services.models.inference import (
-            local_model_inference_request_payload_from_text_blocks,
+    def test_request_payload_preserves_whitespace_only_and_padded_text(self) -> None:
+        text_blocks = (" prior context", " \n\t ", "submitted text ")
+
+        multiple = local_model_inference_request_payload_from_text_blocks(
+            input_text_blocks=text_blocks,
+            model_id="deterministic.echo",
+        )
+        single = local_model_inference_request_payload(
+            input_text=" \n\t ",
+            model_id="deterministic.echo",
         )
 
+        self.assertEqual(
+            tuple(block["text"] for block in multiple["input"]),
+            text_blocks,
+        )
+        self.assertEqual(single["input"][0]["text"], " \n\t ")
+
+    def test_request_payload_rejects_empty_multiple_text_blocks_without_echoing(self) -> None:
         invalid_cases = (
             (),
             ("",),
             ("valid", ""),
-            (" \n\t ",),
         )
         for input_text_blocks in invalid_cases:
             with self.subTest(input_text_blocks=input_text_blocks):
@@ -186,7 +196,7 @@ class LocalModelInferenceInvocationTests(unittest.TestCase):
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
                 model_id="deterministic.echo",
-                input_text=" \n\t ",
+                input_text="",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 plugin_source_roots=(),
             )

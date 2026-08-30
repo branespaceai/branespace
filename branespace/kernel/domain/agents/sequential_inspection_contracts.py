@@ -8,11 +8,13 @@ from typing import Any, final
 
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_INSPECTION_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_MAX_MOVE_PAGE_SIZE,
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MOVE_INSPECTION_ITEM_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_MOVE_PAGE_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     CANCELLATION_REASONS,
     FAILURE_REASONS,
     MOVE_TYPES,
@@ -169,16 +171,33 @@ def validate_agent_run_sequential_move_inspection_item_payload(
         raise AgentRunSequentialContractValidationError("Move inspection fact ids must be unique.")
     validation_state = value["validation_state"]
     reason = value["reason_code"]
+    native_tool = move_type in {
+        AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+        AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+    }
     if move_type != AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE and any(
-        item is not None for item in (selection, started, trace)
+        item is not None for item in (selection, started)
     ):
         raise AgentRunSequentialContractValidationError("non-model Move contains model-only facts.")
-    if state == "completed":
-        required = (
-            (selection, intent, started, terminal, trace, relation)
-            if move_type == AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
-            else (intent, terminal, relation)
+    if (
+        not native_tool
+        and move_type != AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
+        and (trace is not None)
+    ):
+        raise AgentRunSequentialContractValidationError(
+            "Memory/computer Move contains a trace fact."
         )
+    if native_tool and terminal is not None:
+        raise AgentRunSequentialContractValidationError(
+            "native-tool Move contains a separate terminal fact."
+        )
+    if state == "completed":
+        if move_type == AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE:
+            required = (selection, intent, started, terminal, trace, relation)
+        elif native_tool:
+            required = (intent, trace, relation)
+        else:
+            required = (intent, terminal, relation)
         if any(item is None for item in required):
             raise AgentRunSequentialContractValidationError(
                 "completed Move is missing mandatory facts."
@@ -203,12 +222,16 @@ def validate_agent_run_sequential_move_inspection_item_payload(
             raise AgentRunSequentialContractValidationError(
                 "failed model Move fact order is invalid."
             )
+        if native_tool and trace is None:
+            raise AgentRunSequentialContractValidationError(
+                "failed native-tool Move requires its invocation trace."
+            )
         literal("validation_state", validation_state, "valid")
         literal("reason_code", reason, "failed_tail")
     elif move_type != AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE:
-        if intent is None or any(item is not None for item in (terminal, relation)):
+        if intent is None or any(item is not None for item in (terminal, trace, relation)):
             raise AgentRunSequentialContractValidationError(
-                "running Memory/computer Move fact shape is invalid."
+                "running non-model Move fact shape is invalid."
             )
         literal("validation_state", validation_state, "incomplete")
         literal("reason_code", reason, "move_in_progress")

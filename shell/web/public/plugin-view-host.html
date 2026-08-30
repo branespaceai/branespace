@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <title>Branespace installed view host</title>
+  </head>
+  <body>
+    <div id="branespace-plugin-root"></div>
+    <script>
+      (function () {
+        "use strict";
+
+        var HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
+        var APPLICATION_PROTOCOL = "branespace.sandbox_view.bridge.v1";
+        var MAX_SCRIPT_BYTES = 4 * 1024 * 1024;
+        var MAX_STYLE_BYTES = 1024 * 1024;
+        var CHALLENGE = /^[A-Za-z0-9_-]{32}$/;
+        var MOUNT_NONCE = /^[A-Za-z0-9_-]{32}$/;
+        var VIEW_TYPE_ID = /^[a-z0-9](?:[a-z0-9.]{0,254})$/;
+        var initialLocation = window.location.href;
+        var expectedParentOrigin = new URL(initialLocation).origin;
+        var installed = false;
+        var controlPort = null;
+        var challenge = null;
+
+        function exactObject(value, required, optional) {
+          if (!value || typeof value !== "object" || Array.isArray(value)) {
+            return false;
+          }
+          var allowed = required.concat(optional || []).sort();
+          var actual = Object.keys(value).sort();
+          return (
+            required.every(function (key) {
+              return Object.prototype.hasOwnProperty.call(value, key);
+            }) &&
+            actual.length === allowed.length - (optional || []).filter(function (key) {
+              return !Object.prototype.hasOwnProperty.call(value, key);
+            }).length &&
+            actual.every(function (key) {
+              return allowed.indexOf(key) !== -1;
+            })
+          );
+        }
+
+        function canonicalBase64(value, maximumBytes) {
+          if (
+            typeof value !== "string" ||
+            value.length === 0 ||
+            value.length > Math.ceil(maximumBytes / 3) * 4 ||
+            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+          ) {
+            throw new TypeError("Installed view bytes are invalid.");
+          }
+          var padding = value.slice(-2) === "==" ? 2 : value.slice(-1) === "=" ? 1 : 0;
+          var decodedLength = (value.length / 4) * 3 - padding;
+          if (decodedLength < 1 || decodedLength > maximumBytes) {
+            throw new TypeError("Installed view bytes exceed their bound.");
+          }
+          return value;
+        }
+
+        function decodeUtf8(value, maximumBytes) {
+          var binary = atob(canonicalBase64(value, maximumBytes));
+          var bytes = new Uint8Array(binary.length);
+          for (var index = 0; index < binary.length; index += 1) {
+            bytes[index] = binary.charCodeAt(index);
+          }
+          return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        }
+
+        function postControl(kind, message) {
+          if (!controlPort || !challenge) {
+            return;
+          }
+          var envelope = {
+            protocol: HOST_PROTOCOL,
+            kind: kind,
+            challenge: challenge,
+          };
+          if (message !== undefined) {
+            envelope.message = message;
+          }
+          try {
+            controlPort.postMessage(envelope);
+          } catch (_error) {
+            // The parent owns timeout and teardown when the control port fails.
+          }
+        }
+
+        function failInstall(applicationPort, message) {
+          try {
+            applicationPort.close();
+          } catch (_error) {
+            // Closing an already-retired port is harmless.
+          }
+          postControl("failed", message);
+          try {
+            controlPort.close();
+          } catch (_error) {
+            // The parent may already have torn down the control channel.
+          }
+          controlPort = null;
+        }
+
+        function install(event) {
+          var value = event.data;
+          if (
+            installed ||
+            event.ports.length !== 1 ||
+            !exactObject(
+              value,
+              [
+                "protocol",
+                "kind",
+                "challenge",
+                "mount_nonce",
+                "view_type_id",
+                "script_bytes_base64",
+              ],
+              ["style_bytes_base64"],
+            ) ||
+            value.protocol !== HOST_PROTOCOL ||
+            value.kind !== "install" ||
+            value.challenge !== challenge ||
+            !MOUNT_NONCE.test(value.mount_nonce) ||
+            !VIEW_TYPE_ID.test(value.view_type_id)
+          ) {
+            return;
+          }
+          installed = true;
+          var applicationPort = event.ports[0];
+          var trustedMessageEvent = window.MessageEvent;
+          var trustedDispatch = window.dispatchEvent.bind(window);
+          var closeApplicationPort = applicationPort.close.bind(applicationPort);
+          var closeControlPort = controlPort.close.bind(controlPort);
+          var source;
+          var styleText;
+          try {
+            source = decodeUtf8(value.script_bytes_base64, MAX_SCRIPT_BYTES);
+            styleText = Object.prototype.hasOwnProperty.call(value, "style_bytes_base64")
+              ? decodeUtf8(value.style_bytes_base64, MAX_STYLE_BYTES)
+              : null;
+            if (styleText !== null) {
+              var style = document.createElement("style");
+              style.textContent = styleText;
+              document.head.appendChild(style);
+            }
+            var indirectEvaluate = (0, eval);
+            indirectEvaluate(source);
+            source = "";
+            styleText = "";
+            value = null;
+            if (window.location.href !== initialLocation) {
+              closeApplicationPort();
+              postControl("failed", "Installed view navigation was rejected.");
+              closeControlPort();
+              controlPort = null;
+              return;
+            }
+            trustedDispatch(
+              new trustedMessageEvent("message", {
+                data: {
+                  protocol: APPLICATION_PROTOCOL,
+                  kind: "initialize",
+                  mount_nonce: event.data.mount_nonce,
+                  view_type_id: event.data.view_type_id,
+                },
+                origin: expectedParentOrigin,
+                source: window.parent,
+                ports: [applicationPort],
+              }),
+            );
+            postControl("installed");
+            closeControlPort();
+            controlPort = null;
+          } catch (_error) {
+            source = "";
+            styleText = "";
+            failInstall(applicationPort, "Installed view execution failed.");
+          }
+        }
+
+        function acceptChallenge(event) {
+          var value = event.data;
+          if (
+            controlPort !== null ||
+            event.source !== window.parent ||
+            event.origin !== expectedParentOrigin ||
+            event.ports.length !== 1 ||
+            !exactObject(value, ["protocol", "kind", "challenge"]) ||
+            value.protocol !== HOST_PROTOCOL ||
+            value.kind !== "challenge" ||
+            !CHALLENGE.test(value.challenge)
+          ) {
+            return;
+          }
+          window.removeEventListener("message", acceptChallenge);
+          challenge = value.challenge;
+          controlPort = event.ports[0];
+          controlPort.onmessage = install;
+          controlPort.onmessageerror = function () {
+            try {
+              controlPort.close();
+            } catch (_error) {
+              // The parent owns teardown.
+            }
+            controlPort = null;
+          };
+          controlPort.start();
+          postControl("ready");
+        }
+
+        window.addEventListener("message", acceptChallenge);
+      })();
+    </script>
+  </body>
+</html>

@@ -80,6 +80,7 @@ class SequentialRunDelegationScopeSeed:
     approved_at: str
     consumed_at: str
     expires_at: str
+    execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
 
     def materialize(
         self,
@@ -100,7 +101,7 @@ class SequentialRunDelegationScopeSeed:
                 "invocation_id": self.invocation_id,
                 "job_id": job_id,
                 "run_id": run_id,
-                "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                "execution_profile": self.execution_profile,
                 "agent_binding_digest": self.agent_binding_digest,
                 "computer_binding_digest": self.computer_binding_digest,
                 "physical_resource_lock_id": self.physical_resource_lock_id,
@@ -153,6 +154,7 @@ def _delegation_scope_seed_for_consumed_challenge(
         approved_at=approved_at,
         consumed_at=consumed_at,
         expires_at=(consumed + timedelta(seconds=lifetime_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        execution_profile=binding.payload["execution_profile"],
     )
 
 
@@ -199,6 +201,7 @@ def _delegation_scope_seed_for_response_construction_consumed_challenge(
         approved_at=approved_at,
         consumed_at=consumed_at,
         expires_at=(consumed + timedelta(seconds=lifetime_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        execution_profile=binding.payload["execution_profile"],
     )
 
 

@@ -37,6 +37,10 @@ from branespace.app.services.agent_runs.sequential.http_response_construction_id
 from branespace.app.services.agent_runs.sequential.http_response_construction_transport_destination import (
     _SequentialHttpResponseConstructionLaneProducer,
 )
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
+)
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandResult,
 )
@@ -136,11 +140,14 @@ class _SequentialHttpChallengeSubmissionMixin:
         self,
         preflight: SequentialHttpStartPreflight,
         reservation: SequentialHttpIdempotencyReservationEvidence,
+        *,
+        activity_sink: _SequentialAgentActivitySink | None = None,
     ) -> _TypedReply[AgentRunSequentialCommandResult]:
         try:
             if type(preflight) is not SequentialHttpStartPreflight:
                 raise TypeError(HTTP_OWNER_UNAVAILABLE)
             preflight._require_fresh_reservation(reservation)
+            exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
         except Exception:
             raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE) from None
         reply: _TypedReply[AgentRunSequentialCommandResult] = _TypedReply()
@@ -150,7 +157,9 @@ class _SequentialHttpChallengeSubmissionMixin:
                 raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
             self._start_preflights.clear()  # type: ignore[attr-defined]
             self._start_reserved = True  # type: ignore[attr-defined]
-            self._commands.put(_StartEnvelope(preflight, reply))  # type: ignore[attr-defined]
+            self._commands.put(  # type: ignore[attr-defined]
+                _StartEnvelope(preflight, reply, exact_activity_sink)
+            )
         return reply
 
     def submit_response_construction_start(

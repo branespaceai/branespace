@@ -7,10 +7,19 @@ import type {
 } from "../contracts/onboarding";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import { RegistryManager } from "./RegistryManager";
-import { UiTooltip } from "./UiPrimitives";
+import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 export type DiscoveryRole = "inference" | "embedding";
 export type OnboardingStepIndex = 0 | 1 | 2 | 3;
+
+export interface OnboardingActivity {
+  readonly kind:
+    | "applying_onboarding"
+    | "discovering_models"
+    | "inspecting_onboarding"
+    | "preparing_provider";
+  readonly label: string;
+}
 
 export interface EmbeddingSelectionOption extends ModelOption {
   readonly vectorSpaceDigest: string | null;
@@ -43,6 +52,7 @@ export interface OnboardingWizardViewModel {
   readonly missingSource: Accessor<readonly { readonly pluginId: string }[]>;
   readonly error: Accessor<string | undefined>;
   readonly progress: Accessor<string | undefined>;
+  readonly activity: Accessor<OnboardingActivity | undefined>;
   readonly inference: ProviderStepViewModel & {
     readonly modelOptions: Accessor<readonly ModelOption[]>;
   };
@@ -141,7 +151,19 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
 
         <div class="onboarding__layout">
           <WizardProgress model={model} />
-          <div class="onboarding__viewport">
+          <div
+            class="onboarding__viewport"
+            aria-busy={model.activity() !== undefined}
+          >
+            <Show when={model.activity()}>
+              {(activity) => (
+                <UiLoadingIndicator
+                  class="onboarding__activity"
+                  label={activity().label}
+                  variant="linear"
+                />
+              )}
+            </Show>
             <Show when={!model.operationsAvailable()}>
               <p class="system-callout system-callout--error" role="alert">
                 Trusted command authority is required to run onboarding.

@@ -39,6 +39,7 @@ ADR_074_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS = frozenset(
         ("/secrets/update", "post"),
         ("/secrets/delete", "post"),
         ("/connections/onboard", "post"),
+        ("/connections/default-credential", "put"),
     }
 )
 

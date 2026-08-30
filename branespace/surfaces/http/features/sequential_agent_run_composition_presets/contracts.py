@@ -62,6 +62,12 @@ class SequentialAgentRunCompositionPresetProjection:
     deleted_at: str | None
     availability: str
     availability_reason: str | None
+    image_generation_provider_id: str | None = None
+    image_generation_provider_plugin_id: str | None = None
+    image_generation_model_id: str | None = None
+    web_search_provider_id: str | None = None
+    web_search_provider_plugin_id: str | None = None
+    web_search_model_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +129,12 @@ class SequentialAgentRunCompositionPresetEndpoint(Protocol):
         memory_observe_provider_id: str | None,
         memory_scope_id: str | None,
         computer_resource_reference: str,
+        image_generation_provider_id: str | None,
+        image_generation_provider_plugin_id: str | None,
+        image_generation_model_id: str | None,
+        web_search_provider_id: str | None,
+        web_search_provider_plugin_id: str | None,
+        web_search_model_id: str | None,
     ) -> SequentialAgentRunCompositionPresetMutationProjection: ...
 
     def replace_preset(
@@ -142,6 +154,12 @@ class SequentialAgentRunCompositionPresetEndpoint(Protocol):
         memory_observe_provider_id: str | None,
         memory_scope_id: str | None,
         computer_resource_reference: str,
+        image_generation_provider_id: str | None,
+        image_generation_provider_plugin_id: str | None,
+        image_generation_model_id: str | None,
+        web_search_provider_id: str | None,
+        web_search_provider_plugin_id: str | None,
+        web_search_model_id: str | None,
     ) -> SequentialAgentRunCompositionPresetMutationProjection: ...
 
     def delete_preset(

@@ -29,6 +29,18 @@ from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
     CONSTRUCTION_TRANSFORM_REQUIRED_RISK_CLASS,
 )
+from branespace.kernel.domain.extensions.domain_records import (
+    DomainRecordPresentationDeclaration,
+    DomainRecordTypeDeclaration,
+    DomainRecordValidationError,
+    parse_domain_record_presentations,
+    parse_domain_record_type_declarations,
+)
+from branespace.kernel.domain.extensions.plugin_views import (
+    PluginViewTypeDeclaration,
+    ViewTypeValidationError,
+    parse_view_type_declarations,
+)
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
     validate_runtime_artifact_paths,
@@ -62,6 +74,9 @@ OPTIONAL_MANIFEST_FIELDS = frozenset(
     {
         "metadata_facet_schemas",
         "connection_types",
+        "domain_record_types",
+        "domain_record_presentations",
+        "view_types",
         "runtime_artifacts",
         "settings_actions",
     }
@@ -487,6 +502,9 @@ class PluginManifest:
     runtime_artifacts: tuple[str, ...]
     metadata_facet_schemas: tuple[PluginMetadataFacetSchema, ...]
     connection_types: tuple[PluginConnectionType, ...]
+    domain_record_types: tuple[DomainRecordTypeDeclaration, ...] = ()
+    domain_record_presentations: tuple[DomainRecordPresentationDeclaration, ...] = ()
+    view_types: tuple[PluginViewTypeDeclaration, ...] = ()
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
@@ -512,13 +530,38 @@ class PluginManifest:
         plugin_version = validate_version(value["version"])
         plugin_type = validate_identifier("type", value["type"])
         capabilities = PluginCapabilities.from_value(value["capabilities"])
-        if (
-            capabilities.contracts
-            and len(plugin_id.encode("utf-8")) > MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES
-        ):
-            raise PluginManifestValidationError(
-                "id exceeds the capability contract steward identifier byte limit."
+        brane_types = validate_identifier_sequence("brane_types", value["brane_types"])
+        relation_types = validate_identifier_sequence(
+            "relation_types",
+            value["relation_types"],
+        )
+        event_types = validate_identifier_sequence("event_types", value["event_types"])
+        runtime_artifacts = validate_manifest_runtime_artifacts(value.get("runtime_artifacts", ()))
+        try:
+            domain_record_types = parse_domain_record_type_declarations(
+                value.get("domain_record_types", ()),
+                brane_types=brane_types,
+                relation_types=relation_types,
+                event_types=event_types,
             )
+            domain_record_presentations = parse_domain_record_presentations(
+                value.get("domain_record_presentations", ()),
+                domain_record_types=domain_record_types,
+            )
+            view_types = parse_view_type_declarations(
+                value.get("view_types", ()),
+                domain_record_types=domain_record_types,
+                domain_record_presentations=domain_record_presentations,
+                runtime_artifacts=runtime_artifacts,
+            )
+        except DomainRecordValidationError as exc:
+            raise PluginManifestValidationError(str(exc)) from exc
+        except ViewTypeValidationError as exc:
+            raise PluginManifestValidationError(str(exc)) from exc
+        if (capabilities.contracts or domain_record_types or view_types) and len(
+            plugin_id.encode("utf-8")
+        ) > MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES:
+            raise PluginManifestValidationError("id exceeds the declared identity byte limit.")
 
         return cls(
             id=plugin_id,
@@ -530,24 +573,22 @@ class PluginManifest:
                 allow_empty=allow_empty_entrypoints_for_phase(value, phase=phase),
             ),
             capabilities=capabilities,
-            brane_types=validate_identifier_sequence("brane_types", value["brane_types"]),
-            relation_types=validate_identifier_sequence(
-                "relation_types",
-                value["relation_types"],
-            ),
-            event_types=validate_identifier_sequence("event_types", value["event_types"]),
+            brane_types=brane_types,
+            relation_types=relation_types,
+            event_types=event_types,
             projections=validate_identifier_sequence("projections", value["projections"]),
             streams=validate_identifier_sequence("streams", value["streams"]),
             migrations=validate_migrations(value["migrations"]),
             settings_schema=validate_settings_schema(value["settings_schema"]),
             settings_actions=validate_plugin_settings_actions(value.get("settings_actions", ())),
-            runtime_artifacts=validate_manifest_runtime_artifacts(
-                value.get("runtime_artifacts", ())
-            ),
+            runtime_artifacts=runtime_artifacts,
             metadata_facet_schemas=validate_metadata_facet_schemas(
                 value.get("metadata_facet_schemas", ())
             ),
             connection_types=validate_connection_types(value.get("connection_types", ())),
+            domain_record_types=domain_record_types,
+            domain_record_presentations=domain_record_presentations,
+            view_types=view_types,
         )
 
 
@@ -575,6 +616,8 @@ def allow_empty_entrypoints_for_phase(
         phase is ManifestValidationPhase.SOURCE
         or is_connection_type_only_manifest(value)
         or is_capability_requirement_only_manifest(value)
+        or is_domain_record_contract_only_manifest(value)
+        or is_sandboxed_view_application_manifest(value)
     )
 
 
@@ -598,6 +641,8 @@ def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("runtime_artifacts", ())
         and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
+        and not value.get("domain_record_types", ())
+        and not value.get("domain_record_presentations", ())
     )
 
 
@@ -618,6 +663,76 @@ def is_capability_requirement_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("migrations")
         and not value.get("runtime_artifacts", ())
         and not value.get("settings_schema")
+        and not value.get("metadata_facet_schemas", ())
+        and not value.get("connection_types", ())
+        and not value.get("domain_record_types", ())
+        and not value.get("domain_record_presentations", ())
+    )
+
+
+def is_domain_record_contract_only_manifest(value: Mapping[str, Any]) -> bool:
+    capabilities = value.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return False
+
+    return (
+        bool(value.get("domain_record_types", ()))
+        and not capabilities.get("contracts", ())
+        and not capabilities.get("provides", ())
+        and not capabilities.get("requires", ())
+        and not capabilities.get("contract_requirements", ())
+        and not value.get("projections")
+        and not value.get("streams")
+        and not value.get("migrations")
+        and not value.get("runtime_artifacts", ())
+        and not value.get("settings_schema")
+        and not value.get("settings_actions", ())
+        and not value.get("metadata_facet_schemas", ())
+        and not value.get("connection_types", ())
+    )
+
+
+def is_sandboxed_view_application_manifest(value: Mapping[str, Any]) -> bool:
+    capabilities = value.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return False
+
+    view_types = value.get("view_types", ())
+    runtime_artifacts = value.get("runtime_artifacts", ())
+    if (
+        not isinstance(view_types, Sequence)
+        or isinstance(view_types, str | bytes | bytearray)
+        or not isinstance(runtime_artifacts, Sequence)
+        or isinstance(runtime_artifacts, str | bytes | bytearray)
+    ):
+        return False
+    selected_view_assets: set[str] = set()
+    for declaration in view_types:
+        if not isinstance(declaration, Mapping):
+            return False
+        script_path = declaration.get("script_path")
+        style_path = declaration.get("style_path")
+        if type(script_path) is not str:
+            return False
+        selected_view_assets.add(script_path)
+        if style_path is not None:
+            if type(style_path) is not str:
+                return False
+            selected_view_assets.add(style_path)
+
+    return (
+        bool(view_types)
+        and bool(runtime_artifacts)
+        and selected_view_assets == set(runtime_artifacts)
+        and not capabilities.get("contracts", ())
+        and not capabilities.get("provides", ())
+        and not capabilities.get("requires", ())
+        and not capabilities.get("contract_requirements", ())
+        and not value.get("projections")
+        and not value.get("streams")
+        and not value.get("migrations")
+        and not value.get("settings_schema")
+        and not value.get("settings_actions", ())
         and not value.get("metadata_facet_schemas", ())
         and not value.get("connection_types", ())
     )

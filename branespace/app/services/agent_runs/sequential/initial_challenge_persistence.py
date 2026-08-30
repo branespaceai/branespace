@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,6 +27,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
+    approve_sequential_run_challenge_without_effect_delegation,
     decide_sequential_run_challenge_cli,
     decide_sequential_run_challenge_verified_web,
     invalidate_sequential_run_challenge,
@@ -85,6 +87,27 @@ class SequentialRunWebChallengeDecisionReceipt:
     def __repr__(self) -> str:
         return (
             "<SequentialRunWebChallengeDecisionReceipt "
+            f"state={self.challenge.state.value} applied={self.applied}>"
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialRunImplicitChallengeDecisionReceipt:
+    """Read-backed proof that effect authority was not delegated by outer approval."""
+
+    challenge: SequentialRunSupervisedChallenge
+    applied: bool
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.challenge) is not SequentialRunSupervisedChallenge
+            or type(self.applied) is not bool
+        ):
+            raise TypeError("implicit challenge decision receipt is invalid.")
+
+    def __repr__(self) -> str:
+        return (
+            "<SequentialRunImplicitChallengeDecisionReceipt "
             f"state={self.challenge.state.value} applied={self.applied}>"
         )
 
@@ -404,6 +427,84 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
+def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
+    *,
+    app_home: Path,
+    expected: SequentialRunSupervisedChallenge,
+    prepare_result: SequentialRunPrepareResult,
+    authority_revalidator: Callable[[object], None],
+) -> SequentialRunImplicitChallengeDecisionReceipt:
+    """CAS outer approval while a caller revalidates its durable selection."""
+
+    committed = False
+    try:
+        home = _app_home(app_home)
+        exact = revalidate_sequential_run_supervised_challenge(expected)
+        if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
+            raise ValueError("implicit decision requires prepared state.")
+        validate_sequential_run_challenge_prepare_result(
+            exact,
+            prepare_result=prepare_result,
+        )
+        if not callable(authority_revalidator):
+            raise TypeError("implicit challenge authority revalidator is unavailable.")
+        with closing(connect_existing_database(database_path(home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                authority_revalidator(connection)
+                transaction_now = _transaction_utc_timestamp(connection)
+                accessed = store.access(
+                    scope=scope,
+                    challenge_id=exact.challenge_id,
+                    now=transaction_now,
+                )
+                if accessed is None:
+                    raise ValueError("initial Run challenge disappeared.")
+                if accessed == exact:
+                    replacement = approve_sequential_run_challenge_without_effect_delegation(
+                        exact,
+                        prepare_result=prepare_result,
+                        transitioned_at=transaction_now,
+                    )
+                    written = store.compare_and_set(
+                        scope=scope,
+                        expected=exact,
+                        replacement=replacement,
+                    )
+                    if written != replacement:
+                        raise ValueError("implicit challenge decision write is inexact.")
+                    applied = True
+                else:
+                    written = accessed
+                    applied = False
+                transactions.require_active_for_connection(scope, connection=connection)
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except Exception:
+        if committed:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+    try:
+        readback = read_durable_sequential_run_challenge(
+            app_home=home,
+            challenge_id=exact.challenge_id,
+        )
+        if readback != written:
+            raise ValueError("implicit challenge decision readback is inexact.")
+        return SequentialRunImplicitChallengeDecisionReceipt(
+            challenge=written,
+            applied=applied,
+        )
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
 def invalidate_durable_sequential_run_challenge(
     *,
     app_home: Path,
@@ -492,10 +593,12 @@ __all__ = (
     "SequentialRunCliChallengeDecisionReceipt",
     "SequentialRunInitialChallengePersistenceOutcomeUnknownError",
     "SequentialRunInitialChallengePersistenceUnavailableError",
+    "SequentialRunImplicitChallengeDecisionReceipt",
     "SequentialRunWebChallengeDecisionReceipt",
     "access_durable_sequential_run_challenge",
     "apply_cli_sequential_run_challenge_decision",
     "apply_cli_sequential_run_challenge_decision_with_receipt",
+    "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt",
     "apply_verified_web_sequential_run_challenge_decision_with_receipt",
     "invalidate_durable_sequential_run_challenge",
     "prepare_durable_sequential_run_challenge",

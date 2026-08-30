@@ -18,6 +18,20 @@ spatial-semantics provider as the fourth closed onboarding runtime. Its
 registration-only, stateless, local, no-network contribution fits the existing
 candidate constraints; every other eligibility and generation rule is unchanged.
 
+Amended by ADR-146 on 2026-08-27 to admit one separately validated,
+resource-bearing standard-foundation expansion for the exact local Memory and
+local macOS computer runtimes. ADR-133's registration-only path remains
+unchanged for every earlier eligible runtime.
+
+In-place amended on 2026-08-29 after independent Agent-tool provider testing
+exposed that whole-generation closure incorrectly rejected an unrelated
+registration-only plugin that Core had already mounted before onboarding. The
+closed set now governs only additions to a mounted generation. A candidate may
+retain an outside-set runtime only with the exact activated identity and exact
+normalized non-callable contribution projection already mounted; it may not
+add, replace, remove, remount, or replay that plugin. Ephemeral onboarding
+runtime construction remains wholly within the closed set.
+
 ## Context
 
 Activation is durable administrative admission, while runtime loading is a
@@ -61,6 +75,12 @@ The eligible set is host code, not request data, registry metadata, manifest
 metadata, or a configurable setting. Adding another runtime requires a later
 architecture amendment and focused conformance evidence.
 
+For a mounted expansion, this set is the exact **delta boundary**, not a claim
+that the host's entire pre-existing runtime generation contains only onboarding
+plugins. A separately activated plugin that the process already mounted may be
+retained, but it does not become onboarding-eligible and cannot appear for the
+first time through this operation.
+
 ### Exact Candidate Construction
 
 After ordinary install, enable, activation, and connection reconciliation, the
@@ -70,6 +90,14 @@ ADR-118 runtime loader. A caller cannot supply a path, module, entrypoint,
 artifact revision, plugin identifier outside the closed set, or alternate
 loader.
 
+Before any runtime entrypoint import, the host narrows executable candidate
+loading to the exact union of current loaded-plugin IDs and requested
+onboarding IDs. This include set is derived from the mounted generation and
+host-owned closed request mapping, never request data. Full source discovery
+remains inert and available for exact contract-steward validation. The
+ephemeral path uses the complete host-owned closed onboarding set as its
+pre-import include set and cannot execute an activated outside-set entrypoint.
+
 Candidate construction must prove all of the following before publication:
 
 - every requested runtime is enabled, successfully activated, and loaded from
@@ -78,12 +106,30 @@ Candidate construction must prove all of the following before publication:
   contribution validation report no failure for a requested runtime;
 - every runtime already present in the mounted generation remains present with
   the same activated manifest digest and runtime artifact revision;
+- every retained runtime has the same normalized non-callable contribution
+  projection, including provider and handler identities, risk, contract
+  sidecars, authority and resolver identities, runtime requirements, and any
+  admitted worker or facet identity; callable object identity need not match
+  because the exact staged artifact revision and contribution identity are the
+  accepted trust limit;
+- the candidate loaded-plugin set minus the current loaded-plugin set is a
+  subset of both the exact requested onboarding runtimes and the closed
+  onboarding set;
 - no plugin is replaced, disabled, removed, or downgraded;
-- both the existing and candidate loaded-plugin sets are subsets of the closed
-  onboarding set; and
 - the candidate contributes no app lifecycle hook, computer-resource resolver,
   mounted computer resource, or other facet whose admission requires a new
   mount, startup delivery, cleanup owner, or host generation.
+
+The short-lived CLI/ephemeral path has no already-mounted generation to retain,
+so its complete loaded-plugin set remains a subset of the closed onboarding
+set. It cannot use durable activation alone to import an unrelated plugin.
+
+A failure reported for an unrequested, non-loaded plugin does not enter the
+delta and does not block an otherwise exact mounted expansion. That plugin may
+not become loaded, be repaired, or replace a retained runtime through this
+operation; requested and retained-plugin failures remain fatal. The ephemeral
+path retains its whole-set closure and may tolerate only unrequested failures
+belonging to that exact closed set.
 
 The accepted registration-only contribution families include capability
 providers and handlers, provider contract sidecars, model inference and

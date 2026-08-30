@@ -38,6 +38,46 @@ ACTOR_ID = "local.node.operator"
 
 
 class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
+    def test_setting_replaced_default_refreshes_its_exact_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            created = create_sequential_agent_run_composition_preset(
+                home=app_home,
+                **document_values("Research", memory_mode="disabled"),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                preset_id_factory=lambda: PRESET_ID,
+                clock=clock("2026-08-23T10:00:00.000Z"),
+            )
+            set_default_sequential_agent_run_composition_preset(
+                home=app_home,
+                preset_id=PRESET_ID,
+                expected_revision=created.preset.revision,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                clock=clock("2026-08-23T10:01:00.000Z"),
+            )
+            replaced = replace_sequential_agent_run_composition_preset(
+                home=app_home,
+                preset_id=PRESET_ID,
+                expected_revision=created.preset.revision,
+                **document_values("Updated", memory_mode="disabled"),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                clock=clock("2026-08-23T10:02:00.000Z"),
+            )
+            refreshed = set_default_sequential_agent_run_composition_preset(
+                home=app_home,
+                preset_id=PRESET_ID,
+                expected_revision=replaced.preset.revision,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+                clock=clock("2026-08-23T10:03:00.000Z"),
+            )
+
+        self.assertTrue(refreshed.changed)
+        self.assertEqual(refreshed.default.preset_revision, replaced.preset.revision)
+
     def test_bound_memory_profile_default_replace_and_tombstone_are_durable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))

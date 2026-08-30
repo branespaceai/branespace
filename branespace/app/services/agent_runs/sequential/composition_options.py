@@ -86,6 +86,7 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOption,
     ModelProviderOptionsResult,
     list_model_provider_options_from_mounted_runtime,
+    resolve_model_provider_option,
 )
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
@@ -141,11 +142,17 @@ def query_sequential_run_composition_options(
     mounted_runtime: MountedPluginRuntime,
     agent_provider_id: str,
     memory_scope_candidates: tuple[SequentialRunMemoryScopeCandidate, ...] = (),
+    exact_model_provider_id: str | None = None,
+    exact_model_id: str | None = None,
 ) -> SequentialRunCompositionOptionsResult:
     """Return one bounded, momentary safe projection for an explicit agent."""
 
     try:
         exact_agent_provider_id = _identifier(agent_provider_id)
+        exact_model = _exact_model_candidate(
+            provider_id=exact_model_provider_id,
+            model_id=exact_model_id,
+        )
         candidates = _memory_candidate_snapshot(memory_scope_candidates)
         app_home = resolve_home(home)
         source_roots = _source_root_snapshot(plugin_source_roots)
@@ -166,6 +173,7 @@ def query_sequential_run_composition_options(
             mounted_runtime=mounted_runtime,
             runtime=runtime,
             agent_plugin_id=agent.provider_snapshot.provider_plugin_id,
+            exact_model=exact_model,
         )
         memory_options = _memory_options(
             app_home=app_home,
@@ -239,6 +247,7 @@ def _agent_witness(
     facet = _exact_worker_facet(
         runtime=runtime,
         agent_provider_id=agent_provider_id,
+        execution_profile=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     )
     if type(facet) is not AgentRunSequentialWorkerRuntimeFacet:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
@@ -265,6 +274,7 @@ def _model_witnesses(
     mounted_runtime: MountedPluginRuntime,
     runtime: PluginRuntimeLoadingResult,
     agent_plugin_id: str,
+    exact_model: tuple[str, str] | None,
 ) -> tuple[_ModelWitness, ...]:
     providers = runtime.active_capabilities.descriptors_for(MODEL_INFER_CAPABILITY_NAME)
     if (
@@ -290,7 +300,11 @@ def _model_witnesses(
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             provider_id=provider_id,
-            max_options=MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+            max_options=(
+                MODEL_PROVIDER_OPTIONS_MAX_OPTIONS - 1
+                if exact_model is not None and provider_id == exact_model[0]
+                else MODEL_PROVIDER_OPTIONS_MAX_OPTIONS
+            ),
         )
         raw_options = _validated_model_options_result(
             result,
@@ -298,7 +312,17 @@ def _model_witnesses(
             provider=provider,
         )
         if raw_options is None:
-            continue
+            raw_options = ()
+        if exact_model is not None and provider_id == exact_model[0]:
+            exact_option = resolve_model_provider_option(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                runtime_snapshot=runtime,
+                provider_id=provider_id,
+                model_id=exact_model[1],
+            )
+            if all(option.model_id != exact_model[1] for option in raw_options):
+                raw_options = (*raw_options, exact_option)
         try:
             source = _agent_model_source_evidence(
                 app_home=app_home,
@@ -342,7 +366,7 @@ def _model_witnesses(
             )
             if len(witnesses) > SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MODEL_OPTIONS:
                 raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
-    return tuple(
+    result = tuple(
         sorted(
             witnesses,
             key=lambda witness: (
@@ -351,6 +375,24 @@ def _model_witnesses(
             ),
         )
     )
+    if exact_model is not None and all(
+        (witness.option.model_provider_id, witness.option.model_id) != exact_model
+        for witness in result
+    ):
+        raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
+    return result
+
+
+def _exact_model_candidate(
+    *,
+    provider_id: str | None,
+    model_id: str | None,
+) -> tuple[str, str] | None:
+    if provider_id is None and model_id is None:
+        return None
+    if provider_id is None or model_id is None:
+        raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
+    return _identifier(provider_id), _identifier(model_id)
 
 
 def _validated_model_options_result(

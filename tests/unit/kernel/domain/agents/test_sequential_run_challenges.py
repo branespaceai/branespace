@@ -3,10 +3,21 @@ from __future__ import annotations
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from threading import Barrier
 from unittest.mock import patch
 
 from branespace.kernel.domain.agents import sequential_run_challenge_custody as custody_module
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunContractValidationError,
+    AgentRunRequest,
+)
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
@@ -48,6 +59,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     validate_sequential_run_approval_decision_result_challenge,
     validate_sequential_run_challenge_prepare_result,
 )
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from tests.support.computer.resource_descriptors import _descriptor
 
 _TOKEN_TEXT = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -66,6 +78,62 @@ def _id(ordinal: int) -> str:
 
 def _request() -> dict[str, object]:
     return {"schema_version": 1, "goal": [{"type": "text", "text": "vector"}]}
+
+
+def _conversation_metadata() -> dict[str, object]:
+    return {
+        "branespace.conversation_turn.v1": {
+            "schema_version": 1,
+            "turn_id": _id(11),
+            "conversation_id": _id(12),
+            "preset_id": "preset_" + ("1" * 32),
+            "preset_revision": "rev_" + ("2" * 32),
+            "conversation_authority_agent_provider_id": "agent.example",
+            "conversation_authority_agent_provider_plugin_id": "plugin.agent.example",
+            "accepted_event_id": _id(13),
+            "claimed_generation_id": _id(14),
+        },
+        "branespace.conversation_context.v1": {
+            "schema_version": 1,
+            "truncated": False,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Earlier request"}],
+                },
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Earlier response"}],
+                },
+            ],
+        },
+        "branespace.operation_workspace.v1": {
+            "schema_version": 1,
+            "working_directory": "/tmp/conversation/work",
+            "input_directory": "/tmp/conversation/inputs",
+            "output_directory": "/tmp/conversation/outputs",
+            "input_files": ["01-input.txt"],
+            "output_limits": {
+                "max_files": 4,
+                "max_file_bytes": 786_432,
+                "max_aggregate_bytes": 2_097_152,
+            },
+        },
+    }
+
+
+def _attachment() -> dict[str, object]:
+    return {
+        "type": "artifact",
+        "artifact_id": _id(21),
+        "artifact_version_id": _id(22),
+        "content_object_id": ("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"),
+        "display_name": "input.txt",
+        "media_type": "text/plain",
+        "size_bytes": 5,
+        "encoding": "base64",
+        "data": "aGVsbG8=",
+    }
 
 
 def _predicates() -> list[dict[str, object]]:
@@ -183,6 +251,131 @@ def _fixture():
 
 
 class SequentialRunChallengeTests(unittest.TestCase):
+    def test_displayed_plan_accepts_current_profiles_for_exact_conversation_shapes(
+        self,
+    ) -> None:
+        cases = (
+            (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
+                False,
+                False,
+            ),
+            (
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+                False,
+                True,
+            ),
+        )
+        for execution_profile, request_schema_id, has_attachments, contextual_profile in cases:
+            with self.subTest(execution_profile=execution_profile):
+                payload = _plan_payload(descriptor_digest=_DIGEST_2)
+                payload["execution_profile"] = execution_profile
+                payload["request_schema_id"] = request_schema_id
+                payload["computer_cwd"] = "/tmp/conversation/work"
+                request = {
+                    **_request(),
+                    "metadata": _conversation_metadata(),
+                }
+                if has_attachments:
+                    request["attachments"] = [_attachment()]
+                payload["request"] = request
+
+                plan = SequentialRunDisplayedPlan(payload)
+
+                self.assertEqual(plan.payload["execution_profile"], execution_profile)
+
+                mismatched = deepcopy(payload)
+                mismatched["request_schema_id"] = (
+                    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID
+                    if contextual_profile
+                    else AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID
+                )
+                with self.assertRaisesRegex(
+                    SequentialRunChallengeValidationError,
+                    "request, request_schema_id, and execution_profile differ",
+                ):
+                    SequentialRunDisplayedPlan(mismatched)
+
+    def test_prepare_accepts_exact_bounded_conversation_metadata(self) -> None:
+        payload = dict(_prepare_request().payload)
+        payload["computer_cwd"] = "/tmp/conversation/work"
+        payload["request"] = {
+            **_request(),
+            "metadata": _conversation_metadata(),
+        }
+
+        prepared = SequentialRunPrepareRequest(payload)
+
+        self.assertEqual(
+            prepared.payload["request"]["metadata"],
+            _conversation_metadata(),
+        )
+        sequential_request = AgentRunRequest.from_sequential_payload(prepared.payload["request"])
+        self.assertEqual(sequential_request.payload, prepared.payload["request"])
+        with self.assertRaisesRegex(AgentRunContractValidationError, "metadata must be an empty"):
+            AgentRunRequest.from_payload(prepared.payload["request"])
+        with self.assertRaises(TypeError):
+            prepared.payload["request"]["metadata"][  # type: ignore[index]
+                "branespace.conversation_context.v1"
+            ]["truncated"] = True  # type: ignore[index]
+        self.assertIsInstance(
+            prepared.payload["request"]["metadata"][  # type: ignore[index]
+                "branespace.conversation_context.v1"
+            ]["messages"],
+            FrozenJsonArray,
+        )
+        self.assertIsInstance(
+            prepared.payload["request"]["metadata"][  # type: ignore[index]
+                "branespace.operation_workspace.v1"
+            ]["input_files"],
+            FrozenJsonArray,
+        )
+
+    def test_prepare_rejects_widened_conversation_metadata(self) -> None:
+        payload = dict(_prepare_request().payload)
+        metadata = _conversation_metadata()
+        metadata["ambient"] = {"not": "authorized"}
+        payload["request"] = {**_request(), "metadata": metadata}
+
+        with self.assertRaisesRegex(
+            SequentialRunChallengeValidationError,
+            "conversation metadata fields",
+        ):
+            SequentialRunPrepareRequest(payload)
+
+    def test_prepare_rejects_operation_workspace_outside_the_approved_cwd(self) -> None:
+        payload = dict(_prepare_request().payload)
+        metadata = _conversation_metadata()
+        payload["request"] = {**_request(), "metadata": metadata}
+
+        with self.assertRaisesRegex(
+            SequentialRunChallengeValidationError,
+            "workspace and approved computer working directory differ",
+        ):
+            SequentialRunPrepareRequest(payload)
+
+    def test_prepare_rejects_noncanonical_or_unrelated_workspace_paths(self) -> None:
+        cases = (
+            ("working_directory", "/tmp/conversation/work\x00"),
+            ("working_directory", "tmp/conversation/work"),
+            ("working_directory", "/tmp/conversation/../conversation/work"),
+            ("input_directory", "/tmp/unrelated/inputs"),
+            ("output_directory", "/tmp/unrelated/outputs"),
+        )
+        for field_name, value in cases:
+            with self.subTest(field_name=field_name, value=value):
+                payload = dict(_prepare_request().payload)
+                payload["computer_cwd"] = "/tmp/conversation/work"
+                metadata = deepcopy(_conversation_metadata())
+                workspace = metadata["branespace.operation_workspace.v1"]
+                workspace[field_name] = value  # type: ignore[index]
+                payload["request"] = {**_request(), "metadata": metadata}
+
+                with self.assertRaises(SequentialRunChallengeValidationError):
+                    SequentialRunPrepareRequest(payload)
+
     def test_fixed_plan_commitment_vector(self) -> None:
         plan = SequentialRunDisplayedPlan(_plan_payload(descriptor_digest=_DIGEST_2))
         commitment = sequential_run_plan_commitment(

@@ -3,6 +3,10 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ApiClientError } from "../bridge/apiClient";
+import type {
+  AgenticHostOperations,
+  ModelOptionCatalog,
+} from "../contracts/agentic";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type {
   PluginSettingsList,
@@ -14,6 +18,8 @@ import { SystemSurface } from "./SystemSurface";
 
 const PLUGIN_ID = "ai.branespace.example";
 const DIGEST = `sha256:${"a".repeat(64)}`;
+const SEQUENTIAL_AGENT_PROVIDER_ID =
+  "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host";
 const activeDisposers: Array<() => void> = [];
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -58,7 +64,17 @@ describe("SystemSurface Core projection boundary", () => {
         ),
         (tab) => tab.textContent,
       ),
-    ).toEqual(["Overview", "Registries", "Plugins", "Profiles", "Settings"]);
+    ).toEqual([
+      "Overview",
+      "Health",
+      "Registries",
+      "Plugins",
+      "Profiles",
+      "Settings",
+    ]);
+    expect(
+      host.querySelector("#system-panel-overview .system-health"),
+    ).toBeNull();
     expect(host.querySelectorAll(".system-chart")).toHaveLength(2);
     expect(host.textContent).toContain("Plugin lifecycle");
     expect(host.textContent).toContain("Published contracts");
@@ -89,6 +105,18 @@ describe("SystemSurface Core projection boundary", () => {
     expect(document.getElementById(visibleTooltipId ?? "")?.getAttribute(
       "aria-hidden",
     )).toBe("true");
+
+    clickButton(host, "Health");
+    const healthPanel = host.querySelector<HTMLElement>("#system-panel-health");
+    expect(healthPanel?.hidden).toBe(false);
+    expect(
+      Array.from(
+        healthPanel?.querySelectorAll(".system-health__table thead th") ?? [],
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Check", "Status"]);
+    expect(healthPanel?.querySelector("tbody th")?.textContent).toBe("database");
+    expect(healthPanel?.querySelector("tbody td")?.textContent).toBe("Pass");
     clickButton(host, "Plugins");
 
     const card = host.querySelector<HTMLElement>(".plugin-card");
@@ -98,6 +126,10 @@ describe("SystemSurface Core projection boundary", () => {
     );
     expect(card?.querySelector(".plugin-phases")).toBeNull();
     const lifecycleHelp = buttonByLabel(host, "About plugin lifecycle");
+    lifecycleHelp.focus();
+    await waitFor(() =>
+      describedTooltip(lifecycleHelp)?.textContent?.includes("Restart Core"),
+    );
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
       "Restart Core after a changed enable, disable, or activation command",
     );
@@ -167,6 +199,7 @@ describe("SystemSurface Core projection boundary", () => {
     const createProfile = buttonByLabel(host, "Create profile");
     const agendaToolbar = host.querySelector(".profile-agenda-toolbar");
     const runPanel = host.querySelector('[aria-label="Run profiles"]');
+    expect(runPanel?.classList.contains("profile-agenda-panel")).toBe(false);
     expect(agendaToolbar?.contains(createProfile)).toBe(true);
     expect(runPanel?.contains(createProfile)).toBe(false);
     expect(runPanel?.querySelector(".profile-panel-toolbar")).toBeNull();
@@ -174,6 +207,8 @@ describe("SystemSurface Core projection boundary", () => {
     const createTooltip = createDescriptionId
       ? document.getElementById(createDescriptionId)
       : null;
+    createProfile.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await waitFor(() => createTooltip?.textContent?.includes("separate families"));
     expect(
       host.querySelector('button[aria-label="About run profiles"]'),
     ).toBeNull();
@@ -202,6 +237,10 @@ describe("SystemSurface Core projection boundary", () => {
     const tooltip = descriptionId
       ? document.getElementById(descriptionId)
       : null;
+    help?.focus();
+    await waitFor(() =>
+      tooltip?.textContent?.includes("Embedding profiles are independent"),
+    );
     expect(help).not.toBeNull();
     expect(tooltip?.getAttribute("role")).toBe("tooltip");
     expect(tooltip?.textContent).toContain(
@@ -249,6 +288,8 @@ describe("SystemSurface Core projection boundary", () => {
       'button[aria-label="About plugin settings"]',
     );
     const helpTooltip = describedTooltip(help);
+    help?.focus();
+    await waitFor(() => helpTooltip?.textContent?.includes("Secrets are references"));
     expect(helpTooltip?.textContent).toContain("Secrets are references");
     expect(helpTooltip?.textContent).toContain("never paste raw credentials");
     expect(helpTooltip?.textContent).toContain("never retried automatically");
@@ -260,7 +301,11 @@ describe("SystemSurface Core projection boundary", () => {
       'button[aria-current="true"]',
     );
     expect(plugin?.getAttribute("aria-label")).toBe("Example settings");
-    expect(describedTooltip(plugin)?.textContent).toBe(PLUGIN_ID);
+    expect(plugin?.hasAttribute("aria-describedby")).toBe(false);
+    expect(describedTooltip(plugin)).toBeNull();
+    expect(
+      panel?.querySelector(".settings-document__plugin-id")?.textContent,
+    ).toBe(PLUGIN_ID);
 
     const editor = panel?.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Complete settings document for Example"]',
@@ -273,17 +318,27 @@ describe("SystemSurface Core projection boundary", () => {
       'button[aria-label="Accepted settings fields"]',
     );
     expect(fields?.textContent).toContain("1 field");
+    fields?.focus();
+    await waitFor(() => describedTooltip(fields)?.textContent?.includes("mode"));
     expect(describedTooltip(fields)?.textContent).toContain("mode");
 
     const revision = panel?.querySelector<HTMLElement>(".settings-revision");
     expect(revision?.getAttribute("aria-label")).toBe(
       "Core revision new document",
     );
+    revision?.focus();
+    await waitFor(() =>
+      describedTooltip(revision)?.textContent?.includes("compare-and-swap"),
+    );
     expect(describedTooltip(revision)?.textContent).toContain(
       "compare-and-swap",
     );
 
     const save = buttonByLabel(panel!, "Save current revision");
+    save.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await waitFor(() =>
+      describedTooltip(save)?.textContent?.includes("never retried automatically"),
+    );
     expect(describedTooltip(save)?.textContent).toContain(
       "never retried automatically",
     );
@@ -307,6 +362,194 @@ describe("SystemSurface Core projection boundary", () => {
     expect(host.textContent).toContain(
       "reloading Core state or refreshing the browser does not restart the process",
     );
+  });
+
+  test("keeps refreshed system projections visibly busy without showing false-empty settings", async () => {
+    const { host } = renderSystem(undefined);
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(
+      () => !buttonByLabel(host, "Refresh system settings").disabled,
+    );
+    let releaseRefresh: (() => void) | undefined;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    fetchMock.mockImplementation(async (input) => {
+      await refreshGate;
+      return jsonResponse(readProjection(String(input)));
+    });
+
+    clickButton(host, "Refresh system settings");
+
+    await waitFor(() => fetchMock.mock.calls.length >= 10);
+    const overview = host.querySelector<HTMLElement>(
+      '#system-panel-overview:not([hidden])',
+    );
+    const overviewStatus = overview?.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(overviewStatus?.textContent).toBe(
+      "Refreshing Core system projections…",
+    );
+    expect(
+      overviewStatus?.classList.contains("ui-loading-indicator--linear"),
+    ).toBe(true);
+
+    clickButton(host, "Settings");
+    const settings = host.querySelector<HTMLElement>(
+      '#system-panel-settings:not([hidden])',
+    );
+    const settingsStatus = settings?.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(settingsStatus?.textContent).toBe(
+      "Refreshing activated settings schemas from Core…",
+    );
+    expect(settings?.textContent).not.toContain(
+      "No activated plugin currently declares a settings schema.",
+    );
+
+    releaseRefresh?.();
+    await waitFor(
+      () =>
+        !settings?.textContent?.includes(
+          "Refreshing activated settings schemas from Core…",
+        ),
+    );
+  });
+
+  test("shows profile catalog progress until all initial profile data settles", async () => {
+    const runtimeGate = deferred<void>();
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input) === "/api/v1/plugins/runtime") {
+        await runtimeGate.promise;
+      }
+      return jsonResponse(readProjection(String(input)));
+    });
+    const compositionPending = deferred<
+      Awaited<ReturnType<OnboardingOperations["listCompositionPresets"]>>
+    >();
+    const sequentialPending = deferred<
+      Awaited<
+        ReturnType<OnboardingOperations["listSequentialCompositionPresets"]>
+      >
+    >();
+    const embeddingPending = deferred<
+      Awaited<ReturnType<OnboardingOperations["listEmbeddingTargetPresets"]>>
+    >();
+    const operations = onboardingOperations({
+      listCompositionPresets: vi.fn(() => compositionPending.promise),
+      listSequentialCompositionPresets: vi.fn(
+        () => sequentialPending.promise,
+      ),
+      listEmbeddingTargetPresets: vi.fn(() => embeddingPending.promise),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    clickButton(host, "Profiles");
+    const profiles = host.querySelector<HTMLElement>(
+      '#system-panel-profiles:not([hidden]) .profiles-agenda',
+    );
+    await waitFor(
+      () =>
+        profiles?.textContent?.includes("Loading profile catalogs from Core…"),
+    );
+    const indicator = profiles?.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(profiles?.getAttribute("aria-busy")).toBe("true");
+    expect(profileCategorySelect(host).options[0]?.textContent).toBe(
+      "Run profiles · …",
+    );
+    expect(profiles?.textContent).not.toContain("No run profiles yet");
+
+    compositionPending.resolve({ defaultPresetId: null, presets: [] });
+    sequentialPending.resolve({ defaultPresetId: null, presets: [] });
+    embeddingPending.resolve({ defaultPresetId: null, presets: [] });
+    await Promise.resolve();
+    expect(profiles?.getAttribute("aria-busy")).toBe("true");
+
+    runtimeGate.resolve();
+    await waitFor(() => profiles?.getAttribute("aria-busy") === "false");
+
+    expect(profiles?.querySelector(".ui-loading-indicator")).toBeNull();
+    expect(profileCategorySelect(host).options[0]?.textContent).toBe(
+      "Run profiles · 0",
+    );
+    expect(profiles?.textContent).toContain("No run profiles yet");
+  });
+
+  test("shows accessible progress while discovering provider model options", async () => {
+    const pendingCatalog = deferred<ModelOptionCatalog>();
+    const listModelOptions = vi.fn(() => pendingCatalog.promise);
+    const agenticHost: AgenticHostOperations = {
+      sessionWorkspace: {} as AgenticHostOperations["sessionWorkspace"],
+      bindAgenticView: () =>
+        ({ listModelOptions }) as unknown as ReturnType<
+          AgenticHostOperations["bindAgenticView"]
+        >,
+    };
+    const operations = onboardingOperations({
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(
+      undefined,
+      undefined,
+      operations,
+      agenticHost,
+    );
+
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    clickButton(host, "Create profile");
+    await waitFor(() => !buttonByLabel(host, "Load available models").disabled);
+    clickButton(host, "Load available models");
+
+    await waitFor(() => listModelOptions.mock.calls.length === 1);
+    const profiles = host.querySelector<HTMLElement>(
+      '#system-panel-profiles:not([hidden]) .profiles-agenda',
+    );
+    const editor = profiles?.querySelector<HTMLFormElement>(
+      ".profile-editor-form",
+    );
+    const indicator = editor?.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(indicator?.textContent).toBe("Fetching available inference models…");
+    expect(indicator?.getAttribute("aria-live")).toBe("polite");
+    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(editor?.getAttribute("aria-busy")).toBe("true");
+
+    pendingCatalog.resolve({
+      state: "ready",
+      reason: null,
+      requestedProviderId: "ai.branespace.provider.openai.default",
+      providerId: "ai.branespace.provider.openai.default",
+      providerPluginId: "ai.branespace.provider.openai",
+      capabilityName: "model.infer",
+      providerClass: "remote_service",
+      dataEgressClass: "external",
+      connectionTypeId: "openai-api-key",
+      providerArtifactDigest: DIGEST,
+      options: [{ modelId: "gpt-5.6", availability: "available" }],
+    });
+    await waitFor(() => editor?.getAttribute("aria-busy") === "false");
+
+    expect(editor?.querySelector(".ui-loading-indicator")).toBeNull();
+    expect(
+      host.querySelector<HTMLSelectElement>(
+        'select[aria-label="Inference model ID"]',
+      )?.value,
+    ).toBe("gpt-5.6");
   });
 
   test("opens the exact section requested by the product System menu", async () => {
@@ -408,7 +651,7 @@ describe("SystemSurface Core projection boundary", () => {
     expect(installPlugin).toHaveBeenCalledTimes(1);
   });
 
-  test("offers an explicit update when the discovered release is newer", async () => {
+  test("offers an explicit replacement when the local source release differs", async () => {
     fetchMock.mockImplementation(async (input) =>
       jsonResponse(readProjection(String(input), { updatePending: true })),
     );
@@ -433,7 +676,7 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(host, "Plugins");
     clickButton(host, "Actions and details for Example plugin");
     await Promise.resolve();
-    clickButton(document, "Update");
+    clickButton(document, "Replace release");
 
     await waitFor(() => installPlugin.mock.calls.length === 1);
     expect(installPlugin).toHaveBeenCalledWith({
@@ -444,7 +687,7 @@ describe("SystemSurface Core projection boundary", () => {
       }),
       signal: expect.any(AbortSignal),
     });
-    await waitFor(() => host.textContent?.includes("Update completed"));
+    await waitFor(() => host.textContent?.includes("Replace release completed"));
     expect(host.textContent).toContain("Restart Core");
   });
 
@@ -565,6 +808,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
     const modelInput = await waitForElement<HTMLInputElement>(
@@ -642,6 +886,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
     const modelInput = await waitForElement<HTMLInputElement>(
@@ -823,7 +1068,7 @@ describe("SystemSurface Core projection boundary", () => {
       .fn<OnboardingOperations["listSequentialCompositionOptions"]>()
       .mockResolvedValue({
         hostGenerationId: "00000000-0000-4000-8000-000000000001",
-        agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+        agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
         modelOptions: [
           {
             modelProviderId: "ai.branespace.provider.openai.default",
@@ -868,12 +1113,21 @@ describe("SystemSurface Core projection boundary", () => {
     const { host } = renderSystem(undefined, undefined, operations);
 
     clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    expect(listSequentialCompositionOptions).not.toHaveBeenCalled();
     clickButton(host, "Create profile");
     const sequentialFamily = await waitForElement<HTMLInputElement>(
       host,
       'input[name="run-profile-family"][value="sequential"]',
     );
     sequentialFamily.click();
+    expect(listSequentialCompositionOptions).not.toHaveBeenCalled();
+    const agentProvider = await waitForElement<HTMLSelectElement>(
+      host,
+      'select[aria-label="Agent provider"]',
+    );
+    agentProvider.value = SEQUENTIAL_AGENT_PROVIDER_ID;
+    agentProvider.dispatchEvent(new Event("change", { bubbles: true }));
     await waitFor(() => listSequentialCompositionOptions.mock.calls.length === 1);
     expect(host.textContent).toContain("This Mac");
     const name = await waitForElement<HTMLInputElement>(
@@ -887,7 +1141,7 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => setDefaultSequentialCompositionPreset.mock.calls.length === 1);
     expect(createSequentialCompositionPreset).toHaveBeenCalledWith({
       displayName: "Research workstation",
-      agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
       agentProviderPluginId: "ai.branespace.core.agentic_engine",
       modelProviderId: "ai.branespace.provider.openai.default",
       modelProviderPluginId: "ai.branespace.provider.openai",
@@ -902,18 +1156,56 @@ describe("SystemSurface Core projection boundary", () => {
     });
     expect(host.textContent).toContain("Research workstation");
   });
+
+  test("keeps current native-tool sequential presets read-only in the legacy editor", async () => {
+    const preset = nativeToolSequentialCompositionPreset();
+    const replaceSequentialCompositionPreset = vi.fn<
+      OnboardingOperations["replaceSequentialCompositionPreset"]
+    >();
+    const operations = onboardingOperations({
+      listSequentialCompositionPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: preset.presetId,
+        presets: [preset],
+      }),
+      replaceSequentialCompositionPreset,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    clickButton(host, "Profiles");
+    const row = await waitForElement<HTMLElement>(
+      host,
+      `[data-profile-id="${preset.presetId}"]`,
+    );
+
+    expect(row.textContent).toContain("Native-tool bindings are read-only here");
+    expect(
+      row.querySelector(`[aria-label="Edit ${preset.displayName}"]`),
+    ).toBeNull();
+    clickButton(row, `View details for ${preset.displayName}`);
+    const details = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    expect(details.textContent).toContain(
+      "managed by onboarding and runtime compatibility",
+    );
+    expect(replaceSequentialCompositionPreset).not.toHaveBeenCalled();
+  });
 });
 
 function renderSystem(
   pluginSettings: PluginSettingsOperations | undefined,
   pluginLifecycle: PluginLifecycleOperations | undefined = undefined,
   compositionPresets: OnboardingOperations | undefined = undefined,
+  agenticHost: AgenticHostOperations | undefined = undefined,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
   const disposeSolid = render(
     () => (
       <SystemSurface
+        agenticHost={agenticHost}
         compositionPresets={compositionPresets}
         pluginLifecycle={pluginLifecycle}
         pluginSettings={pluginSettings}
@@ -996,6 +1288,13 @@ function readProjection(
       active_providers: [
         {
           provider_id: "ai.branespace.core.agentic_engine.agent_run",
+          provider_plugin_id: "ai.branespace.core.agentic_engine",
+          capability_name: "agent.run",
+          risk_class: "high",
+          handler_registered: true,
+        },
+        {
+          provider_id: SEQUENTIAL_AGENT_PROVIDER_ID,
           provider_plugin_id: "ai.branespace.core.agentic_engine",
           capability_name: "agent.run",
           risk_class: "high",
@@ -1094,9 +1393,11 @@ function settingsSnapshot(
 
 function sequentialCompositionPreset() {
   return {
+    family: "agent.run.composition_preset.sequential_trusted_host.v1" as const,
+    executionProfile: "agent.run.sequential.trusted_host.v1" as const,
     presetId: "preset_11111111111111111111111111111111",
     displayName: "Research workstation",
-    agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+    agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
     agentProviderPluginId: "ai.branespace.core.agentic_engine",
     modelProviderId: "ai.branespace.provider.openai.default",
     modelProviderPluginId: "ai.branespace.provider.openai",
@@ -1107,9 +1408,31 @@ function sequentialCompositionPreset() {
     memoryObserveProviderId: null,
     memoryScopeId: null,
     computerResourceReference: "00000000-0000-4000-8000-000000000002",
+    imageGenerationProviderId: null,
+    imageGenerationProviderPluginId: null,
+    imageGenerationModelId: null,
+    webSearchProviderId: null,
+    webSearchProviderPluginId: null,
+    webSearchModelId: null,
     revision: "rev_11111111111111111111111111111111",
     availability: "available" as const,
     availabilityReason: null,
+  };
+}
+
+function nativeToolSequentialCompositionPreset() {
+  return {
+    ...sequentialCompositionPreset(),
+    family: "agent.run.composition_preset.sequential_trusted_host.v3" as const,
+    executionProfile:
+      "agent.run.sequential.conversation_tools_trusted_host.v4" as const,
+    displayName: "Native tools workstation",
+    imageGenerationProviderId: "ai.branespace.provider.openai.image",
+    imageGenerationProviderPluginId: "ai.branespace.provider.openai",
+    imageGenerationModelId: "gpt-image-1",
+    webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    webSearchProviderPluginId: "ai.branespace.provider.openai",
+    webSearchModelId: "gpt-5.6",
   };
 }
 
@@ -1294,4 +1617,12 @@ async function waitFor(assertion: () => boolean | undefined): Promise<void> {
     await new Promise((resolve) => window.setTimeout(resolve, 0));
   }
   throw new Error("Timed out waiting for System interaction state.");
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }

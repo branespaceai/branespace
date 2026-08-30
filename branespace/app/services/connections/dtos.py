@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True)
@@ -62,3 +62,15 @@ class ConnectionDefaultResolutionResult:
     available: bool
     reason: str | None
     connection: ConnectionRecordResult | None
+
+
+@dataclass(frozen=True)
+class DefaultConnectionCredentialStatusResult:
+    connection_type_id: str
+    requirement_name: str
+    configured: bool
+
+
+@dataclass(frozen=True)
+class DefaultConnectionCredentialConfigureResult(DefaultConnectionCredentialStatusResult):
+    operation: Literal["created", "rotated"]

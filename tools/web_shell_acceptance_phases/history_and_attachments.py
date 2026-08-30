@@ -90,11 +90,8 @@ def _exercise_history_and_attachments(
     ):
         raise WebShellAcceptanceError("contextual turn ignored missing exact authority")
     ui.authorize()
-    if not ui.attachment_consent_visible() or not ui.send_disabled():
-        raise WebShellAcceptanceError("attachment egress confirmation did not fail closed")
-    ui.confirm_attachments()
     if ui.send_disabled():
-        raise WebShellAcceptanceError("confirmed contextual turn remained unavailable")
+        raise WebShellAcceptanceError("authorized contextual turn remained unavailable")
     contextual_count = ui.submit()
     ui.wait_latest_state({"completed"}, previous_turn_count=contextual_count)
     if marker not in ui.latest_output() or image.name not in ui.turn_attachment_names():
@@ -104,18 +101,28 @@ def _exercise_history_and_attachments(
         "State the exact local filename attached to the previous turn. If that metadata "
         "is unavailable, answer UNAVAILABLE."
     )
+    ui.wait_authority_active()
+    reuse_count = ui.submit()
+    ui.wait_latest_state({"completed"}, previous_turn_count=reuse_count)
+    if image.name not in ui.latest_output():
+        raise WebShellAcceptanceError("a completed input attachment was not reused")
+
+    ui.set_transcript_artifact_context(display_name=image.name, include=False)
+    ui.set_goal(
+        "State the exact local filename from the excluded file. If that file is not in "
+        "this request, answer UNAVAILABLE."
+    )
     ui.wait_authority_required()
     ui.authorize()
     exclusion_count = ui.submit()
     ui.wait_latest_state({"completed"}, previous_turn_count=exclusion_count)
     if image.name in ui.latest_output():
-        raise WebShellAcceptanceError("a prior attachment entered conversation history")
+        raise WebShellAcceptanceError("next-turn attachment exclusion was ignored")
 
     completed_output_count = ui.output_count()
     ui.import_attachment(unsupported, display_name=unsupported.name)
     ui.wait_authority_active()
     ui.set_goal("Attempt this exact unsupported current attachment without omitting it.")
-    ui.confirm_attachments()
     unsupported_count = ui.submit()
     if (
         ui.wait_latest_state({"failed"}, previous_turn_count=unsupported_count) != "failed"
@@ -127,7 +134,6 @@ def _exercise_history_and_attachments(
     ui.import_attachment(drift_image, display_name=drift_image.name)
     ui.wait_authority_active()
     ui.set_goal("Attempt this exact drifted current attachment without omitting it.")
-    ui.confirm_attachments()
     corrupt_drift_object()
     drift_count = ui.submit()
     if (
@@ -146,12 +152,12 @@ def _exercise_history_and_attachments(
         "attachment_import_selected": True,
         "closed_completed_history_selected": True,
         "contextual_provider_completed": True,
-        "current_turn_confirmation_bound": True,
+        "persistent_context_authority_active": True,
         "history_and_attachment_conjunction_completed": True,
         "history_revoke_preserved_leaf_authority": True,
         "missing_contextual_authority_blocked": True,
-        "missing_egress_confirmation_blocked": True,
-        "prior_attachment_history_count": 0,
+        "per_turn_exclusion_available": True,
+        "prior_attachment_reuse_count": 1,
         "silent_attachment_fallback_count": 0,
         "unsupported_media_failed": True,
     }

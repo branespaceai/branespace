@@ -12,11 +12,16 @@ from branespace.app.services.agent_runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
-from branespace.app.services.artifacts.commands import (
+from branespace.app.services.agent_runs.core.profile_inspection import (
+    AgentRunInspectionProfileKind,
+    inspect_agent_run_by_profile,
+)
+from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_BRANE_TYPE,
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
     CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
     CORE_ARTIFACT_VERSION_BRANE_TYPE,
+    record_artifact_graph_in_current_transaction,
 )
 from branespace.app.services.conversations.contracts import (
     CORE_CONVERSATION_BRANE_TYPE,
@@ -40,6 +45,11 @@ from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.command_idempotency.store import (
     SQLiteCommandIdempotencyRegistry,
 )
+from branespace.data_layer.sqlite.conversation_agent_deletions.store import (
+    AgentSessionDeletionProjectionError,
+    AgentSessionDeletionProjectionNotFound,
+    SQLiteAgentSessionDeletionStore,
+)
 from branespace.data_layer.sqlite.conversation_agent_turns.store import (
     CompletedConversationTurnCandidate,
     SQLiteAgentSessionTurnStore,
@@ -57,8 +67,17 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
+)
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
+    AgentRunArtifactDraft,
+    AgentRunArtifactPublication,
+    AgentRunArtifactResponse,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunContractValidationError,
@@ -68,15 +87,27 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
+    agent_run_execution_profile_authors_artifacts,
+    agent_run_execution_profile_uses_conversation_history,
 )
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetStatus,
     AgentRunCompositionPresetValidationError,
 )
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SequentialAgentRunCompositionPresetValidationError,
+    sequential_preset_family,
+)
+from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+    AgentRunSequentialContractValidationError,
+    AgentRunSequentialResponse,
+)
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+    AGENT_SESSION_DELETED_EVENT_TYPE,
     AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
     AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,
@@ -86,6 +117,10 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
     AGENT_SESSION_RENAMED_EVENT_TYPE,
     AGENT_SESSION_RESTORED_EVENT_TYPE,
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
@@ -99,12 +134,14 @@ from branespace.kernel.domain.agents.session_turns import (
     CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
+    CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
     CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
     CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
     AgentSessionRecord,
     AgentSessionTurnAttachment,
+    AgentSessionTurnOutputArtifact,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
     AgentSessionTurnState,
@@ -146,11 +183,13 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
+    StoredObject,
 )
 from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
 from branespace.kernel.ports.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionError,
+    TransactionOutcomeUnknownError,
 )
 from branespace.kernel.services.agent_runs import validate_agent_run_facts
 from branespace.kernel.services.branes.service import BraneRegistryService
@@ -160,12 +199,15 @@ from branespace.kernel.services.plugins.contract_catalog import (
 )
 
 from .dtos import (
+    AgentSessionArtifactContent,
     AgentSessionCreateResult,
+    AgentSessionDeletionResult,
     AgentSessionMutationResult,
     AgentSessionRecoveryResult,
     AgentSessionSummary,
     AgentSessionTurnAttachmentView,
     AgentSessionTurnCancellationResult,
+    AgentSessionTurnOutputArtifactView,
     AgentSessionTurnSelectionView,
     AgentSessionTurnSubmissionResult,
     AgentSessionTurnView,
@@ -177,12 +219,14 @@ AGENT_SESSION_TURN_SUBMIT_COMMAND = "kernel.conversations.agent_session.turn.sub
 AGENT_SESSION_RENAME_COMMAND = "kernel.conversations.agent_session.rename"
 AGENT_SESSION_ARCHIVE_COMMAND = "kernel.conversations.agent_session.archive"
 AGENT_SESSION_RESTORE_COMMAND = "kernel.conversations.agent_session.restore"
+AGENT_SESSION_DELETE_COMMAND = "kernel.conversations.agent_session.delete_permanently"
 AGENT_SESSION_TURN_CANCEL_COMMAND = "kernel.conversations.agent_session.turn.cancel"
 AGENT_SESSION_IDEMPOTENCY_TTL = timedelta(hours=24)
 AGENT_SESSION_ACTOR_ID = "local.node.operator"
 AGENT_SESSION_CREATE_PROFILE_NAMESPACE = "conversation.agent_session"
 AGENT_SESSION_TURN_PROFILE_NAMESPACE = "conversation.agent_turn"
 AGENT_SESSION_METADATA_PROFILE_NAMESPACE = "conversation.agent_session.metadata"
+AGENT_SESSION_DELETION_PROFILE_NAMESPACE = "conversation.agent_session.deletion"
 AGENT_SESSION_CANCELLATION_PROFILE_NAMESPACE = "conversation.agent_turn.cancellation"
 DEFAULT_AGENT_SESSION_LIMIT = 50
 MAX_AGENT_SESSION_LIMIT = 100
@@ -400,6 +444,188 @@ class AgentSessionService:
             actor_id=actor_id,
         )
 
+    def delete_archived_session(
+        self,
+        *,
+        session_id: str,
+        command_origin: str,
+        authority_scope: str,
+        idempotency_key: str,
+        actor_id: str | None = AGENT_SESSION_ACTOR_ID,
+    ) -> AgentSessionDeletionResult:
+        origin = _command_origin(command_origin)
+        session_id = validate_uuid("session_id", session_id)
+        self._require_ready()
+        self._require_source_contract()
+        now_value = self._clock()
+        timestamp = _timestamp_milliseconds(now_value)
+        idempotency_now, expires_at = _idempotency_timestamps(now_value)
+        scope = CommandIdempotencyScope(
+            command_name=AGENT_SESSION_DELETE_COMMAND,
+            command_origin=origin,
+            authority_scope=authority_scope,
+            profile_namespace=AGENT_SESSION_DELETION_PROFILE_NAMESPACE,
+        )
+        digest = command_idempotency_request_digest(
+            scope=scope,
+            payload={"session_id": session_id},
+        )
+        duplicate = False
+
+        try:
+            with closing(connect_database(database_path(self._app_home))) as connection:
+                transactions = SQLiteUnitOfWork(connection)
+                events = SQLiteEventStore(connection)
+                idempotency = SQLiteCommandIdempotencyRegistry(connection)
+                sessions = SQLiteAgentSessionTurnStore(connection)
+                deletions = SQLiteAgentSessionDeletionStore(connection)
+                with transactions.transaction():
+                    reservation = idempotency.reserve(
+                        scope=scope,
+                        idempotency_key=idempotency_key,
+                        request_digest=digest,
+                        selected_provider_id=None,
+                        invocation_id=None,
+                        now=idempotency_now,
+                        expires_at=expires_at,
+                    )
+                    duplicate_id = _duplicate_invocation_id(reservation)
+                    if duplicate_id is not None:
+                        if duplicate_id != session_id:
+                            raise AgentSessionUnavailable(
+                                "session deletion idempotency record is inconsistent."
+                            )
+                        trace_event_id = reservation.record.trace_event_id
+                        if trace_event_id is None:
+                            raise AgentSessionUnavailable(
+                                "session deletion idempotency record is incomplete."
+                            )
+                        event = events.get_event(trace_event_id)
+                        if event is None or event.event_type != AGENT_SESSION_DELETED_EVENT_TYPE:
+                            raise AgentSessionUnavailable("session deletion event is unavailable.")
+                        duplicate = True
+                    else:
+                        if reservation.state is CommandIdempotencyReservationState.CONFLICT:
+                            raise AgentSessionConflict(
+                                "idempotency key was already used for another session deletion."
+                            )
+                        if reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                            raise AgentSessionUnavailable(
+                                "session deletion idempotency is unavailable."
+                            )
+                        current = sessions.get_session(session_id)
+                        if current is None:
+                            raise AgentSessionNotFound("agent session was not found.")
+                        if not current.archived:
+                            raise AgentSessionConflict(
+                                "agent session must be archived before permanent deletion."
+                            )
+                        if current.active_turn_id is not None:
+                            raise AgentSessionBusy(
+                                "agent session has an active turn and cannot be permanently deleted."
+                            )
+                        event = events.append(
+                            event_type=AGENT_SESSION_DELETED_EVENT_TYPE,
+                            actor_id=actor_id,
+                            source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                            payload=turn_event_payload(
+                                {
+                                    "session_id": session_id,
+                                    "previous_revision": current.session_revision,
+                                    "command_origin": origin,
+                                }
+                            ),
+                        )
+                        deletions.delete_archived_session(
+                            session_id=session_id,
+                            deletion_event_id=event.id,
+                            timestamp=timestamp,
+                        )
+                        idempotency.complete(
+                            expected_reservation=reservation.record,
+                            scope=scope,
+                            idempotency_key=idempotency_key,
+                            selected_provider_id=None,
+                            invocation_id=session_id,
+                            trace_event_id=event.id,
+                            trace_event_sequence=event.sequence,
+                            now=idempotency_now,
+                        )
+        except AgentSessionError:
+            raise
+        except AgentSessionDeletionProjectionNotFound as exc:
+            raise AgentSessionNotFound(str(exc)) from None
+        except AgentSessionDeletionProjectionError as exc:
+            raise AgentSessionConflict(str(exc)) from None
+        except TransactionCommitOutcomeUnknownError as exc:
+            raise AgentSessionOutcomeUnknown(
+                "session deletion outcome is unknown; inspect archived sessions before retrying."
+            ) from exc
+        except _SESSION_OPERATION_ERRORS as exc:
+            raise AgentSessionUnavailable(
+                "agent session could not be permanently deleted."
+            ) from exc
+
+        pending = self.reconcile_pending_content_deletions(session_id=session_id)
+        return AgentSessionDeletionResult(
+            session_id=session_id,
+            duplicate=duplicate,
+            content_cleanup_pending=pending > 0,
+        )
+
+    def reconcile_pending_content_deletions(self, *, session_id: str | None = None) -> int:
+        """Retry crash-safe removal of unreferenced local message objects."""
+
+        self._require_ready()
+        if session_id is not None:
+            session_id = validate_uuid("session_id", session_id)
+        objects = LocalObjectStore(root=self._app_home / "objects")
+        while True:
+            try:
+                with closing(connect_database(database_path(self._app_home))) as connection:
+                    pending = SQLiteAgentSessionDeletionStore(
+                        connection
+                    ).list_pending_content_deletions(
+                        session_id=session_id,
+                        limit=100,
+                    )
+            except _SESSION_OPERATION_ERRORS:
+                break
+            if not pending:
+                break
+            progressed = False
+            for candidate in pending:
+                try:
+                    with closing(connect_database(database_path(self._app_home))) as connection:
+                        transactions = SQLiteUnitOfWork(connection)
+                        deletions = SQLiteAgentSessionDeletionStore(connection)
+                        with transactions.transaction():
+                            if not deletions.content_object_is_referenced(
+                                candidate.content_object_id
+                            ):
+                                objects.delete(ObjectId(candidate.content_object_id))
+                            deletions.finish_content_deletion(
+                                session_id=candidate.session_id,
+                                content_object_id=candidate.content_object_id,
+                            )
+                    progressed = True
+                except (
+                    *_SESSION_OPERATION_ERRORS,
+                    OSError,
+                    ObjectStoreIntegrityError,
+                ):
+                    continue
+            if not progressed:
+                break
+
+        try:
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                return SQLiteAgentSessionDeletionStore(connection).pending_content_deletion_count(
+                    session_id=session_id
+                )
+        except _SESSION_OPERATION_ERRORS:
+            return 1
+
     def _mutate_session_metadata(
         self,
         *,
@@ -538,6 +764,10 @@ class AgentSessionService:
         session_id: str,
         preset_id: str,
         preset_revision: str,
+        sequential_preset_id: str | None = None,
+        sequential_preset_revision: str | None = None,
+        web_presenter_session_id: str | None = None,
+        web_presenter_preacceptance: Callable[[], None] | None = None,
         model_id: str | None,
         text_blocks: Sequence[str],
         attachments: Sequence[AgentSessionTurnAttachment] = (),
@@ -551,11 +781,52 @@ class AgentSessionService:
         session_id = validate_uuid("session_id", session_id)
         self._require_ready()
         self._require_source_contract()
-        selection = self._selection_from_current_preset(
+        requested_selection = self._selection_from_current_preset(
             preset_id=preset_id,
             preset_revision=preset_revision,
             model_id=model_id,
         )
+        selection = requested_selection
+        sequential_selected = sequential_preset_id is not None
+        if sequential_selected != (sequential_preset_revision is not None):
+            raise AgentSessionConflict("sequential run profile selection is incomplete.")
+        presenter_binding_allowed = sequential_selected and origin == LOCAL_HTTP_COMMAND_ORIGIN
+        if web_presenter_session_id is None:
+            if presenter_binding_allowed:
+                raise AgentSessionConflict(
+                    "trusted Web Shell presenter session selection is required."
+                )
+        elif not presenter_binding_allowed:
+            raise AgentSessionConflict(
+                "Web presenter session selection is valid only for local HTTP sequential turns."
+            )
+        else:
+            try:
+                web_presenter_session_id = validate_uuid(
+                    "web_presenter_session_id",
+                    web_presenter_session_id,
+                )
+            except AgentSessionTurnValidationError as exc:
+                raise AgentSessionConflict(str(exc)) from None
+        if web_presenter_preacceptance is not None and not presenter_binding_allowed:
+            raise AgentSessionConflict(
+                "Web presenter preacceptance is valid only for local HTTP sequential turns."
+            )
+        if sequential_selected:
+            selection, _ = self._selection_from_current_sequential_preset(
+                preset_id=sequential_preset_id,
+                preset_revision=sequential_preset_revision,
+            )
+            if (
+                selection.agent_provider_plugin_id != requested_selection.agent_provider_plugin_id
+                or selection.model_provider_id != requested_selection.model_provider_id
+                or selection.model_provider_plugin_id
+                != requested_selection.model_provider_plugin_id
+                or selection.model_id != requested_selection.model_id
+            ):
+                raise AgentSessionConflict(
+                    "sequential run profile does not match the selected Agent and model."
+                )
         try:
             normalized_attachments = validate_agent_session_turn_attachments(
                 attachments,
@@ -564,9 +835,17 @@ class AgentSessionService:
         except AgentSessionTurnValidationError as exc:
             raise AgentSessionConflict(str(exc)) from None
         execution_profile = (
-            AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
-            if normalized_attachments
-            else AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE
+            (
+                AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE
+                if normalized_attachments
+                else AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE
+            )
+            if sequential_selected
+            else (
+                AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
+                if normalized_attachments
+                else AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE
+            )
         )
         try:
             stored_input = store_text_blocks_content(self._app_home, text_blocks)
@@ -593,6 +872,11 @@ class AgentSessionService:
                 "preset_revision": selection.preset_revision,
                 "agent_provider_id": selection.agent_provider_id,
                 "agent_provider_plugin_id": selection.agent_provider_plugin_id,
+                "conversation_authority_agent_provider_id": (requested_selection.agent_provider_id),
+                "conversation_authority_agent_provider_plugin_id": (
+                    requested_selection.agent_provider_plugin_id
+                ),
+                "web_presenter_session_id": web_presenter_session_id,
                 "model_provider_id": selection.model_provider_id,
                 "model_provider_plugin_id": selection.model_provider_plugin_id,
                 "model_id": selection.model_id,
@@ -635,9 +919,28 @@ class AgentSessionService:
                         )
                     if reservation.state is not CommandIdempotencyReservationState.RESERVED:
                         raise AgentSessionUnavailable("durable turn idempotency is unavailable.")
+                    if presenter_binding_allowed:
+                        if web_presenter_preacceptance is None:
+                            raise AgentSessionUnavailable(
+                                "trusted Web Shell presenter preacceptance is unavailable."
+                            )
+                        try:
+                            web_presenter_preacceptance()
+                        except AgentSessionError:
+                            raise
+                        except Exception:
+                            raise AgentSessionUnavailable(
+                                "trusted Web Shell presenter preacceptance is unavailable."
+                            ) from None
 
-                    current_preset = SQLiteAgentRunCompositionPresetStore(connection).get(
-                        selection.preset_id
+                    current_preset = (
+                        SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
+                            selection.preset_id
+                        )
+                        if sequential_selected
+                        else SQLiteAgentRunCompositionPresetStore(connection).get(
+                            selection.preset_id
+                        )
                     )
                     if (
                         current_preset is None
@@ -738,6 +1041,13 @@ class AgentSessionService:
                                 "preset_revision": selection.preset_revision,
                                 "agent_provider_id": selection.agent_provider_id,
                                 "agent_provider_plugin_id": selection.agent_provider_plugin_id,
+                                "conversation_authority_agent_provider_id": (
+                                    requested_selection.agent_provider_id
+                                ),
+                                "conversation_authority_agent_provider_plugin_id": (
+                                    requested_selection.agent_provider_plugin_id
+                                ),
+                                "web_presenter_session_id": web_presenter_session_id,
                                 "model_provider_id": selection.model_provider_id,
                                 "model_provider_plugin_id": selection.model_provider_plugin_id,
                                 "model_id": selection.model_id,
@@ -771,6 +1081,13 @@ class AgentSessionService:
                             updated_at=timestamp,
                             attachments=normalized_attachments,
                             attachment_egress_confirmed=attachment_egress_confirmed,
+                            conversation_authority_agent_provider_id=(
+                                requested_selection.agent_provider_id
+                            ),
+                            conversation_authority_agent_provider_plugin_id=(
+                                requested_selection.agent_provider_plugin_id
+                            ),
+                            web_presenter_session_id=web_presenter_session_id,
                         ),
                         attachment_relation_ids=attachment_relation_ids,
                     )
@@ -1008,6 +1325,87 @@ class AgentSessionService:
             raise AgentSessionNotFound("agent session turn was not found.")
         return self._turn_view(record)
 
+    def read_artifact_content(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        artifact_version_id: str,
+    ) -> AgentSessionArtifactContent:
+        session_id = validate_uuid("session_id", session_id)
+        turn_id = validate_uuid("turn_id", turn_id)
+        artifact_version_id = validate_uuid("artifact_version_id", artifact_version_id)
+        self._require_ready()
+        try:
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                store = SQLiteAgentSessionTurnStore(connection)
+                session = store.get_session(session_id)
+                record = store.get(turn_id)
+                if session is None or session.archived:
+                    raise AgentSessionNotFound("agent session was not found.")
+                if record is None or record.conversation_id != session_id:
+                    raise AgentSessionNotFound("agent session turn was not found.")
+                selected_attachment = next(
+                    (
+                        item
+                        for item in record.attachments
+                        if item.artifact_version_id == artifact_version_id
+                    ),
+                    None,
+                )
+                if selected_attachment is not None:
+                    selected: AgentSessionTurnAttachment | AgentSessionTurnOutputArtifact = (
+                        selected_attachment
+                    )
+                    _require_input_artifact_graph(
+                        connection,
+                        app_home=self._app_home,
+                        turn_id=turn_id,
+                        attachment=selected_attachment,
+                    )
+                else:
+                    artifacts, error = self._read_output_artifacts(record)
+                    if error is not None:
+                        raise AgentSessionUnavailable(error)
+                    selected_output = next(
+                        (
+                            item
+                            for item in artifacts
+                            if item.artifact_version_id == artifact_version_id
+                        ),
+                        None,
+                    )
+                    if selected_output is None:
+                        raise AgentSessionNotFound("Agent session artifact was not found.")
+                    selected = selected_output
+                    _require_output_artifact_graph(
+                        connection,
+                        turn_id=turn_id,
+                        artifact=selected_output,
+                    )
+        except AgentSessionError:
+            raise
+        except _SESSION_READ_ERRORS as exc:
+            raise AgentSessionUnavailable("Agent session artifact could not be read.") from exc
+        try:
+            content = LocalObjectStore(root=self._app_home / "objects").get(
+                ObjectId(selected.content_object_id)
+            )
+        except (OSError, ObjectNotFoundError, ObjectStoreIntegrityError) as exc:
+            raise AgentSessionUnavailable("Agent session artifact content is unavailable.") from exc
+        if len(content) != selected.size_bytes:
+            raise AgentSessionUnavailable("Agent session artifact content size changed.")
+        return AgentSessionArtifactContent(
+            session_id=session_id,
+            turn_id=turn_id,
+            artifact_id=selected.artifact_id,
+            artifact_version_id=selected.artifact_version_id,
+            content_object_id=selected.content_object_id,
+            display_name=selected.display_name,
+            media_type=selected.media_type,
+            content=content,
+        )
+
     def read_submitted_text_blocks(
         self,
         *,
@@ -1089,10 +1487,7 @@ class AgentSessionService:
         """Select, materialize, and attest one closed prior-turn history snapshot."""
 
         _require_claimed_record(claimed, generation_id=generation_id)
-        if claimed.execution_profile not in {
-            AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-            AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-        }:
+        if not agent_run_execution_profile_uses_conversation_history(claimed.execution_profile):
             raise AgentSessionConflict(
                 "conversation history is unavailable for this execution profile."
             )
@@ -1129,9 +1524,11 @@ class AgentSessionService:
                                 "turn_id": claimed.turn_id,
                                 "conversation_id": claimed.conversation_id,
                                 "execution_profile": claimed.execution_profile,
-                                "agent_provider_id": claimed.selection.agent_provider_id,
+                                "agent_provider_id": (
+                                    claimed.conversation_authority_agent_provider_id
+                                ),
                                 "agent_provider_plugin_id": (
-                                    claimed.selection.agent_provider_plugin_id
+                                    claimed.conversation_authority_agent_provider_plugin_id
                                 ),
                                 "candidate_watermark": claimed.accepted_event_sequence,
                                 "hard_limit_digest": (AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST),
@@ -1268,7 +1665,11 @@ class AgentSessionService:
     ) -> AgentSessionTurnRecord:
         _require_claimed_record(claimed, generation_id=generation_id)
         try:
-            response = AgentRunResponse.from_payload(response_payload)
+            response = (
+                AgentRunArtifactResponse.from_payload(response_payload)
+                if agent_run_execution_profile_authors_artifacts(claimed.execution_profile)
+                else AgentRunResponse.from_payload(response_payload)
+            )
         except AgentRunContractValidationError as exc:
             raise AgentSessionConflict("Agent Run returned an invalid public response.") from exc
         if response.payload["job_id"] != claimed.job_id and claimed.job_id is not None:
@@ -1293,6 +1694,12 @@ class AgentSessionService:
             )
         except MessageGraphWriteError as exc:
             raise AgentSessionUnavailable("Agent Run output could not be stored.") from exc
+        artifact_drafts = response.artifacts if type(response) is AgentRunArtifactResponse else ()
+        try:
+            objects = LocalObjectStore(root=self._app_home / "objects")
+            stored_artifacts = tuple(objects.put(draft.content) for draft in artifact_drafts)
+        except (OSError, ObjectStoreIntegrityError) as exc:
+            raise AgentSessionUnavailable("Agent Run artifact output could not be stored.") from exc
         timestamp = _timestamp_milliseconds(self._clock())
         try:
             with closing(connect_database(database_path(self._app_home))) as connection:
@@ -1369,6 +1776,14 @@ class AgentSessionService:
                         content_size_bytes=stored_output.size_bytes,
                         actor_id=actor_id,
                     )
+                    output_artifacts = _record_output_artifact_graphs(
+                        registry=registry,
+                        scope=scope,
+                        turn_id=claimed.turn_id,
+                        drafts=artifact_drafts,
+                        stored_objects=stored_artifacts,
+                        actor_id=actor_id,
+                    )
                     _record_execution_relations(
                         registry=registry,
                         scope=scope,
@@ -1395,6 +1810,10 @@ class AgentSessionService:
                                 "move_id": move_id,
                                 "model_invocation_terminal_event_id": terminal_event_id,
                                 "model_input_message_ids": list(lineage_message_ids),
+                                "output_artifacts": [
+                                    _output_artifact_event_payload(item)
+                                    for item in output_artifacts
+                                ],
                                 "previous_revision": current.revision,
                             }
                         ),
@@ -1421,6 +1840,171 @@ class AgentSessionService:
             raise AgentSessionOutcomeUnknown("turn completion outcome is unknown.") from exc
         except _SESSION_OPERATION_ERRORS as exc:
             raise AgentSessionUnavailable("durable turn could not be completed.") from exc
+
+    def complete_sequential_turn(
+        self,
+        *,
+        claimed: AgentSessionTurnRecord,
+        generation_id: str,
+        response_payload: Mapping[str, Any],
+        agent_run_invocation_id: str,
+        artifacts: AgentRunArtifactPublication | None = None,
+        actor_id: str | None = AGENT_SESSION_ACTOR_ID,
+    ) -> AgentSessionTurnRecord:
+        """Publish one freshly proven ADR-123 terminal result into its conversation."""
+
+        _require_claimed_record(claimed, generation_id=generation_id)
+        _require_sequential_completion_execution_profile(claimed.execution_profile)
+        try:
+            response = AgentRunSequentialResponse(response_payload)
+        except AgentRunSequentialContractValidationError as exc:
+            raise AgentSessionConflict(
+                "sequential Agent Run returned an invalid response."
+            ) from exc
+        invocation_id = validate_uuid("agent_run_invocation_id", agent_run_invocation_id)
+        job_id = response.payload["job_id"]
+        run_id = response.payload["run_id"]
+        move_id = response.payload["final_move_id"]
+        if move_id is None:
+            raise AgentSessionConflict("sequential Agent Run returned no final Move.")
+        if claimed.job_id is not None and claimed.job_id != job_id:
+            raise AgentSessionConflict("sequential Agent Run completion identity drifted.")
+        _require_proven_sequential_completion(
+            app_home=self._app_home,
+            response=response,
+            invocation_id=invocation_id,
+            execution_profile=claimed.execution_profile,
+        )
+        if artifacts is None:
+            artifact_drafts: tuple[AgentRunArtifactDraft, ...] = ()
+        elif type(artifacts) is AgentRunArtifactPublication:
+            artifact_drafts = artifacts.artifacts
+        else:
+            raise AgentSessionConflict("sequential Agent Run artifact output is invalid.")
+        try:
+            stored_output = store_text_blocks_content(
+                self._app_home,
+                tuple(block["text"] for block in response.payload["output"]),
+            )
+        except MessageGraphWriteError as exc:
+            raise AgentSessionUnavailable(
+                "sequential Agent Run output could not be stored."
+            ) from exc
+        try:
+            objects = LocalObjectStore(root=self._app_home / "objects")
+            stored_artifacts = tuple(objects.put(draft.content) for draft in artifact_drafts)
+        except (OSError, ObjectStoreIntegrityError) as exc:
+            raise AgentSessionUnavailable(
+                "sequential Agent Run artifact output could not be stored."
+            ) from exc
+        timestamp = _timestamp_milliseconds(self._clock())
+        try:
+            with closing(connect_database(database_path(self._app_home))) as connection:
+                transactions = SQLiteUnitOfWork(connection)
+                events = SQLiteEventStore(connection)
+                registry = _brane_registry(connection, transactions=transactions, events=events)
+                turns = SQLiteAgentSessionTurnStore(connection)
+                with transactions.transaction() as scope:
+                    current = turns.get(claimed.turn_id)
+                    if (
+                        current is not None
+                        and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED
+                    ):
+                        _require_current_generation(
+                            current,
+                            claimed=claimed,
+                            generation_id=generation_id,
+                        )
+                        return _cancel_current_turn(
+                            registry=registry,
+                            scope=scope,
+                            events=events,
+                            turns=turns,
+                            current=current,
+                            timestamp=timestamp,
+                            agent_run_invocation_id=invocation_id,
+                            job_id=job_id,
+                            run_id=run_id,
+                            move_id=move_id,
+                            actor_id=actor_id,
+                        )
+                    _require_current_claim(current, claimed=claimed, generation_id=generation_id)
+                    output = record_message_graph_in_current_transaction(
+                        registry=registry,
+                        scope=scope,
+                        conversation_id=claimed.conversation_id,
+                        content_object_id=stored_output.object_id.value,
+                        content_size_bytes=stored_output.size_bytes,
+                        actor_id=actor_id,
+                    )
+                    output_artifacts = _record_output_artifact_graphs(
+                        registry=registry,
+                        scope=scope,
+                        turn_id=claimed.turn_id,
+                        drafts=artifact_drafts,
+                        stored_objects=stored_artifacts,
+                        actor_id=actor_id,
+                    )
+                    _record_execution_relations(
+                        registry=registry,
+                        scope=scope,
+                        turn_id=claimed.turn_id,
+                        output_message_id=output.message_id,
+                        job_id=job_id,
+                        run_id=run_id,
+                        move_id=move_id,
+                        actor_id=actor_id,
+                    )
+                    event = events.append(
+                        event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
+                        actor_id=actor_id,
+                        source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                        payload=turn_event_payload(
+                            {
+                                "turn_id": claimed.turn_id,
+                                "conversation_id": claimed.conversation_id,
+                                "output_message_id": output.message_id,
+                                "output_content_object_id": output.content_object_id,
+                                "agent_run_invocation_id": invocation_id,
+                                "job_id": job_id,
+                                "run_id": run_id,
+                                "move_id": move_id,
+                                "model_invocation_terminal_event_id": None,
+                                "model_input_message_ids": [],
+                                "output_artifacts": [
+                                    _output_artifact_event_payload(item)
+                                    for item in output_artifacts
+                                ],
+                                "previous_revision": current.revision,
+                            }
+                        ),
+                    )
+                    return turns.mark_terminal(
+                        turn_id=claimed.turn_id,
+                        expected_revision=current.revision,
+                        state=AgentSessionTurnState.COMPLETED,
+                        event_id=event.id,
+                        event_sequence=event.sequence,
+                        reason_code="completed",
+                        reason="Core completed the durable sequential turn.",
+                        timestamp=timestamp,
+                        agent_run_invocation_id=invocation_id,
+                        job_id=job_id,
+                        run_id=run_id,
+                        move_id=move_id,
+                        output_message_id=output.message_id,
+                        output_content_object_id=output.content_object_id,
+                    )
+        except AgentSessionError:
+            raise
+        except TransactionOutcomeUnknownError as exc:
+            raise AgentSessionOutcomeUnknown(
+                "sequential turn completion outcome is unknown."
+            ) from exc
+        except _SESSION_OPERATION_ERRORS as exc:
+            raise AgentSessionUnavailable(
+                "durable sequential turn could not be completed."
+            ) from exc
 
     def fail_turn(
         self,
@@ -1659,6 +2243,32 @@ class AgentSessionService:
             raise AgentSessionConflict("selected run profile is not current and active.")
         return _selection_from_record(record, model_id=model_id)
 
+    def _selection_from_current_sequential_preset(
+        self,
+        *,
+        preset_id: str,
+        preset_revision: str,
+    ) -> tuple[AgentSessionTurnSelection, str]:
+        try:
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                record = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(preset_id)
+        except _SESSION_READ_ERRORS as exc:
+            raise AgentSessionUnavailable(
+                "selected sequential run profile could not be read."
+            ) from exc
+        if (
+            record is None
+            or record.status is not AgentRunCompositionPresetStatus.ACTIVE
+            or record.revision != preset_revision
+        ):
+            raise AgentSessionConflict("selected sequential run profile is not current and active.")
+        family = sequential_preset_family(record.document)
+        if family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+            raise AgentSessionConflict(
+                "selected sequential run profile is retained for inspection only."
+            )
+        return _selection_from_record(record, model_id=None), family
+
     def _summary(self, record: AgentSessionRecord) -> AgentSessionSummary:
         return AgentSessionSummary(
             session_id=record.conversation_id,
@@ -1702,6 +2312,7 @@ class AgentSessionService:
             output_blocks, output_error = (), None
         else:
             output_blocks, output_error = self._read_text_blocks(record.output_content_object_id)
+        output_artifacts, output_artifacts_error = self._read_output_artifacts(record)
         return AgentSessionTurnView(
             turn_id=record.turn_id,
             session_id=record.conversation_id,
@@ -1727,6 +2338,19 @@ class AgentSessionService:
             output_message_id=record.output_message_id,
             output_text_blocks=output_blocks,
             output_content_error=output_error,
+            output_artifacts=tuple(
+                AgentSessionTurnOutputArtifactView(
+                    position=item.position,
+                    artifact_id=item.artifact_id,
+                    artifact_version_id=item.artifact_version_id,
+                    content_object_id=item.content_object_id,
+                    display_name=item.display_name,
+                    media_type=item.media_type,
+                    size_bytes=item.size_bytes,
+                )
+                for item in output_artifacts
+            ),
+            output_artifacts_error=output_artifacts_error,
             agent_run_invocation_id=record.agent_run_invocation_id,
             job_id=record.job_id,
             run_id=record.run_id,
@@ -1740,6 +2364,45 @@ class AgentSessionService:
             started_at=record.started_at,
             terminal_at=record.terminal_at,
         )
+
+    def _read_output_artifacts(
+        self,
+        record: AgentSessionTurnRecord,
+    ) -> tuple[tuple[AgentSessionTurnOutputArtifact, ...], str | None]:
+        if record.state is not AgentSessionTurnState.COMPLETED:
+            return (), None
+        try:
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                event = SQLiteEventStore(connection).get_event(record.latest_event_id)
+        except _SESSION_READ_ERRORS:
+            return (), "output artifact metadata is unavailable."
+        if event is None or event.event_type != AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE:
+            return (), "output artifact metadata is unavailable."
+        raw = event.payload.get("output_artifacts")
+        if raw is None:
+            return (
+                ((), "output artifact metadata is unavailable.")
+                if agent_run_execution_profile_authors_artifacts(record.execution_profile)
+                else ((), None)
+            )
+        if (
+            not isinstance(raw, Sequence)
+            or isinstance(raw, (str, bytes, bytearray))
+            or len(raw) > 4
+        ):
+            return (), "output artifact metadata is invalid."
+        try:
+            artifacts = tuple(AgentSessionTurnOutputArtifact(**dict(item)) for item in raw)
+        except TypeError, ValueError, AgentSessionTurnValidationError:
+            return (), "output artifact metadata is invalid."
+        if tuple(item.position for item in artifacts) != tuple(range(1, len(artifacts) + 1)):
+            return (), "output artifact metadata is invalid."
+        if (
+            sum(item.size_bytes for item in artifacts)
+            > AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES
+        ):
+            return (), "output artifact metadata is invalid."
+        return artifacts, None
 
     def _read_text_blocks(self, object_id: str) -> tuple[tuple[str, ...], str | None]:
         try:
@@ -1774,7 +2437,7 @@ class AgentSessionService:
         if discovery.errors or discovery.conflicts:
             raise AgentSessionUnavailable("core conversations source contract is unavailable.")
         manifests = tuple(record.manifest for record in discovery.records)
-        core = next(
+        conversations = next(
             (
                 manifest
                 for manifest in manifests
@@ -1782,7 +2445,11 @@ class AgentSessionService:
             ),
             None,
         )
-        if core is None:
+        artifacts = next(
+            (manifest for manifest in manifests if manifest.id == "ai.branespace.core.artifacts"),
+            None,
+        )
+        if conversations is None or artifacts is None:
             raise AgentSessionUnavailable("core conversations source contract is unavailable.")
         catalog = DeclaredPluginContractCatalog.from_manifests(manifests)
         required = {
@@ -1800,12 +2467,14 @@ class AgentSessionService:
                 CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
                 CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
                 CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+                CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
             },
             PluginContractKind.EVENT_TYPE: {
                 AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
                 AGENT_SESSION_RENAMED_EVENT_TYPE,
                 AGENT_SESSION_ARCHIVED_EVENT_TYPE,
                 AGENT_SESSION_RESTORED_EVENT_TYPE,
+                AGENT_SESSION_DELETED_EVENT_TYPE,
                 AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
                 AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
                 AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
@@ -1818,31 +2487,53 @@ class AgentSessionService:
                 "conversation_agent_turns",
                 "conversation_agent_sessions",
                 "conversation_agent_turn_attachments",
+                "conversation_agent_session_content_deletions",
             },
         }
         for kind, names in required.items():
             declared = {
                 declaration.contract_name
                 for declaration in catalog.declarations_for_kind(kind)
-                if declaration.plugin_id == core.id
+                if declaration.plugin_id == conversations.id
             }
             if not names.issubset(declared):
                 raise AgentSessionUnavailable("core conversations source contract is unavailable.")
+        artifact_required = {
+            PluginContractKind.BRANE_TYPE: {
+                CORE_ARTIFACT_BRANE_TYPE,
+                CORE_ARTIFACT_VERSION_BRANE_TYPE,
+            },
+            PluginContractKind.RELATION_TYPE: {
+                CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+                CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            },
+        }
+        for kind, names in artifact_required.items():
+            declared = {
+                declaration.contract_name
+                for declaration in catalog.declarations_for_kind(kind)
+                if declaration.plugin_id == artifacts.id
+            }
+            if not names.issubset(declared):
+                raise AgentSessionUnavailable("core artifacts source contract is unavailable.")
 
 
 _SESSION_OPERATION_ERRORS = (
     *DATABASE_OPERATION_ERRORS,
     OverflowError,
+    AgentSessionDeletionProjectionError,
     BraneValidationError,
     EventValidationError,
     TransactionError,
     CommandIdempotencyValidationError,
     AgentSessionTurnValidationError,
+    SequentialAgentRunCompositionPresetValidationError,
 )
 _SESSION_READ_ERRORS = (
     *DATABASE_OPERATION_ERRORS,
     OverflowError,
     AgentRunCompositionPresetValidationError,
+    SequentialAgentRunCompositionPresetValidationError,
     AgentSessionTurnValidationError,
 )
 
@@ -1976,6 +2667,64 @@ def _attachment_event_payload(
     }
 
 
+def _record_output_artifact_graphs(
+    *,
+    registry: BraneRegistryService,
+    scope,
+    turn_id: str,
+    drafts: tuple[AgentRunArtifactDraft, ...],
+    stored_objects: tuple[StoredObject, ...],
+    actor_id: str | None,
+) -> tuple[AgentSessionTurnOutputArtifact, ...]:
+    if len(drafts) != len(stored_objects):
+        raise AgentSessionUnavailable("Agent Run artifact output custody is incomplete.")
+    published: list[AgentSessionTurnOutputArtifact] = []
+    for draft, stored_object in zip(drafts, stored_objects, strict=True):
+        graph = record_artifact_graph_in_current_transaction(
+            registry=registry,
+            scope=scope,
+            stored_object=stored_object,
+            actor_id=actor_id,
+        )
+        _create_relation(
+            registry,
+            scope,
+            relation_type=CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+            participants=(
+                _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                _participant("artifact", RelationTargetType.BRANE, graph.artifact.id, 2),
+                _participant("version", RelationTargetType.BRANE, graph.version.id, 3),
+            ),
+            actor_id=actor_id,
+        )
+        published.append(
+            AgentSessionTurnOutputArtifact(
+                position=draft.position,
+                artifact_id=graph.artifact.id,
+                artifact_version_id=graph.version.id,
+                content_object_id=stored_object.object_id.value,
+                display_name=draft.display_name,
+                media_type=draft.media_type,
+                size_bytes=stored_object.size_bytes,
+            )
+        )
+    return tuple(published)
+
+
+def _output_artifact_event_payload(
+    artifact: AgentSessionTurnOutputArtifact,
+) -> Mapping[str, Any]:
+    return {
+        "position": artifact.position,
+        "artifact_id": artifact.artifact_id,
+        "artifact_version_id": artifact.artifact_version_id,
+        "content_object_id": artifact.content_object_id,
+        "display_name": artifact.display_name,
+        "media_type": artifact.media_type,
+        "size_bytes": artifact.size_bytes,
+    }
+
+
 def _require_current_attachment_graph(
     connection,
     *,
@@ -2036,6 +2785,114 @@ def _require_current_attachment_graph(
             raise AgentSessionConflict("selected attachment content is unavailable.") from exc
         if stored.size_bytes != attachment.size_bytes:
             raise AgentSessionConflict("selected attachment content size is invalid.")
+
+
+def _require_output_artifact_graph(
+    connection,
+    *,
+    turn_id: str,
+    artifact: AgentSessionTurnOutputArtifact,
+) -> None:
+    branes = SQLiteBraneStore(connection)
+    relations = SQLiteRelationStore(connection)
+    turn = branes.get_brane(turn_id)
+    artifact_brane = branes.get_brane(artifact.artifact_id)
+    version = branes.get_brane(artifact.artifact_version_id)
+    if turn is None or turn.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE:
+        raise AgentSessionUnavailable("Agent output artifact turn is unavailable.")
+    if artifact_brane is None or artifact_brane.brane_type != CORE_ARTIFACT_BRANE_TYPE:
+        raise AgentSessionUnavailable("Agent output artifact is unavailable.")
+    if version is None or version.brane_type != CORE_ARTIFACT_VERSION_BRANE_TYPE:
+        raise AgentSessionUnavailable("Agent output artifact version is unavailable.")
+    expected = (
+        (
+            CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+            (
+                _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                _participant("artifact", RelationTargetType.BRANE, artifact.artifact_id, 2),
+                _participant(
+                    "version",
+                    RelationTargetType.BRANE,
+                    artifact.artifact_version_id,
+                    3,
+                ),
+            ),
+        ),
+        (
+            CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+            (
+                _participant("artifact", RelationTargetType.BRANE, artifact.artifact_id, 1),
+                _participant(
+                    "version",
+                    RelationTargetType.BRANE,
+                    artifact.artifact_version_id,
+                    2,
+                ),
+            ),
+        ),
+        (
+            CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            (
+                _participant(
+                    "version",
+                    RelationTargetType.BRANE,
+                    artifact.artifact_version_id,
+                    1,
+                ),
+                _participant(
+                    "content",
+                    RelationTargetType.OBJECT,
+                    artifact.content_object_id,
+                    2,
+                ),
+            ),
+        ),
+    )
+    if any(
+        relations.find_relation_by_type_and_participants(
+            relation_type=relation_type,
+            participants=participants,
+        )
+        is None
+        for relation_type, participants in expected
+    ):
+        raise AgentSessionUnavailable("Agent output artifact graph is unavailable.")
+
+
+def _require_input_artifact_graph(
+    connection,
+    *,
+    app_home: Path,
+    turn_id: str,
+    attachment: AgentSessionTurnAttachment,
+) -> None:
+    branes = SQLiteBraneStore(connection)
+    relations = SQLiteRelationStore(connection)
+    turn = branes.get_brane(turn_id)
+    if turn is None or turn.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE:
+        raise AgentSessionUnavailable("Agent session attachment turn is unavailable.")
+    relation = relations.find_relation_by_type_and_participants(
+        relation_type=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+        participants=(
+            _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+            _participant(
+                "artifact_version",
+                RelationTargetType.BRANE,
+                attachment.artifact_version_id,
+                2,
+            ),
+        ),
+    )
+    if relation is None:
+        raise AgentSessionUnavailable("Agent session attachment graph is unavailable.")
+    try:
+        _require_current_attachment_graph(
+            connection,
+            app_home=app_home,
+            attachments=(attachment,),
+        )
+    except AgentSessionConflict as exc:
+        raise AgentSessionUnavailable("Agent session attachment graph is unavailable.") from exc
 
 
 def _materialize_bounded_conversation_history(
@@ -2438,6 +3295,64 @@ def _record_execution_relations(
     )
 
 
+def _require_proven_sequential_completion(
+    *,
+    app_home: Path,
+    response: AgentRunSequentialResponse,
+    invocation_id: str,
+    execution_profile: str,
+) -> None:
+    """Require a fresh complete lifecycle whose tail is the returned final Move."""
+
+    payload = response.payload
+    inspected = inspect_agent_run_by_profile(
+        app_home,
+        payload["job_id"],
+        after_sequence=0,
+        page_limit=256,
+    )
+    sequential = inspected.sequential_inspection
+    if (
+        inspected.profile_kind is not AgentRunInspectionProfileKind.SEQUENTIAL
+        or sequential is None
+        or sequential.classification != "completed"
+        or sequential.reason_code is not None
+        or sequential.record is None
+    ):
+        raise AgentSessionConflict("sequential Agent Run completion is not durably proven.")
+    record = sequential.record
+    page = record["move_page"]
+    items = page["items"]
+    if (
+        record["invocation_id"] != invocation_id
+        or record["job_id"] != payload["job_id"]
+        or record["run_id"] != payload["run_id"]
+        or record["execution_profile"] != execution_profile
+        or record["move_count"] != payload["move_count"]
+        or page["observed_total"] != payload["move_count"]
+        or page["next_after_sequence"] is not None
+        or len(items) != payload["move_count"]
+        or not items
+        or items[-1]["move_id"] != payload["final_move_id"]
+        or items[-1]["sequence"] != payload["move_count"]
+        or items[-1]["state"] != "completed"
+        or record["job_state"] != "completed"
+        or record["run_state"] != "completed"
+        or record["delegation_state"] != "closed"
+    ):
+        raise AgentSessionConflict("sequential Agent Run completion identity is inconsistent.")
+
+
+def _require_sequential_completion_execution_profile(execution_profile: str) -> None:
+    if execution_profile not in {
+        AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    }:
+        raise AgentSessionConflict("durable turn is not a sequential Agent run.")
+
+
 def _validated_model_input_lineage(
     *,
     submitted_message_id: str,
@@ -2719,10 +3634,9 @@ def _require_exact_model_input_lineage_facts(
         )
         if event.payload.get("turn_id") == current.turn_id
     )
-    history_profile = current.execution_profile in {
-        AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-        AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-    }
+    history_profile = agent_run_execution_profile_uses_conversation_history(
+        current.execution_profile
+    )
     if not history_profile:
         if context_events or message_ids != (current.submitted_message_id,):
             raise AgentSessionConflict("model input lineage selection is invalid.")

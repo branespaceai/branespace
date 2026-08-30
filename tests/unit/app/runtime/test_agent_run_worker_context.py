@@ -7,6 +7,7 @@ import threading
 import unittest
 from types import MappingProxyType
 from typing import Any
+from uuid import uuid4
 
 from branespace.app.runtime.agent_run_worker_context import (
     _build_agent_run_sequential_worker_context,
@@ -58,10 +59,48 @@ def _model_result(text: str = "answer") -> dict[str, Any]:
     }
 
 
+def _image_result(
+    display_name: str = "circle.png",
+    *,
+    size_bytes: int = 8,
+) -> dict[str, Any]:
+    return {
+        "schema_id": "agent.run.sequential.image_generation_result.v1",
+        "schema_version": 1,
+        "artifact": {
+            "display_name": display_name,
+            "media_type": "image/png",
+            "size_bytes": size_bytes,
+            "sha256": "sha256:" + "b" * 64,
+        },
+    }
+
+
+def _web_result(
+    *,
+    answer: str = " A bounded answer. ",
+    title: str = "Example",
+    url: str = "https://example.com/",
+) -> dict[str, Any]:
+    return {
+        "schema_id": "agent.run.sequential.web_search_result.v1",
+        "schema_version": 1,
+        "answer": answer,
+        "sources": [
+            {
+                "source_ordinal": 1,
+                "title": title,
+                "url": url,
+            }
+        ],
+    }
+
+
 class _Exchange:
     def __init__(self) -> None:
         self.calls: list[tuple[str, MappingProxyType]] = []
         self.responses: dict[str, Any] = {
+            "emit_activity": {},
             "seal_base": {},
             "seal_transient": {},
             "memory_recall": {
@@ -85,6 +124,8 @@ class _Exchange:
                 "delegation_state": "active",
                 "response": {"schema_version": 1, "outcome": "launch_failed"},
             },
+            "image_generation": _image_result(),
+            "web_search": _web_result(),
         }
 
     def __call__(self, operation: str, body: MappingProxyType) -> dict[str, Any]:
@@ -95,15 +136,31 @@ class _Exchange:
         return response
 
 
-def _build(*, memory_mode: str = "bound", exchange: Any = None):
+def _build(
+    *,
+    memory_mode: str = "bound",
+    exchange: Any = None,
+    native_tools: tuple[bool, bool] = (False, False),
+    execution_profile: str | None = None,
+):
     selected_exchange = _Exchange() if exchange is None else exchange
     request, context = _build_agent_run_sequential_worker_context(
         request=_request(),
+        execution_profile=(
+            execution_profile
+            or (
+                "agent.run.sequential.conversation_tools_trusted_host.v4"
+                if any(native_tools)
+                else "agent.run.sequential.trusted_host.v1"
+            )
+        ),
         binding_digest=_DIGEST,
         memory_mode=memory_mode,
         plugin_settings=_settings(),
         computer_plan=_computer_plan(),
         exchange=selected_exchange,
+        image_generation_available=native_tools[0],
+        web_search_available=native_tools[1],
     )
     return request, context, selected_exchange
 
@@ -127,6 +184,60 @@ class AgentRunSequentialWorkerContextTests(unittest.TestCase):
         with self.assertRaises(AttributeError):
             context.memory_mode = "disabled"
 
+    def test_request_freeze_accepts_bounded_conversation_metadata(self) -> None:
+        request = _request()
+        turn_id = str(uuid4())
+        request["metadata"] = {
+            "branespace.conversation_turn.v1": {
+                "schema_version": 1,
+                "turn_id": turn_id,
+                "conversation_id": str(uuid4()),
+                "preset_id": "preset_" + ("1" * 32),
+                "preset_revision": "rev_" + ("2" * 32),
+                "conversation_authority_agent_provider_id": "agent.example",
+                "conversation_authority_agent_provider_plugin_id": "plugin.agent.example",
+                "accepted_event_id": str(uuid4()),
+                "claimed_generation_id": str(uuid4()),
+            },
+            "branespace.conversation_context.v1": {
+                "schema_version": 1,
+                "truncated": False,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Earlier request"}],
+                    }
+                ],
+            },
+            "branespace.operation_workspace.v1": {
+                "schema_version": 1,
+                "working_directory": "/tmp/conversation/work",
+                "input_directory": "/tmp/conversation/inputs",
+                "output_directory": "/tmp/conversation/outputs",
+                "input_files": ["01-input.txt"],
+                "output_limits": {
+                    "max_files": 4,
+                    "max_file_bytes": 786_432,
+                    "max_aggregate_bytes": 2_097_152,
+                },
+            },
+        }
+
+        frozen, _ = _build_agent_run_sequential_worker_context(
+            request=request,
+            binding_digest=_DIGEST,
+            memory_mode="bound",
+            plugin_settings=_settings(),
+            computer_plan=_computer_plan(),
+            exchange=_Exchange(),
+        )
+
+        self.assertEqual(
+            frozen["metadata"]["branespace.conversation_turn.v1"]["turn_id"],
+            turn_id,
+        )
+        self.assertIsInstance(frozen["metadata"], MappingProxyType)
+
     def test_exact_method_signatures_match_the_structural_abi(self) -> None:
         _, context, _ = _build()
         self.assertEqual(str(inspect.signature(context.seal_base_blocks)), "(blocks, /)")
@@ -140,6 +251,178 @@ class AgentRunSequentialWorkerContextTests(unittest.TestCase):
             str(inspect.signature(context.execute_bound_computer)),
             "(*, request)",
         )
+        self.assertEqual(
+            str(inspect.signature(context.generate_bound_image)),
+            "(*, prompt, display_name)",
+        )
+        self.assertEqual(
+            str(inspect.signature(context.search_bound_web)),
+            "(*, query)",
+        )
+        self.assertEqual(
+            str(inspect.signature(context.emit_activity)),
+            "(kind, payload, /)",
+        )
+
+    def test_native_tool_callbacks_are_role_gated_and_preserve_bounded_text(self) -> None:
+        _, context, exchange = _build(native_tools=(True, True))
+
+        image = context.generate_bound_image(
+            prompt=" Draw a blue circle. ",
+            display_name="circle.png",
+        )
+        search = context.search_bound_web(query=" What changed? ")
+
+        self.assertTrue(context.image_generation_available)
+        self.assertTrue(context.web_search_available)
+        self.assertIsInstance(image, MappingProxyType)
+        self.assertIsInstance(image["artifact"], MappingProxyType)
+        self.assertEqual(image["artifact"]["display_name"], "circle.png")
+        self.assertEqual(search["answer"], " A bounded answer. ")
+        self.assertIsInstance(search["sources"], tuple)
+        self.assertEqual(exchange.calls[-2][0], "image_generation")
+        self.assertEqual(exchange.calls[-2][1]["prompt"], " Draw a blue circle. ")
+        self.assertEqual(exchange.calls[-1][0], "web_search")
+        self.assertEqual(exchange.calls[-1][1]["query"], " What changed? ")
+
+        _, image_only, image_exchange = _build(native_tools=(True, False))
+        with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+            image_only.search_bound_web(query="query")
+        self.assertEqual(image_exchange.calls, [])
+
+        _, web_only, web_exchange = _build(native_tools=(False, True))
+        with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+            web_only.generate_bound_image(prompt="prompt", display_name="image.png")
+        self.assertEqual(web_exchange.calls, [])
+
+    def test_native_tool_context_accepts_only_current_profiles(self) -> None:
+        for execution_profile in (
+            "agent.run.sequential.conversation_tools_trusted_host.v4",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+        ):
+            with self.subTest(execution_profile=execution_profile):
+                _, context, _ = _build(
+                    native_tools=(True, False),
+                    execution_profile=execution_profile,
+                )
+                self.assertEqual(context.execution_profile, execution_profile)
+                self.assertTrue(context.image_generation_available)
+        for retained_profile in (
+            "agent.run.sequential.conversation_tools_trusted_host.v2",
+            "agent.run.sequential.conversation_tools_trusted_host.v3",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v4",
+        ):
+            with self.subTest(retained_profile=retained_profile), self.assertRaises(TypeError):
+                _build(
+                    native_tools=(True, False),
+                    execution_profile=retained_profile,
+                )
+
+    def test_native_tool_mirror_rejects_noncanonical_names_and_oversized_web_evidence(
+        self,
+    ) -> None:
+        for invalid_name in (
+            "cafe\N{COMBINING ACUTE ACCENT}.png",
+            "control\n.png",
+        ):
+            with self.subTest(display_name=repr(invalid_name)):
+                _, context, exchange = _build(native_tools=(True, False))
+                with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+                    context.generate_bound_image(
+                        prompt="prompt",
+                        display_name=invalid_name,
+                    )
+                self.assertEqual(exchange.calls, [])
+
+        for field_name, response in (
+            ("answer", _web_result(answer="x" * 65_537)),
+            ("title", _web_result(title="x" * 513)),
+            ("url", _web_result(url="https://example.com/" + "x" * 2_048)),
+        ):
+            with self.subTest(field_name=field_name):
+                exchange = _Exchange()
+                exchange.responses["web_search"] = response
+                _, context, _ = _build(
+                    exchange=exchange,
+                    native_tools=(False, True),
+                )
+                with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+                    context.search_bound_web(query="query")
+
+    def test_native_image_metadata_accepts_eight_mebibytes_and_rejects_plus_one(self) -> None:
+        exact_exchange = _Exchange()
+        exact_exchange.responses["image_generation"] = _image_result(size_bytes=8 * 1024 * 1024)
+        _, exact, _ = _build(exchange=exact_exchange, native_tools=(True, False))
+
+        self.assertEqual(
+            exact.generate_bound_image(prompt="prompt", display_name="circle.png")["artifact"][
+                "size_bytes"
+            ],
+            8 * 1024 * 1024,
+        )
+
+        oversized_exchange = _Exchange()
+        oversized_exchange.responses["image_generation"] = _image_result(
+            size_bytes=8 * 1024 * 1024 + 1
+        )
+        _, oversized, _ = _build(
+            exchange=oversized_exchange,
+            native_tools=(True, False),
+        )
+        with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+            oversized.generate_bound_image(prompt="prompt", display_name="circle.png")
+
+    def test_activity_is_closed_bounded_and_not_a_durable_callback(self) -> None:
+        _, context, exchange = _build()
+
+        self.assertTrue(context.activity_available)
+        self.assertIsNone(
+            context.emit_activity(
+                "reasoning_summary",
+                {"summary": "Planning the next bounded step."},
+            )
+        )
+
+        operation, payload = exchange.calls[-1]
+        self.assertEqual(operation, "emit_activity")
+        self.assertEqual(payload["kind"], "reasoning_summary")
+        self.assertEqual(
+            dict(payload["payload"]),
+            {"summary": "Planning the next bounded step."},
+        )
+        snapshot = context._snapshot()
+        self.assertEqual(snapshot.callback_attempts, 0)
+        self.assertEqual(snapshot.callback_successes, 0)
+        self.assertEqual(snapshot.exchange_attempts, 1)
+
+        _, oversized_context, oversized_exchange = _build()
+        with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+            oversized_context.emit_activity(
+                "status",
+                {"message": "x" * (16 * 1024)},
+            )
+        self.assertEqual(oversized_exchange.calls, [])
+
+    def test_activity_rejects_output_deltas_and_private_extra_fields_before_exchange(
+        self,
+    ) -> None:
+        for kind, payload in (
+            ("output_text_delta", {"text": "private model protocol"}),
+            (
+                "tool_started",
+                {
+                    "tool_name": "Computer",
+                    "summary": "Preparing an operation.",
+                    "command": "private command",
+                },
+            ),
+        ):
+            with self.subTest(kind=kind):
+                _, context, exchange = _build()
+                with self.assertRaisesRegex(RuntimeError, "^agent callback failed\\.$"):
+                    context.emit_activity(kind, payload)
+                self.assertEqual(exchange.calls, [])
+                self.assertTrue(context._snapshot().revoked)
 
     def test_base_seal_is_exact_once_and_equal_to_the_request_goal(self) -> None:
         request, context, exchange = _build()

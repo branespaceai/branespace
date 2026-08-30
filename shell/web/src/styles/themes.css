@@ -1,6 +1,52 @@
-/* User-selectable presentation themes. Theme state is intentionally a
- * disposable Shell preference; no durable product state lives here. */
-.product-shell[data-theme="light"] {
+/* User-selectable presentation themes.
+ *
+ * Every palette is assigned once through data-theme. Product surfaces and
+ * portaled primitives consume the same semantic contract. Theme state is a
+ * disposable Shell preference; no durable product state lives here.
+ */
+[data-theme="dark"] {
+  --shell-bg: #050c13;
+  --shell-panel: #0a151e;
+  --shell-panel-subtle: #10202a;
+  --shell-text: #edf7ff;
+  --shell-muted: #8ca5b4;
+  --shell-border: rgba(133, 190, 209, 0.19);
+  --shell-accent: #74dce5;
+  --shell-on-accent: #031012;
+  --shell-control-bg: rgba(18, 37, 48, 0.9);
+  --shell-control-hover: #142a36;
+  --shell-input-bg: #07121a;
+  --shell-disabled-bg: #15242d;
+  --shell-disabled-text: #8ca0aa;
+  --shell-disabled-border: #2a3c47;
+  --shell-link: #8bc8ff;
+  --shell-pass: #70d7aa;
+  --shell-pass-bg: rgba(75, 197, 145, 0.12);
+  --shell-warn: #f0bd6c;
+  --shell-warn-bg: rgba(240, 189, 108, 0.12);
+  --shell-fail: #ff9b92;
+  --shell-fail-bg: rgba(255, 127, 115, 0.12);
+  --shell-danger: #a63d3d;
+  --shell-on-danger: #ffffff;
+  --shell-focus: #87c2ff;
+  --shell-tooltip-text: #edf7fa;
+  --shell-tooltip-bg: #1a252b;
+  --shell-tooltip-border: #38505b;
+  --shell-menu-text: #edf7fa;
+  --shell-menu-muted: #9ab2b8;
+  --shell-menu-bg: #0a171f;
+  --shell-menu-border: #29434f;
+  --shell-menu-hover-text: #edf7fa;
+  --shell-menu-hover-bg: #17333e;
+  --shell-code-text: #adbac7;
+  --shell-code-bg: #22272e;
+  --product-cyan: #74dce5;
+  --product-blue: #8cbdf5;
+  --product-brand-mark-filter: none;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
   --shell-bg: #eef3f6;
   --shell-panel: #ffffff;
   --shell-panel-subtle: #e8eef2;
@@ -22,7 +68,20 @@
   --shell-warn-bg: #fff5db;
   --shell-fail: #b42318;
   --shell-fail-bg: #fff0ed;
+  --shell-danger: #a42b23;
+  --shell-on-danger: #ffffff;
   --shell-focus: #1d6eb8;
+  --shell-tooltip-text: #f6fbfc;
+  --shell-tooltip-bg: #222b30;
+  --shell-tooltip-border: #3d4c54;
+  --shell-menu-text: #182b34;
+  --shell-menu-muted: #5f7481;
+  --shell-menu-bg: #fcfeff;
+  --shell-menu-border: #c5d3d9;
+  --shell-menu-hover-text: #15232c;
+  --shell-menu-hover-bg: #e6f3f5;
+  --shell-code-text: #adbac7;
+  --shell-code-bg: #22272e;
   --product-cyan: var(--shell-accent);
   --product-blue: #2d76b8;
   /* The source artwork is intentionally night-toned. In light mode, invert
@@ -127,7 +186,7 @@
   --workspace-border: var(--shell-border);
   --workspace-text: var(--shell-text);
   --workspace-muted: var(--shell-muted);
-  --workspace-accent: var(--shell-accent);
+  --workspace-accent: var(--shell-link);
 }
 
 .product-shell[data-theme="light"] .onboarding {
@@ -176,11 +235,11 @@
   --system-border: var(--shell-border);
   --system-text: var(--shell-text);
   --system-muted: var(--shell-muted);
-  --system-cyan: var(--shell-accent);
+  --system-cyan: var(--shell-link);
   --system-on-accent: var(--shell-on-accent);
-  --system-green: #167a50;
-  --system-amber: #96621d;
-  --system-red: #b3443d;
+  --system-green: var(--shell-pass);
+  --system-amber: var(--shell-warn);
+  --system-red: var(--shell-fail);
   --system-plugin-kind-default: #147f91;
   --system-plugin-kind-provider: #1d6eb8;
   --system-plugin-kind-core: #6652a3;
@@ -192,11 +251,11 @@
   box-shadow: 0 24px 64px rgba(35, 63, 76, 0.14);
 }
 
-.product-shell[data-theme="light"] .system-action {
+.product-shell[data-theme="light"] .system-action:not(.system-action--danger):not(.system-action--quiet) {
   color: var(--system-on-accent, var(--shell-on-accent));
 }
 
-.product-shell[data-theme="light"] .system-action--quiet,
+.product-shell[data-theme="light"] .system-action--quiet:not(.system-action--danger),
 .product-shell[data-theme="light"] .plugin-card,
 .product-shell[data-theme="light"] .profile-card,
 .product-shell[data-theme="light"] .system-metric {
@@ -212,7 +271,7 @@
   opacity: 1;
 }
 
-.product-shell[data-theme="windows98"] {
+[data-theme="windows98"] {
   --shell-bg: #008080;
   --shell-panel: #c0c0c0;
   --shell-panel-subtle: #d4d0c8;
@@ -228,13 +287,26 @@
   --shell-disabled-text: #444444;
   --shell-disabled-border: #808080;
   --shell-link: #000080;
-  --shell-pass: #006400;
+  --shell-pass: #005800;
   --shell-pass-bg: #d4d0c8;
   --shell-warn: #6b4300;
   --shell-warn-bg: #d4d0c8;
   --shell-fail: #8b0000;
   --shell-fail-bg: #d4d0c8;
+  --shell-danger: #800000;
+  --shell-on-danger: #ffffff;
   --shell-focus: #000080;
+  --shell-tooltip-text: #ffffff;
+  --shell-tooltip-bg: #000080;
+  --shell-tooltip-border: #ffffff;
+  --shell-menu-text: #000000;
+  --shell-menu-muted: #333333;
+  --shell-menu-bg: #c0c0c0;
+  --shell-menu-border: #808080;
+  --shell-menu-hover-text: #ffffff;
+  --shell-menu-hover-bg: #000080;
+  --shell-code-text: #adbac7;
+  --shell-code-bg: #22272e;
   --product-cyan: #000080;
   --product-blue: #000080;
   --product-brand-mark-filter: none;
@@ -322,13 +394,13 @@
   --system-panel: #d4d0c8;
   --system-panel-strong: #ffffff;
   --system-border: #808080;
-  --system-text: #000000;
-  --system-muted: #333333;
-  --system-cyan: #000080;
-  --system-on-accent: #ffffff;
-  --system-green: #006400;
-  --system-amber: #805000;
-  --system-red: #a00000;
+  --system-text: var(--shell-text);
+  --system-muted: var(--shell-muted);
+  --system-cyan: var(--shell-link);
+  --system-on-accent: var(--shell-on-accent);
+  --system-green: var(--shell-pass);
+  --system-amber: var(--shell-warn);
+  --system-red: var(--shell-fail);
   --system-plugin-kind-default: #000080;
   --system-plugin-kind-provider: #000080;
   --system-plugin-kind-core: #800080;
@@ -339,8 +411,8 @@
   display: none;
 }
 
-.product-shell[data-theme="windows98"] .system-action,
-.product-shell[data-theme="windows98"] .system-action--quiet,
+.product-shell[data-theme="windows98"] .system-action:not(.system-action--danger),
+.product-shell[data-theme="windows98"] .system-action--quiet:not(.system-action--danger),
 .product-shell[data-theme="windows98"] .shell-button {
   color: #000000;
   border: 2px outset #ffffff;

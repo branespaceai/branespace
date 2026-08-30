@@ -29,6 +29,7 @@ RESPONSE_CONSTRUCTION_DISPLAY_DIGEST = (
     "sha256:0352dca8868fd13da688fd8df34df181d253641ac8ac8b1c0014a83da76da78f"
 )
 HTTP_SINK_ADAPTER_ID = "agent.run.sequential.public_response_sink.local_http.v1"
+CONTEXTUAL_EXECUTION_PROFILE = "agent.run.sequential.contextual_trusted_host.v1"
 
 
 def start_payload(**changes: object) -> dict[str, object]:
@@ -77,10 +78,14 @@ def cancel_payload(**changes: object) -> dict[str, object]:
 class SequentialHttpIdempotencyDomainTests(unittest.TestCase):
     def test_start_input_is_exact_closed_and_immutable(self) -> None:
         value = SequentialHttpStartIdempotencyInput(start_payload())
+        contextual = SequentialHttpStartIdempotencyInput(
+            start_payload(execution_profile=CONTEXTUAL_EXECUTION_PROFILE)
+        )
 
         self.assertEqual(set(value.to_payload()), set(start_payload()))
         self.assertEqual(value.challenge_id, CHALLENGE_ID)
         self.assertEqual(value.invocation_id, INVOCATION_ID)
+        self.assertEqual(contextual.execution_profile, CONTEXTUAL_EXECUTION_PROFILE)
         self.assertNotIn(AUTHORITY_SCOPE, repr(value))
         with self.assertRaises(TypeError):
             value.payload["challenge_id"] = JOB_ID  # type: ignore[index]
@@ -99,8 +104,12 @@ class SequentialHttpIdempotencyDomainTests(unittest.TestCase):
 
     def test_construction_start_input_is_exact_closed_and_immutable(self) -> None:
         value = SequentialHttpConstructionStartIdempotencyInput(construction_start_payload())
+        contextual = SequentialHttpConstructionStartIdempotencyInput(
+            construction_start_payload(execution_profile=CONTEXTUAL_EXECUTION_PROFILE)
+        )
 
         self.assertEqual(set(value.to_payload()), set(construction_start_payload()))
+        self.assertEqual(contextual.execution_profile, CONTEXTUAL_EXECUTION_PROFILE)
         self.assertEqual(
             value.response_construction_display_digest,
             RESPONSE_CONSTRUCTION_DISPLAY_DIGEST,

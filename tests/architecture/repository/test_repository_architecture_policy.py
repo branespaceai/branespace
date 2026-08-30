@@ -343,19 +343,19 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 (
                     "plugin/runtime.py",
                     "imports an unapproved Core module branespace.app on line 3; "
-                    "production plugins may import only the six exact versioned "
+                    "production plugins may import only the eight exact versioned "
                     "plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports non-leaf plugin-author API module "
                     "branespace.plugin_api on line 2; production plugins may import "
-                    "only the six exact versioned plugin_api leaves",
+                    "only the eight exact versioned plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports private Core module branespace.kernel.domain on line 1; "
-                    "production plugins may import only the six exact versioned "
+                    "production plugins may import only the eight exact versioned "
                     "plugin_api leaves",
                 ),
             ),

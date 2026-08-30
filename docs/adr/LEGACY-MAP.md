@@ -1,8 +1,10 @@
 # ADR Legacy Map
 
 This file resolves architecture decision identities removed from the current
-pre-release corpus during the 2026-07-12 baseline consolidation. It is a
-historical index, not a second decision register and not architecture authority.
+pre-release corpus during the 2026-07-12 baseline consolidation. It also
+reserves non-ADR public contract identities when a current Accepted ADR
+explicitly retires them. It is a historical index, not a second decision
+register and not architecture authority.
 
 Every original file and its exact text is preserved by both:
 
@@ -124,8 +126,38 @@ deliberately retired by ADR-095 and are not current contract identities.
 | --- | --- | --- | --- |
 | ADR-119 | Exact Operation Connection Binding And Agent Role Deferral Boundary | Rejected | None |
 
+## Retired Runtime And Preset Identities
+
+These rows reserve exact public identities only. The named current Accepted ADR
+remains the sole authority for their disposition and historical-readback rules.
+They must never be reused for a new contract or semantic meaning.
+
+| Exact identity | Disposition | Current anchor |
+| --- | --- | --- |
+| `agent.run.single_move.conversation_artifacts.model_only.v1` | Reserved historical profile | ADR-145 |
+| `agent.run.single_move.conversation_artifacts.contextual.v1` | Reserved historical profile | ADR-145 |
+| `agent.run.sequential.conversation_trusted_host.v1` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.sequential.conversation_contextual_trusted_host.v1` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_trusted_host.v1` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_contextual_trusted_host.v1` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.request.sequential_conversation.v1` | Reserved historical request schema | ADR-148 |
+| `agent.run.request.sequential_conversation_contextual.v1` | Reserved historical request schema | ADR-148 |
+| `agent.run.sequential.conversation_tools_trusted_host.v2` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.sequential.conversation_contextual_tools_trusted_host.v2` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.sequential.conversation_tools_trusted_host.v3` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.sequential.conversation_contextual_tools_trusted_host.v3` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_tools_trusted_host.v2` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v2` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_tools_trusted_host.v3` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v3` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.sequential.conversation_contextual_tools_trusted_host.v4` | Reserved historical contract/execution profile | ADR-148 |
+| `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v4` | Reserved historical semantic profile | ADR-148 |
+| `agent.run.request.sequential_conversation_contextual.v2` | Reserved historical request schema | ADR-148 |
+| `agent.run.composition_preset.sequential_trusted_host.v2` | Reserved historical preset family | ADR-148 |
+| `agent.run.composition_preset.sequential_trusted_host.v3` | Reserved historical preset family | ADR-148 |
+
 ## Numbering
 
 The current corpus and this map form one identity namespace. The next eligible
-number is `143`. A later consolidation may add entries, but it must never
+number is `154`. A later consolidation may add entries, but it must never
 remove a reservation or assign an existing current or legacy number again.

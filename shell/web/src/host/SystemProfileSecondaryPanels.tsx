@@ -16,6 +16,7 @@ import {
   providerDisplayName,
   providerOptionLabel,
 } from "./SystemProfilePresentation";
+import { UiLoadingIndicator } from "./UiPrimitives";
 
 interface SystemProfileSecondaryPanelsProps
   extends SystemProfilesControllerProps {
@@ -90,7 +91,7 @@ export function SystemProfileSecondaryPanels(
           </Show>
 
           <section
-            class="profile-agenda-panel profile-inventory"
+            class="profile-inventory"
             aria-label="Embedding target presets"
           >
           <Show when={embeddingPresetError()}>
@@ -99,15 +100,21 @@ export function SystemProfileSecondaryPanels(
           <Show
             when={(embeddingPresets()?.presets.length ?? 0) > 0}
             fallback={
-              <p class="system-empty">
-                No embedding targets are saved. Create one to define this
-                family’s reusable default.
-              </p>
+              <Show when={!props.controller.presetsLoading()}>
+                <p class="system-empty">
+                  No embedding targets are saved. Create one to define this
+                  family’s reusable default.
+                </p>
+              </Show>
             }
           >
-            <div class="profile-inventory__scroll">
+            <div
+              class="system-inventory__scroll profile-inventory__scroll"
+              aria-label="Embedding target profiles table"
+              tabIndex={0}
+            >
               <table
-                class="profile-inventory__table"
+                class="system-inventory__table profile-inventory__table"
                 aria-label="Saved embedding target profiles"
               >
                   <thead>
@@ -260,6 +267,7 @@ export function SystemProfileSecondaryPanels(
                   class="profile-subdialog"
                   role="dialog"
                   aria-modal="true"
+                  aria-busy={busyPresetId() === "embedding-options"}
                   aria-labelledby={`embedding-${dialog().kind}-title`}
                   tabIndex={-1}
                   onKeyDown={(event) => {
@@ -297,6 +305,13 @@ export function SystemProfileSecondaryPanels(
                     <div class="profile-subdialog__content">
                       <Show when={embeddingPresetError()}>
                         {(message) => <ProfileError message={message()} />}
+                      </Show>
+                      <Show when={busyPresetId() === "embedding-options"}>
+                        <UiLoadingIndicator
+                          class="system-empty"
+                          label="Fetching available embedding models…"
+                          variant="linear"
+                        />
                       </Show>
                       <div class="profile-builder-fields">
                         <label>
@@ -614,7 +629,7 @@ export function SystemProfileSecondaryPanels(
           </Show>
 
           <section
-            class="profile-agenda-panel profile-inventory"
+            class="profile-inventory"
             aria-label="Capability contract profiles"
           >
           <Show when={props.error}>
@@ -629,14 +644,18 @@ export function SystemProfileSecondaryPanels(
           <Show
             when={(props.profiles?.profiles.length ?? 0) > 0}
             fallback={
-              <Show when={props.error === undefined}>
+              <Show when={!props.loading && props.error === undefined}>
                 <p class="system-empty">No capability contract profiles found.</p>
               </Show>
             }
           >
-            <div class="profile-inventory__scroll">
+            <div
+              class="system-inventory__scroll profile-inventory__scroll"
+              aria-label="Capability contract profiles table"
+              tabIndex={0}
+            >
               <table
-                class="profile-inventory__table"
+                class="system-inventory__table profile-inventory__table"
                 aria-label="Capability contract profiles"
               >
                 <thead>

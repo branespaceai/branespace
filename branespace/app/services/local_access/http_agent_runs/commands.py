@@ -25,6 +25,7 @@ from branespace.app.services.local_access.command_idempotency import (
     reserve_command_idempotency,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.kernel.domain.agents.agent_run_artifacts import AgentRunArtifactResponse
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
@@ -276,7 +277,9 @@ def result_from_invocation(
 ) -> LocalHttpAgentRunResult:
     response = invocation.response_envelope
     response_payload = (
-        response.payload if include_response and isinstance(response, AgentRunResponse) else None
+        response.payload
+        if include_response and isinstance(response, (AgentRunResponse, AgentRunArtifactResponse))
+        else None
     )
     return LocalHttpAgentRunResult(
         command_name=invocation.command_name,

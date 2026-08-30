@@ -9,6 +9,8 @@ does not mount, stop, close borrowed resources, retry, resume, or format output.
 
 from __future__ import annotations
 
+import logging
+import traceback
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -65,6 +67,13 @@ from branespace.app.services.agent_runs.sequential.response_construction_coordin
 from branespace.app.services.agent_runs.sequential.response_construction_production_thread_guard import (
     _open_sequential_response_construction_production_thread_guard,
 )
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+    _SequentialAgentActivitySink,
+)
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
@@ -74,6 +83,7 @@ _LIVE_CANCELLATION_GUARD = object()
 _FOREGROUND_EXECUTION_GUARD = object()
 _LIVE_CANCELLATION_UNAVAILABLE = "foreground sequential Run cancellation is unavailable."
 _FOREGROUND_EXECUTION_UNAVAILABLE = "foreground sequential execution owner is unavailable."
+_LOGGER = logging.getLogger(__name__)
 
 
 class _SequentialAgentForegroundExecutionOwner:
@@ -707,6 +717,8 @@ def _execute_consumed_sequential_agent_run_foreground(
     cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None,
     approval_presenter_factory: Callable[..., object] | None = None,
     live_control_ready: Callable[..., None] | None = None,
+    activity_sink: _SequentialAgentActivitySink | None = None,
+    output_workspace: AgentSessionOperationWorkspace | None = None,
 ) -> SequentialAgentRunExecutionResult:
     """Execute one already-validated custody with one owner-held control slot."""
 
@@ -714,8 +726,16 @@ def _execute_consumed_sequential_agent_run_foreground(
         (approval_presenter_factory is None) != (live_control_ready is None)
         or (approval_presenter_factory is not None and not callable(approval_presenter_factory))
         or (live_control_ready is not None and not callable(live_control_ready))
+        or (
+            output_workspace is not None
+            and type(output_workspace) is not AgentSessionOperationWorkspace
+        )
     ):
         raise TypeError("foreground sequential HTTP ownership hooks are incomplete.")
+    try:
+        exact_activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+    except TypeError:
+        raise TypeError("foreground sequential HTTP ownership hooks are incomplete.") from None
     job_id: str | None = None
     run_id: str | None = None
     try:
@@ -734,6 +754,7 @@ def _execute_consumed_sequential_agent_run_foreground(
             )
         executed = SequentialAgentRunCoordinator(
             _live_control_slot=cancellation_slot,
+            _output_workspace=output_workspace,
             _http_hooks=(
                 None
                 if approval_presenter_factory is None or live_control_ready is None
@@ -742,13 +763,22 @@ def _execute_consumed_sequential_agent_run_foreground(
                     live_control_ready=live_control_ready,
                 )
             ),
-        ).run(launched.custody)
+        ).run(launched.custody, activity_sink=exact_activity_sink)
         return _project_execution_result(
             executed,
             job_id=job_id,
             run_id=run_id,
         )
-    except Exception:
+    except Exception as error:
+        _LOGGER.error(
+            "Sequential Agent Run foreground execution failed after durable claim; "
+            "exception_type=%s traceback_frames=%s",
+            type(error).__name__,
+            tuple(
+                (frame.filename, frame.lineno, frame.name)
+                for frame in traceback.extract_tb(error.__traceback__)
+            ),
+        )
         with suppress(BaseException):
             live_custody._revoke_before_worker_launch()
         if job_id is None or run_id is None:

@@ -11,11 +11,14 @@ Governing ADR: ADR-123. No other ADR incorporates this file.
 
 ## 1. Scope And Precedence
 
-This document fixes the mechanical contract for
-`agent.run.sequential.trusted_host.v1`: exact identities, closed
-records, limits, binding, trusted-presenter consent, finite computer
-delegation, typed callback behavior, per-Move effect ordering, worker custody,
-CLI/HTTP mapping, restart classification, and conformance.
+This document fixes the mechanical contract for the generic
+`agent.run.sequential.trusted_host.v1` profile and, through ADR-147's bounded
+amendment and ADR-148's immutable-package correction, the frozen v1 and current
+text-v4/contextual-v5 conversation-specific profiles named in Section 2.1. Exact identities,
+closed records, limits, binding, trusted-presenter
+consent, finite computer delegation, typed callback behavior, per-Move effect
+ordering, worker custody, CLI/HTTP mapping, restart classification, and
+conformance remain profile-correlated.
 
 ADR-116's model-only and Memory-aware profiles remain closed and unchanged.
 ADR-121 continues to govern Memory operations, private custody, embeddings,
@@ -30,11 +33,15 @@ for the one profile-specific child bootstrap fixed in Section 8.1. That child
 bootstrap is the only later phase allowed to import the exact activated
 dynamic-handler module named by its already-validated launch recipe.
 
-This profile is direct-local-operator, synchronous, sequential, and
-non-resumable. It does not admit a plugin caller, a generic role protocol,
-parallel Moves, a Core Move/token/cost/time budget, checkpointing, rebinding,
-background sessions, PTY, artifacts, secret injection, child agents, provider
-fallback, or hostile-plugin containment.
+The generic profile is direct-local-operator, synchronous, sequential, and
+non-resumable. The conversation profiles reuse only its trusted-host execution
+machinery under a Core-owned durable turn, exact conversation authority, and
+refreshable presenter. No profile admits a plugin caller, a
+generic role protocol, parallel Moves, a Core Move/token/cost/time budget,
+checkpointing, rebinding, PTY, secret injection, child agents, provider
+fallback, or hostile-plugin containment. Only the conversation profiles admit
+the exact conversation metadata and workspace/output publication boundary
+defined below; they do not widen either generic sequential profile.
 
 ## 2. Exact Identities
 
@@ -75,6 +82,85 @@ Move inspection page              agent.run.sequential.move_page.v1
 Move inspection item              agent.run.sequential.move_inspection_item.v1
 ```
 
+ADR-147's first-published additive conversation identities are frozen:
+
+| Variant | Contract and execution profile | Semantic profile | Request schema | Bound model contract |
+| --- | --- | --- | --- | --- |
+| text only | `agent.run.sequential.conversation_trusted_host.v1` | `agent.run.semantics.sequential.conversation_trusted_host.v1` | `agent.run.request.sequential_conversation.v1` | `model.infer.v1` |
+| exact current-turn artifacts | `agent.run.sequential.conversation_contextual_trusted_host.v1` | `agent.run.semantics.sequential.conversation_contextual_trusted_host.v1` | `agent.run.request.sequential_conversation_contextual.v1` | `model.infer.contextual.v1` |
+
+Their independently reproduced immutable component/package vectors are:
+
+| Profile | Semantic profile digest | Request schema digest | Provider-result digest | Package digest |
+| --- | --- | --- | --- | --- |
+| text v1 | `sha256:a12a7ac5e66834efe0e859145f9531b5482f0efdf5161c32de31879489eec3ed` | `sha256:6479ee761a341a620b78dcd82daec156e3e880ed4158d53ca204b2c71d1db743` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:6ebd32c39dbda0ae9943390be4f1a8eadb2e388d0b9b11bb79582ac0e735bf33` |
+| contextual v1 | `sha256:4c9c0a21f6e78ef1bbb1d746fbc0d752a2d97df182175ab1c6f0ffff2de4c9b0` | `sha256:fd8b27364bda0ec0d32d36fe6735b5a6fddc85ff2774d362843a2a78d0cc4226` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:8a1f8ca6f222b8b10233c25408ea4e7c4bc21520392f46829a42cdcae9030e71` |
+
+These conversation-v1 rows are historical-only. They cannot appear in live
+source registration, provider compatibility, a new preset/default, preparation,
+or dispatch. The generic sequential and contextual v1 packages listed above
+remain separately live and byte-exact for their already-admitted CLI/HTTP
+callers; their generic request schemas still admit no conversation metadata.
+
+The intended free-form history rule uses only these current identities:
+
+| Variant | Contract and execution profile | Semantic profile | Request schema | Bound model contract |
+| --- | --- | --- | --- | --- |
+| text only | `agent.run.sequential.conversation_tools_trusted_host.v4` | `agent.run.semantics.sequential.conversation_tools_trusted_host.v4` | `agent.run.request.sequential_conversation.v2` | `model.infer.v1` |
+| exact current-turn artifacts | `agent.run.sequential.conversation_contextual_tools_trusted_host.v5` | `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v5` | `agent.run.request.sequential_conversation_contextual.v3` | `model.infer.contextual.v1` |
+
+Every conversation profile reuses the provider-result, public-response,
+binding, authority, runtime, worker, lifecycle, and inspection identities
+listed above. The exact selected contract, execution profile, semantic profile,
+request schema, and bound model contract must match one row. Managed-standard
+ordinary conversations select only this text-v4/contextual-v5 pair. The
+contextual v3 request contains the sealed accepted-turn and conversation
+metadata but no `attachments` field or artifact bytes. Core privately retains
+the exact accepted artifact blocks through challenge preparation and supplies
+them to every contextual model callback. The existing generic
+`agent.run.sequential.trusted_host.v1` and
+`agent.run.sequential.contextual_trusted_host.v1` packages and their exact
+semantic/request schemas retain their prior bytes, digests, and caller scope;
+neither accepts the conversation metadata below.
+
+The retired tool-capable packages keep these immutable historical package
+digests and role meanings:
+
+| Profile and native roles | Semantic digest | Request digest | Provider-result digest | Package digest |
+| --- | --- | --- | --- | --- |
+| `agent.run.sequential.conversation_tools_trusted_host.v2`; `agent.run.semantics.sequential.conversation_tools_trusted_host.v2`; image v1, search v1 | `sha256:06c45e94ea6184ffc5fe8a48133146ce8a3e9de226927d9879bc390caab67930` | `sha256:928d85a25cf08847273f66b8b8d6ee25bd777f8627d40b590dd40b63fbcb7c3a` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:76715e6209aca4b6c4132f6b656fed4abe070503d18232db658e39e6bc6f5a95` |
+| `agent.run.sequential.conversation_contextual_tools_trusted_host.v2`; `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v2`; image v1, search v1 | `sha256:e0b5a8b65f430b197b6339aa15d677bee3fc652c6ff6cc4d9f239878bc71b325` | `sha256:358c782206f3a00509f21906110bdbe822c554b723efec01eb1d8a7dfc5e6773` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:9f7a07d03e644194ac774cbefeeed2cd8243bdc89c659b344af050c2e3881c9d` |
+| `agent.run.sequential.conversation_tools_trusted_host.v3`; `agent.run.semantics.sequential.conversation_tools_trusted_host.v3`; image v2, search v1 | `sha256:b9f67a21fd4dae695c1416aecab918ac528cb55bf45ac5cf8ca27da221068674` | `sha256:928d85a25cf08847273f66b8b8d6ee25bd777f8627d40b590dd40b63fbcb7c3a` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:bf11d6b8a127ea292282b397fa13f9d5aaf1cd723a03860db92ec199c25798b8` |
+| `agent.run.sequential.conversation_contextual_tools_trusted_host.v3`; `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v3`; image v2, search v1 | `sha256:61687a247881f59763a81516659c5f6718245f7c0261bc07f5b4a6c7a416ad02` | `sha256:358c782206f3a00509f21906110bdbe822c554b723efec01eb1d8a7dfc5e6773` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:0c26e10f178613d8fa2fb0f187b3d33ae3246ea614e0ec6887cced530f3d2782` |
+
+The exact
+`agent.run.sequential.conversation_contextual_tools_trusted_host.v4` and
+`agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v4`
+package is also immutable historical configuration. Its
+package digest is
+`sha256:de6d765cc45977e8eb5a8ef00baef8b9c4b8ba42115b94f00e152064d9b84afb`;
+it retains request-schema
+`agent.run.request.sequential_conversation_contextual.v2` and its original
+inline artifact-byte meaning. It is absent from live registration and cannot
+be mixed with either current row.
+
+The current pair reproduces these exact component/package vectors:
+
+| Profile | Semantic digest | Request digest | Provider-result digest | Package digest |
+| --- | --- | --- | --- | --- |
+| text v4 | `sha256:88ff85560fe4c95f986d9a39e87c7698119434f444ac9bafaa6cec32a5321a1d` | `sha256:e0d50d71fd4e5573bc597105585cd6cb0cacc1812f29604486373a4a5487a84a` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:6678deddf8650658e2be8030a6a8eaae9812f374874b96f5930a3d6e084d02eb` |
+| contextual v5 | `sha256:11d08d4b541d96cc5dc32781ce00919b40cb541864d6bcc9c7f86988b542c53d` | `sha256:0da774a0fd7a1fc5f3e3fd1bd833c4384f881d63ffb37e33370be161c0651121` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:f2fbd06e444113f12bc998137a10a1236f95dcd9112c4ab84bf3826f32afc0d0` |
+
+The conversation-v1, tool-capable v2/v3, and contextual v4 packages preserve their exact
+component digests and request-schema bytes. V2/v3 request-schema-v1 bytes differ
+from the restored first-published conversation-v1 components above. All seven
+packages are absent from the live package catalog. Only a separate bounded
+historical validator may select one, and only from an existing durable record
+that seals the complete exact profile, schema ids, component digests, and
+package digest. Historical recognition is read-only: it cannot register or
+qualify a provider, satisfy a compatibility requirement, create or default a
+preset, prepare or dispatch a Run, consume authority, or retry an effect.
+
 The profile fixes these existing/new Memory mediation identities:
 
 ```text
@@ -105,6 +191,92 @@ provider may claim it, its exact reference, ADR-118 sidecar, immutable pins,
 complete conformance matrix, and external evidence must independently match.
 Package availability alone is neither provider conformance nor execution
 authority.
+
+The generic package and four digests above remain unchanged. The two frozen
+conversation-v1 vectors are now equally normative. The steward must publish
+each current closed package and its independently reproduced release-bound digests
+in a new immutable release; a provider must claim those exact references,
+sidecars, and pins in its own new immutable release before either current
+profile is eligible. Replacing any published package's component bytes or
+digest under its existing identity is forbidden.
+
+The closed `agent.run.request.sequential_conversation.v1` object contains
+exactly:
+
+```text
+schema_version: 1
+goal: one or more exact ordered {type: text, text: non-empty string} blocks
+metadata: exact non-empty conversation metadata object below
+```
+
+The closed `agent.run.request.sequential_conversation_contextual.v1` object
+contains exactly the same three fields plus `attachments`. `attachments` is a
+non-empty ordered list of at most eight exact current-turn artifact blocks.
+Each block contains exactly `type=artifact`, canonical UUID `artifact_id` and
+`artifact_version_id`, 64-lowercase-hex `content_object_id`, bounded non-empty
+`display_name` and `media_type`, bounded nonnegative `size_bytes`,
+`encoding=base64`, and non-empty canonical `data`. Its artifact shape and byte
+ceilings are identical to the unchanged generic contextual sequential request;
+the conversation schema adds no artifact selector, ambient lookup, or routing
+field. Both complete conversation requests remain subject to the 1,048,576
+canonical-byte ceiling.
+
+Request-schema-v2 text and contextual variants retain those respective closed
+outer shapes and differ only in the free-form prior-message rule below. The
+current closed `agent.run.request.sequential_conversation_contextual.v3`
+instead contains exactly `schema_version`, `goal`, and `metadata`, with the
+same meanings and bounds as contextual v2 but no `attachments` field or
+artifact bytes. Its conversation-turn metadata commits the exact accepted
+turn; Core separately revalidates that turn's durable artifact identities and
+keeps the corresponding exact blocks in private transient custody. Neither the
+worker nor the fixed-size Agent request receives a selector, object-store
+handle, ambient lookup, or base64 copy.
+
+The required `metadata` object in either conversation request contains exactly:
+
+```text
+branespace.conversation_turn.v1
+branespace.conversation_context.v1
+branespace.operation_workspace.v1
+```
+
+`branespace.conversation_turn.v1` contains exactly
+`schema_version=1`, canonical UUID `turn_id`, `conversation_id`,
+`accepted_event_id`, and `claimed_generation_id`, exact
+`preset_<32 lowercase hex>` `preset_id`, exact `rev_<32 lowercase hex>`
+`preset_revision`, and bounded non-empty
+`conversation_authority_agent_provider_id` and
+`conversation_authority_agent_provider_plugin_id`. It is host currentness and
+lineage material only. The Agent strategy must not place it in Memory input,
+model input, computer input, generated artifacts, activity, or public output.
+
+`branespace.conversation_context.v1` contains exactly `schema_version=1`,
+Boolean `truncated`, and `messages`. `messages` is an ordered list of at most 64
+whole completed messages. Each message contains exactly `role=user|assistant`
+and one to 64 ordered text blocks; each block contains exactly `type=text` and
+a non-empty unpadded string of at most 262,144 UTF-8 bytes in either frozen v1
+request schema. The request-schema-v2 and contextual-v3 counterparts omit only that text field's
+`unpadded` constraint, so leading/trailing whitespace and whitespace-only
+non-empty prior text are valid. They change no other schema field or semantic
+rule. The complete outer request ceiling remains authoritative, so nested
+maxima cannot combine beyond it.
+
+`branespace.operation_workspace.v1` contains exactly `schema_version=1`,
+non-empty NUL-free platform-absolute `working_directory`, `input_directory`,
+and `output_directory` strings of at most 16,384 UTF-8 bytes, `input_files`, and
+`output_limits`. The three normalized directories share one Core-custodied
+parent and have final names `work`, `inputs`, and `outputs`; `working_directory`
+equals the separately approved computer cwd. `input_files` is an ordered list
+of at most eight unique non-empty basenames of at most 255 UTF-8 bytes. A name
+cannot be `.`, `..`, contain NUL, `/`, or `\\`, or identify anything except a
+direct regular input file. `output_limits` contains exactly
+`max_files=4`, `max_file_bytes=786432`, and
+`max_aggregate_bytes=2097152`.
+
+Every object above is closed. Missing, extra, malformed, duplicate, unsafe,
+over-limit, profile-mismatched, or non-canonical content rejects before worker
+launch. The generic request schemas retain their existing empty metadata
+objects and reject this three-key envelope.
 
 The accepted roles are:
 
@@ -303,11 +475,14 @@ The two Memory counts are correlated: disabled mode requires zero of both;
 bound mode requires exactly one of both from the same plugin, artifact, and
 scope. A half-pair is invalid.
 
-The existing `agent.run.request.v1`, Memory, model, safe computer descriptor,
+The existing generic request, Memory, model, safe computer descriptor,
 computer request/response, executable, cwd, argument, stream, and provider-
-deadline limits remain in force. The run-delegated limit record copies the
-exact ADR-122 provider-declared deadline, stream, argument, command-line, and
-concurrency values and adds no request override. Concurrency must equal one.
+deadline limits remain in force. ADR-147's two conversation request schemas
+remain inside the same 1,048,576 canonical-byte Agent-request ceiling and add
+only the exact nested limits in Section 2.1. The run-delegated limit record
+copies the exact ADR-122 provider-declared deadline, stream, argument,
+command-line, and concurrency values and adds no request override. Concurrency
+must equal one.
 
 There is no default computer allowance or delegation lifetime. Trusted surface
 input must supply both explicitly. There is no Core field for `max_moves`,
@@ -783,13 +958,28 @@ delegation_lifetime_seconds
 request: exact agent.run.request.v1
 ```
 
+That final request line is unchanged for the generic text-only profile. The
+same prepare-envelope family is profile-correlated for the other exact
+profiles: the generic contextual profile retains its unchanged generic
+contextual request schema, while the current text-v4 and contextual-v5 profiles
+require, respectively,
+`agent.run.request.sequential_conversation.v2` and
+`agent.run.request.sequential_conversation_contextual.v3`. The selected Agent
+provider compatibility, execution profile, request shape, and later displayed
+`request_schema_id` must identify one exact live row from Section 2.1; Core
+performs no schema fallback, coercion, metadata stripping, or generic-profile
+widening. Historical conversation-v1, tool-capable v2/v3, or contextual-v4
+recognition never enters this preparation mapping and cannot produce a
+challenge or invocation.
+
 The three Memory selectors are present and all null in disabled mode, or all
 non-null in bound mode. `local.cli` requires a null presenter session and
-selects the CLI presenter. `local.http` selects the Web presenter with one
-exact non-null live session id, or may use null to select the out-of-process
+selects the CLI presenter. `local.http` selects the Web presenter with one exact
+non-null request-bound session root, or may use null to select the out-of-process
 CLI presenter only when every predicate is `run_delegated`. A non-null id must
-name the already-authenticated session for the exact Shell Origin, actor,
-authority scope, and host generation. Its `expires_at` must be no earlier than
+resolve only to the already-authenticated session or its authenticated rotation
+successor for the exact Shell Origin, actor, authority scope, and host
+generation. The resolved binding's `expires_at` must be strictly later than
 `challenge_expires_at + delegation_lifetime_seconds`, computed from the same
 host UTC snapshot. Ordinary HTTP command-bearer
 authority is checked independently and never selects or becomes part of the
@@ -916,11 +1106,16 @@ agent_binding_digest, computer_binding_digest, policy_digest, limits_digest
 computer_output_flow_id
 issued_at, challenge_expires_at
 request_schema_id
-request: exact agent.run.request.v1
+request: exact profile-correlated request schema from Section 2.1
 ```
 
 The four displayed Memory identities are present and all null exactly in
 disabled mode, and all non-null exactly in bound mode.
+`request_schema_id` is `agent.run.request.v1` for the generic text-only
+profile, the unchanged generic contextual request-schema identity for its
+generic contextual profile, or the exact conversation request-schema identity
+in the selected ADR-147 row. The committed request must validate against that
+exact schema and no other.
 `presenter_session_id` is null for the CLI presenter and is the exact current
 session id selected in the prepare request for the Web presenter.
 For each Run challenge and each later operation approval, the host generates a
@@ -992,11 +1187,13 @@ exact host generation. The trusted Shell immediately imports
 `presenter_session_key` as non-extractable WebCrypto material and discards its
 text representation. Session lifetime is exactly eight hours or the remaining
 host generation, whichever is shorter; generation loss invalidates it. Prepare
-rejects a Web-presented plan unless the session `expires_at` is no earlier
-than `challenge_expires_at + delegation_lifetime_seconds` under the same host
-UTC snapshot. Browser reload loses that presenter key and cannot recover that
-exact session; the separate reattachment exchange below may rotate it into one
-new session without recovering the old key or extending the original expiry.
+keeps the exact request-selected presenter id as its root selector, resolves
+only that live session or its authenticated rotation successor, and rejects
+unless the resolved binding's `expires_at` is strictly later than
+`challenge_expires_at + delegation_lifetime_seconds` under the same host UTC
+snapshot. Browser reload loses that presenter key and cannot recover that exact
+session; the separate reattachment exchange below may rotate it into one new
+session without recovering the old key or extending the original expiry.
 
 After that bootstrap, trusted Shell code may make one bearer-authenticated,
 exact-Origin registration at `POST /api/v1/shell/session-reattachments`. Its
@@ -1508,6 +1705,13 @@ staged_module_name
 handler_name
 ```
 
+The execution-profile literal above is exact for the generic text-only facet.
+A provider may separately declare a facet for either ADR-147 conversation
+profile, in which case the field is exactly the corresponding conversation
+execution-profile identity from Section 2.1. One facet and ADR-118 sidecar
+claim one exact contract only; compatibility with a generic profile never
+implies compatibility with a conversation profile or the other direction.
+
 The host-fixed facet id appears in the runtime requirement, final binding, and
 handshake. The remaining descriptor fields are revalidated against the exact
 activated artifact but remain in the private launch recipe; they are not
@@ -1576,11 +1780,14 @@ trusted plugin, not OS-enforced taint containment.
 ### 8.2 Provider-visible structural ABI
 
 The handler imports no Core type. Its `request` argument is one recursively
-immutable mapping representation of exact `agent.run.request.v1`: object
-members use read-only mapping access, JSON arrays are tuples, and scalar
-values retain their validated Python primitive. The handler reads
-`request["goal"]`; there is no `.payload`, `.text_goals`, dataclass, Pydantic
-model, or Core-specific wrapper.
+immutable mapping representation of the exact request schema correlated with
+the selected execution profile in Section 2.1: object members use read-only
+mapping access, JSON arrays are tuples, and scalar values retain their
+validated Python primitive. The handler reads `request["goal"]`; there is no
+`.payload`, `.text_goals`, dataclass, Pydantic model, or Core-specific wrapper.
+Generic handlers continue to receive only their unchanged generic request
+shape. Conversation handlers receive only the exact conversation request shape
+and cannot claim it through generic-profile compatibility.
 
 Every DTO returned by the context uses the same recursively immutable
 mapping/tuple representation. Every mapping/tuple supplied by plugin code is
@@ -1599,19 +1806,51 @@ binding_digest
 memory_mode
 plugin_settings
 computer_plan
+activity_available
 seal_base_blocks(blocks, /)
 seal_transient_blocks(blocks, /)
 recall_bound_memory()
 invoke_bound_model_inference(*, layout, generation)
 execute_bound_computer(*, request)
+emit_activity(kind, payload, /)
 ```
 
-The first five attributes equal the profile literals/binding. The last two
+The first five attributes equal the profile literals/binding. The next two
 data attributes are recursively immutable representations of
 `agent.run.sequential.worker_settings.v1` and
 `agent.run.sequential.computer_plan.v1`. Methods reject missing, extra,
 positional-versus-keyword-mismatched, or subclass-substituted arguments before
 host effect.
+
+ADR-137 additively admits the optional activity sideband through the read-only
+Boolean `activity_available` and the positional-only
+`emit_activity(kind, payload, /)` method. Availability means
+only that the closed activity IPC channel remains active; it does not reveal
+whether a presenter or subscriber is attached. The sequential-agent sideband
+admits exactly these kind/payload shapes:
+
+```text
+status             {message}
+reasoning_summary  {summary}
+tool_started       {tool_name, summary}
+tool_progress      {tool_name, summary}
+tool_completed     {tool_name, summary}
+tool_failed        {tool_name, summary}
+```
+
+Every named field is a non-empty string. `output_text_delta` is not admitted
+from this sequential-agent context; ADR-137 reserves real deltas for the
+selected provider's streaming boundary. The complete canonical JSON activity
+envelope—`kind` plus `payload`—is limited to 16 KiB. An admitted activity item
+consumes only the next transient semantic-operation ordinal. It creates no
+Move, durable event, currentness claim, model input, completion evidence, or
+uncertain-effect state and is never canonical truth. An absent observer,
+unavailable activity callback, interrupted stream, or throwing presentation
+sink is acknowledged and dropped without changing Run execution or terminal
+semantics. Malformed or out-of-schema plugin input remains a worker-protocol
+violation rather than being reclassified as a delivery failure. This additive
+ADR-137 sideband changes no `agent.run` capability request/result package bytes
+or digest.
 
 `agent.run.sequential.worker_settings.v1` contains exactly `schema_id`,
 `schema_version=1`, the selected agent `plugin_id`, `plugin_version`,
@@ -1673,6 +1912,25 @@ plugin-authored transient blocks, and computer request/output are excluded.
 In bound mode, the presealed Observe envelope and at-most-once Recall call use
 this same snapshot. Disabled mode discloses it to no Memory role. No later
 value can replace or extend it.
+
+For ADR-147's two conversation-specific profiles, `request["goal"]` contains
+only the exact submitted current-turn user blocks. Their required non-empty
+metadata is the exact three-key closed object from Section 2.1. The generic
+sequential profiles retain empty metadata and cannot carry that object.
+`branespace.conversation_turn.v1` remains host currentness material and is
+never sealed into a model layout. The role-labelled conversation context and
+operation-workspace protocol may be sealed only as separately labelled
+transient context before the current goal handles. None enters ADR-123's exact
+original Memory input or becomes an additional user objective.
+
+The Agent strategy may use that protocol, prior conversation, Memory, accepted
+artifacts, available tools, and tool evidence only to satisfy the current
+submitted goal. Those materials cannot independently authorize continuation,
+retry, repetition, mutation, copying, publication, or another effect. An
+acknowledgement or unrelated goal may complete without a computer Move or
+artifact output; an explicit current-turn revision may use the exact admitted
+prior context and artifacts. Core and the Engine apply this invariant without
+a task-specific acknowledgement classifier or intent catalog.
 
 `recall_bound_memory` accepts no semantic argument or override. In bound mode
 it is valid at most once, and the parent supplies only the original input to
@@ -3030,17 +3288,35 @@ exact one-use Section 5.3 reattachment registration and proof routes exist.
 
 The HTTP challenge POST body is exactly
 `agent.run.prepare_request.sequential_trusted_host.v1`, including its mandatory
-nullable `presenter_session_id`. A non-null value selects only that exact
-already-live Web presenter session; null selects only the CLI presenter under
-Section 5.2. No cookie, bearer, Origin, singleton count, or most-recent-session
-rule supplies an omitted or substituted selection.
+nullable `presenter_session_id`. A non-null value is the exact request-bound
+Web presenter root; Core resolves only that live session or its authenticated
+rotation successor and keeps the root sealed in the prepared plan. Null selects
+only the CLI presenter under Section 5.2. No cookie, bearer, Origin, singleton
+count, or most-recent-session rule supplies an omitted or substituted selection.
+
+ADR-147's authenticated durable-conversation turn submission additionally
+requires one `Branespace-Presenter-Session-Id` header when it selects either
+conversation-specific sequential Web profile from Section 2.1. A generic
+sequential profile is never substituted for this path. The value is a
+canonical UUID selector, not a credential. Core resolves only that exact live
+session or its authenticated rotation successor, requires enough remaining
+lifetime for the challenge plus delegation, and records the original request
+selector in the accepted turn fact and projection. A verified successor proves
+current liveness but is not substituted into the durable command or its
+idempotency material. Missing, duplicate, malformed, expired,
+wrong-generation, or otherwise unavailable selection rejects before durable
+turn acceptance. The worker revalidates the recorded selector before prepare,
+and preparation resolves that same root again at its custody boundary so a
+concurrent authenticated rotation cannot substitute or strand it. It never
+infers a session from singleton count, recency, bearer authority, or Origin.
 
 Authority verification and bounded body limits precede deep parsing or
 local-state work. Every body is manually bounded and closed. Raw origin,
 actor, risk, provider facts, authority, presenter id/method/nonce/key, policy,
 limits, worker, `max_moves`, token/cost/time budget, `approved`, `confirmed`,
 or equivalent override fields reject. The exact presenter-session selector is
-accepted only in the closed prepare body and the proofs/GET header named here.
+accepted only in the closed prepare body, ADR-147's durable sequential-turn
+submission header, and the proofs/GET header named here.
 The exact `decision` discriminant is accepted only in the two dedicated
 presenter-proof DTOs and is never start authority.
 
@@ -3055,8 +3331,9 @@ The live operation-approval GET is authenticated, no-store, and bound to the
 outer challenge plus exact presenter session. It requires the single request
 header `Branespace-Presenter-Session-Id` with one canonical UUID exactly equal
 to the Run-bound session id. The header is a selector, not a credential, and
-is accepted on no other route; absent, duplicate, malformed, null, or
-mismatched values reject without session search. The GET returns the sole
+is otherwise accepted only by ADR-147's durable sequential-turn submission;
+absent, duplicate, malformed, null, or mismatched values reject without
+session search. The GET returns the sole
 transient packet only while that same server-generation coordinator owns the
 pending callback. It exposes no challenge token, session key, or proof
 material. No live owner returns metadata-only
@@ -3329,6 +3606,23 @@ other state are metadata-only.
 
 - The existing model-only and Memory-aware profiles remain byte- and
   behavior-compatible.
+- The two conversation-v1 packages independently reproduce Section 2.1's
+  first-published component/package vectors and still reject padded or
+  whitespace-only prior-message text. The current text-v4/contextual-v5 pair
+  accepts that non-empty free-form history; contextual v5 carries no artifact
+  bytes in the bounded Agent request and receives the exact blocks only through
+  Core-private callback custody.
+- The live source catalog contains no conversation-v1, tool-capable v2/v3, or contextual-v4
+  package. Historical validation accepts only Section 2.1's complete immutable
+  recorded vectors and is unreachable from provider registration,
+  compatibility, presets, preparation, dispatch, authority, or retry. The
+  separate generic sequential/contextual v1 packages remain live and exact.
+- Current managed-standard presets use family
+  `agent.run.composition_preset.sequential_trusted_host.v4` and only the
+  text-v4/contextual-v5 profile pair. Families v2/v3 remain historical. A deterministic managed-default
+  upgrade is one canonical compare-and-swap event sequence after all exact
+  bound providers are current and ready; custom, ambiguous, stale, and partial
+  states remain unchanged and unavailable.
 - No provider is eligible until the later exact ADR-117 package, four
   independently reproduced digests, matching ADR-118 sidecar, pins, and
   complete conformance evidence exist. Once published, only that exact

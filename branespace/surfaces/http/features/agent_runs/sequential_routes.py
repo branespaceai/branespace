@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import re
 from typing import Annotated, NoReturn
-from urllib.parse import urlsplit
 from uuid import RFC_4122, UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -14,7 +13,7 @@ from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandResultState,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
@@ -79,6 +78,10 @@ from branespace.surfaces.http.transport.request_validation import (
     require_unpadded_request_string,
     sanitized_validation_errors,
 )
+from branespace.surfaces.http.transport.trusted_shell_headers import (
+    require_exact_presenter_session_id,
+    require_shell_origin,
+)
 
 router = APIRouter(prefix="/api/v1/agent-runs", tags=["agent-runs"])
 
@@ -87,7 +90,6 @@ _AGENT_PROVIDER_ID_MAX_BYTES = 255
 _JOB_ID_MAX_BYTES = 255
 _IDEMPOTENCY_KEY_MAX_BYTES = 128
 _CHALLENGE_TOKEN_SHAPED_KEY = re.compile(r"^[A-Za-z0-9_-]{43}$", re.ASCII)
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _RESERVED_PROFILE_PATH_SEGMENTS = frozenset({"memory-aware", "sequential"})
 
 
@@ -315,11 +317,6 @@ async def get_sequential_computer_operation_approval(
         if type(projection) is not SequentialComputerOperationApprovalQueryProjection:
             raise TypeError
         response = SequentialComputerOperationApprovalQueryResponse.from_projection(projection)
-        if (
-            response.packet is not None
-            and response.packet.plan.presenter_session_id != exact_session_id
-        ):
-            raise TypeError
         status_code = operation_query_status_code(projection.state)
     except HTTPException:
         raise
@@ -485,54 +482,6 @@ def require_prepare_presenter_cross_product(
         return
     if shell_origin is None:
         raise_http_error(401, "Exactly one trusted Web Shell Origin header is required.")
-
-
-def require_shell_origin(
-    value: list[str] | None,
-    *,
-    required: bool,
-) -> str | None:
-    if value is None and not required:
-        return None
-    if type(value) is not list or len(value) != 1 or type(value[0]) is not str:
-        raise_http_error(401, "Exactly one trusted Web Shell Origin header is required.")
-    candidate = value[0]
-    try:
-        parsed = urlsplit(candidate)
-        hostname = parsed.hostname
-        port = parsed.port
-        encoded = candidate.encode("utf-8")
-    except UnicodeEncodeError, ValueError:
-        raise_http_error(401, "Exactly one trusted Web Shell Origin header is required.")
-    serialized_host = f"[{hostname}]" if hostname == "::1" else hostname
-    if (
-        not candidate
-        or len(encoded) > 255
-        or candidate != candidate.strip()
-        or any(character.isspace() for character in candidate)
-        or "\x00" in candidate
-        or parsed.scheme not in {"http", "https"}
-        or parsed.username is not None
-        or parsed.password is not None
-        or hostname not in _LOOPBACK_HOSTS
-        or port is None
-        or not 1 <= port <= 65_535
-        or parsed.path
-        or parsed.query
-        or parsed.fragment
-        or candidate != f"{parsed.scheme}://{serialized_host}:{port}"
-    ):
-        raise_http_error(401, "Exactly one trusted Web Shell Origin header is required.")
-    return candidate
-
-
-def require_exact_presenter_session_id(value: list[str] | None) -> str:
-    if type(value) is not list or len(value) != 1 or type(value[0]) is not str:
-        raise_http_error(
-            422,
-            "Exactly one Branespace-Presenter-Session-Id header is required.",
-        )
-    return require_canonical_uuid("presenter_session_id", value[0])
 
 
 def require_exact_idempotency_key(value: list[str] | None) -> str:
@@ -803,7 +752,7 @@ def require_inspection_correlation(
     job_id: str,
 ) -> None:
     if projection.profile_kind is ProfileAwareAgentRunInspectionKind.SEQUENTIAL:
-        if projection.execution_profile != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
+        if projection.execution_profile not in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
             raise TypeError
         record = response.record
         if record is not None and record.get("job_id") != job_id:

@@ -49,6 +49,13 @@ its trusted computing base. They are not sandboxed. There is no public
 frontend-package manifest, arbitrary dynamic module URL, marketplace, stable
 frontend SDK, remote-Core topology, or supported CORS topology.
 
+**System → Modules** lists audited, bundled-trusted companion managers only
+when their exact backend plugin has a preserved installed lifecycle record.
+Each manager remains disabled until that backend release is enabled, activated,
+and loaded in the current Core runtime. Installing a plugin does not inject or
+execute arbitrary frontend code; adding a new companion still requires an
+audited Shell-bundled module.
+
 The System surface reports backend lifecycle phases separately:
 
 ```text
@@ -214,26 +221,24 @@ closes that disposable view.
 After a graceful server shutdown, the worker settles its bounded in-flight
 call before runtime unload. After hard process loss, undispatched queued turns
 may continue on restart, while an unproven dispatched turn becomes
-`outcome_unknown` and is never retried automatically. The current session
-profile remains model-only. Core may select bounded text from prior completed
-turns as model context only when the exact persistent, revocable
-completed-conversation-text disclosure grant is also active for the selected
-destination and profile. That authority is separate from leaf-model
-authorization; historical attachments are never included, and without it
-retained history remains a display-only projection.
+`outcome_unknown` and is never retried automatically. Core selects bounded text
+from prior completed turns only under the exact persistent, revocable v2
+conversation-context grant for the selected destination and profile. That
+grant is separate from leaf-model authorization. The trusted Shell also
+submits bounded exact input/output versions from completed turns by default;
+an incomplete bounded read sends none of those prior files.
 
 The workspace also accepts bounded files and images into local artifact
 storage. Import creates durable artifact/version identities over exact local
-bytes and does not send content to a model provider. The currently shipped
-model-only profile is still text-only, so selecting an imported artifact
-blocks **Run in Core** and explains the limitation. Removing it from the
-composition does not delete the durable local artifact. Branespace will only
-let an Agent consume files after an attachment-aware profile defines exact
-materialization or multimodal encoding and the corresponding egress authority.
+bytes and does not itself send content to a model provider. Pending composer
+chips are unsent files only; after acceptance, file cards remain in the
+transcript. Compact context controls can exclude one exact version from the
+next prompt without deleting history. Core still validates exact selectors,
+materialization, provider compatibility, and current egress authority.
 
 Inference and embeddings need not use the same provider. First-run setup can,
 for example, compile OpenAI inference and Ollama embeddings as separate defaults.
-System → Profiles also exposes any active conforming `model.embed` provider,
+System → Settings → Profiles also exposes any active conforming `model.embed` provider,
 including self-hosted and organization plugins. The resolved vector-space digest
 is shown live but is not persisted as preset authority, and changing the default
 never mutates or revectorizes an existing corpus.

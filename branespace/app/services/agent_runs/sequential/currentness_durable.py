@@ -132,6 +132,62 @@ def _inspect_model_effect_durable_currentness(
     move_id: str,
     callback_ordinal: int,
 ) -> SequentialExecutionCurrentnessResult:
+    return _inspect_effect_durable_currentness(
+        app_home=app_home,
+        captured_job=captured_job,
+        captured_run=captured_run,
+        captured_delegation=captured_delegation,
+        binding=binding,
+        authority_scope=authority_scope,
+        role=SequentialMoveRole.MODEL_INFERENCE,
+        run_id=run_id,
+        move_id=move_id,
+        callback_ordinal=callback_ordinal,
+    )
+
+
+def _inspect_native_tool_effect_durable_currentness(
+    *,
+    app_home: Path,
+    captured_job: Job,
+    captured_run: Run,
+    captured_delegation: SequentialRunDelegation,
+    binding: SequentialAgentRunBinding,
+    authority_scope: SequentialAgentRunAuthorityScope,
+    role: SequentialMoveRole,
+    run_id: str,
+    move_id: str,
+    callback_ordinal: int,
+) -> SequentialExecutionCurrentnessResult:
+    if role not in {SequentialMoveRole.IMAGE_GENERATION, SequentialMoveRole.WEB_SEARCH}:
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+    return _inspect_effect_durable_currentness(
+        app_home=app_home,
+        captured_job=captured_job,
+        captured_run=captured_run,
+        captured_delegation=captured_delegation,
+        binding=binding,
+        authority_scope=authority_scope,
+        role=role,
+        run_id=run_id,
+        move_id=move_id,
+        callback_ordinal=callback_ordinal,
+    )
+
+
+def _inspect_effect_durable_currentness(
+    *,
+    app_home: Path,
+    captured_job: Job,
+    captured_run: Run,
+    captured_delegation: SequentialRunDelegation,
+    binding: SequentialAgentRunBinding,
+    authority_scope: SequentialAgentRunAuthorityScope,
+    role: SequentialMoveRole,
+    run_id: str,
+    move_id: str,
+    callback_ordinal: int,
+) -> SequentialExecutionCurrentnessResult:
     try:
         if (
             type(run_id) is not str
@@ -158,7 +214,7 @@ def _inspect_model_effect_durable_currentness(
                 or move is None
                 or move.run_id != run_id
                 or move.sequence != callback_ordinal
-                or move.move_type != SequentialMoveRole.MODEL_INFERENCE.move_type
+                or move.move_type != role.move_type
                 or move.state is not MoveState.RUNNING
                 or not _lineage_matches(
                     captured_job=captured_job,

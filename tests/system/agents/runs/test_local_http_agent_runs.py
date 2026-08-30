@@ -7,15 +7,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core import inspect_agent_run
+from branespace.app.services.agent_runs.core import AgentRunInvocationResult, inspect_agent_run
 from branespace.app.services.agent_runs.core.lifecycle import AgentRunInitializationResult
 from branespace.app.services.local_access.command_idempotency import CommandIdempotencyCommandError
 from branespace.app.services.local_access.http_agent_runs import (
     invoke_agent_run_from_local_http,
 )
+from branespace.app.services.local_access.http_agent_runs.commands import result_from_invocation
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import read_jobs
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunArtifactProviderResult,
+    AgentRunArtifactResponse,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
@@ -44,6 +49,48 @@ def fixed_clock() -> datetime:
 
 
 class LocalHttpAgentRunTests(unittest.TestCase):
+    def test_completed_artifact_response_reaches_the_first_local_http_caller(self) -> None:
+        response = AgentRunArtifactResponse.from_result(
+            job_id="00000000-0000-4000-8000-000000000001",
+            run_id="00000000-0000-4000-8000-000000000002",
+            move_id="00000000-0000-4000-8000-000000000003",
+            provider_result=AgentRunArtifactProviderResult.from_payload(
+                {
+                    "schema_version": 1,
+                    "output": [{"type": "text", "text": "Created the PDF."}],
+                    "artifacts": [
+                        {
+                            "display_name": "john-von-neumann.pdf",
+                            "media_type": "application/pdf",
+                            "content_base64": "JVBERi0xLjQKJSVFT0YK",
+                        }
+                    ],
+                }
+            ),
+        )
+        invocation = AgentRunInvocationResult(
+            app_home=None,
+            command_name="kernel.agent_runs.invoke",
+            command_origin="local.http",
+            command_allowed=True,
+            command_reason="allowed",
+            initiator_kind="local_operator",
+            initiator_id="local.node.operator",
+            caller_plugin_id=None,
+            requested_agent_provider_id=AGENT_PROVIDER_ID,
+            requested_model_provider_id=MODEL_PROVIDER_ID,
+            selected_model_id=MODEL_ID,
+            invocation_state="succeeded",
+            invocation_reason="agent run completed.",
+            response_envelope=response,
+        )
+
+        first = result_from_invocation(invocation)
+        duplicate = result_from_invocation(invocation, include_response=False)
+
+        self.assertEqual(first.response_payload, response.payload)
+        self.assertIsNone(duplicate.response_payload)
+
     def test_admitted_run_completes_once_and_duplicate_does_not_replay_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

@@ -15,7 +15,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_initiator_payload,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
@@ -55,6 +55,8 @@ AGENT_RUN_SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID = (
 AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE = "agent.run.memory_recall.v1"
 AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE = "agent.run.model_inference.v1"
 AGENT_RUN_SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE = "agent.run.computer_execution.v1"
+AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE = "agent.run.image_generation.v1"
+AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE = "agent.run.web_search.v1"
 
 AGENT_RUN_SEQUENTIAL_MAX_IDENTIFIER_UTF8_BYTES = 255
 AGENT_RUN_SEQUENTIAL_MAX_PROVIDER_RESULT_BYTES = 1_048_576
@@ -69,7 +71,15 @@ UTC_SECONDS_PATTERN = re.compile(
     re.ASCII,
 )
 
-CALLBACK_ROLES = frozenset({"memory_recall", "model_inference", "computer_execution"})
+CALLBACK_ROLES = frozenset(
+    {
+        "memory_recall",
+        "model_inference",
+        "computer_execution",
+        "image_generation",
+        "web_search",
+    }
+)
 CALLBACK_REASONS = frozenset(
     {
         "cancelled",
@@ -98,6 +108,8 @@ FAILURE_REASONS = frozenset(
         "computer_operation_approval_denied",
         "computer_operation_approval_expired",
         "computer_resource_unavailable",
+        "image_generation_failed",
+        "web_search_failed",
     }
 )
 CANCELLATION_REASONS = frozenset({"operator_cancelled", "outer_authority_revoked", "host_shutdown"})
@@ -106,6 +118,8 @@ MOVE_TYPES = frozenset(
         AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
         AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
         AGENT_RUN_SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+        AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+        AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
     }
 )
 
@@ -218,6 +232,15 @@ def text(
     return value
 
 
+def free_text(field_name: str, value: Any, *, maximum: int) -> str:
+    if type(value) is not str or not value:
+        raise AgentRunSequentialContractValidationError(f"{field_name} must be non-empty text.")
+    require_unicode_scalars(field_name, value)
+    if len(value.encode("utf-8")) > maximum:
+        raise AgentRunSequentialContractValidationError(f"{field_name} exceeds its byte limit.")
+    return value
+
+
 def require_unicode_scalars(field_name: str, value: str) -> None:
     if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
         raise AgentRunSequentialContractValidationError(
@@ -298,11 +321,8 @@ def required_true(field_name: str, value: Any) -> None:
 
 
 def profile(payload: Mapping[str, Any]) -> None:
-    literal(
-        "execution_profile",
-        payload["execution_profile"],
-        AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    )
+    if payload["execution_profile"] not in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
+        raise AgentRunSequentialContractValidationError("execution_profile is unsupported.")
 
 
 def durable_flags(payload: Mapping[str, Any]) -> None:

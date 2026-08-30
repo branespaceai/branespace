@@ -14,6 +14,15 @@ Amended by ADR-136 on 2026-08-23 to admit the separate
 `model.infer.contextual.v1` request contract for exact host-materialized
 artifact versions. The existing `model.infer.v1` contract remains text-only.
 
+Amended by ADR-148 on 2026-08-29 to admit native raster generation and Web
+search only as the separate `image.generate.v1` and `web.search.v1`
+capabilities. `model.infer.v1` and `model.infer.contextual.v1` gain no tool,
+image-output, search, authority, or provider-native payload meaning.
+
+ADR-148's 2026-08-29 in-place correction preserves image v1 and makes the
+separate `image.generate.v2` contract current for native raster generation.
+Text inference remains unchanged and Web search remains v1.
+
 ## Context
 
 Model inference is a shared effect used by conversation, agent, memory,

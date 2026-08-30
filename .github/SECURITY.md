@@ -40,20 +40,75 @@ Branespace is currently a local-first, same-user, trusted-host system:
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried
   automatically.
+- In a durable agent conversation, only the current submitted user turn is the
+  operative goal. Earlier conversation, Memory, accepted artifacts, workspace
+  custody, and tool evidence may provide context but must not independently
+  trigger continuation, repetition, mutation, copying, publication, or another
+  effect.
+- ADR-147's conversation-v1 packages retain their first-published exact
+  component/package digests and non-empty unpadded prior-message text. They are
+  never widened in place and are historical-only. ADR-123's separate generic
+  sequential/contextual v1 packages remain live and byte-exact for their
+  already-admitted CLI/HTTP callers. Managed-standard ordinary conversations use only
+  ADR-148's exact additive
+  `agent.run.sequential.conversation_tools_trusted_host.v4` and
+  `agent.run.sequential.conversation_contextual_tools_trusted_host.v5`
+  profiles with their corresponding request-schema-v2/v3 identities. The
+  contextual request carries no artifact bytes; Core retains the exact
+  accepted blocks in private challenge-affine custody for every contextual
+  model callback. Generic sequential requests retain empty metadata and are
+  never substituted. The current identities add only exact `image.generate.v2`
+  and `web.search.v1` bindings. Conversation v1, tool-capable v2/v3,
+  contextual v4, and preset families v2/v3 are
+  immutable historical coordinates outside live registration and new binding. A historical
+  validator is exact, read-only, and non-authorizing; it cannot qualify a
+  provider, make a preset available, prepare or dispatch a Run, consume a
+  grant, or retry an effect. Metadata, workspace paths, available tools,
+  accepted artifacts, and search evidence are context and custody facts, not
+  effect authority.
 - Provider selection is a data-egress decision. Cloud model providers receive
   the request data sent to them, while a genuinely local provider can keep that
   path local.
+- Native image generation and Web search are separate high-risk capabilities,
+  not hidden `model.infer` tools. Each requires its own persistent, revocable,
+  exact provider/model/egress/connection grant; onboarding and model authority
+  never substitute. A Web-search provider may be independently selected from a
+  local or cloud leaf-model provider; that separation does not let either
+  plugin call the other or inherit its grant. Generated image bytes remain
+  Run-scoped until successful
+  bounded artifact publication. Search answers, titles, and URLs are untrusted
+  external evidence and grant no browser, network, computer, instruction, or
+  truth authority. A provider or Agent must not automatically retry either
+  operation when external dispatch or custody is uncertain.
 - A trusted-Shell Agentic profile still needs its exact, persistent, revocable
   leaf-model authorization. The loopback bearer admits the bounded command but
   is not model-egress permission. Profile selection and onboarding do not grant
   authority, and authorization never submits or automatically retries a Run.
-- An ordinary durable-session history profile additionally needs its own exact,
-  persistent, revocable completed-conversation-text disclosure grant for the
-  selected agent, model destination, execution profile, binding, and closed
-  history-selection contract. The leaf-model and history grants are
-  conjunctive: neither substitutes for the other. Historical attachments are
-  never selected, and revoking history disclosure leaves the independently
-  reusable leaf-model grant unchanged.
+- An ordinary durable-session profile additionally needs its own exact,
+  persistent, revocable conversation-context disclosure grant for the selected
+  agent, model destination, execution profile, binding, and closed history
+  selection. It covers bounded completed text and the exact artifact inputs
+  accepted for a contextual turn. The leaf-model and context grants are
+  conjunctive: neither substitutes for the other. The trusted Shell includes
+  bounded exact attachments accepted by earlier completed turns and generated
+  output artifacts by default, deduplicated by exact version, and exposes a
+  disposable per-next-turn exclusion on transcript cards. Pending composer
+  chips are unsent files only. If the bounded Shell projection remains
+  incomplete, no prior conversation artifact is sent; pending unsent files
+  remain available. Capacity-omitted versions cannot be manually promoted.
+  The versioned context scope includes the closed artifact-selection-contract
+  digest, so the broader default cannot reuse an earlier narrower grant;
+  revoking context disclosure leaves the independently reusable leaf-model
+  grant unchanged.
+- Saved Memory items remain private to their exact provider and corpus. The
+  trusted local Memory manager may expose only its bounded, no-store inventory
+  and exact-revision logical-forget commands; Core and the Shell must not query
+  the provider's private schema. Search text, proposition text, item and scope
+  ids, cursors, vectors, and scores stay out of URLs, logs, Core events, traces,
+  status, diagnostics, and release evidence. **Forget** removes one exact item
+  from active recall and revectorization but is not physical deletion or
+  forensic erasure; backups, snapshots, SQLite remnants, exported copies, and
+  provider copies remain outside that claim.
 - Registry probing and catalog browsing are explicit network-egress decisions.
   Core validates and performs those reads, including to operator-approved
   private or loopback destinations; it does not claim DNS pinning or complete
@@ -62,6 +117,58 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Secrets are references, not ordinary settings. They must remain in a
   supported external secret source and out of logs, prompts, URLs, telemetry,
   fixtures, snapshots, and release evidence.
+- A bundled provider manager may inspect only whether one exact declared
+  required credential is configured and may submit a replacement through the
+  trusted local command boundary. It receives no connection id, secret ref,
+  vault, stored value, generic transport, or provider runtime object. Automatic
+  default creation is limited to an activated connection type with valid empty
+  settings and exactly that one required secret; unusable defaults and
+  read-only refs fail closed. Secret-bearing idempotency contains no value
+  derivative, and uncertain or replayed effects are not retried automatically.
+  After a proven credential mutation, the response may expose only a sanitized
+  `completed`, `not_applicable`, or `required` managed-profile follow-up state.
+  Follow-up failure leaves the credential proven configured, exposes no preset,
+  provider, connection, secret, ref, or diagnostic identity, and does not
+  authorize an automatic credential retry or caller/plugin profile mutation.
+  The only historical-preset upgrade is the deterministic onboarding-managed
+  default from family v2 or v3 to current family v4. It occurs through canonical
+  compare-and-swap preset/default events only after every exact bound Agent,
+  model, Memory, computer, image, and search provider is current and ready.
+  Missing, stale, incompatible, ambiguous, custom, or partial state receives no
+  mutation, substitution, fallback, or authority.
+- Standard startup reconciliation may rebind an unchanged Memory settings
+  document from an older immutable plugin release only after proving the exact
+  deterministic managed default, current inference and embedding default
+  revisions, identical complete selector values, and the exact activated
+  settings schema. Missing, different, custom, ambiguous, or uninspectable
+  state fails closed; the rebind grants no model, Memory, computer, or tool
+  authority and performs no provider effect.
+  System Modules are audited compile-time Shell code with exact backend
+  dependencies and narrow host-authored facades; installing a plugin does not
+  add frontend bytes to that same-realm trust class or grant Shell authority.
+- An activated plugin may separately declare an ADR-153 sandboxed application
+  view backed by exact verified local JavaScript and optional CSS. Before any
+  such byte executes, host-owned UI requires memory-only consent bound to the
+  exact plugin release, declaration, runtime-artifact and individual asset
+  digests, and same-manifest record types and query/read scopes. The frame gets
+  no bearer, generic transport, direct record writer, or destructive
+  confirmation; create, update, and logical delete open trusted host-owned
+  forms. Close, refresh, currentness drift, or revocation ends the grant.
+- An ADR-153 frame is an authority reduction, not malicious-code containment.
+  It uses an opaque origin, exactly `sandbox="allow-scripts"`, a closed
+  `MessagePort`, and a child CSP with no connection, frame, worker, form, or
+  remote-script source. The parent adds only `frame-src 'self'`; its script
+  policy gains no nonce, hash, `blob:`, `data:`, or `unsafe-eval`. A fixed,
+  non-fallback, release-owned child document has a separate policy with no
+  script origin or scheme. Its host-only bootstrap proves itself over a
+  challenge/control port before receiving browser-verified plugin bytes and a
+  separate application port. Child-only `unsafe-inline` and `unsafe-eval`
+  permit those already-arbitrary local bytes to run but do not authorize an
+  external script source. Even so, code receiving released record data can
+  attempt to encode it in a self-navigation URL before host teardown, render
+  misleading UI inside its frame, or consume the browser main thread. Do not
+  claim network-proof confidentiality, process isolation, or availability, and
+  do not install or authorize an unreviewed view for sensitive records.
 - Browser and CLI artifact import stores exact selected bytes in the local
   Branespace home. Import alone grants no Agent, computer resource, plugin, or
   model provider access and performs no content safety scan. The current

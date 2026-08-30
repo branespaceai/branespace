@@ -134,9 +134,11 @@ class AppAgentRunModelAuthorityEndpoint:
         self,
         *,
         app_home: Path,
+        plugin_source_roots: Iterable[str | Path] = (),
         runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
     ) -> None:
         self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_snapshot = runtime_snapshot
 
     def inspect(
@@ -148,7 +150,25 @@ class AppAgentRunModelAuthorityEndpoint:
         expected_model_provider_plugin_id: str,
         model_id: str,
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_authority_agent_provider_id: str | None = None,
+        expected_conversation_authority_agent_provider_plugin_id: str | None = None,
+        memory_mode: str = "disabled",
+        memory_plugin_id: str | None = None,
+        memory_recall_provider_id: str | None = None,
+        memory_observe_provider_id: str | None = None,
+        memory_scope_id: str | None = None,
+        image_generation_provider_id: str | None = None,
+        image_generation_provider_plugin_id: str | None = None,
+        image_generation_model_id: str | None = None,
+        web_search_provider_id: str | None = None,
+        web_search_provider_plugin_id: str | None = None,
+        web_search_model_id: str | None = None,
+        grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection:
+        if grant_kind is not None:
+            raise AgentRunModelAuthorityEndpointRejected(
+                "Exact model authorization selection was rejected."
+            )
         return self._run(
             inspect_agent_run_model_authority,
             agent_provider_id=agent_provider_id,
@@ -157,6 +177,21 @@ class AppAgentRunModelAuthorityEndpoint:
             expected_model_provider_plugin_id=expected_model_provider_plugin_id,
             model_id=model_id,
             execution_profile=execution_profile,
+            conversation_authority_agent_provider_id=(conversation_authority_agent_provider_id),
+            expected_conversation_authority_agent_provider_plugin_id=(
+                expected_conversation_authority_agent_provider_plugin_id
+            ),
+            memory_mode=memory_mode,
+            memory_plugin_id=memory_plugin_id,
+            memory_recall_provider_id=memory_recall_provider_id,
+            memory_observe_provider_id=memory_observe_provider_id,
+            memory_scope_id=memory_scope_id,
+            image_generation_provider_id=image_generation_provider_id,
+            image_generation_provider_plugin_id=image_generation_provider_plugin_id,
+            image_generation_model_id=image_generation_model_id,
+            web_search_provider_id=web_search_provider_id,
+            web_search_provider_plugin_id=web_search_provider_plugin_id,
+            web_search_model_id=web_search_model_id,
         )
 
     def grant(
@@ -168,7 +203,25 @@ class AppAgentRunModelAuthorityEndpoint:
         expected_model_provider_plugin_id: str,
         model_id: str,
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_authority_agent_provider_id: str | None = None,
+        expected_conversation_authority_agent_provider_plugin_id: str | None = None,
+        memory_mode: str = "disabled",
+        memory_plugin_id: str | None = None,
+        memory_recall_provider_id: str | None = None,
+        memory_observe_provider_id: str | None = None,
+        memory_scope_id: str | None = None,
+        image_generation_provider_id: str | None = None,
+        image_generation_provider_plugin_id: str | None = None,
+        image_generation_model_id: str | None = None,
+        web_search_provider_id: str | None = None,
+        web_search_provider_plugin_id: str | None = None,
+        web_search_model_id: str | None = None,
+        grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection:
+        if grant_kind is not None:
+            raise AgentRunModelAuthorityEndpointRejected(
+                "Exact model authorization selection was rejected."
+            )
         return self._run(
             grant_agent_run_model_authority,
             actor_id=LOCAL_OPERATOR_ACTOR_ID,
@@ -178,6 +231,21 @@ class AppAgentRunModelAuthorityEndpoint:
             expected_model_provider_plugin_id=expected_model_provider_plugin_id,
             model_id=model_id,
             execution_profile=execution_profile,
+            conversation_authority_agent_provider_id=(conversation_authority_agent_provider_id),
+            expected_conversation_authority_agent_provider_plugin_id=(
+                expected_conversation_authority_agent_provider_plugin_id
+            ),
+            memory_mode=memory_mode,
+            memory_plugin_id=memory_plugin_id,
+            memory_recall_provider_id=memory_recall_provider_id,
+            memory_observe_provider_id=memory_observe_provider_id,
+            memory_scope_id=memory_scope_id,
+            image_generation_provider_id=image_generation_provider_id,
+            image_generation_provider_plugin_id=image_generation_provider_plugin_id,
+            image_generation_model_id=image_generation_model_id,
+            web_search_provider_id=web_search_provider_id,
+            web_search_provider_plugin_id=web_search_provider_plugin_id,
+            web_search_model_id=web_search_model_id,
         )
 
     def revoke(
@@ -189,6 +257,20 @@ class AppAgentRunModelAuthorityEndpoint:
         expected_model_provider_plugin_id: str,
         model_id: str,
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+        conversation_authority_agent_provider_id: str | None = None,
+        expected_conversation_authority_agent_provider_plugin_id: str | None = None,
+        memory_mode: str = "disabled",
+        memory_plugin_id: str | None = None,
+        memory_recall_provider_id: str | None = None,
+        memory_observe_provider_id: str | None = None,
+        memory_scope_id: str | None = None,
+        image_generation_provider_id: str | None = None,
+        image_generation_provider_plugin_id: str | None = None,
+        image_generation_model_id: str | None = None,
+        web_search_provider_id: str | None = None,
+        web_search_provider_plugin_id: str | None = None,
+        web_search_model_id: str | None = None,
+        grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection:
         return self._run(
             revoke_agent_run_model_authority,
@@ -199,13 +281,30 @@ class AppAgentRunModelAuthorityEndpoint:
             expected_model_provider_plugin_id=expected_model_provider_plugin_id,
             model_id=model_id,
             execution_profile=execution_profile,
+            conversation_authority_agent_provider_id=(conversation_authority_agent_provider_id),
+            expected_conversation_authority_agent_provider_plugin_id=(
+                expected_conversation_authority_agent_provider_plugin_id
+            ),
+            memory_mode=memory_mode,
+            memory_plugin_id=memory_plugin_id,
+            memory_recall_provider_id=memory_recall_provider_id,
+            memory_observe_provider_id=memory_observe_provider_id,
+            memory_scope_id=memory_scope_id,
+            image_generation_provider_id=image_generation_provider_id,
+            image_generation_provider_plugin_id=image_generation_provider_plugin_id,
+            image_generation_model_id=image_generation_model_id,
+            web_search_provider_id=web_search_provider_id,
+            web_search_provider_plugin_id=web_search_provider_plugin_id,
+            web_search_model_id=web_search_model_id,
+            grant_kind=grant_kind,
         )
 
     def _run(self, operation, **selection: Any) -> AgentRunModelAuthorityProjection:
         try:
             result = operation(
                 home=self._app_home,
-                runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),
+                runtime_snapshot=self._runtime_snapshot,
+                plugin_source_roots=self._plugin_source_roots,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 **selection,
             )
@@ -250,6 +349,15 @@ def agent_run_model_authority_projection(
                 state=grant.state,
                 authority_scope_schema_id=grant.authority_scope_schema_id,
                 authority_scope_digest=grant.authority_scope_digest,
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                provider_id=grant.provider_id,
+                provider_plugin_id=grant.provider_plugin_id,
+                model_id=grant.model_id,
+                provider_class=grant.provider_class,
+                data_egress_class=grant.data_egress_class,
+                connection_type_id=grant.connection_type_id,
             )
             for grant in result.required_grants
         ),

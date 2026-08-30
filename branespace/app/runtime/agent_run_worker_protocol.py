@@ -162,6 +162,7 @@ def _receive_launch(
         runtime_artifact_paths=tuple(runtime_paths),
         staged_module_name=body["staged_module_name"],
         handler_name=body["handler_name"],
+        execution_profile=body["execution_profile"],
     )
     if (
         body["execution_profile"] != recipe.execution_profile
@@ -244,6 +245,7 @@ def _receive_handshake(
         runtime_artifact_paths=tuple(runtime_paths),
         staged_module_name=body["staged_module_name"],
         handler_name=body["handler_name"],
+        execution_profile=body["execution_profile"],
     )
     launch = _seal_launch(
         app_home=Path("/private/identity-only"),

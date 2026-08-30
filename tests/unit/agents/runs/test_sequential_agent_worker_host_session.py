@@ -13,6 +13,9 @@ from branespace.app.services.agent_runs.sequential.host_session_contracts import
     _create_host_callbacks_freeze_proof,
 )
 from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _bind_sequential_agent_activity_sink,
+)
 from tests.unit.agents.runs import _sequential_agent_worker_host_fixtures as fixtures
 
 
@@ -101,6 +104,326 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         self.assertEqual(state.semantic_operation_count, 5)
         self.assertEqual(state.durable_callback_attempt_count, 2)
         self.assertEqual(state.delivered_frame_count, 5)
+
+    def test_native_tools_share_durable_ordinals_and_preserve_exact_payloads(self) -> None:
+        host, predicate, _, model, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(
+                SequentialMoveRole.IMAGE_GENERATION,
+                SequentialMoveRole.WEB_SEARCH,
+            ),
+        )
+        image = self.collaborators.image
+        web = self.collaborators.web
+        assert image is not None
+        assert web is not None
+
+        host.seal_base_blocks(
+            operation_ordinal=1,
+            payload=fixtures._seal_payload(("goal",), start=0),
+        )
+        fixtures._deliver(host, operation="seal_base", ordinal=1)
+        model_result = host.invoke_bound_model_inference(
+            operation_ordinal=2,
+            payload=fixtures._model_payload(("base", 0)),
+        )
+        self.assertEqual(model_result["output"][0]["text"], "model output 1")
+        fixtures._deliver(host, operation="model_inference", ordinal=2)
+
+        image.next_sequence = 2
+        image_result = host.generate_bound_image(
+            operation_ordinal=3,
+            payload={"prompt": "  retain prompt padding  ", "display_name": "generated.png"},
+        )
+        self.assertEqual(image_result, image.result)
+        fixtures._deliver(host, operation="image_generation", ordinal=3)
+
+        web.next_sequence = 3
+        web_result = host.search_bound_web(
+            operation_ordinal=4,
+            payload={"query": "  retain query padding  "},
+        )
+        self.assertEqual(web_result, web.result)
+        fixtures._deliver(host, operation="web_search", ordinal=4)
+
+        self.assertEqual(model.layouts[0].text_inputs, ("goal",))
+        self.assertEqual(
+            image.calls,
+            [{"prompt": "  retain prompt padding  ", "display_name": "generated.png"}],
+        )
+        self.assertEqual(web.calls, [{"query": "  retain query padding  "}])
+        self.assertEqual(
+            predicate.frame_checks,
+            [
+                (SequentialMoveRole.MODEL_INFERENCE, 1),
+                (SequentialMoveRole.IMAGE_GENERATION, 2),
+                (SequentialMoveRole.WEB_SEARCH, 3),
+            ],
+        )
+        state = host.state_snapshot()
+        self.assertEqual(state.semantic_operation_count, 4)
+        self.assertEqual(state.durable_callback_attempt_count, 3)
+        self.assertEqual(state.delivered_frame_count, 4)
+
+    def test_native_image_metadata_bound_and_execution_profile_compatibility(self) -> None:
+        maximum_image_bytes = 8 * 1024 * 1024
+        for execution_profile in (
+            "agent.run.sequential.conversation_tools_trusted_host.v4",
+            "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+        ):
+            with self.subTest(execution_profile=execution_profile):
+                host, _, _, _, _ = self.collaborators.host(
+                    memory_mode="disabled",
+                    native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+                    native_execution_profile=execution_profile,
+                )
+                image = self.collaborators.image
+                assert image is not None
+                image.result["artifact"]["size_bytes"] = maximum_image_bytes
+
+                result = host.generate_bound_image(
+                    operation_ordinal=1,
+                    payload={"prompt": "render one image", "display_name": "generated.png"},
+                )
+
+                self.assertEqual(result["artifact"]["size_bytes"], maximum_image_bytes)
+                fixtures._deliver(host, operation="image_generation", ordinal=1)
+
+        oversized_host, _, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+        )
+        oversized_image = self.collaborators.image
+        assert oversized_image is not None
+        oversized_image.result["artifact"]["size_bytes"] = maximum_image_bytes + 1
+
+        oversized = oversized_host.generate_bound_image(
+            operation_ordinal=1,
+            payload={"prompt": "render one image", "display_name": "generated.png"},
+        )
+
+        self.assertEqual(oversized["reason"], "response_invalid")
+        fixtures._deliver(oversized_host, operation="image_generation", ordinal=1)
+
+    def test_absent_native_tool_fails_without_allocating_a_durable_ordinal(self) -> None:
+        host, predicate, _, _, _ = self.collaborators.host(memory_mode="disabled")
+
+        result = host.generate_bound_image(
+            operation_ordinal=1,
+            payload={"prompt": "render one image", "display_name": "generated.png"},
+        )
+        self.assertEqual(result["role"], "image_generation")
+        self.assertEqual(result["reason"], "unavailable")
+        fixtures._deliver(host, operation="image_generation", ordinal=1)
+
+        state = host.state_snapshot()
+        self.assertEqual(state.durable_callback_attempt_count, 0)
+        self.assertEqual(predicate.frame_checks, [])
+        self.assertTrue(state.poisoned)
+        self.assertFalse(state.outcome_unknown)
+
+    def test_native_tool_presence_and_authority_affinity_rejects_substitution(self) -> None:
+        for substitution in ("image_missing", "image_lifecycle", "image_role", "image_type"):
+            with self.subTest(substitution=substitution), self.assertRaises(TypeError):
+                self.collaborators.host(
+                    memory_mode="disabled",
+                    native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+                    substitution=substitution,
+                )
+
+    def test_native_tool_known_failure_and_uncertainty_remain_distinct(self) -> None:
+        known_host, known_predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+        )
+        known_image = self.collaborators.image
+        assert known_image is not None
+        known_image.failure_reason = "provider_failed"
+
+        known = known_host.generate_bound_image(
+            operation_ordinal=1,
+            payload={"prompt": "render one image", "display_name": "generated.png"},
+        )
+        self.assertEqual(known["reason"], "provider_failed")
+        fixtures._deliver(known_host, operation="image_generation", ordinal=1)
+        self.assertEqual(
+            known_predicate.frame_checks,
+            [(SequentialMoveRole.IMAGE_GENERATION, 1)],
+        )
+        self.assertFalse(known_host.prior_effect_or_commit_uncertainty_recorded())
+
+        rejected_host, rejected_predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+        )
+        rejected_image = self.collaborators.image
+        assert rejected_image is not None
+        rejected_image.failure_reason = "request_invalid"
+
+        rejected = rejected_host.generate_bound_image(
+            operation_ordinal=1,
+            payload={"prompt": "render one image", "display_name": "generated.png"},
+        )
+        self.assertEqual(rejected["reason"], "unavailable")
+        fixtures._deliver(rejected_host, operation="image_generation", ordinal=1)
+        self.assertEqual(
+            rejected_predicate.frame_checks,
+            [(SequentialMoveRole.IMAGE_GENERATION, 1)],
+        )
+        self.assertFalse(rejected_host.prior_effect_or_commit_uncertainty_recorded())
+
+        uncertain_host, uncertain_predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.WEB_SEARCH,),
+        )
+        uncertain_web = self.collaborators.web
+        assert uncertain_web is not None
+        uncertain_web.failure_reason = "outcome_unknown"
+
+        uncertain = uncertain_host.search_bound_web(
+            operation_ordinal=1,
+            payload={"query": "current source"},
+        )
+        self.assertEqual(uncertain["reason"], "outcome_unknown")
+        fixtures._deliver(uncertain_host, operation="web_search", ordinal=1)
+        self.assertEqual(uncertain_predicate.frame_checks, [])
+        self.assertTrue(uncertain_host.prior_effect_or_commit_uncertainty_recorded())
+        self.assertFalse(uncertain_host.relevant_effect_outcomes_are_known())
+
+    def test_native_tool_result_and_terminal_move_are_validated_before_delivery(self) -> None:
+        invalid_host, invalid_predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.WEB_SEARCH,),
+        )
+        invalid_web = self.collaborators.web
+        assert invalid_web is not None
+        invalid_web.result["sources"][0]["source_ordinal"] = 2
+
+        invalid = invalid_host.search_bound_web(
+            operation_ordinal=1,
+            payload={"query": "current source"},
+        )
+        self.assertEqual(invalid["reason"], "response_invalid")
+        fixtures._deliver(invalid_host, operation="web_search", ordinal=1)
+        self.assertEqual(
+            invalid_predicate.frame_checks,
+            [(SequentialMoveRole.WEB_SEARCH, 1)],
+        )
+        self.assertFalse(invalid_host.prior_effect_or_commit_uncertainty_recorded())
+
+        drifted_host, drifted_predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+        )
+        drifted_image = self.collaborators.image
+        assert drifted_image is not None
+        drifted_image.next_sequence = 7
+
+        drifted = drifted_host.generate_bound_image(
+            operation_ordinal=1,
+            payload={"prompt": "render one image", "display_name": "generated.png"},
+        )
+        self.assertEqual(drifted["reason"], "outcome_unknown")
+        fixtures._deliver(drifted_host, operation="image_generation", ordinal=1)
+        self.assertEqual(drifted_predicate.frame_checks, [])
+        self.assertTrue(drifted_host.prior_effect_or_commit_uncertainty_recorded())
+
+    def test_native_tool_callbacks_freeze_with_completion_and_cancellation(self) -> None:
+        host, _, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(
+                SequentialMoveRole.IMAGE_GENERATION,
+                SequentialMoveRole.WEB_SEARCH,
+            ),
+        )
+        image = self.collaborators.image
+        web = self.collaborators.web
+        assert image is not None
+        assert web is not None
+        host.freeze_callbacks()
+        self.assertTrue(image.frozen)
+        self.assertTrue(web.frozen)
+
+        cancelled_host, _, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(
+                SequentialMoveRole.IMAGE_GENERATION,
+                SequentialMoveRole.WEB_SEARCH,
+            ),
+        )
+        cancelled_image = self.collaborators.image
+        cancelled_web = self.collaborators.web
+        assert cancelled_image is not None
+        assert cancelled_web is not None
+        cancelled_host.revoke_callbacks_for_cancellation()
+        self.assertTrue(cancelled_image.frozen)
+        self.assertTrue(cancelled_web.frozen)
+
+    def test_activity_is_transient_ordered_and_sink_failure_is_non_fatal(self) -> None:
+        emitted: list[tuple[str, dict[str, str]]] = []
+
+        def failing_sink(kind: str, payload) -> None:
+            emitted.append((kind, dict(payload)))
+            raise MemoryError("presentation sink failed")
+
+        host, predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            activity_sink=failing_sink,
+        )
+
+        self.assertEqual(
+            host.emit_activity(
+                operation_ordinal=1,
+                payload={
+                    "kind": "reasoning_summary",
+                    "payload": {"summary": "Planning the next bounded step."},
+                },
+            ),
+            {},
+        )
+        fixtures._deliver(host, operation="emit_activity", ordinal=1)
+        host.seal_base_blocks(
+            operation_ordinal=2,
+            payload=fixtures._seal_payload(("goal",), start=0),
+        )
+        fixtures._deliver(host, operation="seal_base", ordinal=2)
+
+        self.assertEqual(
+            emitted,
+            [
+                (
+                    "reasoning_summary",
+                    {"summary": "Planning the next bounded step."},
+                )
+            ],
+        )
+        self.assertEqual(predicate.frame_checks, [])
+        state = host.state_snapshot()
+        self.assertEqual(state.semantic_operation_count, 2)
+        self.assertEqual(state.durable_callback_attempt_count, 0)
+        self.assertEqual(state.delivered_frame_count, 2)
+        self.assertFalse(state.poisoned)
+        self.assertFalse(state.outcome_unknown)
+
+    def test_activity_sink_custody_is_redacted_nonserializable_and_non_fatal(self) -> None:
+        attempts = []
+
+        def failing_sink(kind, payload) -> None:
+            attempts.append((kind, dict(payload)))
+            raise MemoryError("presentation failed")
+
+        custody = _bind_sequential_agent_activity_sink(failing_sink)
+        assert custody is not None
+        self.assertEqual(repr(custody), "<sequential Agent activity sink>")
+        custody.emit("status", {"message": "Working."})
+        self.assertEqual(attempts, [("status", {"message": "Working."})])
+        for operation in (
+            lambda: copy.copy(custody),
+            lambda: copy.deepcopy(custody),
+            lambda: pickle.dumps(custody),
+        ):
+            with self.assertRaises(TypeError):
+                operation()
 
     def test_bound_memory_handles_resolve_with_completed_recall_move(self) -> None:
         host, predicate, _, model, memory = self.collaborators.host(memory_mode="bound")

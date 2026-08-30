@@ -41,6 +41,9 @@ from branespace.app.services.agent_runs.sequential.http_live_inspection import (
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _bind_sequential_agent_activity_sink,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
@@ -138,6 +141,7 @@ class _Behavior:
         self.cancellation_preflight_count = 0
         self.cancel_count = 0
         self.start_count = 0
+        self.start_activity_sink = None
         self.abandon_count = 0
         self.close_count = 0
         self.operation_decisions: list[SequentialHttpOperationApprovalDecisionCommand] = []
@@ -218,15 +222,21 @@ class _FakeOwner:
         _command: SequentialHttpStartCommand,
         *,
         live_control: SequentialHttpLiveControlPublication,
+        activity_sink=None,
     ) -> AgentRunSequentialCommandResult:
         self._record("start")
         with self._behavior.lock:
             self._behavior.start_count += 1
+            self._behavior.start_activity_sink = activity_sink
         if self._behavior.start_error is not None:
             raise self._behavior.start_error
         live_control.publish(_FakeLiveControl(self._behavior))
         self._behavior.start_entered.set()
-        if self._behavior.block_start and not self._behavior.finish_start.wait(2.0):
+        # Home initialization precedes the cancellation signal in this
+        # integration path and can legitimately take several seconds as the
+        # migration inventory grows. Keep the fake owner alive long enough to
+        # test cancellation custody rather than fixture scheduling speed.
+        if self._behavior.block_start and not self._behavior.finish_start.wait(10.0):
             raise RuntimeError("test worker did not receive a terminal signal")
         return _start_result()
 
@@ -749,6 +759,38 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertEqual(behavior.decide_count, 0)
         self.assertEqual(behavior.start_count, 1)
         self.assertTrue(manager.close().complete)
+
+    def test_start_lane_forwards_process_local_activity_sink_without_invoking_it(self) -> None:
+        preparation = _preparation(web=False)
+        behavior = _Behavior(preparation)
+        manager = _manager(behavior)
+        self.addCleanup(_safe_close, manager)
+        result = preparation.prepare_result
+        assert result is not None
+        manager.prepare(result.challenge_packet.prepare_request)
+        manager.classify_initial_approval(challenge_id=_id(1))
+        preflight, reservation = _start_preflight_and_reservation(
+            manager,
+            result,
+            idempotency_key="cli-start-with-activity",
+        )
+
+        emitted = []
+
+        def activity_sink(kind, payload) -> None:
+            emitted.append((kind, dict(payload)))
+
+        started = manager.start_run(
+            preflight=preflight,
+            reservation=reservation,
+            activity_sink=_bind_sequential_agent_activity_sink(activity_sink),
+        )
+
+        self.assertIs(started.state, AgentRunSequentialCommandResultState.FAILED)
+        self.assertEqual(emitted, [])
+        assert behavior.start_activity_sink is not None
+        behavior.start_activity_sink.emit("status", {"message": "forwarded"})
+        self.assertEqual(emitted, [("status", {"message": "forwarded"})])
 
     def test_owner_start_dispositions_survive_the_challenge_lane(self) -> None:
         for disposition in SequentialHttpChallengeStartDisposition:

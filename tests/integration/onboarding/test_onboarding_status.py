@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
@@ -70,19 +71,101 @@ class OnboardingStatusTests(unittest.TestCase):
                 home=home,
                 plugin_source_roots=(Path("plugins"),),
             )
-            with patch(
-                "branespace.app.services.onboarding.queries.list_plugins",
-                return_value=_ready_plugin_inventory(home),
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.list_plugins",
+                    return_value=_ready_plugin_inventory(home),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "inspect_standard_memory_settings_currentness",
+                    return_value=SimpleNamespace(state="current"),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "list_sequential_agent_run_composition_presets",
+                    return_value=SimpleNamespace(default=SimpleNamespace()),
+                ),
             ):
                 ready = inspect_onboarding(
                     home=home,
                     plugin_source_roots=(Path("plugins"),),
                 )
-            with patch(
-                "branespace.app.services.onboarding.queries.list_plugins",
-                return_value=_ready_plugin_inventory(home, agentic_drift=True),
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.list_plugins",
+                    return_value=_ready_plugin_inventory(
+                        home,
+                        omitted_plugin_id="ai.branespace.core.tools",
+                    ),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "inspect_standard_memory_settings_currentness",
+                    return_value=SimpleNamespace(state="current"),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "list_sequential_agent_run_composition_presets",
+                    return_value=SimpleNamespace(default=SimpleNamespace()),
+                ),
+            ):
+                existing_home_before_tools_source = inspect_onboarding(
+                    home=home,
+                    plugin_source_roots=(Path("plugins"),),
+                )
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.list_plugins",
+                    return_value=_ready_plugin_inventory(home),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "inspect_standard_memory_settings_currentness",
+                    return_value=SimpleNamespace(state="current"),
+                ),
+            ):
+                missing_sequential_default = inspect_onboarding(
+                    home=home,
+                    plugin_source_roots=(Path("plugins"),),
+                )
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.list_plugins",
+                    return_value=_ready_plugin_inventory(home, agentic_drift=True),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "inspect_standard_memory_settings_currentness",
+                    return_value=SimpleNamespace(state="current"),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "list_sequential_agent_run_composition_presets",
+                    return_value=SimpleNamespace(default=SimpleNamespace()),
+                ),
             ):
                 drifted = inspect_onboarding(
+                    home=home,
+                    plugin_source_roots=(Path("plugins"),),
+                )
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.list_plugins",
+                    return_value=_ready_plugin_inventory(home),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "inspect_standard_memory_settings_currentness",
+                    return_value=SimpleNamespace(state="stale"),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "list_sequential_agent_run_composition_presets",
+                    return_value=SimpleNamespace(default=SimpleNamespace()),
+                ),
+            ):
+                stale_memory_settings = inspect_onboarding(
                     home=home,
                     plugin_source_roots=(Path("plugins"),),
                 )
@@ -100,6 +183,36 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertEqual(ready.readiness_state, "ready")
         self.assertEqual(ready.readiness_blockers, ())
         self.assertFalse(ready.restart_required)
+        self.assertEqual(
+            tuple(
+                (blocker.plugin_id, blocker.phase, blocker.code)
+                for blocker in existing_home_before_tools_source.readiness_blockers
+            ),
+            (
+                (
+                    "ai.branespace.core.tools",
+                    "source",
+                    "source_not_discovered",
+                ),
+            ),
+        )
+        self.assertEqual(
+            existing_home_before_tools_source.readiness_state,
+            "repair_required",
+        )
+        self.assertFalse(existing_home_before_tools_source.restart_required)
+        self.assertEqual(missing_sequential_default.readiness_state, "repair_required")
+        self.assertIn(
+            (
+                "ai.branespace.core.agentic_engine",
+                "runtime",
+                "sequential_default_missing",
+            ),
+            tuple(
+                (blocker.plugin_id, blocker.phase, blocker.code)
+                for blocker in missing_sequential_default.readiness_blockers
+            ),
+        )
         self.assertEqual(drifted.readiness_state, "repair_required")
         self.assertEqual(
             tuple(
@@ -115,6 +228,20 @@ class OnboardingStatusTests(unittest.TestCase):
             ),
         )
         self.assertFalse(drifted.restart_required)
+        self.assertEqual(stale_memory_settings.readiness_state, "repair_required")
+        self.assertEqual(
+            tuple(
+                (blocker.plugin_id, blocker.phase, blocker.code)
+                for blocker in stale_memory_settings.readiness_blockers
+            ),
+            (
+                (
+                    "ai.branespace.memory.local_vector",
+                    "runtime",
+                    "plugin_settings_release_stale",
+                ),
+            ),
+        )
         self.assertEqual(complete.default_inference.provider_key, "openai")
         self.assertEqual(complete.default_inference.model_id, "gpt-5.5")
         self.assertEqual(complete.default_embedding.provider_key, "ollama")
@@ -186,11 +313,35 @@ class OnboardingStatusTests(unittest.TestCase):
             "source",
         )
         self.assertEqual(
+            foundations["ai.branespace.core.memory"].readiness_requirement,
+            "source",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.core.computer_resources"].readiness_requirement,
+            "source",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.core.tools"].readiness_requirement,
+            "source",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.core.tools"].label,
+            "Core image-generation and Web-search contracts",
+        )
+        self.assertEqual(
             foundations["ai.branespace.core.agentic_engine"].readiness_requirement,
             "runtime",
         )
         self.assertEqual(
             foundations["ai.branespace.spatial.local_lexical"].readiness_requirement,
+            "runtime",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.memory.local_vector"].readiness_requirement,
+            "runtime",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.provider.computer.local_macos"].readiness_requirement,
             "runtime",
         )
         self.assertFalse(foundations["ai.branespace.core.agentic_engine"].source_discovered)
@@ -201,15 +352,31 @@ def _ready_plugin_inventory(
     home: Path,
     *,
     agentic_drift: bool = False,
+    omitted_plugin_id: str | None = None,
 ) -> PluginListResult:
     plugin_ids = (
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.agentic_engine",
+        "ai.branespace.core.computer_resources",
+        "ai.branespace.core.memory",
         "ai.branespace.core.models",
         "ai.branespace.core.spatial_semantics",
+        "ai.branespace.core.tools",
         "ai.branespace.provider.ollama",
         "ai.branespace.provider.openai",
+        "ai.branespace.provider.computer.local_macos",
+        "ai.branespace.memory.local_vector",
         "ai.branespace.spatial.local_lexical",
+    )
+    source_only_plugin_ids = frozenset(
+        {
+            "ai.branespace.core.agent_runtime",
+            "ai.branespace.core.computer_resources",
+            "ai.branespace.core.memory",
+            "ai.branespace.core.models",
+            "ai.branespace.core.spatial_semantics",
+            "ai.branespace.core.tools",
+        }
     )
     entries = tuple(
         PluginListEntry(
@@ -220,19 +387,23 @@ def _ready_plugin_inventory(
             manifest_path=f"/plugins/{plugin_id}/plugin.json",
             source_version="1.0.0",
             source_manifest_digest="sha256:" + "a" * 64,
-            installed=True,
-            lifecycle_version="1.0.0",
-            lifecycle_state="enabled",
-            enabled=True,
-            activated=not (agentic_drift and plugin_id == "ai.branespace.core.agentic_engine"),
+            installed=plugin_id not in source_only_plugin_ids,
+            lifecycle_version=(None if plugin_id in source_only_plugin_ids else "1.0.0"),
+            lifecycle_state=(None if plugin_id in source_only_plugin_ids else "enabled"),
+            enabled=plugin_id not in source_only_plugin_ids,
+            activated=(
+                plugin_id not in source_only_plugin_ids
+                and not (agentic_drift and plugin_id == "ai.branespace.core.agentic_engine")
+            ),
             activation_failure_code=(
                 "activation_runtime_artifact_drift"
                 if agentic_drift and plugin_id == "ai.branespace.core.agentic_engine"
                 else None
             ),
-            runtime_loaded=True,
+            runtime_loaded=plugin_id not in source_only_plugin_ids,
         )
         for plugin_id in plugin_ids
+        if plugin_id != omitted_plugin_id
     )
     return PluginListResult(
         app_home=home,

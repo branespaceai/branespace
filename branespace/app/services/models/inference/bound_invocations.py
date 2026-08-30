@@ -81,6 +81,13 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_VERSION,
+    ContextualModelInferenceRequest,
+)
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_PROVIDER_ERROR_TYPE,
     MODEL_PROVIDER_FAILED_REASON,
@@ -232,6 +239,7 @@ def _invoke_presealed_model_inference(
     plugin_source_roots: tuple[Path, ...],
     child: _PresealedModelInferenceChild,
     text_inputs: tuple[str, ...],
+    artifact_inputs: tuple[object, ...] = (),
     max_output_tokens: int | None,
     command_origin: str,
     vault: SecretVault | None,
@@ -271,6 +279,7 @@ def _invoke_presealed_model_inference(
         request = _host_authored_request(
             child=child,
             text_inputs=text_inputs,
+            artifact_inputs=artifact_inputs,
             max_output_tokens=max_output_tokens,
         )
     except Exception:
@@ -357,6 +366,7 @@ def _invoke_presealed_model_inference(
     else:
         result_state, response, generic_trace_state = _validated_provider_response(
             result=provider_result,
+            request_schema_id=_request_schema_id(child),
         )
         provider_failure_code = (
             provider_failure_code_or_default(provider_result.provider_error_reason)
@@ -465,9 +475,9 @@ def _inspect_current_inference_child(
             if sidecar.provider_id == child.provider.provider_id
             and sidecar.provider_plugin_id == child.provider.provider_plugin_id
             and sidecar.capability_name == MODEL_INFER_CAPABILITY_NAME
-            and sidecar.steward_plugin_id == MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
-            and sidecar.contract_id == MODEL_INFER_CONTRACT_ID
-            and sidecar.contract_digest == MODEL_INFER_CONTRACT_DIGEST
+            and sidecar.steward_plugin_id == child.provider_contract.steward_plugin_id
+            and sidecar.contract_id == child.provider_contract.contract_id
+            and sidecar.contract_digest == child.provider_contract.contract_digest
         )
         loaded_results = tuple(
             result
@@ -610,8 +620,9 @@ def _host_authored_request(
     *,
     child: _PresealedModelInferenceChild,
     text_inputs: tuple[str, ...],
+    artifact_inputs: tuple[object, ...] = (),
     max_output_tokens: int | None,
-) -> ModelInferenceRequest:
+) -> ModelInferenceRequest | ContextualModelInferenceRequest:
     if type(text_inputs) is not tuple or any(type(text) is not str for text in text_inputs):
         raise ValueError
     if max_output_tokens is not None and (
@@ -620,14 +631,29 @@ def _host_authored_request(
         raise ValueError
     generation = {} if max_output_tokens is None else {"max_output_tokens": max_output_tokens}
     model_id = child.authority_scope.payload["model"]["model_id"]
-    request = ModelInferenceRequest.from_payload(
-        {
-            "schema_version": MODEL_INFER_REQUEST_SCHEMA_VERSION,
-            "input": [{"type": "text", "text": text} for text in text_inputs],
-            "generation": generation,
-            "model": {"requested_model_id": model_id},
-            "metadata": {},
-        }
+    if type(artifact_inputs) is not tuple:
+        raise ValueError
+    contextual = _is_contextual_child(child)
+    if contextual != bool(artifact_inputs):
+        raise ValueError
+    payload = {
+        "schema_version": (
+            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_VERSION
+            if contextual
+            else MODEL_INFER_REQUEST_SCHEMA_VERSION
+        ),
+        "input": [
+            *({"type": "text", "text": text} for text in text_inputs),
+            *artifact_inputs,
+        ],
+        "generation": generation,
+        "model": {"requested_model_id": model_id},
+        "metadata": {},
+    }
+    request = (
+        ContextualModelInferenceRequest.from_payload(payload)
+        if contextual
+        else ModelInferenceRequest.from_payload(payload)
     )
     if selected_model_id(request.payload) != model_id:
         raise ValueError
@@ -640,7 +666,7 @@ def _prepared_child_invocation(
     plugin_source_roots: tuple[Path, ...],
     runtime: PluginRuntimeLoadingResult | None,
     child: _PresealedModelInferenceChild,
-    request: ModelInferenceRequest,
+    request: ModelInferenceRequest | ContextualModelInferenceRequest,
     command_origin: str,
     vault: SecretVault | None,
 ) -> PreparedCapabilityProviderInvocation:
@@ -716,7 +742,7 @@ def _event_context(
         selected_provider_id=child.provider.provider_id,
         selected_provider_plugin_id=child.provider.provider_plugin_id,
         selected_model_id=scope["model"]["model_id"],
-        request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+        request_schema_id=_request_schema_id(child),
         provider_class=scope["provider"]["provider_class"],
         data_egress_class=scope["data_egress"]["class"],
         connection_type_id=scope["connection"]["connection_type_id"],
@@ -728,6 +754,7 @@ def _event_context(
 def _validated_provider_response(
     *,
     result: CapabilityProviderInvocationResult,
+    request_schema_id: str,
 ) -> tuple[str, ModelInferenceResponse | None, str]:
     if type(result) is not CapabilityProviderInvocationResult:
         return "unavailable", None, "unavailable"
@@ -756,7 +783,7 @@ def _validated_provider_response(
             type(request_envelope) is not CapabilityInvocationRequestEnvelope
             or provider_trace["provider_id"] != request_envelope.selected_provider_id
             or provider_trace["provider_plugin_id"] != request_envelope.selected_provider_plugin_id
-            or provider_trace["request_schema"] != MODEL_INFER_REQUEST_SCHEMA_ID
+            or provider_trace["request_schema"] != request_schema_id
             or provider_trace["response_schema"] != MODEL_INFER_RESPONSE_SCHEMA_ID
         ):
             raise ValueError
@@ -865,8 +892,14 @@ def _validate_child_evidence(child: _PresealedModelInferenceChild) -> None:
         or child.provider_contract.runtime_artifact_revision
         != child.provider_activation.runtime_artifact_revision
         or child.provider_contract.steward_plugin_id != MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
-        or child.provider_contract.contract_id != MODEL_INFER_CONTRACT_ID
-        or child.provider_contract.contract_digest != MODEL_INFER_CONTRACT_DIGEST
+        or (
+            child.provider_contract.contract_id,
+            child.provider_contract.contract_digest,
+        )
+        not in {
+            (MODEL_INFER_CONTRACT_ID, MODEL_INFER_CONTRACT_DIGEST),
+            (MODEL_INFER_CONTEXTUAL_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST),
+        }
         or type(primary) is not ModelInferenceProviderBindingContextBinding
         or primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE
         or primary.provider_id != child.provider.provider_id
@@ -885,6 +918,21 @@ def _validate_child_evidence(child: _PresealedModelInferenceChild) -> None:
         or scope["data_egress"]["class"] == DATA_EGRESS_CLASS_DELEGATED
     ):
         raise ValueError
+
+
+def _is_contextual_child(child: _PresealedModelInferenceChild) -> bool:
+    return (
+        child.provider_contract.contract_id,
+        child.provider_contract.contract_digest,
+    ) == (MODEL_INFER_CONTEXTUAL_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST)
+
+
+def _request_schema_id(child: _PresealedModelInferenceChild) -> str:
+    return (
+        MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
+        if _is_contextual_child(child)
+        else MODEL_INFER_REQUEST_SCHEMA_ID
+    )
 
 
 def _validate_child(child: _PresealedModelInferenceChild) -> None:

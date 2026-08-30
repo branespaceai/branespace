@@ -1,9 +1,20 @@
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
 
 import type { AgenticHostOperations } from "../contracts/agentic";
+import type { DomainRecordOperations } from "../contracts/domainRecords";
+import type { SpatialSemanticRecordOperations } from "../contracts/spatial";
+import type { BundledSystemModuleRegistration } from "../composition/systemModules";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
+import type { PluginViewOperations } from "../contracts/pluginViews";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
@@ -17,16 +28,23 @@ import {
 import { OnboardingWizard } from "./OnboardingWizard";
 import {
   SystemSurface,
+  type SystemInventoryState,
   type SystemSection,
   type SystemSectionRequest,
 } from "./SystemSurface";
+import { SystemModuleHost } from "./SystemModuleHost";
+import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 
 interface SurfaceHostProps {
   pluginSettings: PluginSettingsOperations | undefined;
   pluginLifecycle: PluginLifecycleOperations | undefined;
   agenticHost: AgenticHostOperations | undefined;
+  domainRecords?: DomainRecordOperations | undefined;
+  spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
   onboarding: (OnboardingOperations & PluginLifecycleOperations) | undefined;
   pluginRegistries: PluginRegistryOperations | undefined;
+  pluginViews?: PluginViewOperations | undefined;
+  systemModules?: readonly BundledSystemModuleRegistration[];
 }
 
 type ShellTheme = "dark" | "light" | "system" | "windows98";
@@ -45,6 +63,15 @@ const SHELL_THEMES: readonly { id: ShellTheme; label: string }[] = [
   { id: "system", label: "System" },
   { id: "windows98", label: "Windows 98 (Nostalgic)" },
 ];
+const SYSTEM_SETTINGS_SECTIONS: readonly {
+  section: Exclude<SystemSection, "overview">;
+  label: string;
+}[] = [
+  { section: "registries", label: "Registries" },
+  { section: "plugins", label: "Plugins Manager" },
+  { section: "settings", label: "Provider Settings" },
+  { section: "profiles", label: "Profiles" },
+];
 
 export function ProductSurfaceHost(props: SurfaceHostProps) {
   const [systemOpen, setSystemOpen] = createSignal(false);
@@ -54,6 +81,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     createSignal<WorkspaceCommandRequest>();
   const [workspaceState, setWorkspaceState] =
     createSignal<WorkspaceUtilityState>({
+      archiveDialogOpen: false,
+      archivedSessionCount: 0,
       busy: false,
       safeMode: false,
       spatialEnabled: false,
@@ -64,8 +93,22 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   const [coreConfigurationRevision, setCoreConfigurationRevision] = createSignal(0);
   const [preferredInferencePresetId, setPreferredInferencePresetId] =
     createSignal<string>();
+  const [moduleInventoryState, setModuleInventoryState] =
+    createSignal<SystemInventoryState>({
+      inventory: undefined,
+      error: undefined,
+      loading: true,
+    });
+  const localReleaseDifferenceCount = createMemo(
+    () =>
+      moduleInventoryState().inventory?.entries.filter(
+        hasLocalPluginReleaseDifference,
+      ).length ?? 0,
+  );
   const [theme, setTheme] = createSignal<ShellTheme>(savedShellTheme());
   const [systemPrefersDark, setSystemPrefersDark] = createSignal(true);
+  const documentThemeBeforeMount =
+    document.documentElement.getAttribute("data-theme");
   let workspaceRequestId = 0;
   let systemSectionRequestId = 0;
   let onboardingRequestId = 0;
@@ -92,6 +135,24 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   onCleanup(() => {
     removePopupMenuListeners();
     removeSystemThemeListener();
+    if (documentThemeBeforeMount === null) {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute(
+        "data-theme",
+        documentThemeBeforeMount,
+      );
+    }
+  });
+
+  createEffect(() => {
+    // Global and portaled overlays live outside `.product-shell`; mirroring the
+    // resolved presentation theme at the document boundary keeps the same
+    // semantic token contract without giving overlays their own palette.
+    document.documentElement.dataset.theme = resolvedTheme(
+      theme(),
+      systemPrefersDark(),
+    );
   });
 
   createEffect(() => {
@@ -152,8 +213,13 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   }
 
   function closeSystemMenu(): void {
-    systemMenu?.removeAttribute("open");
-    themeMenu?.removeAttribute("open");
+    if (systemMenu !== undefined) closePopupMenu(systemMenu);
+    else themeMenu?.removeAttribute("open");
+  }
+
+  function closeSystemMenuAndRestoreFocus(): void {
+    closeSystemMenu();
+    window.setTimeout(() => systemSummary?.focus(), 0);
   }
 
   return (
@@ -197,7 +263,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             }}
             onToggle={(event) => {
               if (!event.currentTarget.open) {
-                themeMenu?.removeAttribute("open");
+                for (const submenu of event.currentTarget.querySelectorAll(
+                  ".system-menu__submenu[open]",
+                )) {
+                  submenu.removeAttribute("open");
+                }
               }
             }}
           >
@@ -212,13 +282,35 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               }}
             >
               <span>System</span>
+              <Show when={localReleaseDifferenceCount() > 0}>
+                <span
+                  class="system-menu__release-count"
+                  role="status"
+                  aria-label={`${localReleaseDifferenceCount()} local plugin release ${localReleaseDifferenceCount() === 1 ? "difference" : "differences"} ready for review`}
+                >
+                  {localReleaseDifferenceCount()}
+                </span>
+              </Show>
               <span class="system-menu__chevron" aria-hidden="true">⌄</span>
             </summary>
-            <div class="system-menu__popover" role="menu" aria-label="System menu">
+            <div
+              class="system-menu__popover"
+              role="group"
+              aria-label="System options"
+            >
               <p class="system-menu__label">Workspace</p>
               <button
                 type="button"
-                role="menuitem"
+                aria-haspopup="dialog"
+                aria-expanded={workspaceState().archiveDialogOpen}
+                aria-controls="workspace-archive-dialog"
+                disabled={workspaceState().busy}
+                onClick={() => requestWorkspaceCommand("open-archive")}
+              >
+                Archived conversations ({workspaceState().archivedSessionCount})
+              </button>
+              <button
+                type="button"
                 disabled={workspaceState().busy || workspaceState().safeMode}
                 onClick={() => requestWorkspaceCommand("toggle-spatial")}
               >
@@ -228,7 +320,6 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               </button>
               <button
                 type="button"
-                role="menuitem"
                 disabled={workspaceState().busy}
                 onClick={() => requestWorkspaceCommand("toggle-safe-mode")}
               >
@@ -238,46 +329,46 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               <div class="system-menu__divider" role="separator" />
               <button
                 type="button"
-                role="menuitem"
                 onClick={openOnboardingWizard}
               >
                 Onboarding Wizard
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openSystemSection("overview")}
-              >
-                System Settings
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openSystemSection("registries")}
-              >
-                Registries
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openSystemSection("plugins")}
-              >
-                Plugins Manager
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openSystemSection("settings")}
-              >
-                Provider Settings
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openSystemSection("profiles")}
-              >
-                Profiles
-              </button>
+              <Show when={localReleaseDifferenceCount() > 0}>
+                <button
+                  class="system-menu__release-review"
+                  type="button"
+                  onClick={() => openSystemSection("plugins")}
+                >
+                  Review local release differences ({localReleaseDifferenceCount()})
+                </button>
+              </Show>
+
+              <details class="system-menu__submenu system-menu__settings">
+                <summary>
+                  <span>Settings</span>
+                </summary>
+                <div
+                  class="system-menu__submenu-options"
+                  role="group"
+                  aria-label="Settings sections"
+                >
+                  {SYSTEM_SETTINGS_SECTIONS.map((option) => (
+                    <button
+                      type="button"
+                      onClick={() => openSystemSection(option.section)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                  <div class="system-menu__divider" role="separator" />
+                  <button
+                    type="button"
+                    onClick={() => openSystemSection("overview")}
+                  >
+                    All settings
+                  </button>
+                </div>
+              </details>
 
               <details
                 class="system-menu__submenu"
@@ -291,12 +382,15 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                     {themeLabel(theme())}
                   </span>
                 </summary>
-                <div class="system-menu__theme-options" role="menu">
+                <div
+                  class="system-menu__theme-options"
+                  role="group"
+                  aria-label="Theme choices"
+                >
                   {SHELL_THEMES.map((option) => (
                     <button
                       type="button"
-                      role="menuitemradio"
-                      aria-checked={theme() === option.id}
+                      aria-pressed={theme() === option.id}
                       onClick={() => selectTheme(option.id)}
                     >
                       <span>{option.label}</span>
@@ -308,28 +402,50 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                 </div>
               </details>
 
-              <div class="system-menu__divider" role="separator" />
-              <p class="system-menu__label">Open source</p>
-              <a
-                class="system-menu__link"
-                href="https://github.com/branespaceai/branespace"
-                rel="noopener noreferrer"
-                role="menuitem"
-                target="_blank"
-                onClick={closeSystemMenu}
-              >
-                Source code
-              </a>
-              <a
-                class="system-menu__link"
-                href="https://github.com/branespaceai/branespace/blob/main/LICENSE"
-                rel="noopener noreferrer"
-                role="menuitem"
-                target="_blank"
-                onClick={closeSystemMenu}
-              >
-                License (AGPL-3.0-only)
-              </a>
+              <SystemModuleHost
+                registrations={props.systemModules ?? []}
+                inventory={moduleInventoryState().inventory}
+                inventoryError={moduleInventoryState().error}
+                inventoryLoading={moduleInventoryState().loading}
+                safeMode={workspaceState().safeMode}
+                onRequestCloseMenu={closeSystemMenu}
+                onRequestRestoreFocus={() => systemSummary?.focus()}
+              />
+
+              <details class="system-menu__submenu system-menu__about">
+                <summary>
+                  <span>About</span>
+                </summary>
+                <div
+                  class="system-menu__submenu-options"
+                  role="group"
+                  aria-label="About Branespace"
+                >
+                  <p class="system-menu__about-copy">
+                    Branespace is a local-first, plugin-native personal AI
+                    operating space for agentic, multimodal human-machine
+                    collaboration.
+                  </p>
+                  <a
+                    class="system-menu__link"
+                    href="https://github.com/branespaceai/branespace"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                    onClick={closeSystemMenuAndRestoreFocus}
+                  >
+                    Source code
+                  </a>
+                  <a
+                    class="system-menu__link"
+                    href="https://github.com/branespaceai/branespace/blob/main/LICENSE"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                    onClick={closeSystemMenuAndRestoreFocus}
+                  >
+                    License (AGPL-3.0-only)
+                  </a>
+                </div>
+              </details>
             </div>
           </details>
         </div>
@@ -343,8 +459,14 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         >
           <ShellCompositionWorkspace
             agenticHost={props.agenticHost}
+            domainRecords={props.domainRecords}
+            pluginViews={props.pluginViews}
+            spatialSemanticRecords={props.spatialSemanticRecords}
             compactControls
             onActivate={() => undefined}
+            onArchiveDialogClose={() =>
+              window.setTimeout(() => systemSummary?.focus(), 0)
+            }
             onUtilityStateChange={setWorkspaceState}
             showViewMenu={false}
             spatialEnabledByDefault
@@ -399,6 +521,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           pluginSettings={props.pluginSettings}
           pluginRegistries={props.pluginRegistries}
           sectionRequest={systemSectionRequest()}
+          onInventoryStateChange={setModuleInventoryState}
         />
       </dialog>
     </div>

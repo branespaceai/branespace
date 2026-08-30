@@ -310,13 +310,17 @@ class FixedAccessibilityProbe:
         self._focus_element_by_keyboard(opener)
         self.driver.press_key(WebDriverKey.ENTER)
 
-        def system_settings() -> WebDriverElement | None:
+        settings_menu = self.driver.find_css(".system-menu__settings > summary")
+        self._focus_element_by_keyboard(settings_menu)
+        self.driver.press_key(WebDriverKey.ENTER)
+
+        def all_settings() -> WebDriverElement | None:
             for element in self.driver.find_css_all(".system-menu button"):
-                if self.driver.element_text(element).strip() == "System Settings":
+                if self.driver.element_text(element).strip() == "All settings":
                     return element
             return None
 
-        settings = self._wait_value(system_settings, label="System Settings action")
+        settings = self._wait_value(all_settings, label="All settings action")
         self._focus_element_by_keyboard(settings)
         self.driver.press_key(WebDriverKey.ENTER)
         self._wait(

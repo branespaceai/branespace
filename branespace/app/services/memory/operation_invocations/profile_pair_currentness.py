@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import suppress
 from enum import StrEnum
 from pathlib import Path
@@ -35,6 +36,8 @@ __all__: tuple[str, ...] = ()
 
 _PAIR_CURRENTNESS_SEAL_GUARD = object()
 _PAIR_CURRENTNESS_UNAVAILABLE_REASON = "Memory profile coordination unavailable."
+
+logger = logging.getLogger(__name__)
 
 
 class _MemoryProfileCoordinationCurrentnessPhase(StrEnum):
@@ -174,6 +177,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                 observe_plan=self.__observe_plan,
             )
         except Exception:
+            logger.exception("Memory profile pair currentness inspection failed.")
             return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
         if any(
             type(state) is not _MemoryOperationAuthorityInspectionState

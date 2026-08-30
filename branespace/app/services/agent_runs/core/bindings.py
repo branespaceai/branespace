@@ -18,6 +18,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
+    AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES,
     AgentRunContractValidationError,
     agent_run_execution_profile_is_contextual,
 )
@@ -70,6 +71,9 @@ MANIFEST_DIGEST_STALE_REASON = "activated manifest digest does not match selecte
 REVALIDATION_DRIFT_REASON = "prepared agent run binding changed during revalidation."
 MODEL_CONTEXTUAL_CONTRACT_REASON = (
     "model provider does not implement the contextual inference contract."
+)
+EXECUTION_PROFILE_LIVE_BINDING_REASON = (
+    "agent run execution profile is unavailable for live binding."
 )
 
 
@@ -177,6 +181,8 @@ def _prepare_agent_run_binding(
         raise AgentRunBindingError("runtime_snapshot must be a PluginRuntimeLoadingResult.")
     if not isinstance(initiator, AgentRunInitiator):
         raise AgentRunBindingError("initiator must be an AgentRunInitiator.")
+    if execution_profile not in AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES:
+        raise AgentRunBindingError(EXECUTION_PROFILE_LIVE_BINDING_REASON)
 
     agent_provider_id = _required_selection("agent_provider_id", agent_provider_id)
     model_provider_id = _required_selection("model_provider_id", model_provider_id)

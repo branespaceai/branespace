@@ -100,6 +100,7 @@ class AppServerLifespan:
         web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
         sequential_http_challenge_custody: (_SequentialHttpChallengeCustodyShutdown | None) = None,
         sequential_http_execution_lanes: SequentialHttpServerExecutionLanes | None = None,
+        runtime_ready_reconciliation: Callable[[], None] | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -127,6 +128,7 @@ class AppServerLifespan:
         self._web_shell_presenter_registry = web_shell_presenter_registry
         self._sequential_http_challenge_custody = sequential_http_challenge_custody
         self._sequential_http_execution_lanes = sequential_http_execution_lanes
+        self._runtime_ready_reconciliation = runtime_ready_reconciliation
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
         self._shutdown_started = False
@@ -148,6 +150,8 @@ class AppServerLifespan:
             raise RuntimeError("mounted server generation is already stopped.")
         await self._mounted_runtime.start()
         try:
+            if self._runtime_ready_reconciliation is not None:
+                await asyncio.to_thread(self._runtime_ready_reconciliation)
             if self._agent_session_worker is not None:
                 await self._agent_session_worker.start()
             if self._memory_wake_worker is not None:

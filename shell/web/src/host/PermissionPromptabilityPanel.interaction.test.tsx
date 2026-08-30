@@ -27,12 +27,26 @@ const commands: TrustedCommandOperations = {
     renameAgentSession: vi.fn(),
     archiveAgentSession: vi.fn(),
     restoreAgentSession: vi.fn(),
+    deleteAgentSessionPermanently: vi.fn(),
   },
   bindAgenticView: vi.fn(),
   preflightSystemProviderProbe: vi.fn(),
   invokeSystemProviderProbe: vi.fn(),
   fetchPermissionPromptability: fetchPromptability,
   recoverPermissionGate: recoverGate,
+  queryMemoryItems: vi.fn(),
+  forgetMemoryItem: vi.fn(),
+  listDomainRecordTypes: vi.fn(),
+  queryDomainRecords: vi.fn(),
+  readDomainRecord: vi.fn(),
+  createDomainRecord: vi.fn(),
+  replaceDomainRecord: vi.fn(),
+  tombstoneDomainRecord: vi.fn(),
+  querySpatialSemanticRecordNeighborhood: vi.fn(),
+  listPluginViewTypes: vi.fn(),
+  readPluginViewAsset: vi.fn(),
+  inspectDefaultConnectionCredential: vi.fn(),
+  configureDefaultConnectionCredential: vi.fn(),
   listPluginSettings: vi.fn(),
       replacePluginSettings: vi.fn(),
       inspectOnboarding: vi.fn(),
@@ -84,6 +98,22 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
     dispose();
   });
 
+  test("renders the shared loading indicator while promptability is pending", async () => {
+    const pendingPromptability = deferred<PermissionPromptabilityResponse>();
+    fetchPromptability.mockReturnValueOnce(pendingPromptability.promise);
+
+    const { host, dispose } = renderRedeemedPanel();
+    await waitFor(() => fetchPromptability.mock.calls.length === 1);
+    const indicator = host.querySelector<HTMLElement>(".ui-loading-indicator");
+    expect(indicator?.getAttribute("role")).toBe("status");
+    expect(indicator?.textContent).toBe("Reading permission promptability…");
+
+    pendingPromptability.resolve(promptabilitySnapshot("not_promptable"));
+    await waitFor(() => host.textContent?.includes("not_promptable"));
+    expect(host.querySelector(".ui-loading-indicator")).toBeNull();
+    dispose();
+  });
+
   test("hides the recovery action when the snapshot is not promptable", async () => {
     fetchPromptability.mockResolvedValueOnce(promptabilitySnapshot("not_promptable"));
 
@@ -98,10 +128,11 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
   });
 
   test("invokes fixed recovery once and refreshes promptability after recovery", async () => {
+    const pendingRecovery = deferred<PermissionRecoveryResponse>();
     fetchPromptability
       .mockResolvedValueOnce(promptabilitySnapshot("promptable"))
       .mockResolvedValueOnce(promptabilitySnapshot("not_promptable"));
-    recoverGate.mockResolvedValueOnce(recoveryResponse());
+    recoverGate.mockReturnValueOnce(pendingRecovery.promise);
 
     const { host, dispose } = renderRedeemedPanel();
     await waitFor(() => queryRecoveryAction(host) !== undefined);
@@ -111,6 +142,10 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
     recoveryAction?.click();
 
     await waitFor(() => recoverGate.mock.calls.length === 1);
+    expect(
+      host.querySelector<HTMLElement>(".ui-loading-indicator")?.textContent,
+    ).toBe("Enabling system gate permission…");
+    pendingRecovery.resolve(recoveryResponse());
     await waitFor(() => fetchPromptability.mock.calls.length === 2);
 
     expect(recoverGate).toHaveBeenCalledTimes(1);
@@ -183,6 +218,17 @@ function queryRecoveryAction(root: ParentNode): HTMLButtonElement | undefined {
   return Array.from(root.querySelectorAll("button")).find(
     (button) => button.textContent?.trim() === "Enable system gate",
   );
+}
+
+function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T | PromiseLike<T>) => void;
+} {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }
 
 async function waitFor(assertion: () => boolean | undefined): Promise<void> {

@@ -6,31 +6,35 @@ Date: 2026-08-24
 
 Accepted
 
-Accepted on 2026-08-24 after the owner required the product Shell's spatial
-conversation to reveal semantically related durable messages from other Agentic
-sessions rather than merely rearranging the current transcript.
+Accepted on 2026-08-24 after the owner required the product Shell's spatial conversation to reveal semantically
+related durable messages from other Agentic sessions rather than merely rearranging the current transcript.
 
-Amended in place on 2026-08-24. The initially accepted wording represented the
-provider score directly as a number in `[0, 1]` and did not close the absent
-`focus_turn_id` representation. The existing inert contract-package dialect has
-neither a generic number type nor a `null|string` union. The closed provider
-response therefore carries integer `score_micros` in `[0, 1_000_000]`; the
-application projection alone exposes normalized finite `score`; and optional
-string `focus_turn_id` is omitted, never null, when the latest bounded focus is
-requested. Contract identities, candidate and result bounds, ordering meaning,
-ownership, authority, and reciprocal amendments are unchanged.
+Amended in place on 2026-08-24. The initially accepted wording represented the provider
+score directly as a number in `[0, 1]` and did not close the absent `focus_turn_id`
+representation. The existing inert contract-package dialect has neither a generic
+number type nor a `null|string` union. The closed provider response therefore carries
+integer `score_micros` in `[0, 1_000_000]`; the application projection alone exposes
+normalized finite `score`; and optional string `focus_turn_id` is omitted, never null,
+when the latest bounded focus is requested. Contract identities, candidate and result
+bounds, ordering meaning, ownership, authority, and reciprocal amendments are unchanged.
 
-Amended in place again on 2026-08-24 to make Shell projection freshness
-explicit. Durable conversation changes immediately invalidate the previously
-validated semantic neighborhood. A failed replacement query may retain that
-last projection only as visibly degraded, non-navigable context; it cannot be
-presented as the current eligible neighborhood. This clarification changes no
-durable owner, provider identity, capability contract, or canonical fact.
+Amended in place again on 2026-08-24 to make Shell projection freshness explicit.
+Durable conversation changes immediately invalidate the previously validated semantic
+neighborhood. A failed replacement query may retain that last projection only as visibly
+degraded, non-navigable context; it cannot be presented as the current eligible
+neighborhood. This clarification changes no durable owner, provider identity, capability
+contract, or canonical fact.
 
-Amended in place on 2026-08-26 to add the exact first-party local lexical
-runtime to ADR-133's closed onboarding expansion. Its registration-only,
-stateless, local, no-network provider fits the existing candidate constraints;
+Amended in place on 2026-08-26 to add the exact first-party local lexical runtime to ADR-133's closed onboarding
+expansion. Its registration-only, stateless, local, no-network provider fits the existing candidate constraints;
 no other spatial provider or generic runtime operation inherits eligibility.
+
+Amended by ADR-143 on 2026-08-26. Permanently deleted archived conversations leave candidate construction, advance
+the corpus revision, and invalidate disposable projections. Providers gain no deletion authority or storage access.
+
+Amended by ADR-151 on 2026-08-29. ADR-151 admits one separate bounded semantic neighborhood over exact active
+ADR-150 domain records. ADR-140's message-only package and projection remain unchanged; no arbitrary brane search,
+model context, or plugin frontend authority follows.
 
 Amends: ADR-088, ADR-133, ADR-134
 

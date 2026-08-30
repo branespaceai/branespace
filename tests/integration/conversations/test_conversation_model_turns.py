@@ -138,6 +138,44 @@ class ConversationModelTurnTests(unittest.TestCase):
         )
         self.assertNotIn("scoped: hello turn", str(result))
 
+    def test_whitespace_only_turn_is_preserved_through_model_invocation(self) -> None:
+        input_text = " \n\t "
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                text="seed",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = run_conversation_model_turn(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                conversation_id=seed.conversation_id,
+                input_text=input_text,
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                provider_id=SCOPED_MODEL_PROVIDER_ID,
+                model_id="deterministic.echo",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                reveal_output=True,
+            )
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=seed.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.output_text_blocks, (f"scoped: {input_text}",))
+        self.assertEqual(
+            message_text_blocks(window),
+            ("seed", input_text, f"scoped: {input_text}"),
+        )
+
     def test_authority_denial_appends_no_user_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
