@@ -20,11 +20,15 @@ from branespace.surfaces.http.transport.request_validation import (
 from .contracts import (
     SpatialSemanticNeighborhoodEndpoint,
     SpatialSemanticNeighborhoodEndpointConflict,
+    SpatialSemanticNeighborhoodEndpointCursorExpired,
+    SpatialSemanticNeighborhoodEndpointCursorStale,
     SpatialSemanticNeighborhoodEndpointDenied,
     SpatialSemanticNeighborhoodEndpointNotFound,
     SpatialSemanticNeighborhoodEndpointUnavailable,
 )
 from .schemas import (
+    SpatialSemanticNeighborhoodPageQueryRequest,
+    SpatialSemanticNeighborhoodPageResponse,
     SpatialSemanticNeighborhoodQueryRequest,
     SpatialSemanticNeighborhoodResponse,
 )
@@ -69,6 +73,43 @@ async def post_spatial_semantic_neighborhood_query(
     )
 
 
+@router.post("/paged-query", response_model=SpatialSemanticNeighborhoodPageResponse)
+async def post_spatial_semantic_neighborhood_page_query(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    body = await parse_page_request(request)
+    try:
+        projection = await run_in_threadpool(
+            require_endpoint(services).paged_query,
+            focus_session_id=body.focus_session_id,
+            focus_turn_id=body.focus_turn_id,
+            page_size=body.page_size,
+            cursor=body.cursor,
+            caller_coordinate=authority_scope,
+        )
+    except SpatialSemanticNeighborhoodEndpointNotFound:
+        raise_http_error(404, "Spatial focus session or completed turn was not found.")
+    except SpatialSemanticNeighborhoodEndpointCursorExpired:
+        raise_http_error(409, "Spatial semantic-neighborhood cursor has expired.")
+    except SpatialSemanticNeighborhoodEndpointCursorStale:
+        raise_http_error(409, "Spatial semantic-neighborhood cursor is stale.")
+    except SpatialSemanticNeighborhoodEndpointConflict:
+        raise_http_error(422, "Spatial semantic-neighborhood query was rejected.")
+    except SpatialSemanticNeighborhoodEndpointDenied:
+        raise_http_error(403, "Spatial semantic-neighborhood authority was denied.")
+    except SpatialSemanticNeighborhoodEndpointUnavailable:
+        raise_http_error(503, "Spatial semantic-neighborhood provider is unavailable.")
+    return JSONResponse(
+        content=SpatialSemanticNeighborhoodPageResponse.from_projection(projection).model_dump(
+            mode="json"
+        ),
+        headers=NO_STORE_HEADERS,
+    )
+
+
 async def parse_request(request: Request) -> SpatialSemanticNeighborhoodQueryRequest:
     payload = await parse_bounded_json_body(
         request,
@@ -76,6 +117,25 @@ async def parse_request(request: Request) -> SpatialSemanticNeighborhoodQueryReq
     )
     try:
         return SpatialSemanticNeighborhoodQueryRequest.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=NO_STORE_HEADERS,
+        ) from exc
+
+
+async def parse_page_request(
+    request: Request,
+) -> SpatialSemanticNeighborhoodPageQueryRequest:
+    payload = await parse_bounded_json_body(
+        request,
+        maximum_bytes=MAX_SPATIAL_QUERY_REQUEST_BYTES,
+        reject_duplicate_keys=True,
+        headers=NO_STORE_HEADERS,
+    )
+    try:
+        return SpatialSemanticNeighborhoodPageQueryRequest.model_validate(payload)
     except ValidationError as exc:
         raise HTTPException(
             status_code=422,

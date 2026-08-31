@@ -136,7 +136,7 @@ describe("spatial reader CSS contract", () => {
     );
   });
 
-  test("bounds media thumbnails inside reader and full-spatial particles", () => {
+  test("preserves wall thumbnail proportions without changing full-spatial crops", () => {
     const media = ruleBody(
       ".spatial-reader-semantic-card__media,\n.spatial-card__media",
     );
@@ -146,11 +146,19 @@ describe("spatial reader CSS contract", () => {
     const fullThumbnail = ruleBody(
       ".spatial-enhancement--full .spatial-card__thumbnail",
     );
+    const wallThumbnail = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__thumbnail',
+    );
 
     expect(media).toContain("overflow: hidden");
     expect(thumbnail).toContain("object-fit: cover");
     expect(thumbnail).toContain("height: 38px");
     expect(fullThumbnail).toContain("height: 64px");
+    expect(wallThumbnail).toContain("width: 100%");
+    expect(wallThumbnail).toContain("max-width: 100%");
+    expect(wallThumbnail).toContain("height: auto");
+    expect(wallThumbnail).toContain("object-fit: contain");
+    expect(wallThumbnail).not.toContain("object-fit: cover");
   });
 
   test("presents a dedicated semantic grid on wide product workspaces", () => {
@@ -176,10 +184,12 @@ describe("spatial reader CSS contract", () => {
       '.spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card',
     );
     expect(CSS).toContain(
-      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr))",
+      "grid-template-columns: repeat(2, minmax(0, 1fr))",
     );
     expect(CSS).toContain("grid-auto-rows: 4px");
-    expect(CSS).toContain("row-gap: 4px");
+    expect(CSS).toContain("column-gap: 16px");
+    expect(CSS).toContain("row-gap: 8px");
+    expect(CSS).toContain("min-height: 160px");
     expect(CSS).toContain("grid-template-rows: auto minmax(0, 1fr)");
     expect(CSS).toContain("overflow-y: auto");
     expect(CSS).toContain("--spatial-reader-preview-scale: 1.04");

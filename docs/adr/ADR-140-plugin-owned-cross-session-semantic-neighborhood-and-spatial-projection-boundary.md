@@ -44,6 +44,13 @@ validated message node with bounded safe-raster thumbnails after an exact canoni
 re-read. Candidate selection, provider request and response, ranking, public
 semantic-node identity, and image-only semantic discovery remain unchanged.
 
+Amended by ADR-155 on 2026-08-31. The immutable v1 one-shot contract and bounded
+recent focus remain live, while additive v2 admits one query-scoped in-memory
+provider snapshot over every eligible completed focus message and one
+Core-sealed process-local cursor over the still-bounded 256-message candidate
+universe. No durable index, ambient subscription, background worker, or
+Core-owned ranking algorithm follows.
+
 Amends: ADR-088, ADR-133, ADR-134
 
 Builds on ADR-004, ADR-040, ADR-042, ADR-065, ADR-079, ADR-095, ADR-105,

@@ -46,6 +46,23 @@ describe("agentic spatial primary projection", () => {
     ).toBe(true);
   });
 
+  test("retains an exact older semantic-lineage message inside the bounded primary window", () => {
+    const turns = Array.from({ length: 40 }, (_, index) => completedTurn(index));
+    const elements = buildWorkspace("long-session-semantic-lineage");
+    document.body.append(elements.root);
+
+    renderAgentSession(elements, sessionView(turns));
+    const oldTopicBraneId = turns[2]!.submittedMessageId;
+    const items = collectSpatialItems(elements, SESSION_ID, [oldTopicBraneId]);
+
+    expect(items).toHaveLength(51);
+    expect(items.map((item) => item.braneId)).toContain(oldTopicBraneId);
+    expect(items.at(-1)?.braneId).toBe(turns.at(-1)?.outputMessageId);
+    expect(items.map((item) => item.braneId)).not.toContain(
+      turns[14]?.outputMessageId,
+    );
+  });
+
   test("keeps image-only assistant output and user attachments as exact message targets", () => {
     const base = completedTurn(1);
     const userImage = {

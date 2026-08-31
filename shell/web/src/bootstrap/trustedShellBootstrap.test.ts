@@ -152,6 +152,7 @@ describe("trusted Web Shell bootstrap", () => {
       "probePluginRegistry",
       "queryDomainRecords",
       "queryMemoryItems",
+      "queryPagedSpatialSemanticRecordNeighborhood",
       "querySpatialSemanticRecordNeighborhood",
       "readDomainRecord",
       "readPluginViewAsset",

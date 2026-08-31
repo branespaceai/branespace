@@ -1,21 +1,43 @@
 """Deterministic local lexical spatial-neighborhood ranking.
 
-The provider performs no I/O and owns no durable state. It receives one bounded,
-host-selected focus/candidate snapshot and returns only lexical neighbor pairs.
-It is a first-run fallback, not an embedding model or a semantic-equivalence
+The frozen v1 providers remain one-shot. The additive v2 providers stream focus
+through bounded process-local topic sketches and retain no durable state. Every
+lane receives only host-selected candidates and returns lexical neighbor pairs.
+This is a first-run fallback, not an embedding model or semantic-equivalence
 claim.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+import threading
+import time
 import unicodedata
 import uuid
-from collections.abc import Mapping, Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Mapping, Sequence
+
+from branespace.plugin_api.contracts.spatial.semantic_neighborhood_rank_v2 import (
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
+    SpatialSemanticNeighborhoodRankV2Request,
+    validate_rank_v2_response_payload,
+)
+from branespace.plugin_api.contracts.spatial.semantic_record_neighborhood_rank_v2 import (
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
+    SpatialSemanticRecordNeighborhoodRankV2Request,
+    validate_semantic_record_rank_v2_response_payload,
+)
 
 LOCAL_LEXICAL_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
 LOCAL_LEXICAL_PROVIDER_ID = "ai.branespace.spatial.local_lexical.default"
 LOCAL_LEXICAL_RECORD_PROVIDER_ID = "ai.branespace.spatial.local_lexical.semantic_record"
+LOCAL_LEXICAL_V2_PROVIDER_ID = "ai.branespace.spatial.local_lexical.neighborhood_v2"
+LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID = "ai.branespace.spatial.local_lexical.semantic_record_v2"
 SEMANTIC_NEIGHBORHOOD_CAPABILITY_NAME = "spatial.semantic_neighborhood.rank"
 SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
 SEMANTIC_NEIGHBORHOOD_CONTRACT_ID = "spatial.semantic_neighborhood.rank.v1"
@@ -45,6 +67,10 @@ _MAX_TEXT_BYTES = 32 * 1024
 _MAX_FOCUS_TEXT_BYTES = 64 * 1024
 _MAX_CANDIDATE_TEXT_BYTES = 512 * 1024
 _MAX_RECORD_TEXT_BYTES = 2 * 1024
+_MAX_V2_RESULTS = 256
+_MAX_V2_SNAPSHOTS = 16
+_MAX_V2_TOPIC_TOKENS = 4096
+_V2_SNAPSHOT_TTL_SECONDS = 300.0
 _STOPWORDS = frozenset(
     (
         "a",
@@ -73,6 +99,33 @@ _STOPWORDS = frozenset(
         "with",
     )
 )
+_V2_SOCIAL_NOISE = frozenset(
+    (
+        "awesome",
+        "cheers",
+        "done",
+        "fine",
+        "good",
+        "great",
+        "hello",
+        "hi",
+        "mate",
+        "nice",
+        "ok",
+        "okay",
+        "perfect",
+        "please",
+        "problem",
+        "sure",
+        "ta",
+        "thank",
+        "thanks",
+        "welcome",
+        "you",
+        "your",
+    )
+)
+_V2_EXCLUDED_TOKENS = _STOPWORDS | _V2_SOCIAL_NOISE
 _REQUEST_ALLOWED_FIELDS = frozenset(
     (
         "schema_id",
@@ -113,6 +166,625 @@ _RECORD_ITEM_FIELDS = frozenset(("record_type_id", "record_id", "revision", "tex
 
 class LocalLexicalProviderError(RuntimeError):
     """Fixed, content-free provider failure."""
+
+
+class _TokenEvidence:
+    __slots__ = ("source_message_id", "source_weight", "token_key", "weight")
+
+    def __init__(
+        self,
+        *,
+        token_key: bytes,
+        weight: int,
+        source_message_id: str,
+        source_weight: int,
+    ) -> None:
+        self.token_key = token_key
+        self.weight = weight
+        self.source_message_id = source_message_id
+        self.source_weight = source_weight
+
+
+class _FocusTopicSketch:
+    """Bounded, text-free lexical evidence retained for one v2 query."""
+
+    __slots__ = ("maximum_tokens", "maximum_weight", "retained_count", "slots")
+
+    def __init__(self, *, maximum_tokens: int = _MAX_V2_TOPIC_TOKENS) -> None:
+        if maximum_tokens < 1:
+            raise ValueError("maximum_tokens must be positive")
+        self.maximum_tokens = maximum_tokens
+        self.slots: list[_TokenEvidence | None] = [None] * maximum_tokens
+        self.retained_count = 0
+        self.maximum_weight = 0
+
+    def observe(self, *, source_message_id: str, text: str) -> None:
+        message_tokens = _lexical_token_sequence(
+            text,
+            excluded=_V2_EXCLUDED_TOKENS,
+        )
+        if not message_tokens:
+            return
+        source_weight = max(1, _MAX_SCORE_MICROS // len(message_tokens))
+        for token in message_tokens:
+            token_key = _topic_token_key(token)
+            first, second = _topic_slot_indices(token_key, count=self.maximum_tokens)
+            choices = (first,) if first == second else (first, second)
+            evidence = next(
+                (
+                    self.slots[index]
+                    for index in choices
+                    if self.slots[index] is not None and self.slots[index].token_key == token_key
+                ),
+                None,
+            )
+            if evidence is not None:
+                evidence.weight = min(_MAX_SCORE_MICROS, evidence.weight + source_weight)
+                self.maximum_weight = max(self.maximum_weight, evidence.weight)
+                if source_weight > evidence.source_weight or (
+                    source_weight == evidence.source_weight
+                    and source_message_id < evidence.source_message_id
+                ):
+                    evidence.source_message_id = source_message_id
+                    evidence.source_weight = source_weight
+                continue
+
+            empty = next((index for index in choices if self.slots[index] is None), None)
+            if empty is not None:
+                admitted = _TokenEvidence(
+                    token_key=token_key,
+                    weight=source_weight,
+                    source_message_id=source_message_id,
+                    source_weight=source_weight,
+                )
+                self.slots[empty] = admitted
+                self.retained_count += 1
+                self.maximum_weight = max(self.maximum_weight, admitted.weight)
+                continue
+
+            # Deterministic two-choice admission gives every token a fixed
+            # two-slot work bound instead of scanning the retained sketch.
+            evicted_index = min(
+                choices,
+                key=lambda index: (
+                    self.slots[index].weight,
+                    self.slots[index].token_key,
+                    index,
+                ),
+            )
+            evicted = self.slots[evicted_index]
+            if source_weight < evicted.weight:
+                continue
+            admitted = _TokenEvidence(
+                token_key=token_key,
+                weight=source_weight,
+                source_message_id=source_message_id,
+                source_weight=source_weight,
+            )
+            self.slots[evicted_index] = admitted
+            self.maximum_weight = max(self.maximum_weight, admitted.weight)
+
+    def score(self, target_tokens: frozenset[str]) -> tuple[int, str]:
+        if not target_tokens or self.retained_count == 0:
+            return 0, ""
+        matched: list[tuple[str, _TokenEvidence]] = []
+        for token in target_tokens:
+            token_key = _topic_token_key(token)
+            first, second = _topic_slot_indices(token_key, count=self.maximum_tokens)
+            for index in (first,) if first == second else (first, second):
+                evidence = self.slots[index]
+                if evidence is not None and evidence.token_key == token_key:
+                    matched.append((token, evidence))
+                    break
+        if not matched:
+            return 0, ""
+        coverage = (len(matched) * _MAX_SCORE_MICROS) // len(target_tokens)
+        best = (max(evidence.weight for _, evidence in matched) * _MAX_SCORE_MICROS) // (
+            self.maximum_weight
+        )
+        mean = (sum(evidence.weight for _, evidence in matched) * _MAX_SCORE_MICROS) // (
+            self.maximum_weight * len(target_tokens)
+        )
+        score = min(
+            _MAX_SCORE_MICROS,
+            ((5 * coverage) + (3 * best) + (2 * mean) + 5) // 10,
+        )
+        _, source = min(
+            matched,
+            key=lambda item: (
+                -item[1].weight,
+                -item[1].source_weight,
+                item[1].source_message_id,
+                item[0],
+            ),
+        )
+        return score, source.source_message_id
+
+    def release(self) -> None:
+        self.slots.clear()
+        self.retained_count = 0
+        self.maximum_weight = 0
+
+
+def _topic_token_key(token: str) -> bytes:
+    return hashlib.blake2b(
+        token.encode("utf-8"),
+        digest_size=32,
+        person=b"branespace-v2",
+    ).digest()
+
+
+def _topic_slot_indices(token_key: bytes, *, count: int) -> tuple[int, int]:
+    first = int.from_bytes(token_key[:8], "big") % count
+    second = int.from_bytes(token_key[8:16], "big") % count
+    return first, second
+
+
+class _V2Snapshot:
+    __slots__ = (
+        "focus_session_id",
+        "generation",
+        "last_append_ack",
+        "last_touched",
+        "provider_snapshot_id",
+        "rank_fingerprint",
+        "rank_neighbors",
+        "ready",
+        "sketch",
+        "snapshot_id",
+    )
+
+    def __init__(
+        self,
+        *,
+        snapshot_id: str,
+        provider_snapshot_id: str,
+        focus_session_id: str,
+        generation: int,
+        last_touched: float,
+    ) -> None:
+        self.snapshot_id = snapshot_id
+        self.provider_snapshot_id = provider_snapshot_id
+        self.focus_session_id = focus_session_id
+        self.generation = generation
+        self.last_touched = last_touched
+        self.sketch = _FocusTopicSketch()
+        self.last_append_ack: tuple[int, str, bool] | None = None
+        self.ready = False
+        self.rank_fingerprint: bytes | None = None
+        self.rank_neighbors: tuple[dict[str, object], ...] | None = None
+
+
+class _V2RankCandidate:
+    __slots__ = (
+        "diversity_group",
+        "identity",
+        "score_micros",
+        "source_message_id",
+        "target_fields",
+        "tokens",
+    )
+
+    def __init__(
+        self,
+        *,
+        identity: tuple[str, ...],
+        diversity_group: str,
+        tokens: frozenset[str],
+        score_micros: int,
+        source_message_id: str,
+        target_fields: Mapping[str, object],
+    ) -> None:
+        self.identity = identity
+        self.diversity_group = diversity_group
+        self.tokens = tokens
+        self.score_micros = score_micros
+        self.source_message_id = source_message_id
+        self.target_fields = target_fields
+
+
+class _LocalLexicalV2SnapshotProvider:
+    """One bounded v2 state machine that streams focus into a lossy topic sketch.
+
+    Only the latest append acknowledgement is retained for immediate uncertain-
+    response replay. Core owns canonical cross-batch enumeration and uniqueness;
+    the provider never accumulates a focus-message list, raw text, or batch history;
+    only bounded representative source identities remain in the topic sketch.
+    """
+
+    def __init__(
+        self,
+        *,
+        lane: str,
+        maximum_snapshots: int = _MAX_V2_SNAPSHOTS,
+        ttl_seconds: float = _V2_SNAPSHOT_TTL_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+        provider_id_factory: Callable[[], str] | None = None,
+    ) -> None:
+        if lane not in {"message", "record"}:
+            raise ValueError("unsupported local lexical v2 lane")
+        if maximum_snapshots < 1 or ttl_seconds <= 0:
+            raise ValueError("invalid local lexical v2 snapshot bounds")
+        self._lane = lane
+        self._maximum_snapshots = maximum_snapshots
+        self._ttl_seconds = ttl_seconds
+        self._clock = clock
+        self._provider_id_factory = provider_id_factory or (
+            lambda: f"local-lexical-v2:{uuid.uuid4()}"
+        )
+        self._snapshots: OrderedDict[str, _V2Snapshot] = OrderedDict()
+        self._lock = threading.RLock()
+
+    def handle(self, request):
+        try:
+            payload = object.__getattribute__(request, "payload")
+            if self._lane == "message":
+                validated = SpatialSemanticNeighborhoodRankV2Request.from_payload(payload).payload
+            else:
+                validated = SpatialSemanticRecordNeighborhoodRankV2Request.from_payload(
+                    payload
+                ).payload
+            with self._lock:
+                response = self._dispatch(validated)
+            self._validate_response(response)
+            return response
+        except LocalLexicalProviderError:
+            raise
+        except Exception:
+            raise LocalLexicalProviderError(self._error) from None
+
+    @property
+    def _error(self) -> str:
+        return _INVALID_REQUEST if self._lane == "message" else _INVALID_RECORD_REQUEST
+
+    @property
+    def _response_schema_id(self) -> str:
+        if self._lane == "message":
+            return SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID
+        return SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID
+
+    def _validate_response(self, response: Mapping[str, object]) -> None:
+        if self._lane == "message":
+            validate_rank_v2_response_payload(response)
+        else:
+            validate_semantic_record_rank_v2_response_payload(response)
+
+    def _dispatch(self, payload: Mapping[str, object]) -> dict[str, object]:
+        now = self._clock()
+        self._purge_expired(now)
+        operation = str(payload["operation"])
+        if operation == "open":
+            return self._open(payload, now=now)
+        snapshot = self._lookup(payload, now=now)
+        if operation == "append_focus":
+            return self._append_focus(snapshot, payload)
+        if operation == "rank":
+            return self._rank(snapshot, payload)
+        return self._close(snapshot, payload)
+
+    def _open(self, payload: Mapping[str, object], *, now: float) -> dict[str, object]:
+        snapshot_id = str(payload["snapshot_id"])
+        if snapshot_id in self._snapshots:
+            raise LocalLexicalProviderError(self._error)
+        while len(self._snapshots) >= self._maximum_snapshots:
+            self._snapshots.popitem(last=False)
+        provider_snapshot_id = self._provider_id_factory()
+        if (
+            type(provider_snapshot_id) is not str
+            or not provider_snapshot_id
+            or provider_snapshot_id != provider_snapshot_id.strip()
+            or len(provider_snapshot_id.encode("utf-8")) > 255
+            or "\x00" in provider_snapshot_id
+        ):
+            raise LocalLexicalProviderError(self._error)
+        snapshot = _V2Snapshot(
+            snapshot_id=snapshot_id,
+            provider_snapshot_id=provider_snapshot_id,
+            focus_session_id=str(payload["focus_session_id"]),
+            generation=0,
+            last_touched=now,
+        )
+        self._snapshots[snapshot_id] = snapshot
+        return self._response(
+            operation="open",
+            snapshot=snapshot,
+            snapshot_generation=0,
+        )
+
+    def _lookup(self, payload: Mapping[str, object], *, now: float) -> _V2Snapshot:
+        snapshot_id = str(payload["snapshot_id"])
+        snapshot = self._snapshots.get(snapshot_id)
+        if snapshot is None:
+            raise LocalLexicalProviderError(self._error)
+        if payload["provider_snapshot_id"] != snapshot.provider_snapshot_id:
+            del self._snapshots[snapshot_id]
+            raise LocalLexicalProviderError(self._error)
+        snapshot.last_touched = now
+        self._snapshots.move_to_end(snapshot_id)
+        return snapshot
+
+    def _append_focus(
+        self,
+        snapshot: _V2Snapshot,
+        payload: Mapping[str, object],
+    ) -> dict[str, object]:
+        ordinal = int(payload["ordinal"])
+        batch_digest = str(payload["batch_digest"])
+        final = bool(payload["final"])
+        if ordinal <= snapshot.generation:
+            if snapshot.last_append_ack != (ordinal, batch_digest, final):
+                self._invalidate(snapshot)
+                raise LocalLexicalProviderError(self._error)
+            return self._response(
+                operation="append_focus",
+                snapshot=snapshot,
+                snapshot_generation=ordinal,
+                ordinal=ordinal,
+                batch_digest=batch_digest,
+                final=final,
+            )
+        if (
+            snapshot.ready
+            or payload["snapshot_generation"] != snapshot.generation
+            or ordinal != snapshot.generation + 1
+        ):
+            self._invalidate(snapshot)
+            raise LocalLexicalProviderError(self._error)
+
+        focus_items = tuple(payload["focus_items"])
+        source_key = "message_id" if self._lane == "message" else "source_message_id"
+        source_ids = tuple(str(item[source_key]) for item in focus_items)
+        for item, source_id in zip(focus_items, source_ids, strict=True):
+            snapshot.sketch.observe(source_message_id=source_id, text=str(item["text"]))
+        snapshot.generation = ordinal
+        snapshot.last_append_ack = (ordinal, batch_digest, final)
+        snapshot.ready = final
+        return self._response(
+            operation="append_focus",
+            snapshot=snapshot,
+            snapshot_generation=ordinal,
+            ordinal=ordinal,
+            batch_digest=batch_digest,
+            final=final,
+        )
+
+    def _rank(
+        self,
+        snapshot: _V2Snapshot,
+        payload: Mapping[str, object],
+    ) -> dict[str, object]:
+        if not snapshot.ready or payload["snapshot_generation"] != snapshot.generation:
+            self._invalidate(snapshot)
+            raise LocalLexicalProviderError(self._error)
+        fingerprint = _private_payload_fingerprint(payload)
+        if snapshot.rank_fingerprint is not None:
+            if fingerprint != snapshot.rank_fingerprint or snapshot.rank_neighbors is None:
+                self._invalidate(snapshot)
+                raise LocalLexicalProviderError(self._error)
+            neighbors = [dict(neighbor) for neighbor in snapshot.rank_neighbors]
+        else:
+            maximum = int(payload["max_results"])
+            if not 1 <= maximum <= _MAX_V2_RESULTS:
+                self._invalidate(snapshot)
+                raise LocalLexicalProviderError(self._error)
+            if self._lane == "message":
+                neighbors = _rank_v2_message_candidates(
+                    sketch=snapshot.sketch,
+                    candidates=tuple(payload["candidate_items"]),
+                    maximum=maximum,
+                )
+            else:
+                neighbors = _rank_v2_record_candidates(
+                    sketch=snapshot.sketch,
+                    candidates=tuple(payload["record_items"]),
+                    maximum=maximum,
+                )
+            snapshot.rank_fingerprint = fingerprint
+            snapshot.rank_neighbors = tuple(dict(neighbor) for neighbor in neighbors)
+        return self._response(
+            operation="rank",
+            snapshot=snapshot,
+            snapshot_generation=snapshot.generation,
+            complete=True,
+            neighbors=neighbors,
+        )
+
+    def _close(
+        self,
+        snapshot: _V2Snapshot,
+        payload: Mapping[str, object],
+    ) -> dict[str, object]:
+        if payload["snapshot_generation"] != snapshot.generation:
+            self._invalidate(snapshot)
+            raise LocalLexicalProviderError(self._error)
+        response = self._response(
+            operation="close",
+            snapshot=snapshot,
+            snapshot_generation=snapshot.generation,
+            closed=True,
+        )
+        self._invalidate(snapshot)
+        return response
+
+    def _response(
+        self,
+        *,
+        operation: str,
+        snapshot: _V2Snapshot,
+        snapshot_generation: int,
+        **fields: object,
+    ) -> dict[str, object]:
+        return {
+            "schema_id": self._response_schema_id,
+            "schema_version": 2,
+            "operation": operation,
+            "snapshot_id": snapshot.snapshot_id,
+            "provider_snapshot_id": snapshot.provider_snapshot_id,
+            "snapshot_generation": snapshot_generation,
+            **fields,
+        }
+
+    def _invalidate(self, snapshot: _V2Snapshot) -> None:
+        self._snapshots.pop(snapshot.snapshot_id, None)
+        snapshot.last_append_ack = None
+        snapshot.sketch.release()
+        snapshot.rank_neighbors = None
+        snapshot.rank_fingerprint = None
+
+    def _purge_expired(self, now: float) -> None:
+        expired = tuple(
+            snapshot
+            for snapshot in self._snapshots.values()
+            if now - snapshot.last_touched >= self._ttl_seconds
+        )
+        for snapshot in expired:
+            self._invalidate(snapshot)
+
+
+def _rank_v2_message_candidates(
+    *,
+    sketch: _FocusTopicSketch,
+    candidates: tuple[Mapping[str, object], ...],
+    maximum: int,
+) -> list[dict[str, object]]:
+    ranked_candidates: list[_V2RankCandidate] = []
+    for candidate in candidates:
+        tokens = _v2_lexical_tokens(str(candidate["text"]))
+        score, source_message_id = sketch.score(tokens)
+        if score == 0 or source_message_id == candidate["message_id"]:
+            continue
+        target_session_id = str(candidate["session_id"])
+        target_message_id = str(candidate["message_id"])
+        ranked_candidates.append(
+            _V2RankCandidate(
+                identity=(target_session_id, target_message_id),
+                diversity_group=target_session_id,
+                tokens=tokens,
+                score_micros=score,
+                source_message_id=source_message_id,
+                target_fields={
+                    "target_session_id": target_session_id,
+                    "target_message_id": target_message_id,
+                },
+            )
+        )
+    return _diversified_neighbors(ranked_candidates, maximum=maximum)
+
+
+def _rank_v2_record_candidates(
+    *,
+    sketch: _FocusTopicSketch,
+    candidates: tuple[Mapping[str, object], ...],
+    maximum: int,
+) -> list[dict[str, object]]:
+    ranked_candidates: list[_V2RankCandidate] = []
+    for candidate in candidates:
+        tokens = _v2_lexical_tokens(str(candidate["text"]))
+        score, source_message_id = sketch.score(tokens)
+        if score == 0:
+            continue
+        record_type_id = str(candidate["record_type_id"])
+        record_id = str(candidate["record_id"])
+        ranked_candidates.append(
+            _V2RankCandidate(
+                identity=(record_type_id, record_id),
+                diversity_group=record_type_id,
+                tokens=tokens,
+                score_micros=score,
+                source_message_id=source_message_id,
+                target_fields={
+                    "target_record_type_id": record_type_id,
+                    "target_record_id": record_id,
+                    "target_revision": int(candidate["revision"]),
+                },
+            )
+        )
+    return _diversified_neighbors(ranked_candidates, maximum=maximum)
+
+
+def _diversified_neighbors(
+    candidates: list[_V2RankCandidate],
+    *,
+    maximum: int,
+) -> list[dict[str, object]]:
+    remaining = list(candidates)
+    penalties = {candidate.identity: 0 for candidate in remaining}
+    selected: list[_V2RankCandidate] = []
+    while remaining and len(selected) < maximum:
+        candidate = min(
+            remaining,
+            key=lambda item: (
+                -((4 * item.score_micros) - penalties[item.identity]),
+                -item.score_micros,
+                item.identity,
+            ),
+        )
+        remaining.remove(candidate)
+        selected.append(candidate)
+        for other in remaining:
+            similarity = _dice_score_micros(candidate.tokens, other.tokens)
+            if candidate.diversity_group == other.diversity_group:
+                similarity = max(similarity, _MAX_SCORE_MICROS // 4)
+            penalties[other.identity] = max(penalties[other.identity], similarity)
+
+    return [
+        {
+            "rank": rank,
+            "source_message_id": candidate.source_message_id,
+            **candidate.target_fields,
+            "score_micros": candidate.score_micros,
+        }
+        for rank, candidate in enumerate(selected, start=1)
+    ]
+
+
+def _v2_lexical_tokens(text: str) -> frozenset[str]:
+    return frozenset(
+        _lexical_token_sequence(
+            text,
+            excluded=_V2_EXCLUDED_TOKENS,
+        )
+    )
+
+
+def _private_payload_fingerprint(payload: Mapping[str, object]) -> bytes:
+    digest = hashlib.sha256()
+    _update_private_fingerprint(digest, payload)
+    return digest.digest()
+
+
+def _update_private_fingerprint(digest, value: object) -> None:
+    if isinstance(value, Mapping):
+        digest.update(b"{")
+        for key in sorted(value):
+            _update_private_fingerprint(digest, key)
+            _update_private_fingerprint(digest, value[key])
+        digest.update(b"}")
+        return
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        digest.update(b"[")
+        for item in value:
+            _update_private_fingerprint(digest, item)
+        digest.update(b"]")
+        return
+    if type(value) is str:
+        encoded = value.encode("utf-8")
+        digest.update(b"s")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        return
+    if type(value) is int:
+        digest.update(b"i")
+        digest.update(str(value).encode("ascii"))
+        digest.update(b";")
+        return
+    if type(value) is bool:
+        digest.update(b"t" if value else b"f")
+        return
+    if value is None:
+        digest.update(b"n")
+        return
+    raise LocalLexicalProviderError(_INVALID_REQUEST)
 
 
 def handle_semantic_neighborhood_rank(request):
@@ -635,8 +1307,13 @@ def _record_neighbors(
 
 
 def _lexical_tokens(text: str) -> frozenset[str]:
+    return frozenset(_lexical_token_sequence(text, excluded=_STOPWORDS))
+
+
+def _lexical_token_sequence(text: str, *, excluded: frozenset[str]) -> tuple[str, ...]:
     normalized = unicodedata.normalize("NFKC", text).casefold()
-    tokens: set[str] = set()
+    seen: set[str] = set()
+    tokens: list[str] = []
     current: list[str] = []
     for character in normalized:
         if character.isalnum():
@@ -644,17 +1321,20 @@ def _lexical_tokens(text: str) -> frozenset[str]:
             continue
         if current:
             token = "".join(current)
-            if token not in _STOPWORDS:
-                tokens.add(token)
+            if token not in excluded and token not in seen:
+                seen.add(token)
+                tokens.append(token)
             current.clear()
     if current:
         token = "".join(current)
-        if token not in _STOPWORDS:
-            tokens.add(token)
-    return frozenset(tokens)
+        if token not in excluded and token not in seen:
+            tokens.append(token)
+    return tuple(tokens)
 
 
 def register(context) -> None:
+    message_v2 = _LocalLexicalV2SnapshotProvider(lane="message")
+    record_v2 = _LocalLexicalV2SnapshotProvider(lane="record")
     context.provide_capability(
         provider_id=LOCAL_LEXICAL_PROVIDER_ID,
         capability_name=SEMANTIC_NEIGHBORHOOD_CAPABILITY_NAME,
@@ -678,4 +1358,28 @@ def register(context) -> None:
         steward_plugin_id=SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID,
         contract_id=SEMANTIC_RECORD_NEIGHBORHOOD_CONTRACT_ID,
         contract_digest=SEMANTIC_RECORD_NEIGHBORHOOD_CONTRACT_DIGEST,
+    )
+    context.provide_capability(
+        provider_id=LOCAL_LEXICAL_V2_PROVIDER_ID,
+        capability_name=SEMANTIC_NEIGHBORHOOD_CAPABILITY_NAME,
+        risk_class="low",
+        handler=message_v2.handle,
+    )
+    context.declare_provider_contract(
+        provider_id=LOCAL_LEXICAL_V2_PROVIDER_ID,
+        steward_plugin_id=SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+        contract_digest=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
+    )
+    context.provide_capability(
+        provider_id=LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
+        capability_name=SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY_NAME,
+        risk_class="low",
+        handler=record_v2.handle,
+    )
+    context.declare_provider_contract(
+        provider_id=LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
+        steward_plugin_id=SEMANTIC_NEIGHBORHOOD_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+        contract_digest=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
     )

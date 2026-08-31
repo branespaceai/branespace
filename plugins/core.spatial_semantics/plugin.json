@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.spatial_semantics",
   "name": "Core Spatial Semantics",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -364,6 +364,437 @@
               "schema_id",
               "schema_version",
               "neighbors"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "spatial.semantic_neighborhood.rank.v2",
+        "capability_name": "spatial.semantic_neighborhood.rank",
+        "semantic_profile": {
+          "profile_id": "spatial.semantic_neighborhood.rank.semantics.v2",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# spatial.semantic_neighborhood.rank.semantics.v2\n\n- Effect: one selected local provider owns one bounded, query-scoped, process-memory snapshot that ranks the complete eligible text focus supplied by Core against one bounded Core-selected cross-session message universe. It mutates no canonical truth.\n- Lifecycle: open correlates one host-authored snapshot_id and focus_session_id and returns one opaque non-authorizing provider_snapshot_id at generation zero. append_focus accepts only ordinal snapshot_generation+1, acknowledges the exact canonical batch digest, and advances generation to ordinal. final=true closes focus accumulation. rank and close require the exact provider snapshot identity and current generation.\n- Focus: every append_focus request contains one through sixteen canonical messages, at most 32 KiB each and 64 KiB aggregate. The contract places no message-count or aggregate-byte cutoff across accepted batches. The provider must reject a gap, divergent replay, post-final append, foreign snapshot, expiry, or capacity exhaustion; it must never truncate or silently omit focus.\n- Replay: batch_digest is SHA-256 over the exact domain-separated snapshot identity, prior generation, ordinal, focus_items, and final flag. Only an exact repeat of the latest accepted ordinal and digest, before any later append advances the snapshot, is idempotent. An earlier ordinal after advancement or any divergent current replay invalidates the provider snapshot.\n- Candidates: rank receives at most 256 Core-selected messages from at most sixty-four other sessions, at most 32 KiB each and 512 KiB aggregate. The provider cannot enumerate storage or choose a wider universe.\n- Output: rank returns one complete bounded result array of at most max_results and 256 items. Every target is unique, ranks are provider-authored, contiguous from one, and match array order. source_message_id is exact focus lineage. score_micros is provider-local relevance evidence in [0,1000000], not Core sorting authority, universal confidence, or cross-lane evidence. Core pages the validated array and never exposes the provider snapshot.\n- Authority: snapshot identities are non-authorizing correlation values. Payloads carry no authority bearer, secret, connection, path, event, attachment, model prompt, runtime coordinate, cursor, or provider override.\n- Failure and durability: absence, exception, timeout, capacity exhaustion, malformed output, identity drift, replay divergence, expiry, or route drift yields one sanitized unavailable projection without partial ranking or v1 fallback. Provider state is bounded, memory-only, disposable, and released by close or expiry."
+        },
+        "request_schema": {
+          "schema_id": "spatial.semantic_neighborhood.rank.request.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_id": {
+                "type": "string",
+                "const": "spatial.semantic_neighborhood.rank.request.v2"
+              },
+              "schema_version": { "type": "integer", "const": 2 },
+              "operation": {
+                "type": "string",
+                "enum": ["open", "append_focus", "rank", "close"]
+              },
+              "snapshot_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "focus_session_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "provider_snapshot_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "snapshot_generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "batch_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "focus_items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "message_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "text": { "type": "string", "minLength": 1, "maxLength": 32768 }
+                  },
+                  "required": ["message_id", "session_id", "text"],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 16
+              },
+              "final": { "type": "boolean" },
+              "max_results": { "type": "integer", "minimum": 1, "maximum": 256 },
+              "candidate_items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "message_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "text": { "type": "string", "minLength": 1, "maxLength": 32768 }
+                  },
+                  "required": ["message_id", "session_id", "text"],
+                  "additionalProperties": false
+                },
+                "maxItems": 256
+              }
+            },
+            "required": ["schema_id", "schema_version", "operation", "snapshot_id"],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "spatial.semantic_neighborhood.rank.response.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_id": {
+                "type": "string",
+                "const": "spatial.semantic_neighborhood.rank.response.v2"
+              },
+              "schema_version": { "type": "integer", "const": 2 },
+              "operation": {
+                "type": "string",
+                "enum": ["open", "append_focus", "rank", "close"]
+              },
+              "snapshot_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "provider_snapshot_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "snapshot_generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "batch_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "final": { "type": "boolean" },
+              "complete": { "type": "boolean", "const": true },
+              "neighbors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "rank": { "type": "integer", "minimum": 1, "maximum": 256 },
+                    "source_message_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "target_session_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "target_message_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "score_micros": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000000
+                    }
+                  },
+                  "required": [
+                    "rank",
+                    "source_message_id",
+                    "target_session_id",
+                    "target_message_id",
+                    "score_micros"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 256
+              },
+              "closed": { "type": "boolean", "const": true }
+            },
+            "required": [
+              "schema_id",
+              "schema_version",
+              "operation",
+              "snapshot_id",
+              "provider_snapshot_id",
+              "snapshot_generation"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "spatial.semantic_record_neighborhood.rank.v2",
+        "capability_name": "spatial.semantic_record_neighborhood.rank",
+        "semantic_profile": {
+          "profile_id": "spatial.semantic_record_neighborhood.rank.semantics.v2",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# spatial.semantic_record_neighborhood.rank.semantics.v2\n\n- Effect: one selected local provider owns one bounded, query-scoped, process-memory snapshot that ranks the complete eligible text focus supplied by Core against one bounded Core-selected current domain-record universe. It mutates no canonical truth.\n- Lifecycle: open correlates one host-authored snapshot_id and focus_session_id and returns one opaque non-authorizing provider_snapshot_id at generation zero. append_focus accepts only ordinal snapshot_generation+1, acknowledges the exact canonical batch digest, and advances generation to ordinal. final=true closes focus accumulation. rank and close require the exact provider snapshot identity and current generation.\n- Focus: every append_focus request contains one through sixteen canonical source messages, at most 32 KiB each and 64 KiB aggregate. The contract places no message-count or aggregate-byte cutoff across accepted batches. The provider must reject a gap, divergent replay, post-final append, foreign snapshot, expiry, or capacity exhaustion; it must never truncate or silently omit focus.\n- Replay: batch_digest is SHA-256 over the exact domain-separated snapshot identity, prior generation, ordinal, focus_items, and final flag. Only an exact repeat of the latest accepted ordinal and digest, before any later append advances the snapshot, is idempotent. An earlier ordinal after advancement or any divergent current replay invalidates the provider snapshot.\n- Candidates: rank receives at most 256 current Core-selected records, at most 2 KiB of declaration-selected semantic text each and 512 KiB aggregate. Every item contains only record_type_id, record_id, positive revision, and text. The provider cannot enumerate storage, query another plugin database, retain a mirror, or choose a wider universe.\n- Output: rank returns one complete bounded result array of at most max_results and 256 items. Every target is unique, ranks are provider-authored, contiguous from one, and match array order. source_message_id is exact focus lineage. score_micros is provider-local relevance evidence in [0,1000000], not Core sorting authority, universal confidence, or cross-lane evidence. Core pages the validated array and never exposes the provider snapshot.\n- Authority: snapshot identities are non-authorizing correlation values. Payloads carry no authority bearer, secret, connection, raw record, content-object identity, path, event, model prompt, runtime coordinate, cursor, or provider override.\n- Failure and durability: absence, exception, timeout, capacity exhaustion, malformed output, identity or revision drift, replay divergence, expiry, authority-corpus drift, or route drift yields one sanitized unavailable projection without partial ranking or v1 fallback. Provider state is bounded, memory-only, disposable, and released by close or expiry."
+        },
+        "request_schema": {
+          "schema_id": "spatial.semantic_record_neighborhood.rank.request.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_id": {
+                "type": "string",
+                "const": "spatial.semantic_record_neighborhood.rank.request.v2"
+              },
+              "schema_version": { "type": "integer", "const": 2 },
+              "operation": {
+                "type": "string",
+                "enum": ["open", "append_focus", "rank", "close"]
+              },
+              "snapshot_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "focus_session_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "provider_snapshot_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "snapshot_generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "batch_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "focus_items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "source_message_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "text": { "type": "string", "minLength": 1, "maxLength": 32768 }
+                  },
+                  "required": ["source_message_id", "text"],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 16
+              },
+              "final": { "type": "boolean" },
+              "max_results": { "type": "integer", "minimum": 1, "maximum": 256 },
+              "record_items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "record_type_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "record_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    "text": { "type": "string", "minLength": 1, "maxLength": 2048 }
+                  },
+                  "required": ["record_type_id", "record_id", "revision", "text"],
+                  "additionalProperties": false
+                },
+                "maxItems": 256
+              }
+            },
+            "required": ["schema_id", "schema_version", "operation", "snapshot_id"],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "spatial.semantic_record_neighborhood.rank.response.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_id": {
+                "type": "string",
+                "const": "spatial.semantic_record_neighborhood.rank.response.v2"
+              },
+              "schema_version": { "type": "integer", "const": 2 },
+              "operation": {
+                "type": "string",
+                "enum": ["open", "append_focus", "rank", "close"]
+              },
+              "snapshot_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "provider_snapshot_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "snapshot_generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "batch_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "final": { "type": "boolean" },
+              "complete": { "type": "boolean", "const": true },
+              "neighbors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "rank": { "type": "integer", "minimum": 1, "maximum": 256 },
+                    "source_message_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "target_record_type_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "target_record_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "target_revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    "score_micros": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000000
+                    }
+                  },
+                  "required": [
+                    "rank",
+                    "source_message_id",
+                    "target_record_type_id",
+                    "target_record_id",
+                    "target_revision",
+                    "score_micros"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 256
+              },
+              "closed": { "type": "boolean", "const": true }
+            },
+            "required": [
+              "schema_id",
+              "schema_version",
+              "operation",
+              "snapshot_id",
+              "provider_snapshot_id",
+              "snapshot_generation"
             ],
             "additionalProperties": false
           }

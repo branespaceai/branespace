@@ -11,6 +11,12 @@ for plugin-authored application records, with local mode remaining the default,
 no local mirror or synchronization, and exact connection, egress, mutation,
 idempotency, revision, and uncertain-effect boundaries.
 
+Amended by ADR-155 on 2026-08-31. The no-mirror and no-search-index boundary
+remains exact. A v2 spatial-record query may retain only bounded
+operation-scoped in-memory provider features and a validated process-local
+public ranking while its cursor pins the exact composite authority watermark;
+it creates no durable local copy of a remote record or provider cursor.
+
 Amends: ADR-004, ADR-013, ADR-064, ADR-074, ADR-150, ADR-151, ADR-153
 
 Builds on ADR-005, ADR-007, ADR-008, ADR-010, ADR-012, ADR-016,

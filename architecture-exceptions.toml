@@ -139,17 +139,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.interaction.test.ts"
-ceiling = 7095
-owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148"
-reason = "Keep session lifecycle, archive and deletion, stream reconciliation, exact profile and model authority, artifact custody, native tools, uncertain mutations, provider failures, semantic invalidation, and navigation in one interaction matrix pending fixture extraction."
+ceiling = 7332
+owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
+reason = "Keep session lifecycle, archive and deletion, stream reconciliation, exact profile and model authority, artifact custody, native tools, uncertain mutations, provider failures, whole-conversation semantic cursor invalidation, and navigation in one interaction matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.ts"
-ceiling = 4862
-owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148"
-reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and semantic projection together pending a state-machine-preserving extraction."
+ceiling = 5039
+owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
+reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -258,10 +258,26 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
+path = "branespace/app/services/spatial_semantic_neighborhoods/queries_v2.py"
+ceiling = 1702
+owner = "ADR-140/ADR-155"
+reason = "Keep whole-conversation focus-page and candidate-identity validation, exact provider and release fencing, bounded streaming, snapshot cursor custody, ranked page validation, and projection enrichment together while the additive v2 semantic query stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
 path = "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider.py"
 ceiling = 1104
 owner = "ADR-130"
 reason = "Retain the exact provenance-bound, test-only interoperability snapshot at the immutable external provider file boundary; splitting this Core copy would make it cease to mirror the independently released provider artifact."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "tests/fixtures/plugin_catalog/spatial.local_lexical/local_lexical_provider.py"
+ceiling = 1385
+owner = "ADR-140/ADR-151/ADR-155"
+reason = "Retain the exact provenance-bound message and domain-record v1/v2 interoperability snapshot, including bounded whole-conversation topic retention and ranked cursor-page production, at the immutable external provider boundary; splitting this Core copy would make it cease to mirror the independently released provider artifact."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -291,9 +307,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/spatial/test_spatial_semantic_neighborhood_adversarial.py"
-ceiling = 2023
-owner = "ADR-140"
-reason = "Keep the closed spatial contract, lexical provider, canonical candidate, authority and runtime, HTTP and CLI, drift, bounds, and failure adversarial matrix together pending layer-specific conformance extraction."
+ceiling = 2172
+owner = "ADR-140/ADR-151/ADR-155"
+reason = "Keep the closed v1 and v2 spatial contracts, lexical message and record providers, whole-conversation focus streaming, authority and runtime fencing, HTTP and CLI, drift, bounds, and failure adversarial matrix together pending layer-specific conformance extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -331,23 +347,23 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.interaction.test.ts"
-ceiling = 2471
-owner = "ADR-140/ADR-151/ADR-152/ADR-153"
-reason = "Keep focus and target filtering, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader navigation, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
+ceiling = 2925
+owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
+reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.ts"
-ceiling = 3278
-owner = "ADR-140/ADR-151/ADR-152/ADR-153"
-reason = "Keep disposable spatial validation, media and record presentations, installed-view navigation, reader fallback, semantic navigation, WebGL handoff, focus, layout, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
+ceiling = 3824
+owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
+reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, focus, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.test.ts"
-ceiling = 1286
+ceiling = 1386
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep bounded particle layout, media and record presentation, collision, freshness, picking, reduced-motion, and disposal conformance beside its renderer component pending fixture extraction."
 review_by = 2026-10-31
@@ -355,7 +371,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.ts"
-ceiling = 1738
+ceiling = 1807
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep bounded satellites, media and record previews, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
 review_by = 2026-10-31
@@ -522,6 +538,14 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
+path = "branespace/app/services/spatial_semantic_record_neighborhoods/queries_v2.py"
+ceiling = 1833
+owner = "ADR-151/ADR-154/ADR-155"
+reason = "Keep whole-conversation record-focus and candidate-identity validation, eligible-provider snapshotting, exact contract and release fencing, bounded candidate streaming, cursor custody, ranked page validation, and presentation enrichment together while the additive v2 record query stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
 path = "branespace/data_layer/sqlite/agent_run_delegations/inspection.py"
 ceiling = 1103
 owner = "ADR-105/ADR-123"
@@ -635,9 +659,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/rendering.ts"
-ceiling = 1735
-owner = "ADR-134/ADR-144/ADR-145/ADR-147/ADR-148"
-reason = "Keep bounded transcript, Markdown, artifact and file preview, native-tool activity, output custody, context controls, and safe DOM rendering in one presentation module pending cohesive renderer extraction."
+ceiling = 1775
+owner = "ADR-134/ADR-140/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
+reason = "Keep bounded transcript, Markdown, artifact and file preview, native-tool activity, output custody, context controls, exact ranked semantic-lineage item selection, and safe DOM rendering in one presentation module pending cohesive renderer extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -651,15 +675,15 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatial.css"
-ceiling = 1163
-owner = "ADR-140/ADR-151/ADR-152/ADR-153"
-reason = "Keep semantic particles, media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift."
+ceiling = 1216
+owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
+reason = "Keep semantic particles, paged two-column reader masonry, aspect-preserving media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/styles/workspace.css"
-ceiling = 1113
+ceiling = 1119
 owner = "ADR-126/ADR-134/ADR-140/ADR-153"
 reason = "Keep trusted Shell workspace, tab overflow, conversation and semantic split layout, installed-view framing, responsive behavior, and theme rules together until the workspace cascade stabilizes."
 review_by = 2026-10-31

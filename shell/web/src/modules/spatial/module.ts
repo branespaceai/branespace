@@ -12,8 +12,12 @@ import {
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
+  SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
+  SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
+  SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
+  SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
   type AgenticSpatialSurfaceV2,
   type SpatialSemanticMedia,
   type SpatialSemanticItem,
@@ -22,6 +26,7 @@ import {
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticRecordNeighborhood,
+  type SpatialSemanticRecordNeighborhoodV2,
   type SpatialSemanticRecordNode,
   type SpatialSemanticRecordOperations,
 } from "../../contracts/spatial";
@@ -56,8 +61,8 @@ const MAX_TITLE_LENGTH = 160;
 const MAX_NEIGHBOR_TITLE_LENGTH = 256;
 const MAX_SUMMARY_LENGTH = 280;
 const MAX_NEIGHBORHOOD_FOCUS_NODES = 16;
-const MAX_NEIGHBORHOOD_NODES = 40;
-const MAX_NEIGHBORHOOD_EDGES = 24;
+const MAX_NEIGHBORHOOD_NODES = 512;
+const MAX_NEIGHBORHOOD_EDGES = 256;
 const MAX_DOMAIN_RECORD_NEIGHBORS = 24;
 const DOMAIN_RECORD_QUERY_DEADLINE_MS = 8_500;
 const MAX_SPATIAL_MEDIA_ITEMS = 24;
@@ -67,12 +72,12 @@ const MAX_SPATIAL_MEDIA_PIXELS = 33_554_432;
 const MAX_SPATIAL_THUMBNAIL_EDGE_PX = 512;
 const SPATIAL_MEDIA_DECODE_DEADLINE_MS = 5_000;
 const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
-const READER_MASONRY_COLUMN_MIN_PX = 185;
-const READER_MASONRY_COLUMN_GAP_PX = 14;
+const READER_MASONRY_COLUMN_MIN_PX = 240;
+const READER_MASONRY_COLUMN_GAP_PX = 16;
 const READER_MASONRY_ROW_PX = 4;
-const READER_MASONRY_ROW_GAP_PX = 4;
-const READER_MASONRY_PADDING_PX = 18;
-const READER_MASONRY_CARD_MIN_HEIGHT_PX = 120;
+const READER_MASONRY_ROW_GAP_PX = 8;
+const READER_MASONRY_PADDING_PX = 20;
+const READER_MASONRY_CARD_MIN_HEIGHT_PX = 160;
 const READER_MASONRY_FOOTER_MIN_HEIGHT_PX = 44;
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
@@ -96,9 +101,9 @@ interface ReaderSemanticCandidate {
   readonly rank: number;
   readonly streamOrder: number;
   readonly edge: { readonly score: number };
-  readonly item: SpatialSemanticItem;
+  readonly item?: SpatialSemanticItem;
   readonly card: HTMLButtonElement;
-  readonly anchorRect: DOMRect;
+  readonly anchorRect?: DOMRect;
 }
 
 interface SpatialMediaTarget {
@@ -282,6 +287,7 @@ class SpatialFallbackController implements Disposable {
   #readerVisibleHighWater = 0;
   #readerRevealBatchSize = 1;
   #readerGridProjectionKey: string | undefined;
+  #readerLoadingMore = false;
 
   constructor(
     readonly container: HTMLElement,
@@ -452,6 +458,10 @@ class SpatialFallbackController implements Disposable {
       if (this.#readerSemanticMore.getAttribute("aria-disabled") === "true") {
         return;
       }
+      if (this.#readerSemanticMore.dataset.action === "load") {
+        void this.loadMoreReaderSemantics();
+        return;
+      }
       this.#readerVisibleHighWater += this.#readerRevealBatchSize;
       this.scheduleLayout();
     }, { signal });
@@ -553,15 +563,6 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     const previousFreshness = this.#neighborhoodFreshness;
-    let items: readonly SpatialSemanticItem[];
-    try {
-      items = validateItems(this.surface.getItems());
-      this.#itemProjectionAvailable = true;
-    } catch {
-      items = [];
-      this.#itemProjectionAvailable = false;
-    }
-    this.#items = items;
     try {
       this.#neighborhood = validateNeighborhood(
         this.surface.getSemanticNeighborhood(),
@@ -576,6 +577,26 @@ class SpatialFallbackController implements Disposable {
       this.#neighborhoodFreshness = "unavailable";
       this.#neighborhoodProjectionAvailable = false;
     }
+    let items: readonly SpatialSemanticItem[];
+    try {
+      items = validateItems(
+        this.surface.getItems(
+          semanticLineageSourceBraneIds(
+            this.#neighborhoodFreshness === "current"
+              ? this.#neighborhood
+              : null,
+            this.#domainRecordFreshness === "current"
+              ? this.#domainRecordNeighborhood
+              : null,
+          ),
+        ),
+      );
+      this.#itemProjectionAvailable = true;
+    } catch {
+      items = [];
+      this.#itemProjectionAvailable = false;
+    }
+    this.#items = items;
     this.#root.dataset.semanticProjectionState =
       this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable
         ? this.#neighborhoodFreshness
@@ -630,11 +651,6 @@ class SpatialFallbackController implements Disposable {
 
   private rebuildSatelliteIndex(): void {
     this.#satelliteById.clear();
-    const primaryBraneIds = new Set(
-      this.#items
-        .map((item) => item.braneId)
-        .filter((braneId): braneId is string => braneId !== undefined),
-    );
     const neighborhood = this.#neighborhood;
     if (neighborhood === null) {
       return;
@@ -643,11 +659,8 @@ class SpatialFallbackController implements Disposable {
       neighborhood.nodes.map((node) => [node.braneId, node]),
     );
     for (const edge of neighborhood.edges) {
-      if (!primaryBraneIds.has(edge.sourceBraneId)) {
-        continue;
-      }
       const target = nodeById.get(edge.targetBraneId);
-      if (target !== undefined && !primaryBraneIds.has(target.braneId)) {
+      if (target !== undefined && !target.isFocus) {
         this.#satelliteById.set(target.braneId, target);
       }
     }
@@ -978,10 +991,12 @@ class SpatialFallbackController implements Disposable {
 
   private refreshDomainRecordProjection(): void {
     const operations = this.options.semanticRecords?.();
+    const query = operations?.queryPagedSpatialSemanticRecordNeighborhood;
     const focus = this.surface.getSemanticFocus?.();
     const catalog = this.#domainRecordHost?.catalog();
     if (
       operations === undefined ||
+      typeof query !== "function" ||
       focus === undefined ||
       catalog === undefined ||
       this.#disposed
@@ -1010,9 +1025,9 @@ class SpatialFallbackController implements Disposable {
       () => request.abort(),
       DOMAIN_RECORD_QUERY_DEADLINE_MS,
     );
-    void operations.querySpatialSemanticRecordNeighborhood({
+    void query({
       focusSessionId: focus.sessionId,
-      maxNeighbors: MAX_DOMAIN_RECORD_NEIGHBORS,
+      pageSize: MAX_DOMAIN_RECORD_NEIGHBORS,
       signal: request.signal,
     }).then((projection) => {
       if (
@@ -1048,14 +1063,8 @@ class SpatialFallbackController implements Disposable {
     const neighborhood = this.#domainRecordNeighborhood;
     const host = this.#domainRecordHost;
     if (neighborhood === null || host === undefined) return;
-    const primaryBraneIds = new Set(
-      this.#items
-        .map((item) => item.braneId)
-        .filter((braneId): braneId is string => braneId !== undefined),
-    );
     const related = new Set(
       neighborhood.edges
-        .filter((edge) => primaryBraneIds.has(edge.sourceBraneId))
         .map((edge) => domainRecordTargetIdentity(
           edge.targetRecordTypeId,
           edge.targetRecordId,
@@ -1547,9 +1556,9 @@ class SpatialFallbackController implements Disposable {
     // Retain an invalidated projection only in the explicitly stale Related
     // list. Semantic particles are eligible presentation targets only while
     // the exact Core projection is current.
-    const satellites: SpatialRendererSatellite[] = [];
+    const satelliteCandidates: SpatialRendererSatellite[] = [];
     if (this.#neighborhoodFreshness === "current") {
-      satellites.push(...[...this.#satelliteById.values()].map((node) => ({
+      satelliteCandidates.push(...[...this.#satelliteById.values()].map((node) => ({
             ...spatialSatelliteMedia(this.mediaForSatellite(node)),
             id: node.braneId,
             type:
@@ -1563,7 +1572,7 @@ class SpatialFallbackController implements Disposable {
           })));
     }
     if (this.#domainRecordFreshness === "current") {
-      satellites.push(...[...this.#domainRecordTargetById.values()].map(
+      satelliteCandidates.push(...[...this.#domainRecordTargetById.values()].map(
         (target) => ({
           id: target.id,
           type: target.typeLabel,
@@ -1617,6 +1626,12 @@ class SpatialFallbackController implements Disposable {
         }
       }
     }
+    const connectedSatelliteIds = new Set(
+      relations.map((relation) => relation.satelliteId),
+    );
+    const satellites = satelliteCandidates.filter((satellite) =>
+      connectedSatelliteIds.has(satellite.id)
+    );
     const projection: SpatialRendererProjection = {
       readerRoot: this.surface.readerRoot,
       composerRoot: this.surface.composerRoot,
@@ -2261,12 +2276,16 @@ class SpatialFallbackController implements Disposable {
         const item = itemByBraneId.get(edge.sourceBraneId);
         const node = this.#satelliteById.get(edge.targetBraneId);
         const card = this.#readerSemanticCardById.get(edge.targetBraneId);
-        if (item === undefined || node === undefined || card === undefined) {
+        if (node === undefined || card === undefined) {
           continue;
         }
-        const anchorRect = item.element.getBoundingClientRect();
+        if (item === undefined && !dedicatedGrid) {
+          continue;
+        }
+        const anchorRect = item?.element.getBoundingClientRect();
         if (
           !dedicatedGrid &&
+          anchorRect !== undefined &&
           !screenRectsOverlapVertically(anchorRect, readerRect)
         ) continue;
         eligibleRelations.push({
@@ -2292,12 +2311,16 @@ class SpatialFallbackController implements Disposable {
         );
         const target = this.#domainRecordTargetById.get(identity);
         const card = this.#readerDomainRecordCardById.get(identity);
-        if (item === undefined || target === undefined || card === undefined) {
+        if (target === undefined || card === undefined) {
           continue;
         }
-        const anchorRect = item.element.getBoundingClientRect();
+        if (item === undefined && !dedicatedGrid) {
+          continue;
+        }
+        const anchorRect = item?.element.getBoundingClientRect();
         if (
           !dedicatedGrid &&
+          anchorRect !== undefined &&
           !screenRectsOverlapVertically(anchorRect, readerRect)
         ) continue;
         eligibleRelations.push({
@@ -2352,6 +2375,7 @@ class SpatialFallbackController implements Disposable {
       const candidate = candidates[0];
       if (candidate === undefined) continue;
       const { item, anchorRect } = candidate;
+      if (item === undefined || anchorRect === undefined) continue;
       const visibleTop = Math.max(anchorRect.top, readerRect.top);
       const visibleBottom = Math.min(anchorRect.bottom, readerRect.bottom);
       const layout = placeReaderSemanticArtifact({
@@ -2437,12 +2461,14 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     const projectionKey = [
+      this.#neighborhood?.schemaId ?? "",
+      this.#neighborhood?.focusSessionId ?? "",
+      this.#neighborhood?.focusTurnId ?? "",
       this.#neighborhood?.sourceWatermark ?? "",
+      this.#neighborhood?.providerId ?? "",
+      this.#neighborhood?.providerPluginId ?? "",
       this.#domainRecordNeighborhood?.conversationWatermark ?? "",
       this.#domainRecordNeighborhood?.domainRecordCorpusWatermark ?? "",
-      ...candidates.map((candidate) =>
-        `${candidate.rank}:${candidate.anchorId}:${candidate.satelliteId}`
-      ),
     ].join("|");
     if (projectionKey !== this.#readerGridProjectionKey) {
       this.#readerGridProjectionKey = projectionKey;
@@ -2456,9 +2482,12 @@ class SpatialFallbackController implements Disposable {
     );
     const columnCount = Math.max(
       1,
-      Math.floor(
-        (contentWidth + READER_MASONRY_COLUMN_GAP_PX) /
-          (READER_MASONRY_COLUMN_MIN_PX + READER_MASONRY_COLUMN_GAP_PX),
+      Math.min(
+        2,
+        Math.floor(
+          (contentWidth + READER_MASONRY_COLUMN_GAP_PX) /
+            (READER_MASONRY_COLUMN_MIN_PX + READER_MASONRY_COLUMN_GAP_PX),
+        ),
       ),
     );
     this.#readerSemanticLayer.style.gridTemplateColumns =
@@ -2586,30 +2615,190 @@ class SpatialFallbackController implements Disposable {
     this.#readerSemanticFooter.style.gridRow =
       `${footerStartRow} / span ${footerRowSpan}`;
     this.#readerSemanticFooter.hidden = false;
+    const hasContinuation = this.hasMessageContinuation() ||
+      this.hasDomainRecordContinuation();
     const countText =
-      `Showing ${visibleCount} of ${candidates.length} loaded related objects`;
+      `Showing ${visibleCount} of ${candidates.length} loaded related objects` +
+      (hasContinuation ? "; more available" : "");
     if (this.#readerSemanticCount.textContent !== countText) {
       this.#readerSemanticCount.textContent = countText;
     }
     const allRevealed = visibleCount >= candidates.length;
+    const action = !allRevealed
+      ? "reveal"
+      : hasContinuation
+        ? "load"
+        : "none";
     this.#readerSemanticMore.hidden = false;
-    this.#readerSemanticMore.textContent = allRevealed
-      ? "All related objects shown"
-      : "Show more related objects";
+    this.#readerSemanticMore.dataset.action = action;
+    this.#readerSemanticMore.textContent = this.#readerLoadingMore
+      ? "Loading more related objects…"
+      : action === "reveal"
+        ? "Show more related objects"
+        : action === "load"
+          ? "Load more related objects"
+          : "All loaded related objects shown";
     this.#readerSemanticMore.setAttribute(
       "aria-disabled",
-      allRevealed ? "true" : "false",
+      action === "none" || this.#readerLoadingMore ? "true" : "false",
+    );
+    this.#readerSemanticMore.setAttribute(
+      "aria-busy",
+      String(this.#readerLoadingMore),
     );
     setUiTooltip(
       this.#readerSemanticMore,
-      allRevealed
-        ? "All loaded related objects are shown"
-        : "Show more related objects from the loaded results",
+      this.#readerLoadingMore
+        ? "Loading the next exact ranked page from Core"
+        : action === "reveal"
+          ? "Show more related objects from the loaded results"
+          : action === "load"
+            ? "Load the next exact ranked page from Core"
+            : this.readerCandidateSnapshotWasTruncated()
+              ? "All ranked objects from the bounded candidate snapshot are shown"
+              : "All loaded related objects are shown",
     );
   }
 
   private layoutReaderSatellites(): void {
     this.layoutReaderSemanticFallback();
+  }
+
+  private async loadMoreReaderSemantics(): Promise<void> {
+    if (this.#readerLoadingMore) return;
+    const loadMessages = this.hasMessageContinuation();
+    const loadRecords = this.hasDomainRecordContinuation();
+    if (!loadMessages && !loadRecords) return;
+    this.#readerLoadingMore = true;
+    this.scheduleLayout();
+    try {
+      const loads: Array<Promise<boolean>> = [];
+      if (loadMessages) {
+        loads.push(
+          Promise.resolve().then(() =>
+            this.surface.loadMoreSemanticNeighborhood!()
+          ),
+        );
+      }
+      if (loadRecords) {
+        loads.push(this.loadMoreDomainRecordNeighborhood());
+      }
+      const outcomes = await Promise.allSettled(loads);
+      const loaded = outcomes.some(
+        (outcome) => outcome.status === "fulfilled" && outcome.value,
+      );
+      if (!this.#disposed) {
+        this.announce(
+          loaded
+            ? "More related objects loaded."
+            : "More related objects could not be loaded from the current snapshot.",
+        );
+      }
+    } catch {
+      if (!this.#disposed) {
+        this.announce(
+          "More related objects could not be loaded from the current snapshot.",
+        );
+      }
+    } finally {
+      this.#readerLoadingMore = false;
+      if (!this.#disposed) this.scheduleLayout();
+    }
+  }
+
+  private hasMessageContinuation(): boolean {
+    return (
+      this.#neighborhood?.schemaId ===
+        SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID &&
+      this.#neighborhood.nextCursor !== null &&
+      this.#neighborhoodFreshness === "current" &&
+      typeof this.surface.loadMoreSemanticNeighborhood === "function"
+    );
+  }
+
+  private hasDomainRecordContinuation(): boolean {
+    return (
+      this.#domainRecordNeighborhood?.schemaId ===
+        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID &&
+      this.#domainRecordNeighborhood.nextCursor !== null &&
+      this.#domainRecordFreshness === "current" &&
+      typeof this.options.semanticRecords?.()
+          ?.queryPagedSpatialSemanticRecordNeighborhood === "function"
+    );
+  }
+
+  private readerCandidateSnapshotWasTruncated(): boolean {
+    const messageTruncated =
+      this.#neighborhood?.schemaId ===
+        SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID &&
+      this.#neighborhood.candidateSnapshotTruncated;
+    const recordTruncated =
+      this.#domainRecordNeighborhood?.schemaId ===
+        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID &&
+      this.#domainRecordNeighborhood.candidateSnapshotTruncated;
+    return messageTruncated || recordTruncated;
+  }
+
+  private async loadMoreDomainRecordNeighborhood(): Promise<boolean> {
+    const operations = this.options.semanticRecords?.();
+    const query = operations?.queryPagedSpatialSemanticRecordNeighborhood;
+    const current = this.#domainRecordNeighborhood;
+    if (
+      typeof query !== "function" ||
+      current?.schemaId !==
+        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID ||
+      current.nextCursor === null ||
+      this.#domainRecordFreshness !== "current" ||
+      this.#domainRecordRequest !== undefined ||
+      this.#disposed
+    ) {
+      return false;
+    }
+    const cursor = current.nextCursor;
+    const sequence = this.#domainRecordQuerySequence;
+    const request = new AbortController();
+    this.#domainRecordRequest = request;
+    const timeout = window.setTimeout(
+      () => request.abort(),
+      DOMAIN_RECORD_QUERY_DEADLINE_MS,
+    );
+    const isCurrent = () =>
+      sequence === this.#domainRecordQuerySequence &&
+      this.#domainRecordNeighborhood === current &&
+      this.#domainRecordFreshness === "current" &&
+      operations === this.options.semanticRecords?.() &&
+      !this.#disposed;
+    try {
+      const page = await query({
+        focusSessionId: current.focusSessionId,
+        ...(current.focusTurnId === null
+          ? {}
+          : { focusTurnId: current.focusTurnId }),
+        cursor,
+        signal: request.signal,
+      });
+      if (!isCurrent() || request.signal.aborted) return false;
+      this.#domainRecordNeighborhood = mergeDomainRecordNeighborhoodPages(
+        current,
+        page,
+      );
+      this.refresh();
+      return true;
+    } catch {
+      if (isCurrent()) {
+        this.#domainRecordNeighborhood = discardDomainRecordContinuation(
+          current,
+        );
+        this.#domainRecordFreshness = "degraded";
+        this.refresh();
+      }
+      return false;
+    } finally {
+      window.clearTimeout(timeout);
+      if (this.#domainRecordRequest === request) {
+        this.#domainRecordRequest = undefined;
+      }
+    }
   }
 
   private layoutFullSpatial(): void {
@@ -3075,6 +3264,116 @@ function domainRecordTargetIdentity(
   return `domain-record:${recordTypeId}:${recordId}:${revision}`;
 }
 
+function discardDomainRecordContinuation(
+  projection: SpatialSemanticRecordNeighborhoodV2,
+): SpatialSemanticRecordNeighborhoodV2 {
+  return projection.nextCursor === null
+    ? projection
+    : { ...projection, nextCursor: null };
+}
+
+function mergeDomainRecordNeighborhoodPages(
+  current: SpatialSemanticRecordNeighborhoodV2,
+  incoming: SpatialSemanticRecordNeighborhoodV2,
+): SpatialSemanticRecordNeighborhoodV2 {
+  if (
+    current.nextCursor === null ||
+    current.state !== "ready" ||
+    incoming.state !== "ready" ||
+    incoming.focusSessionId !== current.focusSessionId ||
+    incoming.focusTurnId !== current.focusTurnId ||
+    incoming.conversationWatermark !== current.conversationWatermark ||
+    incoming.domainRecordCorpusWatermark !==
+      current.domainRecordCorpusWatermark ||
+    incoming.providerId !== SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID ||
+    incoming.providerId !== current.providerId ||
+    incoming.providerPluginId !== current.providerPluginId ||
+    incoming.providerCapabilityName !== current.providerCapabilityName ||
+    incoming.candidateSnapshotTruncated !==
+      current.candidateSnapshotTruncated ||
+    current.edges.length === 0 ||
+    incoming.edges.length === 0 ||
+    incoming.edges[0]?.rank !== current.edges.at(-1)!.rank + 1 ||
+    current.edges.length + incoming.edges.length > 256 ||
+    (incoming.nextCursor !== null &&
+      incoming.nextCursor === current.nextCursor)
+  ) {
+    throw new TypeError("Semantic record continuation page is inconsistent.");
+  }
+
+  const records = [...current.records];
+  const recordKeys = new Set(current.records.map(domainRecordNodeKey));
+  for (const record of incoming.records) {
+    const key = domainRecordNodeKey(record);
+    if (recordKeys.has(key)) {
+      throw new TypeError("Semantic record continuation target is duplicated.");
+    }
+    recordKeys.add(key);
+    records.push(record);
+  }
+
+  const edgeTargets = new Set(current.edges.map(domainRecordEdgeTargetKey));
+  for (const edge of incoming.edges) {
+    const key = domainRecordEdgeTargetKey(edge);
+    if (edgeTargets.has(key)) {
+      throw new TypeError("Semantic record continuation edge is duplicated.");
+    }
+    edgeTargets.add(key);
+  }
+
+  return {
+    ...current,
+    nextCursor: incoming.nextCursor,
+    records,
+    edges: [...current.edges, ...incoming.edges],
+  };
+}
+
+function domainRecordNodeKey(node: SpatialSemanticRecordNode): string {
+  return `${node.recordTypeId}\0${node.recordId}\0${node.revision}`;
+}
+
+function domainRecordEdgeTargetKey(
+  edge: SpatialSemanticRecordNeighborhood["edges"][number],
+): string {
+  return `${edge.targetRecordTypeId}\0${edge.targetRecordId}\0${edge.targetRevision}`;
+}
+
+/**
+ * Preserves provider-owned rank while asking Agentic for only the exact
+ * rendered messages needed as semantic lineage anchors. Message and record
+ * scores are not comparable, so equal rank ordinals are interleaved by lane.
+ * The ordinary reader/full-spatial primary bound remains unchanged.
+ */
+function semanticLineageSourceBraneIds(
+  messageNeighborhood: SpatialSemanticNeighborhood | null,
+  recordNeighborhood: SpatialSemanticRecordNeighborhood | null,
+): readonly string[] {
+  const candidates = [
+    ...(messageNeighborhood?.edges ?? []).map((edge) => ({
+      sourceBraneId: edge.sourceBraneId,
+      rank: edge.rank,
+      streamOrder: 0,
+    })),
+    ...(recordNeighborhood?.edges ?? []).map((edge) => ({
+      sourceBraneId: edge.sourceBraneId,
+      rank: edge.rank,
+      streamOrder: 1,
+    })),
+  ].sort(
+    (left, right) =>
+      left.rank - right.rank ||
+      left.streamOrder - right.streamOrder ||
+      left.sourceBraneId.localeCompare(right.sourceBraneId),
+  );
+  const sourceBraneIds = new Set<string>();
+  for (const candidate of candidates) {
+    sourceBraneIds.add(candidate.sourceBraneId);
+    if (sourceBraneIds.size >= MAX_SPATIAL_ITEMS) break;
+  }
+  return [...sourceBraneIds];
+}
+
 function validateItems(value: readonly SpatialSemanticItem[]): readonly SpatialSemanticItem[] {
   if (!Array.isArray(value) || value.length > MAX_SPATIAL_ITEMS) {
     throw new TypeError("Spatial semantic item collection is invalid.");
@@ -3128,25 +3427,36 @@ function validateNeighborhood(
   if (value === null) {
     return null;
   }
+  if (value === undefined || typeof value !== "object") {
+    throw new TypeError("Spatial semantic neighborhood is invalid.");
+  }
+  const v1 = value.schemaId === SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID;
+  const v2 = value.schemaId === SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID;
   if (
-    value === undefined ||
-    typeof value !== "object" ||
-    value.schemaId !== SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID ||
+    (!v1 && !v2) ||
     (value.state !== "ready" && value.state !== "empty") ||
     !boundedString(value.focusSessionId, 1, MAX_IDENTITY_LENGTH) ||
     (value.focusTurnId !== null &&
       !boundedString(value.focusTurnId, 1, MAX_IDENTITY_LENGTH)) ||
     !Number.isSafeInteger(value.sourceWatermark) ||
     value.sourceWatermark < 0 ||
-    value.providerId !== SPATIAL_LOCAL_LEXICAL_PROVIDER_ID ||
+    (v1
+      ? value.providerId !== SPATIAL_LOCAL_LEXICAL_PROVIDER_ID ||
+        typeof value.truncated !== "boolean"
+      : value.providerId !== SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID ||
+        value.conversationWatermark !== value.sourceWatermark ||
+        !Number.isSafeInteger(value.conversationWatermark) ||
+        value.conversationWatermark < 0 ||
+        typeof value.candidateSnapshotTruncated !== "boolean" ||
+        (value.nextCursor !== null &&
+          !boundedString(value.nextCursor, 1, 160))) ||
     value.providerPluginId !== SPATIAL_LOCAL_LEXICAL_PLUGIN_ID ||
     value.providerCapabilityName !==
       SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY ||
-    typeof value.truncated !== "boolean" ||
     !Array.isArray(value.nodes) ||
-    value.nodes.length > MAX_NEIGHBORHOOD_NODES ||
+    value.nodes.length > (v1 ? 40 : MAX_NEIGHBORHOOD_NODES) ||
     !Array.isArray(value.edges) ||
-    value.edges.length > MAX_NEIGHBORHOOD_EDGES
+    value.edges.length > (v1 ? 24 : MAX_NEIGHBORHOOD_EDGES)
   ) {
     throw new TypeError("Spatial semantic neighborhood is invalid.");
   }
@@ -3193,7 +3503,7 @@ function validateNeighborhood(
       edge.score > 1 ||
       !Number.isSafeInteger(edge.rank) ||
       edge.rank < 1 ||
-      edge.rank > MAX_NEIGHBORHOOD_EDGES ||
+      edge.rank > (v1 ? 24 : MAX_NEIGHBORHOOD_EDGES) ||
       edge.rank !== index + 1 ||
       edgeRanks.has(edge.rank) ||
       edgeKeys.has(edgeKey)
@@ -3217,8 +3527,9 @@ function validateNeighborhood(
   const focusNodes = value.nodes.filter((node) => node.isFocus);
   const targetNodes = value.nodes.filter((node) => !node.isFocus);
   if (
-    focusNodes.length > MAX_NEIGHBORHOOD_FOCUS_NODES ||
-    targetNodes.length > MAX_NEIGHBORHOOD_EDGES
+    focusNodes.length >
+      (v1 ? MAX_NEIGHBORHOOD_FOCUS_NODES : MAX_NEIGHBORHOOD_EDGES) ||
+    targetNodes.length > (v1 ? 24 : MAX_NEIGHBORHOOD_EDGES)
   ) {
     throw new TypeError("Spatial semantic neighborhood node bound is invalid.");
   }

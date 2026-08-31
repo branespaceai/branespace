@@ -114,8 +114,10 @@ import type {
 import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
+  SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
+  SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
   type AgenticSpatialSurfaceV2,
   type SpatialSemanticMedia,
   type SpatialSemanticNeighborhood,
@@ -1386,7 +1388,11 @@ describe("Spatial semantic surface interaction", () => {
     ];
     expect(root?.dataset.readerLayout).toBe("grid");
     expect(layer?.getAttribute("aria-label")).toBe("Semantic neighborhood");
+    expect(layer?.style.gridTemplateColumns).toBe(
+      "repeat(2, minmax(0, 1fr))",
+    );
     expect(cards).toHaveLength(2);
+    expect(cards.map((card) => card.style.gridColumn)).toEqual(["1", "2"]);
     expect(cards.every((card) => card.style.order === "")).toBe(true);
     expect(
       cards.map((card) =>
@@ -1408,6 +1414,17 @@ describe("Spatial semantic surface interaction", () => {
     expect(cards.every((card) => card.dataset.spatialDepthBand === "near"))
       .toBe(true);
 
+    mockRect(field, domRect(0, 0, 500, 720));
+    mockRect(readerRoot, domRect(500, 0, 620, 720));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    expect(root?.dataset.readerLayout).toBe("grid");
+    expect(layer?.style.gridTemplateColumns).toBe(
+      "repeat(1, minmax(0, 1fr))",
+    );
+    expect(cards.map((card) => card.style.gridColumn)).toEqual(["1", "1"]);
+
     mockRect(field, domRect(0, 0, 1120, 720));
     mockRect(readerRoot, domRect(0, 0, 1120, 720));
     mockRect(message, domRect(360, 180, 400, 120));
@@ -1417,6 +1434,78 @@ describe("Spatial semantic surface interaction", () => {
 
     expect(root?.dataset.readerLayout).toBe("ambient");
     expect(cards.every((card) => card.style.order === "")).toBe(true);
+  });
+
+  test("keeps an old whole-conversation topic target visible after a recent acknowledgement", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++frame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const oldTopic = document.createElement("article");
+    const recentAcknowledgement = document.createElement("article");
+    const getItems = vi.fn((requiredSourceBraneIds: readonly string[] = []) => [
+      ...(requiredSourceBraneIds.includes("brane-old-topic")
+        ? [{
+            id: "message-old-topic",
+            braneId: "brane-old-topic",
+            type: "agent.session.message",
+            role: "user" as const,
+            title: "Original topic",
+            summary: "Discuss John von Neumann's work.",
+            element: oldTopic,
+          }]
+        : []),
+      {
+        id: "message-recent-acknowledgement",
+        braneId: "brane-recent-acknowledgement",
+        type: "agent.session.message",
+        role: "assistant" as const,
+        title: "Recent response",
+        summary: "You're welcome.",
+        element: recentAcknowledgement,
+      },
+    ]);
+    const { container, readerRoot, composerRoot } =
+      await mountNeighborhoodSurface(
+        wholeConversationNeighborhoodWithOldSource(),
+        "brane-recent-acknowledgement",
+        undefined,
+        async () => [],
+        false,
+        true,
+        false,
+        false,
+        undefined,
+        getItems,
+      );
+    readerRoot.append(oldTopic, recentAcknowledgement);
+    const field = container.querySelector<HTMLElement>(".spatial-field");
+    if (field === null) throw new Error("Spatial field was not mounted.");
+    mockRect(field, domRect(0, 0, 560, 720));
+    mockRect(readerRoot, domRect(560, 0, 560, 720));
+    mockRect(oldTopic, domRect(650, -900, 380, 120));
+    mockRect(recentAcknowledgement, domRect(650, 180, 380, 120));
+    mockRect(composerRoot, domRect(610, 540, 460, 140));
+
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    expect(getItems).toHaveBeenCalledWith(["brane-old-topic"]);
+    const card = container.querySelector<HTMLElement>(
+      '.spatial-reader-semantic-card[data-spatial-brane-id="brane-related-topic"]',
+    );
+    expect(card?.hidden).toBe(false);
+    expect(card?.dataset.spatialAnchorId).toBe("brane-old-topic");
+    expect(
+      card?.querySelector(".spatial-reader-semantic-card__title")?.textContent,
+    ).toBe("Earlier related discussion");
   });
 
   test("reveals a measured rank-ordered masonry wall one viewport at a time", async () => {
@@ -1472,9 +1561,9 @@ describe("Spatial semantic surface interaction", () => {
     expect(initiallyVisible.length).toBeLessThan(20);
     expect(new Set(initiallyVisible.map((card) => card.style.gridRow)).size)
       .toBeGreaterThan(2);
-    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 16")))
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 14")))
       .toBe(true);
-    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 28")))
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 19")))
       .toBe(true);
 
     const focusedCard = initiallyVisible[0];
@@ -1532,8 +1621,83 @@ describe("Spatial semantic surface interaction", () => {
     }
     expect(more.hidden).toBe(false);
     expect(more.getAttribute("aria-disabled")).toBe("true");
-    expect(more.textContent).toBe("All related objects shown");
+    expect(more.textContent).toBe("All loaded related objects shown");
     expect(document.activeElement).toBe(more);
+  });
+
+  test("loads a continuation only after every currently loaded card is revealed", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++frame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const loadMore = vi.fn(async () => true);
+    const { container, readerRoot, composerRoot, message } =
+      await mountNeighborhoodSurface(
+        pagedNeighborhoodWithRelatedTargets(
+          Array.from({ length: 8 }, (_, index) => `target-${index + 1}`),
+          "cursor-page-2",
+        ),
+        "brane-current",
+        undefined,
+        undefined,
+        false,
+        true,
+        false,
+        false,
+        loadMore,
+      );
+    const field = container.querySelector<HTMLElement>(".spatial-field");
+    if (field === null) throw new Error("Spatial field was not mounted.");
+    mockRect(field, domRect(0, 0, 560, 360));
+    mockRect(readerRoot, domRect(560, 0, 560, 360));
+    mockRect(message, domRect(650, 180, 380, 120));
+    mockRect(composerRoot, domRect(610, 300, 460, 60));
+
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    const more = container.querySelector<HTMLButtonElement>(
+      ".spatial-reader-semantic-more",
+    );
+    const count = container.querySelector<HTMLElement>(
+      ".spatial-reader-semantic-count",
+    );
+    if (more === null) throw new Error("Missing semantic disclosure control.");
+    const initiallyVisible = container.querySelectorAll(
+      ".spatial-reader-semantic-card:not([hidden])",
+    ).length;
+    expect(initiallyVisible).toBeLessThan(8);
+    expect(count?.textContent).toBe(
+      `Showing ${initiallyVisible} of 8 loaded related objects; more available`,
+    );
+    expect(more.textContent).toBe("Show more related objects");
+    expect(more.dataset.action).toBe("reveal");
+    expect(more.getAttribute("aria-disabled")).toBe("false");
+
+    more.click();
+    await flushMicrotasks();
+    expect(loadMore).not.toHaveBeenCalled();
+    for (
+      let reveal = 0;
+      reveal < 8 && more.dataset.action === "reveal";
+      reveal += 1
+    ) {
+      more.click();
+      await flushMicrotasks();
+    }
+    expect(more.textContent).toBe("Load more related objects");
+    expect(more.dataset.action).toBe("load");
+
+    more.click();
+    await flushMicrotasks();
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    expect(more.textContent).toBe("Load more related objects");
   });
 
   test("leaves an empty split field blank without fabricating semantic cards", async () => {
@@ -1857,7 +2021,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(live.textContent).toContain("navigation paused");
   });
 
-  test("withholds a valid target when its exact focus is absent from the current reader", async () => {
+  test("keeps a valid target navigable when its exact lineage is outside the reader primary window", async () => {
     const { container, navigateToTarget } = await mountNeighborhoodSurface(
       validNeighborhood(),
       "brane-version-skew",
@@ -1870,16 +2034,21 @@ describe("Spatial semantic surface interaction", () => {
     expect(
       container.querySelector<HTMLDetailsElement>(".spatial-alternative")
         ?.hidden,
-    ).toBe(true);
+    ).toBe(false);
     expect(container.querySelectorAll(".spatial-alternative__item")).toHaveLength(
-      0,
+      1,
     );
-    expect(
-      container.querySelector(
-        'button[aria-label="Open related session: Related answer"]',
-      ),
-    ).toBeNull();
-    expect(navigateToTarget).not.toHaveBeenCalled();
+    const related = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open related session: Related answer"]',
+    );
+    expect(related).not.toBeNull();
+    related?.click();
+    await flushMicrotasks();
+    expect(navigateToTarget).toHaveBeenCalledWith({
+      sessionId: "session-related",
+      messageBraneId: "brane-related",
+      turnId: "turn-related",
+    });
   });
 
   test.each(malformedNeighborhoods)(
@@ -2300,6 +2469,89 @@ function neighborhoodWithRelatedTargets(
   };
 }
 
+function pagedNeighborhoodWithRelatedTargets(
+  targetIds: readonly string[],
+  nextCursor: string | null,
+): SpatialSemanticNeighborhood {
+  const legacy = neighborhoodWithRelatedTargets(targetIds);
+  if (legacy.schemaId !== SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID) {
+    throw new Error("Expected the v1 neighborhood fixture.");
+  }
+  return {
+    schemaId: SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
+    state: legacy.state,
+    focusSessionId: legacy.focusSessionId,
+    focusTurnId: legacy.focusTurnId,
+    sourceWatermark: legacy.sourceWatermark,
+    conversationWatermark: legacy.sourceWatermark,
+    providerId: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+    providerPluginId: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
+    providerCapabilityName: SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
+    candidateSnapshotTruncated: false,
+    nextCursor,
+    nodes: legacy.nodes,
+    edges: legacy.edges,
+  };
+}
+
+function wholeConversationNeighborhoodWithOldSource(): SpatialSemanticNeighborhood {
+  return {
+    schemaId: SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
+    state: "ready",
+    focusSessionId: "session-current",
+    focusTurnId: null,
+    sourceWatermark: 84,
+    conversationWatermark: 84,
+    providerId: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+    providerPluginId: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
+    providerCapabilityName: SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
+    candidateSnapshotTruncated: false,
+    nextCursor: null,
+    nodes: [
+      {
+        braneId: "brane-old-topic",
+        sessionId: "session-current",
+        turnId: "turn-old-topic",
+        role: "user",
+        title: "Original topic",
+        summary: "Discuss John von Neumann's work.",
+        createdAt: "2026-08-20T10:00:00.000Z",
+        sourceEventSequence: 4,
+        isFocus: true,
+      },
+      {
+        braneId: "brane-recent-acknowledgement",
+        sessionId: "session-current",
+        turnId: "turn-recent-acknowledgement",
+        role: "assistant",
+        title: "Recent response",
+        summary: "You're welcome.",
+        createdAt: "2026-08-24T12:00:00.000Z",
+        sourceEventSequence: 84,
+        isFocus: true,
+      },
+      {
+        braneId: "brane-related-topic",
+        sessionId: "session-related",
+        turnId: "turn-related-topic",
+        role: "assistant",
+        title: "Earlier related discussion",
+        summary: "A prior discussion about John von Neumann.",
+        createdAt: "2026-08-19T11:00:00.000Z",
+        sourceEventSequence: 2,
+        isFocus: false,
+      },
+    ],
+    edges: [{
+      sourceBraneId: "brane-old-topic",
+      targetBraneId: "brane-related-topic",
+      kind: "semantic_similarity",
+      score: 0.94,
+      rank: 1,
+    }],
+  };
+}
+
 async function mountNeighborhoodSurface(
   neighborhood: SpatialSemanticNeighborhood | null,
   primaryBraneId = "brane-current",
@@ -2315,6 +2567,8 @@ async function mountNeighborhoodSurface(
   includePrimaryItem = true,
   failItemProjection = false,
   failNeighborhoodProjection = false,
+  loadMoreSemanticNeighborhood?: AgenticSpatialSurfaceV2["loadMoreSemanticNeighborhood"],
+  getItemsOverride?: AgenticSpatialSurfaceV2["getItems"],
 ): Promise<{
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
@@ -2356,9 +2610,12 @@ async function mountNeighborhoodSurface(
     viewId: "view-current",
     readerRoot,
     composerRoot,
-    getItems: () => {
+    getItems: (requiredSourceBraneIds) => {
       if (failItemProjection) {
         throw new Error("Item projection unavailable.");
+      }
+      if (getItemsOverride !== undefined) {
+        return getItemsOverride(requiredSourceBraneIds);
       }
       return includePrimaryItem
         ? [
@@ -2393,6 +2650,9 @@ async function mountNeighborhoodSurface(
     },
     getSemanticNeighborhoodFreshness: () =>
       failNeighborhoodProjection ? "unavailable" : freshness,
+    ...(loadMoreSemanticNeighborhood === undefined
+      ? {}
+      : { loadMoreSemanticNeighborhood }),
     resolveMessageMedia,
     navigateToTarget,
     subscribe(listener) {

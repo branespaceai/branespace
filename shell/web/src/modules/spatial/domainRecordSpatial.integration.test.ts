@@ -2,8 +2,12 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 const rendererState = vi.hoisted(() => ({
   projections: [] as Array<{
+    readonly primary: readonly { readonly id: string }[];
     readonly satellites?: readonly { readonly id: string }[];
-    readonly relations?: readonly { readonly satelliteId: string }[];
+    readonly relations?: readonly {
+      readonly anchorId: string;
+      readonly satelliteId: string;
+    }[];
   }>,
 }));
 
@@ -54,6 +58,13 @@ describe("generic record spatial projection", () => {
 
   test("projects current catalog-backed records into reader/list/3D and opens the host reader", async () => {
     vi.stubGlobal("matchMedia", vi.fn(() => mediaQuery(false)));
+    let animationFrame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++animationFrame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
     const originalShowModal = Object.getOwnPropertyDescriptor(
       HTMLDialogElement.prototype,
       "showModal",
@@ -66,7 +77,7 @@ describe("generic record spatial projection", () => {
     });
 
     const domainRecords = domainRecordOperations();
-    const semanticRecords = semanticRecordOperations();
+    const semanticRecords = semanticRecordOperations("message-brane-old");
     let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
     const module = createSpatialModule({
       domainRecords: () => domainRecords,
@@ -92,31 +103,101 @@ describe("generic record spatial projection", () => {
 
     const readerRoot = document.createElement("main");
     const composerRoot = document.createElement("form");
+    const oldMessage = document.createElement("article");
     const message = document.createElement("article");
-    readerRoot.append(message);
+    readerRoot.append(oldMessage, message);
     document.body.append(readerRoot, composerRoot);
     let turnId = "turn-1";
+    let resolveOldLineage = true;
     let notifySpatialChange: (() => void) | undefined;
+    const loadMoreMessages = vi.fn(async () => {
+      throw new Error("Message continuation expired.");
+    });
     const surface: AgenticSpatialSurfaceV2 = {
       apiVersion: 2,
       viewId: "view-1",
       readerRoot,
       composerRoot,
-      getItems: () => [{
-        id: "message-1",
-        braneId: "message-brane-1",
-        type: "conversation.message",
-        role: "user",
-        title: "Current question",
-        summary: "Show the related record.",
-        element: message,
-      }],
-      getSemanticNeighborhood: () => null,
-      getSemanticNeighborhoodFreshness: () => "unavailable",
+      getItems: vi.fn((requiredSourceBraneIds: readonly string[] = []) => [
+        ...(resolveOldLineage &&
+            requiredSourceBraneIds.includes("message-brane-old")
+          ? [{
+              id: "message-old",
+              braneId: "message-brane-old",
+              type: "conversation.message",
+              role: "user" as const,
+              title: "Earlier account discussion",
+              summary: "Discuss the account represented by this record.",
+              element: oldMessage,
+            }]
+          : []),
+        {
+          id: "message-1",
+          braneId: "message-brane-1",
+          type: "conversation.message",
+          role: "user" as const,
+          title: "Current question",
+          summary: "Show the related record.",
+          element: message,
+        },
+      ]),
+      getSemanticNeighborhood: () => ({
+        schemaId: "spatial.semantic_neighborhood.v2",
+        state: "ready",
+        focusSessionId: "session-1",
+        focusTurnId: null,
+        sourceWatermark: 2,
+        conversationWatermark: 2,
+        providerId: "ai.branespace.spatial.local_lexical.neighborhood_v2",
+        providerPluginId: "ai.branespace.spatial.local_lexical",
+        providerCapabilityName: "spatial.semantic_neighborhood.rank",
+        candidateSnapshotTruncated: false,
+        nextCursor: "message-page-2",
+        nodes: [{
+          braneId: "message-brane-1",
+          sessionId: "session-1",
+          turnId: "turn-1",
+          role: "user",
+          title: "Current question",
+          summary: "Show the related record.",
+          createdAt: "2026-08-29T10:00:00Z",
+          sourceEventSequence: 1,
+          isFocus: true,
+        }, {
+          braneId: "message-brane-old",
+          sessionId: "session-1",
+          turnId: "turn-old",
+          role: "user",
+          title: "Earlier account discussion",
+          summary: "Discuss the account represented by this record.",
+          createdAt: "2026-08-28T10:00:00Z",
+          sourceEventSequence: 0,
+          isFocus: true,
+        }, {
+          braneId: "message-brane-related",
+          sessionId: "session-2",
+          turnId: "turn-2",
+          role: "assistant",
+          title: "Related response",
+          summary: "Related conversational context.",
+          createdAt: "2026-08-29T10:01:00Z",
+          sourceEventSequence: 2,
+          isFocus: false,
+        }],
+        edges: [{
+          sourceBraneId: "message-brane-old",
+          targetBraneId: "message-brane-related",
+          kind: "semantic_similarity",
+          score: 0.9,
+          rank: 1,
+        }],
+      }),
+      getSemanticNeighborhoodFreshness: () => "current",
       getSemanticFocus: () => ({
         sessionId: "session-1",
         turnId,
       }),
+      loadMoreSemanticNeighborhood: loadMoreMessages,
       resolveMessageMedia: async () => [],
       navigateToTarget: async () => false,
       subscribe: (listener) => {
@@ -136,28 +217,100 @@ describe("generic record spatial projection", () => {
     });
     if (mounted !== undefined) disposables.push(mounted);
 
-    await waitFor(() => semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls.length === 1);
+    await waitFor(() =>
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
+        .length === 1
+    );
     expect(
-      semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls[0]?.[0],
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock
+        .calls[0]?.[0],
     ).toMatchObject({
       focusSessionId: "session-1",
-      maxNeighbors: 24,
+      pageSize: 24,
     });
     expect(
-      semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls[0]?.[0],
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock
+        .calls[0]?.[0],
     ).not.toHaveProperty("focusTurnId");
     turnId = "turn-2";
     notifySpatialChange?.();
-    await waitFor(() => semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls.length === 2);
+    await waitFor(() =>
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
+        .length === 2
+    );
     expect(
-      semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls[1]?.[0],
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock
+        .calls[1]?.[0],
     ).not.toHaveProperty("focusTurnId");
     notifySpatialChange?.();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(
-      semanticRecords.querySpatialSemanticRecordNeighborhood,
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood,
     ).toHaveBeenCalledTimes(2);
     await waitFor(() => container.querySelector(".spatial-reader-domain-record-card") !== null);
+    const field = container.querySelector<HTMLElement>(".spatial-field");
+    if (field === null) throw new Error("Missing spatial field.");
+    field.getBoundingClientRect = () => rect(0, 0, 560, 600);
+    readerRoot.getBoundingClientRect = () => rect(560, 0, 560, 600);
+    message.getBoundingClientRect = () => rect(620, 120, 400, 120);
+    composerRoot.getBoundingClientRect = () => rect(600, 500, 480, 80);
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveOldLineage = false;
+    notifySpatialChange?.();
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        '[data-spatial-brane-id="message-brane-related"]',
+      )?.hidden,
+    ).toBe(false);
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        ".spatial-reader-domain-record-card",
+      )?.hidden,
+    ).toBe(false);
+    const anchorlessProjection = rendererState.projections.at(-1);
+    expect(
+      anchorlessProjection?.satellites?.some((item) =>
+        item.id === "message-brane-related" ||
+        item.id.startsWith("domain-record:")
+      ),
+    ).toBe(false);
+    expect(
+      anchorlessProjection?.relations?.some((item) =>
+        item.satelliteId === "message-brane-related" ||
+        item.satelliteId.startsWith("domain-record:")
+      ),
+    ).toBe(false);
+    resolveOldLineage = true;
+    notifySpatialChange?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const loadMore = container.querySelector<HTMLButtonElement>(
+      ".spatial-reader-semantic-more",
+    );
+    expect(loadMore?.dataset.action).toBe("load");
+    loadMore?.click();
+    await waitFor(() =>
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
+        .length === 3
+    );
+    expect(
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock
+        .calls[2]?.[0],
+    ).toMatchObject({
+      focusSessionId: "session-1",
+      cursor: "record-page-2",
+    });
+    expect(
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock
+        .calls[2]?.[0],
+    ).not.toHaveProperty("pageSize");
+    expect(loadMoreMessages).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      container.querySelectorAll(".spatial-reader-domain-record-card").length ===
+        2
+    );
     const card = container.querySelector<HTMLButtonElement>(
       ".spatial-reader-domain-record-card",
     );
@@ -170,6 +323,13 @@ describe("generic record spatial projection", () => {
       .toBe(true);
     expect(rendererState.projections.some((projection) =>
       projection.relations?.some((item) => item.satelliteId.startsWith("domain-record:"))))
+      .toBe(true);
+    expect(surface.getItems).toHaveBeenCalledWith(["message-brane-old"]);
+    expect(rendererState.projections.some((projection) =>
+      projection.relations?.some((item) =>
+        item.anchorId === "message-old" &&
+        item.satelliteId.startsWith("domain-record:")
+      )))
       .toBe(true);
 
     card?.click();
@@ -269,41 +429,79 @@ function domainRecordOperations() {
   return operations as typeof operations & DomainRecordOperations;
 }
 
-function semanticRecordOperations() {
+function semanticRecordOperations(sourceBraneId = "message-brane-1") {
+  const first = {
+    schemaId: "spatial.semantic_record_neighborhood.v2" as const,
+    state: "ready" as const,
+    focusSessionId: "session-1",
+    focusTurnId: null,
+    conversationWatermark: 2,
+    domainRecordCorpusWatermark: `sha256:${"2".repeat(64)}`,
+    providerId:
+      "ai.branespace.spatial.local_lexical.semantic_record_v2" as const,
+    providerPluginId: "ai.branespace.spatial.local_lexical" as const,
+    providerCapabilityName:
+      "spatial.semantic_record_neighborhood.rank" as const,
+    candidateSnapshotTruncated: false,
+    nextCursor: "record-page-2",
+    records: [{
+      recordTypeId: "example.record.v1",
+      recordId: RECORD_ID,
+      revision: 2,
+      versionBraneId: "record-version-brane-2",
+      label: "Example record",
+      summary: "Related data",
+      updatedAt: "2026-08-29T10:05:00Z",
+      sourceEventSequence: 2,
+    }],
+    edges: [{
+      sourceBraneId,
+      targetRecordTypeId: "example.record.v1",
+      targetRecordId: RECORD_ID,
+      targetRevision: 2,
+      kind: "semantic_similarity" as const,
+      score: 0.91,
+      rank: 1,
+    }],
+  };
   const operations = {
-    querySpatialSemanticRecordNeighborhood: vi.fn().mockResolvedValue({
-      schemaId: "spatial.semantic_record_neighborhood.v1",
-      state: "ready",
-      focusSessionId: "session-1",
-      focusTurnId: null,
-      conversationWatermark: 2,
-      domainRecordCorpusWatermark: `sha256:${"2".repeat(64)}`,
-      providerId: "ai.example.semantic.default",
-      providerPluginId: "ai.example.semantic",
-      providerCapabilityName: "spatial.semantic_record_neighborhood.rank",
-      truncated: false,
-      records: [{
-        recordTypeId: "example.record.v1",
-        recordId: RECORD_ID,
-        revision: 2,
-        versionBraneId: "record-version-brane-2",
-        label: "Example record",
-        summary: "Related data",
-        updatedAt: "2026-08-29T10:05:00Z",
-        sourceEventSequence: 2,
-      }],
-      edges: [{
-        sourceBraneId: "message-brane-1",
-        targetRecordTypeId: "example.record.v1",
-        targetRecordId: RECORD_ID,
-        targetRevision: 2,
-        kind: "semantic_similarity",
-        score: 0.91,
-        rank: 1,
-      }],
-    }),
+    querySpatialSemanticRecordNeighborhood: vi.fn(),
+    queryPagedSpatialSemanticRecordNeighborhood: vi.fn().mockImplementation(
+      async (options: { readonly cursor?: string }) => options.cursor === undefined
+        ? first
+        : {
+            ...first,
+            nextCursor: null,
+            records: [{
+              ...first.records[0]!,
+              recordId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              versionBraneId: "record-version-brane-3",
+              label: "Second record",
+              sourceEventSequence: 3,
+            }],
+            edges: [{
+              ...first.edges[0]!,
+              targetRecordId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              rank: 2,
+            }],
+          },
+    ),
   };
   return operations as typeof operations & SpatialSemanticRecordOperations;
+}
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  };
 }
 
 function mediaQuery(matches: boolean): MediaQueryList {

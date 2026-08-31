@@ -1,9 +1,85 @@
 import { describe, expect, test, vi } from "vitest";
 
 import type { TrustedRouteClient } from "./trustedRouteClient";
-import { createSpatialSemanticRecordOperations } from "./spatialSemanticRecordClient";
+import {
+  createSpatialSemanticRecordOperations,
+  queryPagedSpatialSemanticRecordNeighborhood,
+} from "./spatialSemanticRecordClient";
 
 describe("trusted semantic-record spatial bridge", () => {
+  test("requests and validates an exact whole-conversation record page", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(
+      pagedProjection(),
+    );
+
+    await expect(queryPagedSpatialSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient,
+      {
+        focusSessionId: "session-1",
+        focusTurnId: "turn-1",
+        pageSize: 24,
+      },
+    )).resolves.toMatchObject({
+      schemaId: "spatial.semantic_record_neighborhood.v2",
+      providerId: "ai.branespace.spatial.local_lexical.semantic_record_v2",
+      candidateSnapshotTruncated: false,
+      nextCursor: "record-page-2",
+      edges: [{ rank: 1 }],
+    });
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/spatial-semantic-record-neighborhoods/paged-query",
+      {
+        body: {
+          focus_session_id: "session-1",
+          focus_turn_id: "turn-1",
+          page_size: 24,
+        },
+        signal: undefined,
+        maxResponseBytes: 262_144,
+      },
+    );
+  });
+
+  test("returns an absolute-rank continuation without interpreting its cursor", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(
+      pagedProjection({ rank: 25, nextCursor: null, focusTurnId: null }),
+    );
+
+    const result = await queryPagedSpatialSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient,
+      { focusSessionId: "session-1", cursor: "record-page-2" },
+    );
+
+    expect(post.mock.calls[0]?.[1].body).toEqual({
+      focus_session_id: "session-1",
+      cursor: "record-page-2",
+    });
+    expect(result.edges[0]?.rank).toBe(25);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  test("rejects drifting v2 provenance and first-page rank", async () => {
+    const wrongProvider = pagedProjection({ focusTurnId: null });
+    wrongProvider.provider_id = "ai.example.semantic.default";
+    await expect(queryPagedSpatialSemanticRecordNeighborhood(
+      {
+        post: vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(
+          wrongProvider,
+        ),
+      } as unknown as TrustedRouteClient,
+      { focusSessionId: "session-1" },
+    )).rejects.toThrow("provider correlation");
+
+    await expect(queryPagedSpatialSemanticRecordNeighborhood(
+      {
+        post: vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(
+          pagedProjection({ rank: 25, focusTurnId: null }),
+        ),
+      } as unknown as TrustedRouteClient,
+      { focusSessionId: "session-1" },
+    )).rejects.toThrow("edge rank");
+  });
+
   test("uses the fixed body-scoped route and parses the closed projection", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(projection());
     const operations = createSpatialSemanticRecordOperations(
@@ -135,5 +211,32 @@ function projection() {
         rank: 1,
       },
     ],
+  };
+}
+
+function pagedProjection(
+  options: {
+    readonly rank?: number;
+    readonly nextCursor?: string | null;
+    readonly focusTurnId?: string | null;
+  } = {},
+) {
+  const value = projection();
+  value.schema_id = "spatial.semantic_record_neighborhood.v2";
+  value.provider_id =
+    "ai.branespace.spatial.local_lexical.semantic_record_v2";
+  value.provider_plugin_id = "ai.branespace.spatial.local_lexical";
+  value.focus_turn_id = options.focusTurnId === undefined
+    ? "turn-1"
+    : options.focusTurnId;
+  value.edges[0]!.rank = options.rank ?? 1;
+  const { truncated: _legacyTruncation, ...base } = value;
+  void _legacyTruncation;
+  return {
+    ...base,
+    candidate_snapshot_truncated: false,
+    next_cursor: options.nextCursor === undefined
+      ? "record-page-2"
+      : options.nextCursor,
   };
 }

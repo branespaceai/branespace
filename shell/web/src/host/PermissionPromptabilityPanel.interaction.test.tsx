@@ -43,6 +43,7 @@ const commands: TrustedCommandOperations = {
   replaceDomainRecord: vi.fn(),
   tombstoneDomainRecord: vi.fn(),
   querySpatialSemanticRecordNeighborhood: vi.fn(),
+  queryPagedSpatialSemanticRecordNeighborhood: vi.fn(),
   listPluginViewTypes: vi.fn(),
   readPluginViewAsset: vi.fn(),
   inspectDefaultConnectionCredential: vi.fn(),

@@ -40,8 +40,8 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         spine = markdown_section(register, "Current Decision Spine")
 
         self.assertRegex(spine, r"ADR-152\s*->\s*ADR-153")
-        self.assertIn("The next eligible number is `155`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `155`", " ".join(legacy_map.split()))
+        self.assertIn("The next eligible number is `156`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `156`", " ".join(legacy_map.split()))
 
     def test_manifest_bridge_and_disposable_instance_are_exact(self) -> None:
         decision = _decision()

@@ -77,11 +77,23 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     SpatialSemanticNeighborhoodRankResponse,
     validate_rank_response_for_request,
 )
+from branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2 import (
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME,
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID,
+)
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_ID,
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+)
+from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2 import (
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID,
 )
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
@@ -490,7 +502,17 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
         }
         self.assertEqual(
             imported_roots,
-            {"__future__", "collections", "re", "unicodedata", "uuid"},
+            {
+                "__future__",
+                "branespace",
+                "collections",
+                "hashlib",
+                "re",
+                "threading",
+                "time",
+                "unicodedata",
+                "uuid",
+            },
         )
         self.assertEqual(
             tuple(inspect.signature(self.runtime.handle_semantic_neighborhood_rank).parameters),
@@ -514,7 +536,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
         self.assertEqual(len(response["neighbors"]), 1)
         self.assertNotIn(sentinel, json.dumps(response, sort_keys=True))
 
-    def test_registration_pins_two_low_risk_contextless_providers_and_exact_contracts(
+    def test_registration_pins_four_low_risk_contextless_providers_and_exact_contracts(
         self,
     ) -> None:
         registration = _RegistrationProbe()
@@ -522,7 +544,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
         self.runtime.register(registration)
 
         self.assertEqual(
-            registration.providers,
+            registration.providers[:2],
             [
                 {
                     "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
@@ -537,6 +559,32 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
                     "handler": self.runtime.handle_semantic_record_neighborhood_rank,
                 },
             ],
+        )
+        self.assertEqual(
+            [
+                {key: value for key, value in provider.items() if key != "handler"}
+                for provider in registration.providers[2:]
+            ],
+            [
+                {
+                    "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID,
+                    "capability_name": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME,
+                    "risk_class": "low",
+                },
+                {
+                    "provider_id": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID
+                    ),
+                    "capability_name": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME
+                    ),
+                    "risk_class": "low",
+                },
+            ],
+        )
+        self.assertEqual(
+            [provider["handler"].__self__._lane for provider in registration.providers[2:]],
+            ["message", "record"],
         )
         self.assertEqual(
             registration.contracts,
@@ -557,6 +605,26 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
                     "contract_id": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_ID),
                     "contract_digest": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_DIGEST),
                 },
+                {
+                    "provider_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID,
+                    "steward_plugin_id": (
+                        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
+                    ),
+                    "contract_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+                    "contract_digest": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
+                },
+                {
+                    "provider_id": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID
+                    ),
+                    "steward_plugin_id": (
+                        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
+                    ),
+                    "contract_id": SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
+                    "contract_digest": (
+                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST
+                    ),
+                },
             ],
         )
 
@@ -568,7 +636,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
 
         self.assertTrue(LOCAL_LEXICAL_RUNTIME_PATH.is_file())
         self.assertTrue(LOCAL_LEXICAL_RUNTIME_PATH.is_relative_to(CONFORMANCE_PLUGIN_SOURCE_ROOT))
-        self.assertEqual(manifest["version"], "0.2.2")
+        self.assertEqual(manifest["version"], "0.3.0")
         self.assertFalse((product_catalog / "spatial.local_lexical").exists())
 
 

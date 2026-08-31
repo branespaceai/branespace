@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.spatial.local_lexical",
   "name": "Local Lexical Spatial Semantics",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "type": "feature",
   "entrypoints": {
     "python": "local_lexical_provider:register"
@@ -19,6 +19,11 @@
             "steward_plugin_id": "ai.branespace.core.spatial_semantics",
             "contract_id": "spatial.semantic_neighborhood.rank.v1",
             "contract_digest": "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.spatial_semantics",
+            "contract_id": "spatial.semantic_neighborhood.rank.v2",
+            "contract_digest": "sha256:4e823db513a5b448a883277000811a49041b2f82337b0a25a91dd9ae062df269"
           }
         ]
       },
@@ -30,6 +35,11 @@
             "steward_plugin_id": "ai.branespace.core.spatial_semantics",
             "contract_id": "spatial.semantic_record_neighborhood.rank.v1",
             "contract_digest": "sha256:6e49fc0ef6f48dc2cefd28743c608392a83eb635366ffbcd9846519f169e3dee"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.spatial_semantics",
+            "contract_id": "spatial.semantic_record_neighborhood.rank.v2",
+            "contract_digest": "sha256:e0ef245c90073760be51fb5bf8dd5437cbbac8cddf48ec95c3598defc075179b"
           }
         ]
       }
@@ -46,6 +56,11 @@
             "steward_plugin_id": "ai.branespace.core.spatial_semantics",
             "contract_id": "spatial.semantic_neighborhood.rank.v1",
             "contract_digest": "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.spatial_semantics",
+            "contract_id": "spatial.semantic_neighborhood.rank.v2",
+            "contract_digest": "sha256:4e823db513a5b448a883277000811a49041b2f82337b0a25a91dd9ae062df269"
           }
         ]
       },
@@ -56,6 +71,11 @@
             "steward_plugin_id": "ai.branespace.core.spatial_semantics",
             "contract_id": "spatial.semantic_record_neighborhood.rank.v1",
             "contract_digest": "sha256:6e49fc0ef6f48dc2cefd28743c608392a83eb635366ffbcd9846519f169e3dee"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.spatial_semantics",
+            "contract_id": "spatial.semantic_record_neighborhood.rank.v2",
+            "contract_digest": "sha256:e0ef245c90073760be51fb5bf8dd5437cbbac8cddf48ec95c3598defc075179b"
           }
         ]
       }

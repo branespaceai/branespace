@@ -155,12 +155,12 @@ ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR
 
 plugin source, registry authority, lifecycle, runtime, and contracts
 ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR-152 -> ADR-153 -> ADR-154
-        -> ADR-117 -> ADR-118 -> ADR-133 -> ADR-140 -> ADR-151
+        -> ADR-117 -> ADR-118 -> ADR-133 -> ADR-140 -> ADR-151 -> ADR-155
                                         -> ADR-146
                               -> ADR-139
                               -> ADR-141
 ADR-007 -> ADR-129 -> ADR-130
-ADR-004 -> ADR-117 -> ADR-118 -> ADR-148
+ADR-004 -> ADR-117 -> ADR-118 -> ADR-148 -> ADR-155
 
 permission and capability execution
 ADR-010 -> ADR-023 -> ADR-028 -> ADR-034 -> ADR-079 -> ADR-138 -> ADR-148
@@ -186,7 +186,7 @@ conversation truth, context, binding, and provenance
 ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105 -> ADR-134 -> ADR-136 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
                                                                -> ADR-137
                                                                -> ADR-139
-                                                               -> ADR-140 -> ADR-143
+                                                               -> ADR-140 -> ADR-143 -> ADR-155
 
 composite providers, durable agent runs, and plugin-owned Memory
 ADR-115 -> ADR-116 -> ADR-121 -> ADR-123 -> ADR-134 -> ADR-136 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
@@ -202,7 +202,7 @@ plugin-owned computer execution
 ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147
 
 plugin-authored domain records, spatial semantics, and inert presentation
-ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153 -> ADR-154
+ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-155
 ```
 
 ADR-148's terminal position in the conversation, native-tool, and artifact
@@ -335,12 +335,13 @@ exact package and four independently reproduced digests without claiming
 provider authority. Its finalized Memory wording preserves engine-owned
 callback order and adds no pre-strategy Recall constraint.
 
-ADR-004 admits only eleven closed, versioned `branespace.plugin_api` leaves as
+ADR-004 admits only thirteen closed, versioned `branespace.plugin_api` leaves as
 exact-object import aliases for external production plugin artifacts: its
 initial model, embedding, and computer leaves; ADR-139's immutable
 provider-failure value; ADR-136's contextual model contract; ADR-148's image
 and Web-search contracts; and ADR-154's remote-domain-record contract and
-narrow provider context. They create no broad SDK, reverse Core dependency,
+narrow provider context; and ADR-155's query-scoped semantic-ranking v2
+contracts. They create no broad SDK, reverse Core dependency,
 compatibility or conformance proof, artifact access, materialization, generic
 connection, database, routing, policy, permission, or authority surface.
 
@@ -534,6 +535,14 @@ declaration, provider, and dual-corpus freshness. The Shell may render generic
 typed targets, but receives no arbitrary brane query, raw record, model context,
 domain branch, mutation authority, or plugin frontend bytes.
 
+ADR-155 adds separate additive v2 message- and record-ranking lanes that
+keyset-stream every eligible completed focus message into query-scoped,
+provider-owned in-memory snapshots, preserve provider-authored diversified
+rank, and page one validated current result snapshot through Core-sealed opaque
+cursors. V1 remains immutable, each existing 256-target candidate universe
+remains bounded, and no durable index, background subscription, cross-lane
+score normalization, remote-record mirror, or browser ranking follows.
+
 ADR-143 adds one explicitly confirmed permanent deletion for an exact archived
 conversation. Core removes that session's active graph projection and retries
 cleanup of only unshared local message-content objects; append-only lifecycle
@@ -673,7 +682,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `155`.
+permanently reserved. The next eligible number is `156`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

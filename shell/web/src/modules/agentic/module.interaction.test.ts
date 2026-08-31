@@ -9,6 +9,7 @@ import type {
   AgenticSpatialSurfaceV2,
   SpatialSemanticNavigationTarget,
   SpatialSemanticNeighborhood,
+  SpatialSemanticNeighborhoodV2,
 } from "../../contracts/spatial";
 import type {
   AgenticHostOperations,
@@ -2856,7 +2857,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(getSessionA).toHaveBeenCalledTimes(1);
     expect(querySessionA.mock.calls[1]?.[0]).toMatchObject({
       focusSessionId: SESSION_ID,
-      maxNeighbors: 24,
+      pageSize: 24,
     });
     expect(querySessionA.mock.calls[1]?.[0]).not.toHaveProperty("focusTurnId");
   });
@@ -2890,9 +2891,98 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => query.mock.calls.length === 1);
     expect(query.mock.calls[0]?.[0]).toMatchObject({
       focusSessionId: SESSION_ID,
-      maxNeighbors: 24,
+      pageSize: 24,
     });
     expect(query.mock.calls[0]?.[0]).not.toHaveProperty("focusTurnId");
+  });
+
+  test("loads and appends the next exact semantic page without reranking it", async () => {
+    const durable = sessionWithTurn(
+      emptySession(),
+      completedSessionTurn(["Find related work."], completedSubmission()),
+    );
+    const query = vi
+      .fn<
+        NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
+      >()
+      .mockResolvedValueOnce(
+        pagedSemanticNeighborhood(SESSION_ID, 1, "a", "cursor-page-2", 0.2),
+      )
+      .mockResolvedValueOnce(
+        pagedSemanticNeighborhood(SESSION_ID, 2, "b", null, 0.99),
+      );
+    const rendered = await renderAgentic({
+      durableSession: durable,
+      querySpatialSemanticNeighborhood: query,
+    });
+    const surface = rendered.getSpatialSurface();
+    await waitFor(
+      () => surface.getSemanticNeighborhoodFreshness() === "current",
+    );
+
+    await expect(surface.loadMoreSemanticNeighborhood?.()).resolves.toBe(true);
+
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[0]?.[0]).toMatchObject({
+      focusSessionId: SESSION_ID,
+      pageSize: 24,
+    });
+    expect(query.mock.calls[1]?.[0]).toMatchObject({
+      focusSessionId: SESSION_ID,
+      cursor: "cursor-page-2",
+    });
+    expect(query.mock.calls[1]?.[0]).not.toHaveProperty("pageSize");
+    const merged = surface.getSemanticNeighborhood();
+    expect(merged?.schemaId).toBe("spatial.semantic_neighborhood.v2");
+    expect(merged?.edges.map((edge) => [edge.rank, edge.score])).toEqual([
+      [1, 0.2],
+      [2, 0.99],
+    ]);
+    expect(merged?.nodes).toHaveLength(3);
+    expect(
+      merged?.schemaId === "spatial.semantic_neighborhood.v2"
+        ? merged.nextCursor
+        : undefined,
+    ).toBeNull();
+    expect(surface.getSemanticNeighborhoodFreshness()).toBe("current");
+  });
+
+  test("degrades and discards continuation authority when a cursor fails", async () => {
+    const durable = sessionWithTurn(
+      emptySession(),
+      completedSessionTurn(["Find related work."], completedSubmission()),
+    );
+    const query = vi
+      .fn<
+        NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
+      >()
+      .mockResolvedValueOnce(
+        pagedSemanticNeighborhood(SESSION_ID, 1, "a", "cursor-page-2", 0.9),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError("semantic cursor expired", "http", 409),
+      );
+    const rendered = await renderAgentic({
+      durableSession: durable,
+      querySpatialSemanticNeighborhood: query,
+    });
+    const surface = rendered.getSpatialSurface();
+    await waitFor(
+      () => surface.getSemanticNeighborhoodFreshness() === "current",
+    );
+
+    await expect(surface.loadMoreSemanticNeighborhood?.()).resolves.toBe(false);
+
+    expect(surface.getSemanticNeighborhoodFreshness()).toBe("degraded");
+    const retained = surface.getSemanticNeighborhood();
+    expect(retained?.edges.map((edge) => edge.rank)).toEqual([1]);
+    expect(
+      retained?.schemaId === "spatial.semantic_neighborhood.v2"
+        ? retained.nextCursor
+        : undefined,
+    ).toBeNull();
+    await Promise.resolve();
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   test("refetches active semantics from the bounded host corpus while a background view stays inactive", async () => {
@@ -7089,6 +7179,63 @@ function semanticNeighborhood(
     truncated: false,
     nodes: [],
     edges: [],
+  };
+}
+
+function pagedSemanticNeighborhood(
+  sessionId: string,
+  rank: number,
+  targetSuffix: string,
+  nextCursor: string | null,
+  score: number,
+): SpatialSemanticNeighborhoodV2 {
+  const focusBraneId = `brane_${"1".repeat(32)}`;
+  const targetBraneId = `brane_${targetSuffix.repeat(32)}`;
+  return {
+    schemaId: "spatial.semantic_neighborhood.v2",
+    state: "ready",
+    focusSessionId: sessionId,
+    focusTurnId: null,
+    sourceWatermark: 71,
+    conversationWatermark: 71,
+    providerId: "ai.branespace.spatial.local_lexical.neighborhood_v2",
+    providerPluginId: "ai.branespace.spatial.local_lexical",
+    providerCapabilityName: "spatial.semantic_neighborhood.rank",
+    candidateSnapshotTruncated: false,
+    nextCursor,
+    nodes: [
+      {
+        braneId: focusBraneId,
+        sessionId,
+        turnId: "7aaaaaaa-0000-4000-8000-000000000007",
+        role: "assistant",
+        title: "Focus response",
+        summary: "One exact message from the active conversation.",
+        createdAt: "2026-08-31T19:00:00.000Z",
+        sourceEventSequence: 70,
+        isFocus: true,
+      },
+      {
+        braneId: targetBraneId,
+        sessionId: `${targetSuffix.repeat(8)}-0000-4000-8000-000000000008`,
+        turnId: `${targetSuffix.repeat(8)}-0000-4000-8000-000000000009`,
+        role: "assistant",
+        title: `Related response ${targetSuffix}`,
+        summary: "One exact result from the provider-authored order.",
+        createdAt: "2026-08-30T19:00:00.000Z",
+        sourceEventSequence: 69 - rank,
+        isFocus: false,
+      },
+    ],
+    edges: [
+      {
+        sourceBraneId: focusBraneId,
+        targetBraneId,
+        kind: "semantic_similarity",
+        score,
+        rank,
+      },
+    ],
   };
 }
 

@@ -24,6 +24,14 @@ class SpatialSemanticNeighborhoodEndpointUnavailable(SpatialSemanticNeighborhood
     pass
 
 
+class SpatialSemanticNeighborhoodEndpointCursorExpired(SpatialSemanticNeighborhoodEndpointError):
+    pass
+
+
+class SpatialSemanticNeighborhoodEndpointCursorStale(SpatialSemanticNeighborhoodEndpointError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class SpatialSemanticNeighborhoodNodeProjection:
     brane_id: str
@@ -61,6 +69,22 @@ class SpatialSemanticNeighborhoodProjection:
     edges: tuple[SpatialSemanticNeighborhoodEdgeProjection, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class SpatialSemanticNeighborhoodPageProjection:
+    schema_id: str
+    state: str
+    focus_session_id: str
+    focus_turn_id: str | None
+    conversation_watermark: int
+    provider_id: str
+    provider_plugin_id: str
+    provider_capability_name: str
+    candidate_snapshot_truncated: bool
+    next_cursor: str | None
+    nodes: tuple[SpatialSemanticNeighborhoodNodeProjection, ...]
+    edges: tuple[SpatialSemanticNeighborhoodEdgeProjection, ...]
+
+
 class SpatialSemanticNeighborhoodEndpoint(Protocol):
     def query(
         self,
@@ -70,15 +94,28 @@ class SpatialSemanticNeighborhoodEndpoint(Protocol):
         max_neighbors: int,
     ) -> SpatialSemanticNeighborhoodProjection: ...
 
+    def paged_query(
+        self,
+        *,
+        focus_session_id: str,
+        focus_turn_id: str | None,
+        page_size: int | None,
+        cursor: str | None,
+        caller_coordinate: str,
+    ) -> SpatialSemanticNeighborhoodPageProjection: ...
+
 
 __all__ = (
     "SpatialSemanticNeighborhoodEdgeProjection",
     "SpatialSemanticNeighborhoodEndpoint",
     "SpatialSemanticNeighborhoodEndpointConflict",
+    "SpatialSemanticNeighborhoodEndpointCursorExpired",
+    "SpatialSemanticNeighborhoodEndpointCursorStale",
     "SpatialSemanticNeighborhoodEndpointDenied",
     "SpatialSemanticNeighborhoodEndpointError",
     "SpatialSemanticNeighborhoodEndpointNotFound",
     "SpatialSemanticNeighborhoodEndpointUnavailable",
     "SpatialSemanticNeighborhoodNodeProjection",
+    "SpatialSemanticNeighborhoodPageProjection",
     "SpatialSemanticNeighborhoodProjection",
 )

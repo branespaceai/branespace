@@ -16,6 +16,13 @@ validates and fairly merges authority-local recency lists before ranking, and
 the prior single local corpus integer becomes an exact composite authority
 watermark rather than a fabricated global sequence.
 
+Amended by ADR-155 on 2026-08-31. The immutable v1 recent-focus and one-shot
+result contract remains live, while additive v2 may stream every eligible
+completed focus message through a query-scoped in-memory provider snapshot and
+page one validated diversified ranking over the unchanged bounded 256-record
+candidate universe. No persistent record index, cross-authority score, or
+browser ranking follows.
+
 Amends: ADR-140
 
 Builds on ADR-004, ADR-006, ADR-023, ADR-040, ADR-064, ADR-117, ADR-118,

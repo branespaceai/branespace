@@ -88,7 +88,12 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             "152": {"064", "149"},
             "154": {"004", "013", "064", "074", "150", "151", "153"},
         }
-        expected_dates = {"150": "2026-08-29", "151": "2026-08-29", "152": "2026-08-29", "154": "2026-08-31"}
+        expected_dates = {
+            "150": "2026-08-29",
+            "151": "2026-08-29",
+            "152": "2026-08-29",
+            "154": "2026-08-31",
+        }
         records = {number: contents for number, _, contents in adr_records()}
 
         for number, targets in expected_targets.items():
@@ -105,7 +110,7 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
                         target_status,
                     )
 
-    def test_register_names_each_boundary_and_reserves_155(self) -> None:
+    def test_register_names_each_boundary_and_reserves_156(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine_numbers = set(
@@ -113,8 +118,8 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         )
 
         self.assertTrue({"150", "151", "152", "154"} <= spine_numbers)
-        self.assertIn("The next eligible number is `155`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `155`", " ".join(legacy_map.split()))
+        self.assertIn("The next eligible number is `156`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `156`", " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}

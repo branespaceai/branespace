@@ -50,7 +50,7 @@ import {
 import { listEmbeddingModelOptions } from "./embeddingOptionsClient";
 import { importLocalArtifact } from "./artifactImportClient";
 import { listProviderAccountModels } from "./providerAccountCatalogClient";
-import { querySpatialSemanticNeighborhood } from "./spatialSemanticNeighborhoodClient";
+import { queryPagedSpatialSemanticNeighborhood } from "./spatialSemanticNeighborhoodClient";
 import {
   archiveAgentSession,
   cancelAgentSessionTurn,
@@ -348,7 +348,7 @@ export function createAgenticHostOperations(
           return streamAgentSession(client, options);
         },
         querySpatialSemanticNeighborhood(options) {
-          return querySpatialSemanticNeighborhood(client, options);
+          return queryPagedSpatialSemanticNeighborhood(client, options);
         },
       };
       return Object.freeze(viewOperations);

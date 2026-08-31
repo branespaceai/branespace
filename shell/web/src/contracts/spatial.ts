@@ -10,8 +10,14 @@ export const MAX_SPATIAL_MESSAGE_MEDIA_BYTES = 12 * 1024 * 1024;
 export const SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID =
   "spatial.semantic_neighborhood.v1";
 
+export const SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID =
+  "spatial.semantic_neighborhood.v2";
+
 export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_SCHEMA_ID =
   "spatial.semantic_record_neighborhood.v1";
+
+export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID =
+  "spatial.semantic_record_neighborhood.v2";
 
 /**
  * The first bounded semantic ranking provider. This is deliberately not a
@@ -20,6 +26,12 @@ export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_SCHEMA_ID =
  */
 export const SPATIAL_LOCAL_LEXICAL_PROVIDER_ID =
   "ai.branespace.spatial.local_lexical.default";
+
+export const SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID =
+  "ai.branespace.spatial.local_lexical.neighborhood_v2";
+
+export const SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID =
+  "ai.branespace.spatial.local_lexical.semantic_record_v2";
 
 export const SPATIAL_LOCAL_LEXICAL_PLUGIN_ID =
   "ai.branespace.spatial.local_lexical";
@@ -109,7 +121,7 @@ export interface SpatialSemanticMediaQuery {
  * concern while source identity and semantic-provider provenance remain Core
  * facts.
  */
-export interface SpatialSemanticNeighborhood {
+export interface SpatialSemanticNeighborhoodV1 {
   readonly schemaId: typeof SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID;
   readonly state: "ready" | "empty";
   readonly focusSessionId: string;
@@ -122,6 +134,32 @@ export interface SpatialSemanticNeighborhood {
   readonly nodes: readonly SpatialSemanticNeighborhoodNode[];
   readonly edges: readonly SpatialSemanticNeighborhoodEdge[];
 }
+
+/**
+ * One validated page, or an exact prefix assembled from validated pages, of a
+ * query-scoped whole-conversation semantic snapshot. `sourceWatermark` is the
+ * normalized same-realm freshness fence retained for message-media custody;
+ * it is exactly the public v2 `conversationWatermark`.
+ */
+export interface SpatialSemanticNeighborhoodV2 {
+  readonly schemaId: typeof SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID;
+  readonly state: "ready" | "empty";
+  readonly focusSessionId: string;
+  readonly focusTurnId: string | null;
+  readonly sourceWatermark: number;
+  readonly conversationWatermark: number;
+  readonly providerId: typeof SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID;
+  readonly providerPluginId: typeof SPATIAL_LOCAL_LEXICAL_PLUGIN_ID;
+  readonly providerCapabilityName: typeof SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY;
+  readonly candidateSnapshotTruncated: boolean;
+  readonly nextCursor: string | null;
+  readonly nodes: readonly SpatialSemanticNeighborhoodNode[];
+  readonly edges: readonly SpatialSemanticNeighborhoodEdge[];
+}
+
+export type SpatialSemanticNeighborhood =
+  | SpatialSemanticNeighborhoodV1
+  | SpatialSemanticNeighborhoodV2;
 
 export interface SpatialSemanticRecordNode {
   readonly recordTypeId: string;
@@ -149,7 +187,7 @@ export interface SpatialSemanticRecordEdge {
  * catalog remains the sole source of plugin identity, declaration digest, and
  * inert presentation metadata; this disposable response carries no authority.
  */
-export interface SpatialSemanticRecordNeighborhood {
+export interface SpatialSemanticRecordNeighborhoodV1 {
   readonly schemaId: typeof SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_SCHEMA_ID;
   readonly state: "ready" | "empty";
   readonly focusSessionId: string;
@@ -164,10 +202,38 @@ export interface SpatialSemanticRecordNeighborhood {
   readonly edges: readonly SpatialSemanticRecordEdge[];
 }
 
+/**
+ * One exact page, or a validated prefix assembled from exact pages, of the
+ * generic domain-record lane. Its provider-owned rank is meaningful only
+ * within this lane and is never compared with message-lane scores.
+ */
+export interface SpatialSemanticRecordNeighborhoodV2 {
+  readonly schemaId: typeof SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID;
+  readonly state: "ready" | "empty";
+  readonly focusSessionId: string;
+  readonly focusTurnId: string | null;
+  readonly conversationWatermark: number;
+  readonly domainRecordCorpusWatermark: string;
+  readonly providerId: typeof SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID;
+  readonly providerPluginId: typeof SPATIAL_LOCAL_LEXICAL_PLUGIN_ID;
+  readonly providerCapabilityName: typeof SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY;
+  readonly candidateSnapshotTruncated: boolean;
+  readonly nextCursor: string | null;
+  readonly records: readonly SpatialSemanticRecordNode[];
+  readonly edges: readonly SpatialSemanticRecordEdge[];
+}
+
+export type SpatialSemanticRecordNeighborhood =
+  | SpatialSemanticRecordNeighborhoodV1
+  | SpatialSemanticRecordNeighborhoodV2;
+
 export interface SpatialSemanticRecordOperations {
   querySpatialSemanticRecordNeighborhood(
     options: SpatialSemanticRecordQueryOptions,
-  ): Promise<SpatialSemanticRecordNeighborhood>;
+  ): Promise<SpatialSemanticRecordNeighborhoodV1>;
+  queryPagedSpatialSemanticRecordNeighborhood(
+    options: SpatialSemanticRecordPagedQueryOptions,
+  ): Promise<SpatialSemanticRecordNeighborhoodV2>;
 }
 
 export interface SpatialSemanticRecordQueryOptions {
@@ -176,6 +242,22 @@ export interface SpatialSemanticRecordQueryOptions {
   readonly maxNeighbors: number;
   readonly signal?: AbortSignal;
 }
+
+export type SpatialSemanticRecordPagedQueryOptions =
+  | {
+      readonly focusSessionId: string;
+      readonly focusTurnId?: string;
+      readonly pageSize?: number;
+      readonly cursor?: never;
+      readonly signal?: AbortSignal;
+    }
+  | {
+      readonly focusSessionId: string;
+      readonly focusTurnId?: string;
+      readonly pageSize?: never;
+      readonly cursor: string;
+      readonly signal?: AbortSignal;
+    };
 
 export interface SpatialSemanticFocus {
   readonly sessionId: string;
@@ -207,10 +289,19 @@ export interface AgenticSpatialSurfaceV2 {
   readonly viewId: string;
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
-  getItems(): readonly SpatialSemanticItem[];
+  /**
+   * Returns the bounded ordinary-reader primary window. When exact semantic
+   * lineage ids are supplied, the owner prioritizes their real rendered
+   * messages within that same bound; it never fabricates an anchor.
+   */
+  getItems(
+    requiredSourceBraneIds?: readonly string[],
+  ): readonly SpatialSemanticItem[];
   getSemanticNeighborhood(): SpatialSemanticNeighborhood | null;
   getSemanticNeighborhoodFreshness(): SpatialSemanticNeighborhoodFreshness;
   getSemanticFocus?(): SpatialSemanticFocus | undefined;
+  /** Loads one exact continuation page, when the current v2 projection has one. */
+  loadMoreSemanticNeighborhood?(): Promise<boolean>;
   resolveMessageMedia(
     query: SpatialSemanticMediaQuery,
   ): Promise<readonly SpatialSemanticMedia[]>;

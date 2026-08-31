@@ -32,11 +32,13 @@ import {
   MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
+  SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
   type AgenticSpatialSurfaceV2,
   type SpatialSemanticMedia,
   type SpatialSemanticMediaQuery,
   type SpatialSemanticNavigationTarget,
   type SpatialSemanticNeighborhood,
+  type SpatialSemanticNeighborhoodV2,
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticNeighborhoodFreshness,
 } from "../../contracts/spatial";
@@ -1231,6 +1233,9 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#spatialNeighborhoodFreshness = "unavailable";
       return;
     }
+    this.#spatialNeighborhood = discardSpatialContinuation(
+      this.#spatialNeighborhood,
+    );
     this.#spatialNeighborhoodFreshness =
       this.#spatialNeighborhood === null ? "unavailable" : "degraded";
     this.notifySpatialChange();
@@ -1243,6 +1248,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     // degradeSpatialNeighborhood(). A late result is rejected by the sequence
     // and active-view checks below.
     this.#spatialNeighborhoodRequest = undefined;
+    this.#spatialNeighborhood = discardSpatialContinuation(
+      this.#spatialNeighborhood,
+    );
     this.#spatialNeighborhoodFreshness =
       this.#spatialNeighborhood === null ? "unavailable" : "degraded";
     this.notifySpatialChange();
@@ -1308,7 +1316,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         () =>
           query({
             focusSessionId: view.summary.sessionId,
-            maxNeighbors: MAX_SPATIAL_NEIGHBORS,
+            pageSize: MAX_SPATIAL_NEIGHBORS,
             signal: request.signal,
           }),
         isEligible,
@@ -1331,6 +1339,9 @@ class AgenticWorkspaceController implements FrontendViewController {
           // read may make one fresh attempt without degrading the authoritative
           // linear conversation.
           this.#spatialNeighborhoodQueryKey = undefined;
+          this.#spatialNeighborhood = discardSpatialContinuation(
+            this.#spatialNeighborhood,
+          );
           this.#spatialNeighborhoodFreshness =
             this.#spatialNeighborhood === null ? "unavailable" : "degraded";
           this.notifySpatialChange();
@@ -1342,6 +1353,72 @@ class AgenticWorkspaceController implements FrontendViewController {
           this.#spatialNeighborhoodRequest = undefined;
         }
       });
+  }
+
+  private async loadMoreSpatialNeighborhood(): Promise<boolean> {
+    const query = this.#operations?.querySpatialSemanticNeighborhood;
+    const current = this.#spatialNeighborhood;
+    if (
+      typeof query !== "function" ||
+      current?.schemaId !== SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID ||
+      current.nextCursor === null ||
+      this.#spatialNeighborhoodFreshness !== "current" ||
+      this.#spatialNeighborhoodRequest !== undefined ||
+      this.#disposed ||
+      !this.#active ||
+      !this.#spatialCandidateGeneration.isAvailable()
+    ) {
+      return false;
+    }
+
+    const cursor = current.nextCursor;
+    const sequence = this.#spatialNeighborhoodSequence;
+    const request = this.request(QUERY_DEADLINE_MS);
+    this.#spatialNeighborhoodRequest = request;
+    const isEligible = () =>
+      sequence === this.#spatialNeighborhoodSequence &&
+      this.#spatialNeighborhood === current &&
+      this.#spatialNeighborhoodFreshness === "current" &&
+      this.#active &&
+      !this.#disposed &&
+      !request.signal.aborted &&
+      this.#spatialCandidateGeneration.isAvailable();
+    try {
+      const nextPage = await this.#spatialNeighborhoodQueryLane.invoke(
+        () =>
+          query({
+            focusSessionId: current.focusSessionId,
+            ...(current.focusTurnId === null
+              ? {}
+              : { focusTurnId: current.focusTurnId }),
+            cursor,
+            signal: request.signal,
+          }),
+        isEligible,
+      );
+      if (!isEligible()) return false;
+      this.#spatialNeighborhood = mergeSpatialNeighborhoodPages(
+        current,
+        nextPage,
+      );
+      this.notifySpatialChange();
+      return true;
+    } catch {
+      if (isEligible()) {
+        // Cursor expiry, eviction, watermark drift, and malformed continuation
+        // all invalidate this exact snapshot. Keep its already rendered prefix
+        // only as stale context and never restart or merge implicitly.
+        this.#spatialNeighborhood = discardSpatialContinuation(current);
+        this.#spatialNeighborhoodFreshness = "degraded";
+        this.notifySpatialChange();
+      }
+      return false;
+    } finally {
+      request.finish();
+      if (this.#spatialNeighborhoodRequest === request) {
+        this.#spatialNeighborhoodRequest = undefined;
+      }
+    }
   }
 
   private async reconcileSubmittedTurn(): Promise<void> {
@@ -4091,7 +4168,12 @@ class AgenticWorkspaceController implements FrontendViewController {
       viewId: this.context.view.id,
       readerRoot: elements.reader,
       composerRoot: elements.composer,
-      getItems: () => collectSpatialItems(elements, this.#sessionId),
+      getItems: (requiredSourceBraneIds) =>
+        collectSpatialItems(
+          elements,
+          this.#sessionId,
+          requiredSourceBraneIds,
+        ),
       getSemanticNeighborhood: () => this.#spatialNeighborhood,
       getSemanticNeighborhoodFreshness: () =>
         this.#spatialNeighborhoodFreshness,
@@ -4111,6 +4193,8 @@ class AgenticWorkspaceController implements FrontendViewController {
               }),
         };
       },
+      loadMoreSemanticNeighborhood: () =>
+        this.loadMoreSpatialNeighborhood(),
       resolveMessageMedia: (query) => this.resolveMessageMedia(query),
       navigateToTarget: (target) =>
         this.#onNavigateSemanticTarget?.(target) ?? Promise.resolve(false),
@@ -4134,6 +4218,94 @@ class AgenticWorkspaceController implements FrontendViewController {
       }
     }
   }
+}
+
+function discardSpatialContinuation(
+  projection: SpatialSemanticNeighborhood | null,
+): SpatialSemanticNeighborhood | null {
+  if (
+    projection?.schemaId !== SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID ||
+    projection.nextCursor === null
+  ) {
+    return projection;
+  }
+  return { ...projection, nextCursor: null };
+}
+
+function mergeSpatialNeighborhoodPages(
+  current: SpatialSemanticNeighborhoodV2,
+  incoming: SpatialSemanticNeighborhood,
+): SpatialSemanticNeighborhoodV2 {
+  if (
+    incoming.schemaId !== SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID ||
+    current.nextCursor === null ||
+    incoming.state !== "ready" ||
+    current.state !== "ready" ||
+    incoming.focusSessionId !== current.focusSessionId ||
+    incoming.focusTurnId !== current.focusTurnId ||
+    incoming.conversationWatermark !== current.conversationWatermark ||
+    incoming.sourceWatermark !== current.sourceWatermark ||
+    incoming.providerId !== current.providerId ||
+    incoming.providerPluginId !== current.providerPluginId ||
+    incoming.providerCapabilityName !== current.providerCapabilityName ||
+    incoming.candidateSnapshotTruncated !==
+      current.candidateSnapshotTruncated ||
+    incoming.edges.length === 0 ||
+    current.edges.length === 0 ||
+    incoming.edges[0]?.rank !== current.edges.at(-1)!.rank + 1 ||
+    current.edges.length + incoming.edges.length > 256 ||
+    (incoming.nextCursor !== null && incoming.nextCursor === current.nextCursor)
+  ) {
+    throw new TypeError("Spatial continuation page is inconsistent.");
+  }
+
+  const nodeById = new Map(
+    current.nodes.map((node) => [node.braneId, node] as const),
+  );
+  const nodes = [...current.nodes];
+  for (const node of incoming.nodes) {
+    const retained = nodeById.get(node.braneId);
+    if (retained !== undefined) {
+      if (!sameSpatialNode(retained, node)) {
+        throw new TypeError("Spatial continuation node identity drifted.");
+      }
+      continue;
+    }
+    nodeById.set(node.braneId, node);
+    nodes.push(node);
+  }
+
+  const targetIds = new Set(current.edges.map((edge) => edge.targetBraneId));
+  for (const edge of incoming.edges) {
+    if (targetIds.has(edge.targetBraneId)) {
+      throw new TypeError("Spatial continuation target is duplicated.");
+    }
+    targetIds.add(edge.targetBraneId);
+  }
+
+  return {
+    ...current,
+    nextCursor: incoming.nextCursor,
+    nodes,
+    edges: [...current.edges, ...incoming.edges],
+  };
+}
+
+function sameSpatialNode(
+  left: SpatialSemanticNeighborhoodNode,
+  right: SpatialSemanticNeighborhoodNode,
+): boolean {
+  return (
+    left.braneId === right.braneId &&
+    left.sessionId === right.sessionId &&
+    left.turnId === right.turnId &&
+    left.role === right.role &&
+    left.title === right.title &&
+    left.summary === right.summary &&
+    left.createdAt === right.createdAt &&
+    left.sourceEventSequence === right.sourceEventSequence &&
+    left.isFocus === right.isFocus
+  );
 }
 
 function boundedSpatialMediaByteBudget(requested: number): number {

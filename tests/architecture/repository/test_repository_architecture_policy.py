@@ -43,20 +43,20 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 769)
+        self.assertEqual(len(structure.assignments), 779)
         self.assertEqual(
             Counter(structure.assignments.values()),
             {
-                "unit": 175,
-                "contract": 54,
-                "architecture": 48,
-                "integration": 410,
+                "unit": 179,
+                "contract": 55,
+                "architecture": 49,
+                "integration": 414,
                 "system": 82,
             },
         )
         self.assertEqual(
             module_map_digest(structure.assignments),
-            "b52422512632605da064f6eb1ce6407d92ee246d58fc46008439e2e22433299e",
+            "07ac86f8f9171b7ab5148a7a42685550fcd27c20ab85fdaa65f36dbffcb3e568",
         )
         self.assertEqual(
             structure.fast_support,
@@ -65,10 +65,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 7366)
+        self.assertEqual(manifest.test_count, 7424)
         self.assertEqual(
             manifest.test_id_sha256,
-            "b9b37fba7c807b4600d5c05bfd63d50c1f5cd49e51840d165215a470e7968384",
+            "d3622f1ea3f721dc92d340521f33ad5d18714eb184f7963fea6e84a15ac5e54b",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -82,32 +82,32 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             },
             {
                 "unit": (
-                    1716,
-                    "ed0c488864f11927c066141981ef8a884a8bba3bb472d59e22a3620b7c12f6b5",
+                    1738,
+                    "708c89b2a21fa7d0fd39299b3eab3a388f5cdb647b26f39ae59ac04dbe65f729",
                 ),
                 "contract": (
-                    561,
-                    "ef5b714a01f128df0f04385692bb2473fc4498befc1ed7c61b8b75c16ced700a",
+                    565,
+                    "9cc35e26f183ccfa8b9ad36149aa088049822e2323ec8a29771114221567c391",
                 ),
                 "architecture": (
-                    395,
-                    "cca22f6e1fd1f5fbeae95a89a420f13707b24eff2f5cfa8764a71eb022bbfae9",
+                    398,
+                    "0a941048ce5cf6450f602244807319319785224e0f96fcbedb4293cd72367c6c",
                 ),
                 "fast": (
-                    2672,
-                    "185a9338df7aa0b4d01e62052476266d3c5c22443ea6c2d57bf81cd2bfaecacd",
+                    2701,
+                    "502c6dbd2d4f94dcb6d6cb1b478058bd94e85085380a1fb3014835167d69a14b",
                 ),
                 "integration": (
-                    3953,
-                    "200034f88684d6138b7c7388496c459a3e47c0b7a7b96cb30358e7aa9b69d34e",
+                    3982,
+                    "c5d31065410b30a19bece6d4d43f33ff89dbd39426e1b8c0ab6d8d9fb60e4082",
                 ),
                 "system": (
                     740,
                     "e5ebf33fd3005f3bea6219ac3bbfe592df3b79459065eec3d766b124b617159d",
                 ),
                 "extended": (
-                    4693,
-                    "8c5dd256d68dd7aafe69691740ba1bb9e85e377b7741608d6332212c8de44cfe",
+                    4722,
+                    "12d5bf69b0ba0043942537e26d6cbf62dfd48cd8aeb4db4799684857abd38292",
                 ),
                 "live": (
                     1,
@@ -331,6 +331,12 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                         "from branespace.plugin_api.runtime.domain_records."
                         "external_authority_v1 import "
                         "DomainRecordExternalAuthorityProviderContext",
+                        "from branespace.plugin_api.contracts.spatial."
+                        "semantic_neighborhood_rank_v2 import "
+                        "SpatialSemanticNeighborhoodRankV2Request",
+                        "from branespace.plugin_api.contracts.spatial."
+                        "semantic_record_neighborhood_rank_v2 import "
+                        "SpatialSemanticRecordNeighborhoodRankV2Request",
                     )
                 ),
                 encoding="utf-8",
@@ -354,19 +360,19 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 (
                     "plugin/runtime.py",
                     "imports an unapproved Core module branespace.app on line 3; "
-                    "production plugins may import only the eleven exact versioned "
+                    "production plugins may import only the thirteen exact versioned "
                     "plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports non-leaf plugin-author API module "
                     "branespace.plugin_api on line 2; production plugins may import "
-                    "only the eleven exact versioned plugin_api leaves",
+                    "only the thirteen exact versioned plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports private Core module branespace.kernel.domain on line 1; "
-                    "production plugins may import only the eleven exact versioned "
+                    "production plugins may import only the thirteen exact versioned "
                     "plugin_api leaves",
                 ),
             ),

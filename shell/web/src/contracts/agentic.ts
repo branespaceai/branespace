@@ -551,6 +551,22 @@ export interface AgentSessionWorkspaceOperations {
   }): Promise<AgentSessionDeletionOutcome>;
 }
 
+export type SpatialSemanticNeighborhoodQueryOptions =
+  | {
+      readonly focusSessionId: string;
+      readonly focusTurnId?: string;
+      readonly pageSize?: number;
+      readonly cursor?: never;
+      readonly signal?: AbortSignal;
+    }
+  | {
+      readonly focusSessionId: string;
+      readonly focusTurnId?: string;
+      readonly pageSize?: never;
+      readonly cursor: string;
+      readonly signal?: AbortSignal;
+    };
+
 export interface AgenticViewOperations {
   importLocalArtifact(options: {
     input: LocalArtifactImportInput;
@@ -672,12 +688,9 @@ export interface AgenticViewOperations {
     onActivity?(activity: AgentSessionActivity): void;
     signal?: AbortSignal;
   }): Promise<void>;
-  querySpatialSemanticNeighborhood?(options: {
-    focusSessionId: string;
-    focusTurnId?: string;
-    maxNeighbors?: number;
-    signal?: AbortSignal;
-  }): Promise<SpatialSemanticNeighborhood>;
+  querySpatialSemanticNeighborhood?(
+    options: SpatialSemanticNeighborhoodQueryOptions,
+  ): Promise<SpatialSemanticNeighborhood>;
 }
 
 export interface AgenticHostOperations {

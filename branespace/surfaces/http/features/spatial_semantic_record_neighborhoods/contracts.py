@@ -32,6 +32,18 @@ class SpatialSemanticRecordNeighborhoodEndpointUnavailable(
     pass
 
 
+class SpatialSemanticRecordNeighborhoodEndpointCursorExpired(
+    SpatialSemanticRecordNeighborhoodEndpointError
+):
+    pass
+
+
+class SpatialSemanticRecordNeighborhoodEndpointCursorStale(
+    SpatialSemanticRecordNeighborhoodEndpointError
+):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class SpatialSemanticRecordProjection:
     record_type_id: str
@@ -71,6 +83,23 @@ class SpatialSemanticRecordNeighborhoodProjection:
     edges: tuple[SpatialSemanticRecordEdgeProjection, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class SpatialSemanticRecordNeighborhoodPageProjection:
+    schema_id: str
+    state: str
+    focus_session_id: str
+    focus_turn_id: str | None
+    conversation_watermark: int
+    domain_record_corpus_watermark: str
+    provider_id: str
+    provider_plugin_id: str
+    provider_capability_name: str
+    candidate_snapshot_truncated: bool
+    next_cursor: str | None
+    records: tuple[SpatialSemanticRecordProjection, ...]
+    edges: tuple[SpatialSemanticRecordEdgeProjection, ...]
+
+
 class SpatialSemanticRecordNeighborhoodEndpoint(Protocol):
     def query(
         self,
@@ -79,6 +108,16 @@ class SpatialSemanticRecordNeighborhoodEndpoint(Protocol):
         focus_turn_id: str | None,
         max_neighbors: int,
     ) -> SpatialSemanticRecordNeighborhoodProjection: ...
+
+    def paged_query(
+        self,
+        *,
+        focus_session_id: str,
+        focus_turn_id: str | None,
+        page_size: int | None,
+        cursor: str | None,
+        caller_coordinate: str,
+    ) -> SpatialSemanticRecordNeighborhoodPageProjection: ...
 
 
 __all__ = tuple(name for name in globals() if name.startswith("SpatialSemanticRecord"))

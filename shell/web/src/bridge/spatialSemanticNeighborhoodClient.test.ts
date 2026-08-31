@@ -1,10 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
 
 import type { TrustedRouteClient } from "./trustedRouteClient";
-import { querySpatialSemanticNeighborhood } from "./spatialSemanticNeighborhoodClient";
+import {
+  queryPagedSpatialSemanticNeighborhood,
+  querySpatialSemanticNeighborhood,
+} from "./spatialSemanticNeighborhoodClient";
 import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
+  SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
 } from "../contracts/spatial";
 
 const SESSION_ID = "74c2fe12-9b37-44c3-adb5-d0aae6c3c648";
@@ -12,6 +16,91 @@ const FOCUS_BRANE_ID = `brane_${"a".repeat(32)}`;
 const NEIGHBOR_BRANE_ID = `brane_${"b".repeat(32)}`;
 
 describe("spatial semantic neighborhood Core adapter", () => {
+  test("requests and validates the first whole-conversation page", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>(async () =>
+      pagedProjection(),
+    );
+
+    const result = await queryPagedSpatialSemanticNeighborhood(
+      routeClient(post),
+      {
+        focusSessionId: SESSION_ID,
+        pageSize: 24,
+      },
+    );
+
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/spatial-semantic-neighborhoods/paged-query",
+      expect.objectContaining({
+        maxResponseBytes: 262_144,
+        body: {
+          focus_session_id: SESSION_ID,
+          page_size: 24,
+        },
+      }),
+    );
+    expect(result).toMatchObject({
+      schemaId: "spatial.semantic_neighborhood.v2",
+      sourceWatermark: 401,
+      conversationWatermark: 401,
+      providerId: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+      candidateSnapshotTruncated: false,
+      nextCursor: "cursor-page-2",
+    });
+    expect(result.edges[0]?.rank).toBe(1);
+  });
+
+  test("sends an opaque continuation without changing its absolute rank", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>(async () =>
+      pagedProjection({ rank: 25, nextCursor: null }),
+    );
+
+    const result = await queryPagedSpatialSemanticNeighborhood(
+      routeClient(post),
+      {
+        focusSessionId: SESSION_ID,
+        cursor: "cursor-page-2",
+      },
+    );
+
+    expect(post).toHaveBeenCalledWith(
+      "/api/v1/spatial-semantic-neighborhoods/paged-query",
+      expect.objectContaining({
+        body: {
+          focus_session_id: SESSION_ID,
+          cursor: "cursor-page-2",
+        },
+      }),
+    );
+    expect(post.mock.calls[0]?.[1]).not.toHaveProperty("body.page_size");
+    expect(result.edges[0]?.rank).toBe(25);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  test("rejects a first page whose absolute ranks do not start at one", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>(async () =>
+      pagedProjection({ rank: 25 }),
+    );
+
+    await expect(
+      queryPagedSpatialSemanticNeighborhood(routeClient(post), {
+        focusSessionId: SESSION_ID,
+      }),
+    ).rejects.toThrow("Spatial paged neighborhood edge rank is invalid.");
+  });
+
+  test("rejects an invalid page bound before contacting Core", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+
+    await expect(
+      queryPagedSpatialSemanticNeighborhood(routeClient(post), {
+        focusSessionId: SESSION_ID,
+        pageSize: 25,
+      }),
+    ).rejects.toThrow("Spatial neighborhood page bound is invalid.");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   test("queries the exact bounded semantic provider and validates provenance", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>(async () => projection());
     const result = await querySpatialSemanticNeighborhood(routeClient(post), {
@@ -327,6 +416,59 @@ function projection() {
         kind: "semantic_similarity",
         score: 0.82,
         rank: 1,
+      },
+    ],
+  };
+}
+
+function pagedProjection(options: {
+  readonly rank?: number;
+  readonly nextCursor?: string | null;
+} = {}) {
+  const rank = options.rank ?? 1;
+  return {
+    schema_id: "spatial.semantic_neighborhood.v2",
+    state: "ready",
+    focus_session_id: SESSION_ID,
+    focus_turn_id: null,
+    conversation_watermark: 401,
+    provider_id: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+    provider_plugin_id: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
+    provider_capability_name: "spatial.semantic_neighborhood.rank",
+    candidate_snapshot_truncated: false,
+    next_cursor:
+      options.nextCursor === undefined ? "cursor-page-2" : options.nextCursor,
+    nodes: [
+      {
+        brane_id: FOCUS_BRANE_ID,
+        session_id: SESSION_ID,
+        turn_id: "91c62d32-17af-49fb-b8e1-9e62508ff031",
+        role: "assistant",
+        title: "John von Neumann",
+        summary: "A completed answer in the current conversation.",
+        created_at: "2026-08-24T11:00:00.000Z",
+        source_event_sequence: 241,
+        is_focus: true,
+      },
+      {
+        brane_id: NEIGHBOR_BRANE_ID,
+        session_id: "f249054a-401f-4838-8bd2-b713bfa81f4c",
+        turn_id: "b43b2226-ce31-4fea-a263-9b7bcc34bbd5",
+        role: "assistant",
+        title: "A related conversation",
+        summary: "Semantically related durable content from another session.",
+        created_at: "2026-08-24T11:30:00.000Z",
+        source_event_sequence: 245,
+        is_focus: false,
+      },
+    ],
+    edges: [
+      {
+        source_brane_id: FOCUS_BRANE_ID,
+        target_brane_id: NEIGHBOR_BRANE_ID,
+        kind: "semantic_similarity",
+        score: 0.82,
+        rank,
       },
     ],
   };

@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 7366
-test_id_sha256 = "b9b37fba7c807b4600d5c05bfd63d50c1f5cd49e51840d165215a470e7968384"
+test_count = 7424
+test_id_sha256 = "d3622f1ea3f721dc92d340521f33ad5d18714eb184f7963fea6e84a15ac5e54b"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 1716
-test_id_sha256 = "ed0c488864f11927c066141981ef8a884a8bba3bb472d59e22a3620b7c12f6b5"
+test_count = 1738
+test_id_sha256 = "708c89b2a21fa7d0fd39299b3eab3a388f5cdb647b26f39ae59ac04dbe65f729"
 
 [lanes.contract]
-test_count = 561
-test_id_sha256 = "ef5b714a01f128df0f04385692bb2473fc4498befc1ed7c61b8b75c16ced700a"
+test_count = 565
+test_id_sha256 = "9cc35e26f183ccfa8b9ad36149aa088049822e2323ec8a29771114221567c391"
 
 [lanes.architecture]
-test_count = 395
-test_id_sha256 = "cca22f6e1fd1f5fbeae95a89a420f13707b24eff2f5cfa8764a71eb022bbfae9"
+test_count = 398
+test_id_sha256 = "0a941048ce5cf6450f602244807319319785224e0f96fcbedb4293cd72367c6c"
 
 [lanes.fast]
-test_count = 2672
-test_id_sha256 = "185a9338df7aa0b4d01e62052476266d3c5c22443ea6c2d57bf81cd2bfaecacd"
+test_count = 2701
+test_id_sha256 = "502c6dbd2d4f94dcb6d6cb1b478058bd94e85085380a1fb3014835167d69a14b"
 
 [lanes.integration]
-test_count = 3953
-test_id_sha256 = "200034f88684d6138b7c7388496c459a3e47c0b7a7b96cb30358e7aa9b69d34e"
+test_count = 3982
+test_id_sha256 = "c5d31065410b30a19bece6d4d43f33ff89dbd39426e1b8c0ab6d8d9fb60e4082"
 
 [lanes.system]
 test_count = 740
 test_id_sha256 = "e5ebf33fd3005f3bea6219ac3bbfe592df3b79459065eec3d766b124b617159d"
 
 [lanes.extended]
-test_count = 4693
-test_id_sha256 = "8c5dd256d68dd7aafe69691740ba1bb9e85e377b7741608d6332212c8de44cfe"
+test_count = 4722
+test_id_sha256 = "12d5bf69b0ba0043942537e26d6cbf62dfd48cd8aeb4db4799684857abd38292"
 
 [lanes.live]
 test_count = 1
@@ -78,6 +78,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.architecture.repository.test_accepted_provider_failure_adr" = "architecture"
 "tests.architecture.repository.test_accepted_runtime_contract_adrs" = "architecture"
 "tests.architecture.repository.test_accepted_sandboxed_plugin_view_adr" = "architecture"
+"tests.architecture.repository.test_accepted_semantic_snapshot_adr" = "architecture"
 "tests.architecture.repository.test_architecture_guard" = "architecture"
 "tests.architecture.repository.test_import_and_core_boundaries" = "architecture"
 "tests.architecture.repository.test_project_metadata" = "architecture"
@@ -140,6 +141,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.contract.models.inference.test_model_inference_capability_contract_package" = "contract"
 "tests.contract.models.inference.test_model_inference_contract" = "contract"
 "tests.contract.spatial.test_spatial_semantic_neighborhood_contract" = "contract"
+"tests.contract.spatial.test_spatial_semantic_rank_v2_contract_packages" = "contract"
 "tests.contract.spatial.test_spatial_semantic_record_neighborhood_contract" = "contract"
 "tests.contract.tools.test_native_tool_capability_contract_packages" = "contract"
 "tests.integration.agents.inspection.test_profile_aware_agent_run_inspection" = "integration"
@@ -505,9 +507,13 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.plugin_views.test_plugin_view_catalog" = "integration"
 "tests.integration.spatial.test_cli_spatial_semantic_neighborhoods" = "integration"
 "tests.integration.spatial.test_disposable_spatial_semantic_neighborhood_rehearsal" = "integration"
+"tests.integration.spatial.test_http_spatial_semantic_neighborhood_pages" = "integration"
 "tests.integration.spatial.test_http_spatial_semantic_neighborhoods" = "integration"
+"tests.integration.spatial.test_http_spatial_semantic_record_neighborhood_pages" = "integration"
 "tests.integration.spatial.test_http_spatial_semantic_record_neighborhoods" = "integration"
+"tests.integration.spatial.test_spatial_semantic_focus_pages" = "integration"
 "tests.integration.spatial.test_spatial_semantic_neighborhood_adversarial" = "integration"
+"tests.integration.spatial.test_spatial_semantic_record_neighborhood_pages" = "integration"
 "tests.integration.spatial.test_spatial_semantic_record_neighborhoods" = "integration"
 "tests.integration.substrate.branes.test_brane_sqlite_reads" = "integration"
 "tests.integration.substrate.branes.test_branes_sqlite" = "integration"
@@ -797,7 +803,11 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.test_web_shell_spatial_semantics_phase" = "unit"
 "tests.unit.release_gate_runner.test_installed_core_gates" = "unit"
 "tests.unit.spatial.test_spatial_semantic_neighborhood_foreground" = "unit"
+"tests.unit.spatial.test_spatial_semantic_neighborhood_queries_v2" = "unit"
 "tests.unit.spatial.test_spatial_semantic_neighborhood_rank_contract" = "unit"
+"tests.unit.spatial.test_spatial_semantic_neighborhood_rank_v2_contract" = "unit"
+"tests.unit.spatial.test_spatial_semantic_page_cursor" = "unit"
+"tests.unit.spatial.test_spatial_semantic_record_neighborhood_rank_v2_contract" = "unit"
 "tests.unit.substrate.branes.test_branes" = "unit"
 "tests.unit.substrate.idempotency.test_command_idempotency_domain" = "unit"
 "tests.unit.substrate.primitives.test_domain_validation" = "unit"

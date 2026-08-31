@@ -159,5 +159,5 @@ They must never be reused for a new contract or semantic meaning.
 ## Numbering
 
 The current corpus and this map form one identity namespace. The next eligible
-number is `155`. A later consolidation may add entries, but it must never
+number is `156`. A later consolidation may add entries, but it must never
 remove a reservation or assign an existing current or legacy number again.

@@ -66,6 +66,7 @@ const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> =
 const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
   "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
 const MAX_SPATIAL_HISTORY_ITEMS = 50;
+const MAX_SPATIAL_PROJECTION_ITEMS = 64;
 
 export interface AgentSessionActivityDisclosureState {
   readonly open: boolean;
@@ -1632,6 +1633,7 @@ function outcomeClass(state: string): string {
 export function collectSpatialItems(
   elements: WorkspaceElements,
   sessionId: string,
+  requiredSourceBraneIds: readonly string[] = [],
 ): readonly SpatialSemanticItem[] {
   const items: SpatialSemanticItem[] = [];
   if (
@@ -1649,14 +1651,52 @@ export function collectSpatialItems(
       element: elements.resultSection,
     });
   }
-  const recentDurableMessages = Array.from(elements.history.children)
-    .flatMap((child) => {
-      if (!(child instanceof HTMLElement)) return [];
-      const item = spatialItemFromHistoryElement(child, sessionId);
-      return item === undefined ? [] : [item];
-    })
-    .slice(-MAX_SPATIAL_HISTORY_ITEMS);
-  items.push(...recentDurableMessages);
+  const remaining = Math.max(0, MAX_SPATIAL_PROJECTION_ITEMS - items.length);
+  const requiredBraneIds = [
+    ...new Set(requiredSourceBraneIds.filter((braneId) => braneId.length > 0)),
+  ].slice(0, MAX_SPATIAL_PROJECTION_ITEMS);
+  const required = new Set(requiredBraneIds);
+  const exactByBraneId = new Map<
+    string,
+    { readonly item: SpatialSemanticItem; readonly domIndex: number }
+  >();
+  const recent: Array<{
+    readonly item: SpatialSemanticItem;
+    readonly domIndex: number;
+  }> = [];
+  for (const [domIndex, child] of Array.from(elements.history.children).entries()) {
+    if (!(child instanceof HTMLElement)) continue;
+    const item = spatialItemFromHistoryElement(child, sessionId);
+    if (item === undefined) continue;
+    const retained = { item, domIndex };
+    if (
+      item.braneId !== undefined &&
+      required.has(item.braneId) &&
+      !exactByBraneId.has(item.braneId)
+    ) {
+      exactByBraneId.set(item.braneId, retained);
+    }
+    recent.push(retained);
+    if (recent.length > MAX_SPATIAL_HISTORY_ITEMS) recent.shift();
+  }
+  const selected = new Map<
+    string,
+    { readonly item: SpatialSemanticItem; readonly domIndex: number }
+  >();
+  for (const braneId of requiredBraneIds) {
+    if (selected.size >= remaining) break;
+    const retained = exactByBraneId.get(braneId);
+    if (retained !== undefined) selected.set(retained.item.id, retained);
+  }
+  for (const retained of [...recent].reverse()) {
+    if (selected.size >= remaining) break;
+    selected.set(retained.item.id, retained);
+  }
+  items.push(
+    ...[...selected.values()]
+      .sort((left, right) => left.domIndex - right.domIndex)
+      .map((retained) => retained.item),
+  );
   return items;
 }
 
