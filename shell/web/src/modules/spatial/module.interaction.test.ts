@@ -1198,6 +1198,7 @@ describe("Spatial semantic surface interaction", () => {
       "WebGL or WebGPU acceleration is unavailable",
     );
     expect(status?.dataset.rendererState).toBe("reader-only");
+    expect(status?.hidden).toBe(false);
     expect(status?.textContent).toContain("accessible DOM fallback");
     expect(status?.textContent).toContain("3D spatial mode unavailable");
     expect(status?.textContent).not.toContain("Full spatial");
@@ -1431,7 +1432,12 @@ describe("Spatial semantic surface interaction", () => {
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
 
     const { container, readerRoot } = await mountNeighborhoodSurface(
-      emptyNeighborhood(),
+      null,
+      "brane-current",
+      undefined,
+      undefined,
+      false,
+      false,
     );
     const field = container.querySelector<HTMLElement>(".spatial-field");
     if (field === null) throw new Error("Spatial field was not mounted.");
@@ -1446,10 +1452,63 @@ describe("Spatial semantic surface interaction", () => {
     expect(container.querySelector(".spatial-reader-semantic-empty")).toBeNull();
     expect(container.textContent).not.toContain("No related conversations yet.");
     expect(
+      container.querySelector<HTMLElement>(".spatial-status")?.hidden,
+    ).toBe(true);
+    expect(
+      container.querySelector<HTMLElement>(".spatial-status")?.textContent,
+    ).toContain("semantic neighborhood unavailable");
+    expect(
       container.querySelectorAll(
         ".spatial-reader-semantic-card:not([hidden])",
       ),
     ).toHaveLength(0);
+  });
+
+  test("keeps an empty neighborhood-projection failure visible", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+
+    const { container } = await mountNeighborhoodSurface(
+      emptyNeighborhood(),
+      "brane-current",
+      undefined,
+      undefined,
+      false,
+      false,
+      false,
+      true,
+    );
+
+    const status = container.querySelector<HTMLElement>(".spatial-status");
+    expect(status?.hidden).toBe(false);
+    expect(status?.dataset.semanticState).toBe("unavailable");
+    expect(status?.textContent).toContain(
+      "semantic neighborhood projection unavailable",
+    );
+  });
+
+  test("keeps an empty item-projection failure visible", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("navigator", {});
+
+    const { container } = await mountNeighborhoodSurface(
+      emptyNeighborhood(),
+      "brane-current",
+      undefined,
+      undefined,
+      false,
+      false,
+      true,
+    );
+
+    await flushMicrotasks();
+    const status = container.querySelector<HTMLElement>(".spatial-status");
+    expect(status?.hidden).toBe(false);
+    expect(status?.dataset.semanticState).toBe("unavailable");
+    expect(status?.dataset.rendererState).toBe("accelerated");
+    expect(status?.textContent).toContain("semantic projection unavailable");
   });
 
   test("keeps full spatial entry disabled while renderer capability is pending", async () => {
@@ -1814,7 +1873,7 @@ describe("Spatial semantic surface interaction", () => {
       0,
     );
     expect(container.querySelector(".spatial-status")?.textContent).toContain(
-      "semantic neighborhood unavailable",
+      "semantic neighborhood projection unavailable",
     );
     expect(navigateToTarget).not.toHaveBeenCalled();
   });
@@ -2125,7 +2184,7 @@ function neighborhoodWithRelatedTargets(
 }
 
 async function mountNeighborhoodSurface(
-  neighborhood: SpatialSemanticNeighborhood,
+  neighborhood: SpatialSemanticNeighborhood | null,
   primaryBraneId = "brane-current",
   onMountedSync?: (roots: {
     container: HTMLDivElement;
@@ -2136,6 +2195,9 @@ async function mountNeighborhoodSurface(
   resolveMessageMedia: AgenticSpatialSurfaceV2["resolveMessageMedia"] =
     async () => [],
   includeCurrentTarget = false,
+  includePrimaryItem = true,
+  failItemProjection = false,
+  failNeighborhoodProjection = false,
 ): Promise<{
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
@@ -2169,36 +2231,51 @@ async function mountNeighborhoodSurface(
   document.body.append(readerRoot, composerRoot);
   const navigateToTarget = vi.fn(async () => true);
   let currentNeighborhood = neighborhood;
-  let freshness: SpatialSemanticNeighborhoodFreshness = "current";
+  let freshness: SpatialSemanticNeighborhoodFreshness =
+    neighborhood === null ? "unavailable" : "current";
   let notifyChange: (() => void) | undefined;
   const surface: AgenticSpatialSurfaceV2 = {
     apiVersion: 2,
     viewId: "view-current",
     readerRoot,
     composerRoot,
-    getItems: () => [
-      {
-        id: "message-current",
-        braneId: primaryBraneId,
-        type: "agent.session.message",
-        role: "user",
-        title: "Current question",
-        summary: "Tell me about John von Neumann.",
-        ...(includeCurrentTarget
-          ? {
-              sourceRevision: 1,
-              target: {
-                sessionId: neighborhood.focusSessionId,
-                turnId: neighborhood.focusTurnId ?? "turn-current",
-                messageBraneId: primaryBraneId,
-              },
-            }
-          : {}),
-        element: message,
-      },
-    ],
-    getSemanticNeighborhood: () => currentNeighborhood,
-    getSemanticNeighborhoodFreshness: () => freshness,
+    getItems: () => {
+      if (failItemProjection) {
+        throw new Error("Item projection unavailable.");
+      }
+      return includePrimaryItem
+        ? [
+            {
+              id: "message-current",
+              braneId: primaryBraneId,
+              type: "agent.session.message",
+              role: "user",
+              title: "Current question",
+              summary: "Tell me about John von Neumann.",
+              ...(includeCurrentTarget
+                ? {
+                    sourceRevision: 1,
+                    target: {
+                      sessionId:
+                        neighborhood?.focusSessionId ?? "session-current",
+                      turnId: neighborhood?.focusTurnId ?? "turn-current",
+                      messageBraneId: primaryBraneId,
+                    },
+                  }
+                : {}),
+              element: message,
+            },
+          ]
+        : [];
+    },
+    getSemanticNeighborhood: () => {
+      if (failNeighborhoodProjection) {
+        throw new Error("Neighborhood projection unavailable.");
+      }
+      return currentNeighborhood;
+    },
+    getSemanticNeighborhoodFreshness: () =>
+      failNeighborhoodProjection ? "unavailable" : freshness,
     resolveMessageMedia,
     navigateToTarget,
     subscribe(listener) {

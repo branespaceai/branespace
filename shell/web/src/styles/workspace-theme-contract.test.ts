@@ -82,6 +82,9 @@ describe("Workspace theme contract", () => {
     expect(toast).toContain("var(--shell-panel)");
     expect(toast).toContain("var(--shell-border)");
     expect(toast).toContain("box-shadow: var(--shell-shadow)");
+    expect(toast).toContain("left: max(18px, env(safe-area-inset-left))");
+    expect(toast).toContain("env(safe-area-inset-right)");
+    expect(toast).not.toContain("right:");
     expect(close).toContain("color: var(--shell-muted)");
     expect(close).toContain("border: 1px solid var(--shell-border)");
     expect(close).toContain("background: var(--shell-control-bg)");

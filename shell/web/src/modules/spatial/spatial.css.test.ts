@@ -68,6 +68,12 @@ describe("spatial reader CSS contract", () => {
     );
   });
 
+  test("keeps expected empty-conversation status out of the reader", () => {
+    expect(ruleBody(".spatial-status[hidden]")).toContain(
+      "display: none !important",
+    );
+  });
+
   test("stacks the transparent depth-tested GPU layer above CSS3D cards", () => {
     const fullField = ruleBody(".spatial-enhancement--full .spatial-field");
     expect(ruleBody(".spatial-three-canvas")).toContain("z-index: 2");

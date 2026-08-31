@@ -214,7 +214,9 @@ class SpatialFallbackController implements Disposable {
       }
     | undefined;
   #items: readonly SpatialSemanticItem[] = [];
+  #itemProjectionAvailable = false;
   #neighborhood: SpatialSemanticNeighborhood | null = null;
+  #neighborhoodProjectionAvailable = false;
   #neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
   #domainRecordNeighborhood: SpatialSemanticRecordNeighborhood | null = null;
   #domainRecordFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
@@ -491,9 +493,10 @@ class SpatialFallbackController implements Disposable {
     let items: readonly SpatialSemanticItem[];
     try {
       items = validateItems(this.surface.getItems());
+      this.#itemProjectionAvailable = true;
     } catch {
       items = [];
-      this.#status.textContent = "Semantic projection unavailable";
+      this.#itemProjectionAvailable = false;
     }
     this.#items = items;
     try {
@@ -504,11 +507,16 @@ class SpatialFallbackController implements Disposable {
         this.surface.getSemanticNeighborhoodFreshness(),
         this.#neighborhood,
       );
+      this.#neighborhoodProjectionAvailable = true;
     } catch {
       this.#neighborhood = null;
       this.#neighborhoodFreshness = "unavailable";
+      this.#neighborhoodProjectionAvailable = false;
     }
-    this.#root.dataset.semanticProjectionState = this.#neighborhoodFreshness;
+    this.#root.dataset.semanticProjectionState =
+      this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable
+        ? this.#neighborhoodFreshness
+        : "unavailable";
     this.#root.dataset.domainRecordProjectionState = this.#domainRecordFreshness;
     this.#itemById.clear();
     for (const item of items) {
@@ -2018,15 +2026,29 @@ class SpatialFallbackController implements Disposable {
       this.#items.length +
       this.#satelliteById.size +
       this.#domainRecordTargetById.size;
+    // An empty conversation has no semantic focus yet. That expected state is
+    // not a user-actionable spatial failure, so keep the technical status out
+    // of the otherwise blank reader until projection content exists.
+    this.#status.hidden =
+      this.#itemProjectionAvailable &&
+      this.#neighborhoodProjectionAvailable &&
+      objectCount === 0;
     const semanticState =
-      this.#neighborhoodFreshness === "current"
-        ? "semantic neighborhood current"
-        : this.#neighborhoodFreshness === "refreshing"
-          ? "semantic neighborhood updating · previous relations stale"
-          : this.#neighborhoodFreshness === "degraded"
-            ? "semantic neighborhood stale · navigation paused"
-            : "semantic neighborhood unavailable";
-    this.#status.dataset.semanticState = this.#neighborhoodFreshness;
+      !this.#itemProjectionAvailable
+        ? "semantic projection unavailable"
+        : !this.#neighborhoodProjectionAvailable
+          ? "semantic neighborhood projection unavailable"
+          : this.#neighborhoodFreshness === "current"
+            ? "semantic neighborhood current"
+            : this.#neighborhoodFreshness === "refreshing"
+              ? "semantic neighborhood updating · previous relations stale"
+              : this.#neighborhoodFreshness === "degraded"
+                ? "semantic neighborhood stale · navigation paused"
+                : "semantic neighborhood unavailable";
+    this.#status.dataset.semanticState =
+      this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable
+        ? this.#neighborhoodFreshness
+        : "unavailable";
     this.#status.dataset.rendererState = rendererState;
     this.#status.textContent = `${semanticState} · ${mode} · ${objectCount} object${objectCount === 1 ? "" : "s"} · ${renderer}`;
   }

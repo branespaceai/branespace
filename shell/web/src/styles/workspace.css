@@ -426,14 +426,20 @@
 
 .workspace-toast {
   position: fixed;
-  right: max(18px, env(safe-area-inset-right));
+  left: max(18px, env(safe-area-inset-left));
   bottom: max(18px, env(safe-area-inset-bottom));
   z-index: 500;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   gap: 12px;
-  width: min(420px, calc(100vw - 32px));
+  width: min(
+    420px,
+    calc(
+      100vw - max(18px, env(safe-area-inset-left)) -
+        max(18px, env(safe-area-inset-right))
+    )
+  );
   margin: 0;
   padding: 13px 12px 13px 15px;
   border: 1px solid
