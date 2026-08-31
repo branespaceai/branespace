@@ -167,8 +167,8 @@ describe("SemanticParticleField", () => {
   });
 
   test("converts variable measured card heights to non-overlapping masonry rows", () => {
-    expect(readerMasonryRowSpan(120, 4, 4)).toBe(16);
-    expect(readerMasonryRowSpan(220, 4, 4)).toBe(28);
+    expect(readerMasonryRowSpan(160, 4, 16)).toBe(9);
+    expect(readerMasonryRowSpan(220, 4, 16)).toBe(12);
     expect(readerMasonryRowSpan(Number.NaN, 4, 4)).toBe(1);
   });
 

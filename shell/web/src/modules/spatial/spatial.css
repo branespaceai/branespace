@@ -1009,10 +1009,10 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-rows: 4px;
     align-content: start;
-    column-gap: 16px;
-    row-gap: 8px;
+    column-gap: 24px;
+    row-gap: 16px;
     overflow-y: auto;
-    padding: 20px;
+    padding: 24px;
     overscroll-behavior: contain;
     pointer-events: auto;
     scrollbar-gutter: stable;

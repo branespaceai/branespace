@@ -2,6 +2,7 @@ import {
   For,
   Show,
   createEffect,
+  createMemo,
   createSignal,
   onCleanup,
 } from "solid-js";
@@ -13,7 +14,8 @@ import {
   type DomainRecordAuthorityMode,
   type DomainRecordAuthorityOperations,
 } from "../contracts/domainRecordAuthorities";
-import { UiAlert, UiLoadingIndicator } from "./UiPrimitives";
+import { SystemAgendaDialog } from "./SystemAgendaDialog";
+import { UiAlert, UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 const QUERY_DEADLINE_MS = 8_000;
 const MUTATION_DEADLINE_MS = 12_000;
@@ -54,6 +56,7 @@ interface SystemDomainRecordAuthoritiesPanelProps {
   readonly authorityAvailable: boolean;
   readonly operations: DomainRecordAuthorityOperations | undefined;
   readonly refreshRevision: number;
+  readonly moduleName?: (pluginId: string) => string | undefined;
   readonly onOpenConnections: () => void;
   readonly onOpenModuleSettings: (pluginId: string) => void;
 }
@@ -68,12 +71,20 @@ export function SystemDomainRecordAuthoritiesPanel(
   const [busyKey, setBusyKey] = createSignal<string>();
   const [error, setError] = createSignal<string>();
   const [status, setStatus] = createSignal<string>();
+  const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
   const [consents, setConsents] = createSignal<Readonly<Record<string, boolean>>>(
     {},
   );
   let querySequence = 0;
   let queryController: AbortController | undefined;
   let mutationController: AbortController | undefined;
+
+  const selectedAuthority = createMemo(() => {
+    const pluginId = selectedPluginId();
+    return pluginId === undefined
+      ? undefined
+      : authorities().find((authority) => authority.pluginId === pluginId);
+  });
 
   createEffect(() => {
     props.refreshRevision;
@@ -88,9 +99,20 @@ export function SystemDomainRecordAuthoritiesPanel(
       setLoading(false);
       setBusyKey(undefined);
       setConsents({});
+      setSelectedPluginId(undefined);
       return;
     }
     void refresh(operations);
+  });
+
+  createEffect(() => {
+    const pluginId = selectedPluginId();
+    if (
+      pluginId !== undefined &&
+      !authorities().some((authority) => authority.pluginId === pluginId)
+    ) {
+      setSelectedPluginId(undefined);
+    }
   });
 
   onCleanup(() => {
@@ -233,32 +255,47 @@ export function SystemDomainRecordAuthoritiesPanel(
 
   return (
     <section
-      class="domain-authority-manager"
+      class="domain-authority-manager system-agenda"
       aria-labelledby="domain-authority-manager-title"
       aria-busy={loading() || busyKey() !== undefined}
     >
-      <header class="domain-authority-manager__header">
-        <div>
-          <h3 id="domain-authority-manager-title">Data authority</h3>
-          <p>
-            Choose where each module's declared application records are
-            canonical. Local records remain the default.
-          </p>
+      <div class="system-agenda__toolbar">
+        <div class="system-agenda__toolbar-primary">
+          <div
+            class="system-agenda__summary"
+            aria-label={`${authorities().length} module data locations`}
+          >
+            <span id="domain-authority-manager-title">Module data locations</span>
+            <strong>{authorities().length}</strong>
+          </div>
         </div>
-        <button
-          class="system-action system-action--quiet"
-          type="button"
-          disabled={
-            !props.authorityAvailable ||
-            props.operations === undefined ||
-            loading() ||
-            busyKey() !== undefined
-          }
-          onClick={() => void refresh()}
-        >
-          Refresh
-        </button>
-      </header>
+        <div class="system-agenda__toolbar-actions">
+          <UiTooltip label="Reload module data locations from Core">
+            {(descriptionId) => (
+              <button
+                class="system-agenda__icon-action"
+                type="button"
+                aria-label="Refresh data authority"
+                aria-describedby={descriptionId}
+                disabled={
+                  !props.authorityAvailable ||
+                  props.operations === undefined ||
+                  loading() ||
+                  busyKey() !== undefined
+                }
+                onClick={() => void refresh()}
+              >
+                <RefreshIcon />
+              </button>
+            )}
+          </UiTooltip>
+        </div>
+      </div>
+      <p class="system-agenda__help">
+        Data authority decides which copy of a module's records is the official
+        one. Local keeps it on this device; remote uses a connected service and
+        does not synchronize a second copy.
+      </p>
 
       <Show when={!props.authorityAvailable || props.operations === undefined}>
         <UiAlert severity="warning" title="Trusted command authority unavailable">
@@ -299,124 +336,222 @@ export function SystemDomainRecordAuthoritiesPanel(
             }
           >
             <p class="domain-authority-manager__empty">
-              No activated module declares an alternate record authority.
+              No activated module offers another place to keep its records.
             </p>
           </Show>
         }
       >
-        <div class="domain-authority-manager__list">
-          <For each={authorities()}>
-            {(authority) => (
-              <article
-                class="domain-authority-card"
-                aria-labelledby={`domain-authority-${authority.pluginId}`}
-              >
-                <header class="domain-authority-card__header">
-                  <div>
-                    <p class="domain-authority-card__eyebrow">Module</p>
-                    <h4 id={`domain-authority-${authority.pluginId}`}>
-                      {authority.pluginId}
-                    </h4>
-                    <p>Release {authority.pluginVersion}</p>
-                  </div>
-                  <span class="domain-authority-card__current">
-                    {selectedModeLabel(authority)}
-                  </span>
-                </header>
-
-                <details class="domain-authority-card__scope">
-                  <summary>
-                    {authority.recordTypeIds.length} governed record
-                    {authority.recordTypeIds.length === 1 ? " type" : " types"}
-                  </summary>
-                  <ul>
-                    <For each={authority.recordTypeIds}>
-                      {(recordTypeId) => <li><code>{recordTypeId}</code></li>}
-                    </For>
-                  </ul>
-                </details>
-
-                <div class="domain-authority-card__modes">
-                  <For each={authority.modes}>
-                    {(mode) => (
-                      <section
-                        class="domain-authority-mode"
-                        classList={{
-                          "domain-authority-mode--selected": mode.selected,
-                        }}
-                        data-kind={mode.kind}
-                      >
-                        <header>
-                          <div>
-                            <h5>{modeLabel(mode)}</h5>
-                            <code>{mode.modeId}</code>
-                          </div>
-                          <Show when={mode.selected}>
-                            <span class="domain-authority-mode__selected">
-                              Current
-                            </span>
-                          </Show>
-                        </header>
-
+        <div
+          class="system-inventory__scroll domain-authority-inventory__scroll"
+          aria-label="Module data locations"
+          tabIndex={0}
+        >
+          <table class="system-inventory__table domain-authority-inventory__table">
+            <caption class="system-visually-hidden">
+              Modules with configurable record locations
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Module</th>
+                <th scope="col">Records</th>
+                <th scope="col">Current location</th>
+                <th scope="col">Remote option</th>
+                <th class="domain-authority-inventory__actions-heading" scope="col">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={authorities()}>
+                {(authority) => (
+                  <tr data-authority-plugin-id={authority.pluginId}>
+                    <td>
+                      <strong class="domain-authority-inventory__module">
+                        {resolvedModuleName(
+                          props.moduleName?.(authority.pluginId),
+                          authority.pluginId,
+                        ) ?? authority.pluginId}
+                      </strong>
+                      <span class="domain-authority-inventory__secondary">
                         <Show
-                          when={mode.kind === "core_local"}
-                          fallback={
-                            <ExternalModeControls
-                              authority={authority}
-                              mode={mode}
-                              busy={busyKey() !== undefined}
-                              checked={
-                                consents()[
-                                  authorityModeKey(
-                                    authority.pluginId,
-                                    mode.modeId,
-                                  )
-                                ] === true
-                              }
-                              onChecked={(checked) => {
-                                const key = authorityModeKey(
-                                  authority.pluginId,
-                                  mode.modeId,
-                                );
-                                setConsents((current) => ({
-                                  ...current,
-                                  [key]: checked,
-                                }));
-                              }}
-                              onSelect={() =>
-                                void selectExternal(authority, mode)
-                              }
-                              onOpenConnections={props.onOpenConnections}
-                              onOpenModuleSettings={() =>
-                                props.onOpenModuleSettings(authority.pluginId)
-                              }
-                            />
-                          }
+                          when={resolvedModuleName(
+                            props.moduleName?.(authority.pluginId),
+                            authority.pluginId,
+                          )}
                         >
-                          <p class="domain-authority-mode__summary">
-                            Canonical records stay in this local Branespace home.
-                          </p>
-                          <Show when={!mode.selected}>
-                            <button
-                              class="system-action system-action--quiet"
-                              type="button"
-                              disabled={busyKey() !== undefined}
-                              onClick={() => void selectLocal(authority)}
-                            >
-                              Use local records
-                            </button>
-                          </Show>
+                          {authority.pluginId} ·{" "}
                         </Show>
-                      </section>
-                    )}
-                  </For>
-                </div>
-              </article>
-            )}
-          </For>
+                        Release {authority.pluginVersion}
+                      </span>
+                    </td>
+                    <td>
+                      {authority.recordTypeIds.length} record
+                      {authority.recordTypeIds.length === 1 ? " type" : " types"}
+                    </td>
+                    <td>
+                      <span class="domain-authority-card__current">
+                        {selectedModeLabel(authority)}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        class="domain-authority-inventory__readiness"
+                        data-state={remoteReadiness(authority)}
+                      >
+                        {remoteReadinessLabel(authority)}
+                      </span>
+                    </td>
+                    <td>
+                      <div class="domain-authority-inventory__row-actions">
+                        <button
+                          class="system-action system-action--quiet"
+                          type="button"
+                          onClick={() => setSelectedPluginId(authority.pluginId)}
+                        >
+                          Manage location
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
         </div>
       </Show>
+
+      <Show when={selectedAuthority()}>
+        {(authority) => {
+          const moduleName = () =>
+            resolvedModuleName(
+              props.moduleName?.(authority().pluginId),
+              authority().pluginId,
+            );
+          return (
+            <SystemAgendaDialog
+              title={
+                moduleName() === undefined
+                  ? "Manage data location"
+                  : `${moduleName()} data location`
+              }
+              description={`${authority().pluginId} · release ${authority().pluginVersion}`}
+              closeLabel="Close data location details"
+              closeDisabled={busyKey() !== undefined}
+              onClose={() => setSelectedPluginId(undefined)}
+            >
+              <AuthorityDetails
+                authority={authority()}
+                busy={busyKey() !== undefined}
+                consents={consents()}
+                onChecked={(mode, checked) => {
+                  const key = authorityModeKey(
+                    authority().pluginId,
+                    mode.modeId,
+                  );
+                  setConsents((current) => ({ ...current, [key]: checked }));
+                }}
+                onSelectExternal={(mode) =>
+                  void selectExternal(authority(), mode)
+                }
+                onSelectLocal={() => void selectLocal(authority())}
+                onOpenConnections={() => {
+                  setSelectedPluginId(undefined);
+                  props.onOpenConnections();
+                }}
+                onOpenModuleSettings={() => {
+                  const pluginId = authority().pluginId;
+                  setSelectedPluginId(undefined);
+                  props.onOpenModuleSettings(pluginId);
+                }}
+              />
+            </SystemAgendaDialog>
+          );
+        }}
+      </Show>
     </section>
+  );
+}
+
+function AuthorityDetails(props: {
+  readonly authority: DomainRecordAuthority;
+  readonly busy: boolean;
+  readonly consents: Readonly<Record<string, boolean>>;
+  readonly onChecked: (mode: DomainRecordAuthorityMode, checked: boolean) => void;
+  readonly onSelectExternal: (mode: DomainRecordAuthorityMode) => void;
+  readonly onSelectLocal: () => void;
+  readonly onOpenConnections: () => void;
+  readonly onOpenModuleSettings: () => void;
+}) {
+  return (
+    <div class="domain-authority-details">
+      <details class="domain-authority-card__scope">
+        <summary>
+          {props.authority.recordTypeIds.length} governed record
+          {props.authority.recordTypeIds.length === 1 ? " type" : " types"}
+        </summary>
+        <ul>
+          <For each={props.authority.recordTypeIds}>
+            {(recordTypeId) => <li><code>{recordTypeId}</code></li>}
+          </For>
+        </ul>
+      </details>
+
+      <div class="domain-authority-card__modes">
+        <For each={props.authority.modes}>
+          {(mode) => (
+            <section
+              class="domain-authority-mode"
+              classList={{ "domain-authority-mode--selected": mode.selected }}
+              data-kind={mode.kind}
+            >
+              <header>
+                <div>
+                  <h5>{modeLabel(mode)}</h5>
+                  <code>{mode.modeId}</code>
+                </div>
+                <Show when={mode.selected}>
+                  <span class="domain-authority-mode__selected">Current</span>
+                </Show>
+              </header>
+
+              <Show
+                when={mode.kind === "core_local"}
+                fallback={
+                  <ExternalModeControls
+                    authority={props.authority}
+                    mode={mode}
+                    busy={props.busy}
+                    checked={
+                      props.consents[
+                        authorityModeKey(props.authority.pluginId, mode.modeId)
+                      ] === true
+                    }
+                    onChecked={(checked) => props.onChecked(mode, checked)}
+                    onSelect={() => props.onSelectExternal(mode)}
+                    onOpenConnections={props.onOpenConnections}
+                    onOpenModuleSettings={props.onOpenModuleSettings}
+                  />
+                }
+              >
+                <p class="domain-authority-mode__summary">
+                  The official records stay in this local Branespace home.
+                </p>
+                <Show when={!mode.selected}>
+                  <button
+                    class="system-action system-action--quiet"
+                    type="button"
+                    disabled={props.busy}
+                    onClick={props.onSelectLocal}
+                  >
+                    Use local records
+                  </button>
+                </Show>
+              </Show>
+            </section>
+          )}
+        </For>
+      </div>
+    </div>
   );
 }
 
@@ -531,6 +666,31 @@ function selectedModeLabel(authority: DomainRecordAuthority): string {
   return mode?.kind === "external_provider" ? "Remote records" : "Local records";
 }
 
+function remoteReadiness(
+  authority: DomainRecordAuthority,
+): "available" | "setup-required" | "unavailable" {
+  const remoteModes = authority.modes.filter(
+    (mode) => mode.kind === "external_provider",
+  );
+  if (remoteModes.length === 0) return "unavailable";
+  return remoteModes.some((mode) => mode.ready) ? "available" : "setup-required";
+}
+
+function remoteReadinessLabel(authority: DomainRecordAuthority): string {
+  const readiness = remoteReadiness(authority);
+  if (readiness === "available") return "Available";
+  if (readiness === "setup-required") return "Setup needed";
+  return "Not offered";
+}
+
+function resolvedModuleName(
+  candidate: string | undefined,
+  pluginId: string,
+): string | undefined {
+  const normalized = candidate?.trim();
+  return normalized && normalized !== pluginId ? normalized : undefined;
+}
+
 function modeLabel(mode: DomainRecordAuthorityMode): string {
   return mode.kind === "external_provider" ? "Remote records" : "Local records";
 }
@@ -555,4 +715,12 @@ function blockerMessage(code: string): string {
 function humanizeCode(code: string): string {
   const words = code.replaceAll(/[._-]+/g, " ");
   return `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
+}
+
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M15.1 7.3A5.8 5.8 0 1 0 15.5 12M15.1 3.8v3.7h-3.7" />
+    </svg>
+  );
 }

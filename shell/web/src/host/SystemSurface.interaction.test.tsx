@@ -610,6 +610,22 @@ describe("SystemSurface Core projection boundary", () => {
     );
 
     clickButton(host, "Data Authority");
+    await waitFor(() => host.textContent?.includes("Manage location"));
+    await waitFor(
+      () =>
+        host.querySelector(".domain-authority-inventory__module")
+          ?.textContent === "Example plugin",
+    );
+    expect(
+      host.querySelector(".domain-authority-inventory__module")?.textContent,
+    ).toBe("Example plugin");
+    expect(
+      host.querySelector(".domain-authority-inventory__secondary")?.textContent,
+    ).toContain(PLUGIN_ID);
+    clickButton(host, "Manage location");
+    expect(
+      host.querySelector(".system-agenda-dialog__header h4")?.textContent,
+    ).toBe("Example plugin data location");
     await waitFor(() => host.textContent?.includes("Open connections"));
     clickButton(host, "Open connections");
 
@@ -621,6 +637,7 @@ describe("SystemSurface Core projection boundary", () => {
     expect(
       host.querySelector<HTMLElement>("#system-panel-connections")?.hidden,
     ).toBe(false);
+    expect(host.querySelector(".system-agenda-dialog-layer")).toBeNull();
   });
 
   test("opens the declaring module settings from its exact blocker", async () => {
@@ -644,6 +661,8 @@ describe("SystemSurface Core projection boundary", () => {
     );
 
     clickButton(host, "Data Authority");
+    await waitFor(() => host.textContent?.includes("Manage location"));
+    clickButton(host, "Manage location");
     await waitFor(() => host.textContent?.includes("Open module settings"));
     clickButton(host, "Open module settings");
 
@@ -655,6 +674,7 @@ describe("SystemSurface Core projection boundary", () => {
         .querySelector(`[aria-label="Example settings"]`)
         ?.getAttribute("aria-current"),
     ).toBe("true");
+    expect(host.querySelector(".system-agenda-dialog-layer")).toBeNull();
   });
 
   test("refreshes Core projections after onboarding expands the runtime", async () => {

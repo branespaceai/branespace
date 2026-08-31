@@ -137,6 +137,26 @@ describe("System settings semantic theme contract", () => {
     expect(table).toContain("color: var(--system-text)");
   });
 
+  test("keeps shared agenda controls and focused details on semantic theme tokens", () => {
+    const summary = ruleBody(CORE, ".system-agenda__summary");
+    const icon = ruleBody(CORE, ".system-agenda__icon-action");
+    const dialogLayer = ruleBody(CORE, ".system-agenda-dialog-layer");
+    const openDialogLayer = ruleBody(
+      CORE,
+      ".system-agenda-dialog-layer[open]",
+    );
+    const dialog = ruleBody(CORE, ".system-agenda-dialog");
+
+    expect(summary).toContain("border: 1px solid var(--system-border)");
+    expect(summary).toContain("color: var(--system-text)");
+    expect(icon).toContain("color: var(--system-muted)");
+    expect(dialogLayer).not.toContain("display: grid");
+    expect(openDialogLayer).toContain("display: grid");
+    expect(openDialogLayer).toContain("place-items: center");
+    expect(dialog).toContain("color: var(--system-text)");
+    expect(dialog).toContain("background: var(--system-bg)");
+  });
+
   test("uses semantic status pairs for data-authority consent and blockers", () => {
     const disclosures = ruleBody(
       DATA_AUTHORITIES,

@@ -34,9 +34,24 @@ describe("System data-authority panel", () => {
         listDomainRecordAuthorities,
         selectExternalDomainRecordAuthority,
       }),
+      { moduleName: () => "Example Records" },
     );
 
     await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    expect(
+      host.querySelector(".domain-authority-inventory__module")?.textContent,
+    ).toBe("Example Records");
+    expect(
+      host.querySelector(".domain-authority-inventory__secondary")?.textContent,
+    ).toContain(PLUGIN_ID);
+    expect(host.querySelector(".system-inventory__table")).not.toBeNull();
+    expect(host.textContent).toContain(
+      "Data authority decides which copy of a module's records is the official one.",
+    );
+    openDetails(host);
+    expect(
+      host.querySelector(".system-agenda-dialog__header h4")?.textContent,
+    ).toBe("Example Records data location");
     expect(host.textContent).toContain("Remote canonical ownership");
     expect(host.textContent).toContain("Record data leaves this device");
     expect(host.textContent).toContain("Remote records can change");
@@ -88,6 +103,8 @@ describe("System data-authority panel", () => {
       }),
     );
 
+    await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    openDetails(host);
     await waitFor(() => host.textContent?.includes("Authorize the exact current"));
     const consents = host.querySelectorAll<HTMLInputElement>(
       '.domain-authority-consent input[type="checkbox"]',
@@ -116,6 +133,7 @@ describe("System data-authority panel", () => {
     );
 
     await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    openDetails(host);
     button(host, "Use local records").click();
     await waitFor(() => selectLocalDomainRecordAuthority.mock.calls.length === 1);
     expect(selectLocalDomainRecordAuthority).toHaveBeenCalledWith({
@@ -155,6 +173,7 @@ describe("System data-authority panel", () => {
     );
 
     await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    openDetails(host);
     requiredElement<HTMLInputElement>(
       host,
       '.domain-authority-consent input[type="checkbox"]',
@@ -187,6 +206,8 @@ describe("System data-authority panel", () => {
       { onOpenConnections },
     );
 
+    await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    openDetails(host);
     await waitFor(() => host.textContent?.includes("Open connections"));
     button(host, "Open connections").click();
 
@@ -208,6 +229,8 @@ describe("System data-authority panel", () => {
       { onOpenModuleSettings },
     );
 
+    await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    openDetails(host);
     await waitFor(() => host.textContent?.includes("Open module settings"));
     button(host, "Open module settings").click();
 
@@ -221,6 +244,7 @@ function mount(
   navigation: {
     readonly onOpenConnections?: () => void;
     readonly onOpenModuleSettings?: (pluginId: string) => void;
+    readonly moduleName?: (pluginId: string) => string | undefined;
   } = {},
 ): HTMLElement {
   const host = document.createElement("div");
@@ -232,6 +256,7 @@ function mount(
           authorityAvailable
           operations={operations}
           refreshRevision={0}
+          moduleName={navigation.moduleName}
           onOpenConnections={navigation.onOpenConnections ?? (() => undefined)}
           onOpenModuleSettings={
             navigation.onOpenModuleSettings ?? (() => undefined)
@@ -318,6 +343,10 @@ function button(root: ParentNode, label: string): HTMLButtonElement {
     throw new Error(`Button not found: ${label}`);
   }
   return result;
+}
+
+function openDetails(root: ParentNode): void {
+  button(root, "Manage location").click();
 }
 
 function requiredElement<T extends Element>(

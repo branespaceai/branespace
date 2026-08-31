@@ -17,7 +17,8 @@ import type {
   ActivatedSettingsCatalog,
 } from "../contracts/pluginSystem";
 import type { JsonValue } from "../contracts/pluginSettings";
-import { UiLoadingIndicator } from "./UiPrimitives";
+import { SystemAgendaDialog } from "./SystemAgendaDialog";
+import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 const QUERY_DEADLINE_MS = 8_000;
 const SETTINGS_DRAFT_MAX_BYTES = 65_536;
@@ -50,22 +51,41 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   const [secretRefs, setSecretRefs] = createSignal<Record<string, string>>({});
   const [setAsDefault, setSetAsDefault] = createSignal(false);
   const [deleteConfirmation, setDeleteConfirmation] = createSignal<string>();
+  const [createTypeId, setCreateTypeId] = createSignal("");
+  const [detailsConnectionId, setDetailsConnectionId] = createSignal<string>();
   let requestSequence = 0;
   let requestController: AbortController | undefined;
 
   const declarations = createMemo(() => props.catalog?.connectionTypes ?? []);
-  const recordsByType = createMemo(() => {
-    const result = new Map<string, readonly ConnectionRecord[]>();
-    for (const declaration of declarations()) {
-      result.set(
-        declaration.connectionTypeId,
-        (projection()?.connections ?? []).filter(
-          (record) => record.connectionTypeId === declaration.connectionTypeId,
-        ),
-      );
-    }
-    return result;
+  const declarationsByType = createMemo(
+    () =>
+      new Map(
+        declarations().map((declaration) => [
+          declaration.connectionTypeId,
+          declaration,
+        ]),
+      ),
+  );
+  const visibleRecords = createMemo(() =>
+    (projection()?.connections ?? []).filter((record) =>
+      declarationsByType().has(record.connectionTypeId),
+    ),
+  );
+  const createDeclaration = createMemo(() =>
+    declarationsByType().get(createTypeId()),
+  );
+  const detailsRecord = createMemo(() => {
+    const connectionId = detailsConnectionId();
+    return connectionId === undefined
+      ? undefined
+      : visibleRecords().find((record) => record.connectionId === connectionId);
   });
+  const catalogUnavailable = createMemo(
+    () =>
+      props.catalogLoading ||
+      loading() ||
+      props.catalogError !== undefined,
+  );
   const selectedDeclaration = createMemo(() => {
     const current = editor();
     return current === undefined
@@ -93,6 +113,16 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   });
 
   createEffect(() => {
+    const connectionId = detailsConnectionId();
+    if (
+      connectionId !== undefined &&
+      !visibleRecords().some((record) => record.connectionId === connectionId)
+    ) {
+      setDetailsConnectionId(undefined);
+    }
+  });
+
+  createEffect(() => {
     const current = editor();
     if (
       current !== undefined &&
@@ -101,6 +131,17 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       )
     ) {
       clearEditor();
+    }
+  });
+
+  createEffect(() => {
+    const available = declarations();
+    if (available.length === 0) {
+      setCreateTypeId("");
+      return;
+    }
+    if (!available.some((item) => item.connectionTypeId === createTypeId())) {
+      setCreateTypeId(available[0]?.connectionTypeId ?? "");
     }
   });
 
@@ -136,6 +177,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   }
 
   function beginCreate(declaration: ActivatedPluginConnectionType) {
+    setDetailsConnectionId(undefined);
     setEditor({
       mode: "create",
       connectionTypeId: declaration.connectionTypeId,
@@ -155,6 +197,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     declaration: ActivatedPluginConnectionType,
     record: ConnectionRecord,
   ) {
+    setDetailsConnectionId(undefined);
     setEditor({
       mode: "edit",
       connectionTypeId: declaration.connectionTypeId,
@@ -283,6 +326,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         setStatus("Connection deleted.");
       }
       setDeleteConfirmation(undefined);
+      if (action === "delete") setDetailsConnectionId(undefined);
       if (editor()?.connectionId === record.connectionId) clearEditor();
       await refresh(operations);
     } catch (caught) {
@@ -293,24 +337,79 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   }
 
   return (
-    <section class="connections-manager" aria-label="Plugin connections">
-      <header class="connections-manager__header">
-        <div>
-          <h3>Connections</h3>
-          <p>
-            Configure only connection types declared by activated plugins.
-            Credentials are written to the local vault; settings retain references only.
-          </p>
+    <section
+      class="connections-manager system-agenda"
+      aria-label="Plugin connections"
+    >
+      <div class="system-agenda__toolbar">
+        <div class="system-agenda__toolbar-primary">
+          <div
+            class="system-agenda__summary"
+            aria-label={`${visibleRecords().length} configured connections`}
+          >
+            <span>Connections</span>
+            <strong>{visibleRecords().length}</strong>
+          </div>
+          <select
+            class="system-agenda__select"
+            aria-label="Connection type to add"
+            value={createTypeId()}
+            disabled={
+              declarations().length === 0 || busy() || catalogUnavailable()
+            }
+            onChange={(event) => setCreateTypeId(event.currentTarget.value)}
+          >
+            <For each={declarations()}>
+              {(declaration) => (
+                <option value={declaration.connectionTypeId}>
+                  {declaration.displayName}
+                </option>
+              )}
+            </For>
+          </select>
+          <button
+            class="system-action"
+            type="button"
+            disabled={
+              !props.authorityAvailable ||
+              createDeclaration() === undefined ||
+              catalogUnavailable() ||
+              busy()
+            }
+            onClick={() => {
+              const declaration = createDeclaration();
+              if (declaration !== undefined) beginCreate(declaration);
+            }}
+          >
+            Add connection
+          </button>
         </div>
-        <button
-          class="system-action system-action--quiet connections-manager__refresh"
-          type="button"
-          disabled={!props.authorityAvailable || props.catalogLoading || loading() || busy()}
-          onClick={() => void refresh()}
-        >
-          Refresh
-        </button>
-      </header>
+        <div class="system-agenda__toolbar-actions">
+          <UiTooltip label="Reload connection types and saved connections from Core">
+            {(descriptionId) => (
+              <button
+                class="system-agenda__icon-action"
+                type="button"
+                aria-label="Refresh connections"
+                aria-describedby={descriptionId}
+                disabled={
+                  !props.authorityAvailable ||
+                  props.catalogLoading ||
+                  loading() ||
+                  busy()
+                }
+                onClick={() => void refresh()}
+              >
+                <RefreshIcon />
+              </button>
+            )}
+          </UiTooltip>
+        </div>
+      </div>
+      <p class="system-agenda__help">
+        Connections let modules use accounts and online services you configure.
+        Secret values stay in the local vault; settings keep references instead.
+      </p>
 
       <Show when={!props.authorityAvailable}>
         <ConnectionAlert message="Command authority is unavailable. Open Branespace from a fresh trusted launch to manage connections." />
@@ -326,7 +425,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       </Show>
       <Show when={props.catalogLoading || loading()}>
         <UiLoadingIndicator
-          class="system-empty"
+          class="system-agenda__empty"
           label="Reading activated connection declarations and current connections…"
           variant="linear"
         />
@@ -336,118 +435,236 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         when={!props.catalogLoading && !loading() && declarations().length > 0}
         fallback={
           <Show when={!props.catalogLoading && !loading() && !props.catalogError}>
-            <p class="system-empty">
-              No activated plugin currently declares a connection type.
-            </p>
+            <div class="system-agenda__empty">
+              <strong>No connection types available</strong>
+              <span>Activate a module that provides an account or service connection.</span>
+            </div>
           </Show>
         }
       >
-        <div class="connections-manager__types">
-          <For each={declarations()}>
-            {(declaration) => {
-              const records = () => recordsByType().get(declaration.connectionTypeId) ?? [];
-              const defaultProjection = () =>
-                projection()?.defaults.find(
-                  (item) => item.connectionTypeId === declaration.connectionTypeId,
-                );
-              return (
-                <section class="connection-type-card" data-connection-type={declaration.connectionTypeId}>
-                  <header class="connection-type-card__header">
+        <Show
+          when={visibleRecords().length > 0}
+          fallback={
+            <div class="system-agenda__empty connection-inventory__empty">
+              <strong>No saved connections</strong>
+              <span>Choose a connection type above, then add the first one.</span>
+            </div>
+          }
+        >
+          <div
+            class="system-inventory__scroll connection-inventory__scroll"
+            aria-label="Configured connections"
+            tabIndex={0}
+          >
+            <table class="system-inventory__table connection-inventory__table">
+              <caption class="system-visually-hidden">
+                Configured module connections
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Connection</th>
+                  <th scope="col">Connection type</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Default</th>
+                  <th class="connection-inventory__actions-heading" scope="col">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={visibleRecords()}>
+                  {(record) => {
+                    const declaration = () =>
+                      declarationsByType().get(record.connectionTypeId);
+                    const defaultProjection = () =>
+                      projection()?.defaults.find(
+                        (item) =>
+                          item.connectionTypeId === record.connectionTypeId,
+                      );
+                    const isDefault = () =>
+                      defaultProjection()?.connectionId === record.connectionId;
+                    return (
+                      <tr data-connection-id={record.connectionId}>
+                        <td>
+                          <strong class="connection-inventory__name">
+                            {record.displayName}
+                          </strong>
+                          <code class="connection-inventory__identity">
+                            {record.connectionId}
+                          </code>
+                        </td>
+                        <td>
+                          <strong class="connection-inventory__type">
+                            {declaration()?.displayName ?? record.connectionTypeId}
+                          </strong>
+                          <code class="connection-inventory__identity">
+                            {record.declaringPluginId}
+                          </code>
+                        </td>
+                        <td>
+                          <span
+                            class="connection-inventory__state"
+                            data-status={record.status}
+                          >
+                            {record.status}
+                          </span>
+                        </td>
+                        <td>
+                          <span class="connection-inventory__default">
+                            {isDefault()
+                              ? defaultProjection()?.available
+                                ? "Default"
+                                : "Default unavailable"
+                              : "—"}
+                          </span>
+                        </td>
+                        <td>
+                          <div class="connection-inventory__row-actions">
+                            <button
+                              class="system-action system-action--quiet"
+                              type="button"
+                              disabled={busy()}
+                              onClick={() =>
+                                setDetailsConnectionId(record.connectionId)
+                              }
+                            >
+                              Details
+                            </button>
+                            <button
+                              class="system-action system-action--quiet"
+                              type="button"
+                              disabled={busy() || record.status !== "active"}
+                              onClick={() => {
+                                const current = declaration();
+                                if (current !== undefined) beginEdit(current, record);
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              class="system-action system-action--quiet"
+                              type="button"
+                              disabled={
+                                busy() ||
+                                record.status !== "active" ||
+                                (isDefault() && defaultProjection()?.available)
+                              }
+                              onClick={() =>
+                                void runRecordAction("default", record)
+                              }
+                            >
+                              Set default
+                            </button>
+                            <button
+                              class="system-action system-action--quiet"
+                              type="button"
+                              disabled={busy() || record.status !== "active"}
+                              onClick={() =>
+                                void runRecordAction("disable", record)
+                              }
+                            >
+                              Disable
+                            </button>
+                            <button
+                              class="system-action system-action--quiet system-action--danger"
+                              type="button"
+                              disabled={busy() || record.status === "deleted"}
+                              onClick={() =>
+                                void runRecordAction("delete", record)
+                              }
+                            >
+                              {deleteConfirmation() === record.connectionId
+                                ? "Delete permanently"
+                                : "Delete"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </Show>
+      </Show>
+
+      <Show when={detailsRecord()}>
+        {(record) => {
+          const declaration = () =>
+            declarationsByType().get(record().connectionTypeId);
+          const defaultProjection = () =>
+            projection()?.defaults.find(
+              (item) => item.connectionTypeId === record().connectionTypeId,
+            );
+          const isDefault = () =>
+            defaultProjection()?.connectionId === record().connectionId;
+          return (
+            <SystemAgendaDialog
+              title={record().displayName}
+              description="Saved connection details. Secret values are never shown here."
+              closeLabel="Close connection details"
+              onClose={() => setDetailsConnectionId(undefined)}
+            >
+              <div class="connection-details">
+                <dl class="connection-details__summary">
+                  <div>
+                    <dt>Connection type</dt>
+                    <dd>{declaration()?.displayName ?? record().connectionTypeId}</dd>
+                  </div>
+                  <div>
+                    <dt>Declaring module</dt>
+                    <dd>{record().declaringPluginId}</dd>
+                  </div>
+                  <div>
+                    <dt>Status</dt>
+                    <dd>{record().status}</dd>
+                  </div>
+                  <div>
+                    <dt>Default</dt>
+                    <dd>{isDefault() ? "Yes" : "No"}</dd>
+                  </div>
+                  <div>
+                    <dt>Last updated</dt>
+                    <dd>{record().updatedAt}</dd>
+                  </div>
+                </dl>
+                <details class="connection-details__technical">
+                  <summary>Technical settings and identifiers</summary>
+                  <dl>
                     <div>
-                      <h4>{declaration.displayName}</h4>
-                      <code>{declaration.connectionTypeId}</code>
+                      <dt>Connection ID</dt>
+                      <dd><code>{record().connectionId}</code></dd>
                     </div>
-                    <button
-                      class="system-action"
-                      type="button"
-                      disabled={!props.authorityAvailable || busy()}
-                      onClick={() => beginCreate(declaration)}
-                    >
-                      Add connection
-                    </button>
-                  </header>
-                  <Show
-                    when={records().length > 0}
-                    fallback={<p class="connection-type-card__empty">No connections configured.</p>}
-                  >
-                    <div class="connection-record-list">
-                      <For each={records()}>
-                        {(record) => {
-                          const isDefault = () =>
-                            defaultProjection()?.connectionId === record.connectionId;
-                          return (
-                            <article class="connection-record" data-connection-id={record.connectionId}>
-                              <div class="connection-record__identity">
-                                <strong>{record.displayName}</strong>
-                                <div class="connection-record__badges">
-                                  <span>{record.status}</span>
-                                  <Show when={isDefault()}>
-                                    <span>{defaultProjection()?.available ? "Default" : "Default unavailable"}</span>
-                                  </Show>
-                                </div>
-                              </div>
-                              <div class="connection-record__actions">
-                                <button
-                                  type="button"
-                                  disabled={busy() || record.status !== "active"}
-                                  onClick={() => beginEdit(declaration, record)}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy() || record.status !== "active" || (isDefault() && defaultProjection()?.available)}
-                                  onClick={() => void runRecordAction("default", record)}
-                                >
-                                  Set default
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy() || record.status !== "active"}
-                                  onClick={() => void runRecordAction("disable", record)}
-                                >
-                                  Disable
-                                </button>
-                                <button
-                                  class="connection-record__delete"
-                                  type="button"
-                                  disabled={busy() || record.status === "deleted"}
-                                  onClick={() => void runRecordAction("delete", record)}
-                                >
-                                  {deleteConfirmation() === record.connectionId
-                                    ? "Delete permanently"
-                                    : "Delete"}
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        }}
-                      </For>
+                    <div>
+                      <dt>Type ID</dt>
+                      <dd><code>{record().connectionTypeId}</code></dd>
                     </div>
-                  </Show>
-                </section>
-              );
-            }}
-          </For>
-        </div>
+                    <div>
+                      <dt>Non-secret settings</dt>
+                      <dd><pre>{formatJson(record().settings)}</pre></dd>
+                    </div>
+                    <div>
+                      <dt>Vault references</dt>
+                      <dd><pre>{formatJson(record().secretRefs)}</pre></dd>
+                    </div>
+                  </dl>
+                </details>
+              </div>
+            </SystemAgendaDialog>
+          );
+        }}
       </Show>
 
       <Show when={editor() && selectedDeclaration()}>
+        <SystemAgendaDialog
+          title={editor()?.mode === "create" ? "Add connection" : "Edit connection"}
+          description={`${selectedDeclaration()?.displayName ?? "Module connection"} · ${selectedDeclaration()?.connectionTypeId ?? ""}`}
+          closeLabel="Close connection editor"
+          closeDisabled={busy()}
+          onClose={clearEditor}
+        >
         <form class="connection-editor" onSubmit={saveConnection}>
-          <header>
-            <div>
-              <h4>{editor()?.mode === "create" ? "Add connection" : "Edit connection"}</h4>
-              <code>{selectedDeclaration()?.connectionTypeId}</code>
-            </div>
-            <button
-              class="system-action system-action--quiet"
-              type="button"
-              disabled={busy()}
-              onClick={clearEditor}
-            >
-              Cancel
-            </button>
-          </header>
           <label>
             <span>Display name</span>
             <input
@@ -532,13 +749,30 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
             </label>
           </Show>
           <footer>
+            <button
+              class="system-action system-action--quiet"
+              type="button"
+              disabled={busy()}
+              onClick={clearEditor}
+            >
+              Cancel
+            </button>
             <button class="system-action" type="submit" disabled={busy()}>
               {busy() ? "Saving…" : editor()?.mode === "create" ? "Create connection" : "Save connection"}
             </button>
           </footer>
         </form>
+        </SystemAgendaDialog>
       </Show>
     </section>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M15.1 7.3A5.8 5.8 0 1 0 15.5 12M15.1 3.8v3.7h-3.7" />
+    </svg>
   );
 }
 

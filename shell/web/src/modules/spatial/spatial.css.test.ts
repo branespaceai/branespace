@@ -175,6 +175,9 @@ describe("spatial reader CSS contract", () => {
     const gridPrimary = ruleBody(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-control--primary',
     );
+    const gridLayer = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer',
+    );
 
     expect(CSS).toContain("@media (min-width: 1040px)");
     expect(CSS).toContain(
@@ -183,15 +186,16 @@ describe("spatial reader CSS contract", () => {
     expect(CSS).toContain(
       '.spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card',
     );
-    expect(CSS).toContain(
+    expect(gridLayer).toContain(
       "grid-template-columns: repeat(2, minmax(0, 1fr))",
     );
-    expect(CSS).toContain("grid-auto-rows: 4px");
-    expect(CSS).toContain("column-gap: 16px");
-    expect(CSS).toContain("row-gap: 8px");
+    expect(gridLayer).toContain("grid-auto-rows: 4px");
+    expect(gridLayer).toContain("column-gap: 24px");
+    expect(gridLayer).toContain("row-gap: 16px");
+    expect(gridLayer).toContain("padding: 24px");
     expect(CSS).toContain("min-height: 160px");
     expect(CSS).toContain("grid-template-rows: auto minmax(0, 1fr)");
-    expect(CSS).toContain("overflow-y: auto");
+    expect(gridLayer).toContain("overflow-y: auto");
     expect(CSS).toContain("--spatial-reader-preview-scale: 1.04");
     expect(CSS).toContain(".spatial-reader-semantic-more:focus-visible");
     const showMore = ruleBody(

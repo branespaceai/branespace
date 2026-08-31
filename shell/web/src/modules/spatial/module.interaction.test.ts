@@ -1561,9 +1561,9 @@ describe("Spatial semantic surface interaction", () => {
     expect(initiallyVisible.length).toBeLessThan(20);
     expect(new Set(initiallyVisible.map((card) => card.style.gridRow)).size)
       .toBeGreaterThan(2);
-    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 14")))
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 9")))
       .toBe(true);
-    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 19")))
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 12")))
       .toBe(true);
 
     const focusedCard = initiallyVisible[0];

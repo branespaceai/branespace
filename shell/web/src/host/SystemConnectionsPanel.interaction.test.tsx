@@ -35,8 +35,14 @@ describe("System Connections panel", () => {
     const operations = connectionOperations({ listConnections, createConnection });
     const host = mount(operations);
 
-    await waitFor(() => findButton(host, "Add connection"));
+    await waitFor(() => findButton(host, "Add connection")?.disabled === false);
+    expect(host.textContent).toContain(
+      "Connections let modules use accounts and online services you configure.",
+    );
     button(host, "Add connection").click();
+    expect(
+      host.querySelector("dialog.system-agenda-dialog-layer[open]"),
+    ).not.toBeNull();
     const form = requiredElement<HTMLFormElement>(host, ".connection-editor");
     const password = requiredElement<HTMLInputElement>(form, 'input[type="password"]');
     const textarea = requiredElement<HTMLTextAreaElement>(form, "textarea");
@@ -100,7 +106,19 @@ describe("System Connections panel", () => {
     const host = mount(operations);
 
     await waitFor(() => host.textContent?.includes("Configured account"));
+    expect(host.querySelector(".system-inventory__table")).not.toBeNull();
+    expect(host.textContent).toContain("Connection type");
     expect(host.textContent).not.toContain("Must stay hidden");
+
+    button(host, "Details").click();
+    expect(host.textContent).toContain("Secret values are never shown here.");
+    expect(host.textContent).toContain("Last updated");
+    expect(host.textContent).toContain("Declaring module");
+    requiredElement<HTMLButtonElement>(
+      host,
+      '[aria-label="Close connection details"]',
+    ).click();
+    await waitFor(() => host.querySelector(".system-agenda-dialog-layer") === null);
 
     button(host, "Edit").click();
     const form = requiredElement<HTMLFormElement>(host, ".connection-editor");
@@ -140,9 +158,35 @@ describe("System Connections panel", () => {
     await waitFor(() => deleteConnection.mock.calls.length === 1);
     expect(deleteConnection).toHaveBeenCalledWith({ connectionId: CONNECTION_ID });
   });
+
+  test.each([
+    { catalogLoading: true, catalogError: undefined },
+    { catalogLoading: false, catalogError: "Connection catalog unavailable." },
+  ])(
+    "does not open a stale connection declaration while catalog state is unavailable",
+    async (state) => {
+      const host = mount(connectionOperations({}), state);
+      await waitFor(() => host.textContent?.includes("Connections"));
+
+      const select = requiredElement<HTMLSelectElement>(
+        host,
+        '[aria-label="Connection type to add"]',
+      );
+      expect(select.disabled).toBe(true);
+      expect(button(host, "Add connection").disabled).toBe(true);
+      button(host, "Add connection").click();
+      expect(host.querySelector(".connection-editor")).toBeNull();
+    },
+  );
 });
 
-function mount(operations: ConnectionOperations): HTMLElement {
+function mount(
+  operations: ConnectionOperations,
+  options: {
+    readonly catalogLoading?: boolean;
+    readonly catalogError?: string | undefined;
+  } = {},
+): HTMLElement {
   const host = document.createElement("div");
   document.body.append(host);
   disposers.push(
@@ -152,8 +196,8 @@ function mount(operations: ConnectionOperations): HTMLElement {
           authorityAvailable
           operations={operations}
           catalog={catalog()}
-          catalogError={undefined}
-          catalogLoading={false}
+          catalogError={options.catalogError}
+          catalogLoading={options.catalogLoading ?? false}
           refreshRevision={0}
         />
       ),

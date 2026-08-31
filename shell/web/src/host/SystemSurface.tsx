@@ -625,6 +625,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
           authorityAvailable={props.domainRecordAuthorities !== undefined}
           operations={props.domainRecordAuthorities}
           refreshRevision={props.coreConfigurationRevision ?? 0}
+          moduleName={(pluginId) =>
+            inventory()?.entries.find((entry) => entry.pluginId === pluginId)
+              ?.name
+          }
           onOpenConnections={() => setSection("connections")}
           onOpenModuleSettings={(pluginId) => {
             setSelectedPluginId(pluginId);
