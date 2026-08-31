@@ -17,6 +17,13 @@ record while the display projector treated that absence as an invalid record.
 The amendment makes optional-selection omission explicit without changing the
 schema, authority, or record state machine.
 
+Amended in place on 2026-08-31 after a second record type in the first
+application plugin required one exact relationship to another record without
+putting domain vocabulary or an opaque identifier convention in Core. The
+amendment admits bounded same-manifest record references as immutable
+version-to-stable-brane relations. It does not admit cross-type queries,
+plugin-owned shared storage, runtime writers, or synchronization.
+
 Amends: ADR-004, ADR-064
 
 Builds on ADR-001, ADR-002, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013,
@@ -85,6 +92,11 @@ record_schema
 display.label_field
 display.summary_fields
 semantic_fields
+record_references[]? {
+  field
+  target_record_type_id
+  relation_type
+}
 ```
 
 `record_type_id` and `record_schema_id` are versioned lowercase dotted
@@ -95,6 +107,16 @@ unambiguous; and one activated identity has one declaring plugin and one exact
 normalized declaration digest. Across active declarations, no stable or
 version brane type, lifecycle event type, or relation type may be reused by a
 different `record_type_id` or in a different role.
+
+Each declaration may contain at most sixteen `record_references`. A reference
+names one top-level bounded-string field in that declaration, one
+`record_type_id` declared by the same exact manifest, and one otherwise-unused
+relation type also present in the manifest's `relation_types`. Reference fields
+contain canonical host record UUIDs, may be required or optional according to
+the record schema, and cannot be display or semantic selectors. A reference may
+target its own type. Reference relation identities are unique across the whole
+manifest and cannot reuse lifecycle graph roles. Activation resolves the
+complete same-manifest type graph; it never infers a target from a field name.
 
 `record_schema` uses a closed, bounded, host-supported JSON-object-schema
 subset. External references, recursive schemas, custom formats, executable
@@ -135,12 +157,19 @@ stable plugin-authored brane
 immutable plugin-authored version brane
   -> declared version-content relation
 content-addressed canonical JSON object
+immutable plugin-authored version brane
+  -> declared record-reference relation
+stable target-record brane
 ```
 
 The has-version relation always uses `record` at position one and `version` at
 position two. The version-content relation always uses `version` at position
 one and `content` at position two. A declaration selects only their relation
 types; it cannot redefine participant roles, positions, or target kinds.
+Every present reference uses the source `version` brane at position one and the
+target `target_record` stable brane at position two. The relation belongs to the
+immutable source version, so a later replacement can change a reference without
+rewriting historical graph truth.
 
 The content object is the canonical encoding of an envelope containing the
 exact `record_schema_id` and schema-valid record value. It is at most 64 KiB of
@@ -151,10 +180,11 @@ semantic selection is at most 2 KiB in aggregate. Selected strings are NFC,
 printable, and assembled in declared order without field-name heuristics.
 
 Create stores one content object, creates the stable brane and revision-one
-version brane, creates both declared relations, and appends the declared
-created fact. Replace stores a new content object, creates one new immutable
-version brane and both applicable declared relations, and appends the declared
-replaced fact. Tombstone appends the declared tombstoned fact and changes only
+version brane, creates both lifecycle relations and every present reference
+relation, and appends the declared created fact. Replace stores a new content
+object, creates one new immutable version brane and all applicable lifecycle
+and reference relations, and appends the declared replaced fact. Tombstone
+appends the declared tombstoned fact and changes only
 the current lifecycle projection. Existing branes, versions, relations,
 objects, and append-only facts remain.
 
@@ -171,6 +201,14 @@ facts, creates the graph rows, records idempotency outcome, advances the
 domain-record corpus revision, and updates the current projection. An unused
 content object after a failed database transaction is an unreferenced local
 object, not a fabricated record.
+
+Before create or replace commits, every present reference must resolve to one
+active current row of the declared target type under the same activated plugin
+release. The target stable brane, current declaration digest, and lifecycle
+must match. Failure rejects the mutation and rolls back its idempotency
+reservation and graph writes. Tombstoning a target does not rewrite or erase
+historical inbound relations; subsequent mutations cannot create a new current
+version pointing to that tombstoned target.
 
 ### Host-Owned Current Projection
 
@@ -191,7 +229,7 @@ provider identity, permission bearer, or executable presentation. The
 projection is not canonical truth. Rebuild replays the exact lifecycle and
 graph facts, reads only their exact content objects, and validates them against
 the exact activation-pinned declaration. Missing or mismatched declarations,
-objects, graph edges, schemas, revisions, or digests make that record
+objects, lifecycle or reference graph edges, schemas, revisions, or digests make that record
 indeterminate; Core never guesses fields or falls back to raw JSON display.
 
 Create, replace, and tombstone advance one monotonic domain-record corpus
@@ -248,7 +286,7 @@ This decision admits no:
 - plugin-owned shared database, EAV table, arbitrary JSON document API, opaque
   `plugin_id + payload` dispatcher, or plugin-registered HTTP route;
 - physical deletion, forensic erasure, restore, record merge, schema migration,
-  cross-type query, background worker, or network sync;
+  cross-type result query, implicit join expansion, background worker, or network sync;
 - semantic ranking, spatial layout, durable similarity relation, model or
   Agent context, automatic tool exposure, Memory observation, or data egress;
   or
@@ -283,6 +321,10 @@ Stable identity, immutable revisions, exact bytes, lifecycle facts, and current
 projection remain inspectable and reconstructable through host-owned
 mechanisms. A CRM Contact is the first motivating example, not Core vocabulary
 or a privileged implementation branch.
+
+Plugins may now normalize application facts into several declared record types
+and relationship records. Core still sees only type identities, schema-valid
+UUID references, exact relation roles, and the closed record state machine.
 
 The cost is a new closed manifest family, a generic record state machine and
 projection, strict schema/version discipline, bounded duplicated display and

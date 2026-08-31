@@ -9,7 +9,7 @@ from typing import Any, Literal
 from branespace.app.services.domain_records.catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
-    resolve_activated_domain_record_type,
+    list_activated_domain_record_types,
 )
 from branespace.app.services.domain_records.dtos import DomainRecordMutationResult
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
@@ -90,7 +90,7 @@ def create_domain_record(
     document: Mapping[str, Any],
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
-    activated, action_id = _preflight(
+    activated, reference_targets, action_id = _preflight(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         declaring_plugin_id=declaring_plugin_id,
@@ -156,6 +156,9 @@ def create_domain_record(
                     record_id=stable.id,
                     version_id=version.id,
                     content_object_id=stored.object_id.value,
+                    document=frozen,
+                    reference_targets=reference_targets,
+                    projections=projections,
                 )
                 event = events.append(
                     event_type=activated.declaration.created_event_type,
@@ -236,7 +239,7 @@ def replace_domain_record(
     document: Mapping[str, Any],
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
-    activated, action_id = _preflight(
+    activated, reference_targets, action_id = _preflight(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         declaring_plugin_id=declaring_plugin_id,
@@ -274,6 +277,8 @@ def replace_domain_record(
         },
         content_object_id=stored.object_id.value,
         projected_text=(label, summary, semantic_text),
+        reference_document=frozen,
+        reference_targets=reference_targets,
         clock=clock,
     )
 
@@ -292,7 +297,7 @@ def tombstone_domain_record(
     expected_revision: int,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
-    activated, action_id = _preflight(
+    activated, _reference_targets, action_id = _preflight(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         declaring_plugin_id=declaring_plugin_id,
@@ -322,6 +327,8 @@ def tombstone_domain_record(
         },
         content_object_id=None,
         projected_text=None,
+        reference_document=None,
+        reference_targets={},
         clock=clock,
     )
 
@@ -338,6 +345,8 @@ def _mutate_existing(
     request_payload: Mapping[str, Any],
     content_object_id: str | None,
     projected_text: tuple[str, str, str] | None,
+    reference_document: Mapping[str, Any] | None,
+    reference_targets: Mapping[str, ActivatedDomainRecordType],
     clock: Callable[[], datetime],
 ) -> DomainRecordMutationResult:
     command_name = (
@@ -420,6 +429,9 @@ def _mutate_existing(
                         record_id=record_id,
                         version_id=version.id,
                         content_object_id=content_object_id,
+                        document=reference_document,
+                        reference_targets=reference_targets,
+                        projections=projections,
                     )
                     next_revision = expected_revision + 1
                     event_type = activated.declaration.replaced_event_type
@@ -514,15 +526,41 @@ def _preflight(
     declaration_digest: str,
     action_id: str,
     idempotency_key: str,
-) -> tuple[ActivatedDomainRecordType, str]:
+) -> tuple[
+    ActivatedDomainRecordType,
+    Mapping[str, ActivatedDomainRecordType],
+    str,
+]:
     try:
-        activated = resolve_activated_domain_record_type(
+        catalog = list_activated_domain_record_types(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
-            declaring_plugin_id=declaring_plugin_id,
-            record_type_id=record_type_id,
-            declaration_digest=declaration_digest,
         )
+        matches = tuple(
+            item
+            for item in catalog
+            if item.declaring_plugin_id == declaring_plugin_id
+            and item.declaration.record_type_id == record_type_id
+            and item.declaration_digest == declaration_digest
+        )
+        if len(matches) != 1:
+            raise DomainRecordCatalogUnavailable(
+                "The exact activated domain-record declaration is unavailable."
+            )
+        activated = matches[0]
+        reference_targets: dict[str, ActivatedDomainRecordType] = {}
+        for reference in activated.declaration.record_references:
+            target_matches = tuple(
+                item
+                for item in catalog
+                if item.declaring_plugin_id == declaring_plugin_id
+                and item.declaration.record_type_id == reference.target_record_type_id
+            )
+            if len(target_matches) != 1:
+                raise DomainRecordCatalogUnavailable(
+                    "An activated domain-record reference target is unavailable."
+                )
+            reference_targets[reference.field] = target_matches[0]
         action_id = validate_domain_record_action_id(action_id)
     except DomainRecordCatalogUnavailable as exc:
         raise DomainRecordCommandUnavailable(str(exc)) from exc
@@ -530,7 +568,7 @@ def _preflight(
         raise DomainRecordCommandRejected(str(exc)) from exc
     if idempotency_key != action_id:
         raise DomainRecordCommandRejected("Idempotency-Key must equal action_id.")
-    return activated, action_id
+    return activated, reference_targets, action_id
 
 
 def _transaction_services(
@@ -649,6 +687,9 @@ def _create_version_relations(
     record_id: str,
     version_id: str,
     content_object_id: str,
+    document: Mapping[str, Any],
+    reference_targets: Mapping[str, ActivatedDomainRecordType],
+    projections: SQLiteDomainRecordProjectionStore,
 ) -> None:
     branes.create_relation_in_current_transaction(
         scope=transaction,
@@ -669,6 +710,51 @@ def _create_version_relations(
         ),
         actor_id=DOMAIN_RECORD_ACTOR_ID,
     )
+    for reference in activated.declaration.record_references:
+        target_id = document.get(reference.field)
+        if target_id is None:
+            continue
+        target = reference_targets.get(reference.field)
+        if target is None:
+            raise DomainRecordCommandUnavailable(
+                "The activated domain-record reference target is unavailable."
+            )
+        target_row = projections.get(
+            declaring_plugin_id=activated.declaring_plugin_id,
+            record_type_id=target.declaration.record_type_id,
+            record_id=str(target_id),
+        )
+        target_brane = branes.get_brane(str(target_id))
+        if (
+            target_row is None
+            or target_row.lifecycle_state is not DomainRecordLifecycleState.ACTIVE
+            or target_row.declaration_digest != target.declaration_digest
+            or target_brane is None
+            or target_brane.brane_type != target.declaration.stable_brane_type
+        ):
+            raise DomainRecordCommandRejected(
+                f"domain record reference {reference.field} must identify an active "
+                "record from the declared target type."
+            )
+        branes.create_relation_in_current_transaction(
+            scope=transaction,
+            relation_type=reference.relation_type,
+            participants=(
+                RelationParticipant(
+                    role="version",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=version_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="target_record",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=target_row.record_id,
+                    position=2,
+                ),
+            ),
+            actor_id=DOMAIN_RECORD_ACTOR_ID,
+        )
     branes.create_relation_in_current_transaction(
         scope=transaction,
         relation_type=activated.declaration.version_content_relation_type,

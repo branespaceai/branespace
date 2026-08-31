@@ -228,6 +228,72 @@ class PluginDomainRecordTypesManifestTests(unittest.TestCase):
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(len(manifest.domain_record_types), 1)
 
+    def test_manifest_accepts_only_same_manifest_bounded_record_references(self) -> None:
+        account = valid_domain_record_type()
+        contact = {
+            **valid_domain_record_type(),
+            "record_type_id": "fixture.contact.v1",
+            "record_schema_id": "fixture.contact.schema.v1",
+            "stable_brane_type": "fixture.contact",
+            "version_brane_type": "fixture.contact_version",
+            "has_version_relation_type": "fixture.contact.has_version",
+            "version_content_relation_type": "fixture.contact.has_content",
+            "created_event_type": "fixture.contact.created",
+            "replaced_event_type": "fixture.contact.replaced",
+            "tombstoned_event_type": "fixture.contact.tombstoned",
+            "record_schema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 160},
+                    "account_id": {"type": "string", "minLength": 36, "maxLength": 36},
+                },
+                "required": ["name", "account_id"],
+                "additionalProperties": False,
+            },
+            "display": {"label_field": "/name", "summary_fields": []},
+            "semantic_fields": ["/name"],
+            "record_references": [
+                {
+                    "field": "account_id",
+                    "target_record_type_id": "fixture.record.v1",
+                    "relation_type": "fixture.contact.belongs_to_account",
+                }
+            ],
+        }
+        data = manifest_data(
+            domain_record_types=[account, contact],
+            include_all_type_roles=True,
+        )
+        data["relation_types"].append("fixture.contact.belongs_to_account")
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(
+            manifest.domain_record_types[1].record_references[0].target_record_type_id,
+            "fixture.record.v1",
+        )
+        invalid_target = {
+            **contact,
+            "record_references": [
+                {
+                    **contact["record_references"][0],
+                    "target_record_type_id": "fixture.missing.v1",
+                }
+            ],
+        }
+        with self.assertRaisesRegex(PluginManifestValidationError, "same manifest"):
+            PluginManifest.from_source_mapping(
+                {**data, "domain_record_types": [account, invalid_target]}
+            )
+        selected_reference = {
+            **contact,
+            "semantic_fields": ["/name", "/account_id"],
+        }
+        with self.assertRaisesRegex(PluginManifestValidationError, "display or semantic"):
+            PluginManifest.from_source_mapping(
+                {**data, "domain_record_types": [account, selected_reference]}
+            )
+
 
 def manifest_data(
     *,

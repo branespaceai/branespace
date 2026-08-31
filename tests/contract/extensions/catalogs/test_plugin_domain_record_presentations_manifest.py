@@ -175,6 +175,33 @@ class PluginDomainRecordPresentationsManifestTests(unittest.TestCase):
             ):
                 PluginManifest.from_source_mapping(manifest_data(presentations=[presentation]))
 
+    def test_integer_control_requires_explicit_javascript_safe_bounds(self) -> None:
+        record_type = valid_domain_record_type()
+        record_type["record_schema"]["properties"]["score"] = {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+        }
+        data = manifest_data(
+            presentations=[
+                {
+                    **valid_read_presentation(),
+                    "fields": [{"name": "score", "label": "Score", "control": "integer"}],
+                }
+            ]
+        )
+        data["domain_record_types"] = [record_type]
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(
+            manifest.domain_record_presentations[0].fields[0].control.value,
+            "integer",
+        )
+        record_type["record_schema"]["properties"]["score"] = {"type": "integer"}
+        with self.assertRaisesRegex(PluginManifestValidationError, "JavaScript-safe"):
+            PluginManifest.from_source_mapping(data)
+
 
 def manifest_data(
     *,

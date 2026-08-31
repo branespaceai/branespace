@@ -43,7 +43,7 @@ export function validatePresentedDocument(
 function serializeFieldValue(
   value: unknown,
   field: DomainRecordTypeField,
-): string | string[] {
+): string | string[] | number {
   if (field.valueKind === "text") {
     const result = requireScalarString(
       value,
@@ -55,6 +55,14 @@ function serializeFieldValue(
       throw new TypeError("Record field value is not in the declared enum.");
     }
     return result;
+  }
+  if (field.valueKind === "integer") {
+    return requireInteger(
+      value,
+      field.minimum ?? Number.MIN_SAFE_INTEGER,
+      field.maximum ?? Number.MAX_SAFE_INTEGER,
+      "Record integer value",
+    );
   }
   const items = requireArray(value, field.maxItems ?? 0, "Record list value").map(
     (item) => requireScalarString(item, 1, field.maxLength, "Record list item"),

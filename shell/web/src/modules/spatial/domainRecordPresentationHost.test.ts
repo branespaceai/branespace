@@ -13,6 +13,7 @@ import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RETRY_ACTION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ACCOUNT_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const originalShowModal = Object.getOwnPropertyDescriptor(
   HTMLDialogElement.prototype,
   "showModal",
@@ -195,6 +196,75 @@ describe("host-owned domain-record presentations", () => {
     host.dispose();
   });
 
+  test("loads bounded reference choices and submits integer values exactly", async () => {
+    const contactType = relationalContactType();
+    const accountType = relationalAccountType();
+    const operations = operationsFixture({
+      listDomainRecordTypes: vi.fn().mockResolvedValue({
+        schemaVersion: 1,
+        recordTypes: [contactType, accountType],
+      }),
+      queryDomainRecords: vi.fn().mockResolvedValue({
+        schemaVersion: 1,
+        declaringPluginId: accountType.declaringPluginId,
+        recordTypeId: accountType.recordTypeId,
+        declarationDigest: accountType.declarationDigest,
+        corpusRevision: 1,
+        records: [{
+          recordId: ACCOUNT_ID,
+          revision: 1,
+          lifecycleState: "active",
+          label: "Analytical Engines Ltd",
+          summary: "London",
+          createdEventSequence: 1,
+          createdAt: "2026-08-31T10:00:00Z",
+          changedEventSequence: 1,
+          changedAt: "2026-08-31T10:00:00Z",
+        }],
+      }),
+      createDomainRecord: vi.fn().mockResolvedValue({
+        schemaVersion: 1,
+        declaringPluginId: contactType.declaringPluginId,
+        recordTypeId: contactType.recordTypeId,
+        declarationDigest: contactType.declarationDigest,
+        actionId: ACTION_ID,
+        resultState: "created",
+        recordId: RECORD_ID,
+        revision: 1,
+        lifecycleState: "active",
+        corpusRevision: 2,
+        replayed: false,
+      }),
+      readDomainRecord: vi.fn().mockResolvedValue(relationalContact()),
+    });
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+
+    button(toolbar, "Create contact").click();
+    await waitFor(() => document.querySelector('select[name="account_id"]') !== null);
+    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    input(dialog, "name").value = "Ada Lovelace";
+    select(dialog, "account_id").value = ACCOUNT_ID;
+    input(dialog, "probability").value = "75";
+    submit(dialog);
+    await waitFor(() => operations.createDomainRecord.mock.calls.length === 1);
+
+    expect(operations.queryDomainRecords).toHaveBeenCalledWith(
+      expect.objectContaining({ recordTypeId: "example.account.v1", limit: 50 }),
+    );
+    expect(operations.createDomainRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordTypeId: "example.contact.v1",
+        document: {
+          name: "Ada Lovelace",
+          account_id: ACCOUNT_ID,
+          probability: 75,
+        },
+      }),
+    );
+    host.dispose();
+  });
+
   test("awaitable presentations resolve cancellation, teardown, and abort without a hanging dialog", async () => {
     const operations = operationsFixture();
     const { host } = mountedHost(operations);
@@ -324,6 +394,7 @@ function recordType(): DomainRecordType {
     declarationDigest:
       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     recordSchemaId: "example.record.schema.v1",
+    references: [],
     fields: [
       { fieldId: "label", valueKind: "text", required: true, minLength: 1, maxLength: 160 },
       { fieldId: "tags", valueKind: "tags", required: false, minLength: 1, maxLength: 32, maxItems: 8 },
@@ -381,6 +452,104 @@ function recordType(): DomainRecordType {
         confirmation: "Confirm this record removal.",
       },
     ],
+  };
+}
+
+function relationalAccountType(): DomainRecordType {
+  return {
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.account.v1",
+    declarationDigest:
+      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    recordSchemaId: "example.account.schema.v1",
+    references: [],
+    fields: [
+      { fieldId: "name", valueKind: "text", required: true, minLength: 1, maxLength: 160 },
+    ],
+    presentations: [],
+  };
+}
+
+function relationalContactType(): DomainRecordType {
+  return {
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.contact.v1",
+    declarationDigest:
+      "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    recordSchemaId: "example.contact.schema.v1",
+    references: [{
+      fieldId: "account_id",
+      targetRecordTypeId: "example.account.v1",
+      relationType: "example.contact.belongs_to_account",
+    }],
+    fields: [
+      { fieldId: "name", valueKind: "text", required: true, minLength: 1, maxLength: 160 },
+      {
+        fieldId: "account_id",
+        valueKind: "text",
+        required: true,
+        minLength: 36,
+        maxLength: 36,
+      },
+      {
+        fieldId: "probability",
+        valueKind: "integer",
+        required: true,
+        minLength: 0,
+        maxLength: 0,
+        minimum: 0,
+        maximum: 100,
+      },
+    ],
+    presentations: [
+      {
+        id: "example.contact.create.v1",
+        operation: "create",
+        title: "Create contact",
+        description: "Add one contact.",
+        fields: [
+          { name: "name", label: "Name", control: "text" },
+          { name: "account_id", label: "Account", control: "record_reference" },
+          { name: "probability", label: "Probability", control: "integer" },
+        ],
+        actionLabel: "Create contact",
+      },
+      {
+        id: "example.contact.read.v1",
+        operation: "read",
+        title: "Contact",
+        description: "Inspect one contact.",
+        fields: [
+          { name: "name", label: "Name", control: "text" },
+          { name: "account_id", label: "Account", control: "record_reference" },
+          { name: "probability", label: "Probability", control: "integer" },
+        ],
+      },
+    ],
+  };
+}
+
+function relationalContact(): DomainRecord {
+  return {
+    declaringPluginId: "ai.example.records",
+    recordTypeId: "example.contact.v1",
+    declarationDigest:
+      "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    recordId: RECORD_ID,
+    revision: 1,
+    lifecycleState: "active",
+    label: "Ada Lovelace",
+    summary: "75",
+    createdEventSequence: 2,
+    createdAt: "2026-08-31T10:01:00Z",
+    changedEventSequence: 2,
+    changedAt: "2026-08-31T10:01:00Z",
+    corpusRevision: 2,
+    document: {
+      name: "Ada Lovelace",
+      account_id: ACCOUNT_ID,
+      probability: 75,
+    },
   };
 }
 

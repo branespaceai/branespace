@@ -278,6 +278,7 @@ function recordType(): DomainRecordType {
     recordTypeId: "example.record.v1",
     declarationDigest: DECLARATION_DIGEST,
     recordSchemaId: "example.record.schema.v1",
+    references: [],
     fields: [{
       fieldId: "label",
       valueKind: "text",

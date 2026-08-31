@@ -90,15 +90,22 @@ def read_domain_record(
     declaration_digest: str,
     record_id: str,
 ) -> DomainRecordReadResult | None:
+    source_roots = tuple(plugin_source_roots)
     activated = resolve_activated_domain_record_type(
         app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
+        plugin_source_roots=source_roots,
         declaring_plugin_id=declaring_plugin_id,
         record_type_id=record_type_id,
         declaration_digest=declaration_digest,
     )
+    reference_target_types = _reference_target_brane_types(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        activated=activated,
+    )
     validate_domain_record_uuid("record_id", record_id)
     connection = connect_readonly_database(database_path(app_home))
+    exact_document: Mapping[str, Any] | None = None
     try:
         store = SQLiteDomainRecordProjectionStore(connection)
         row = store.get(
@@ -108,17 +115,27 @@ def read_domain_record(
         )
         corpus_revision, _ = store.corpus_revision()
         if row is not None:
+            _require_row_matches_declaration(row, activated)
+            exact_document = _read_exact_document(
+                app_home,
+                row=row,
+                activated=activated,
+            )
             _require_graph_matches_declaration(
                 connection,
                 row=row,
                 activated=activated,
+                document=exact_document,
+                reference_target_types=reference_target_types,
             )
     finally:
         connection.close()
     if row is None:
         return None
-    _require_row_matches_declaration(row, activated)
-    exact_document = _read_exact_document(app_home, row=row, activated=activated)
+    if exact_document is None:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record content could not be proven current and valid."
+        )
     document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
     return DomainRecordReadResult(
         record=_display_result(row),
@@ -139,12 +156,18 @@ def query_domain_records(
 ) -> DomainRecordPageResult:
     if type(limit) is not int or not 1 <= limit <= MAX_DOMAIN_RECORD_PAGE_ITEMS:
         raise DomainRecordQueryRejected("limit must be between one and fifty.")
+    source_roots = tuple(plugin_source_roots)
     activated = resolve_activated_domain_record_type(
         app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
+        plugin_source_roots=source_roots,
         declaring_plugin_id=declaring_plugin_id,
         record_type_id=record_type_id,
         declaration_digest=declaration_digest,
+    )
+    reference_target_types = _reference_target_brane_types(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        activated=activated,
     )
     after_sequence, after_record_id = _decode_cursor(
         cursor,
@@ -166,15 +189,16 @@ def query_domain_records(
         corpus_revision, _ = store.corpus_revision()
         for row in rows:
             _require_row_matches_declaration(row, activated)
+            document = _read_exact_document(app_home, row=row, activated=activated)
             _require_graph_matches_declaration(
                 connection,
                 row=row,
                 activated=activated,
+                document=document,
+                reference_target_types=reference_target_types,
             )
     finally:
         connection.close()
-    for row in rows:
-        _read_exact_document(app_home, row=row, activated=activated)
     visible = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
@@ -223,17 +247,26 @@ def read_domain_record_semantic_snapshot(
                 ):
                     continue
                 _require_row_matches_declaration(row, declaration)
+                document = _read_exact_document(
+                    app_home,
+                    row=row,
+                    activated=declaration,
+                )
                 _require_graph_matches_declaration(
                     connection,
                     row=row,
                     activated=declaration,
+                    document=document,
+                    reference_target_types=_reference_target_brane_types_from_catalog(
+                        activated=declaration,
+                        active_by_key=active_by_key,
+                    ),
                 )
                 verified_rows.append((row, declaration))
         finally:
             connection.close()
         projected: list[DomainRecordSemanticRow] = []
-        for row, declaration in verified_rows:
-            _read_exact_document(app_home, row=row, activated=declaration)
+        for row, _declaration in verified_rows:
             projected.append(
                 DomainRecordSemanticRow(
                     declaring_plugin_id=row.declaring_plugin_id,
@@ -309,6 +342,8 @@ def _require_graph_matches_declaration(
     *,
     row: DomainRecordCurrentRow,
     activated: ActivatedDomainRecordType,
+    document: Mapping[str, Any],
+    reference_target_types: Mapping[str, str],
 ) -> None:
     declaration = activated.declaration
     try:
@@ -417,6 +452,97 @@ def _require_graph_matches_declaration(
         version_id=created_version_id,
         content_object_id=created_content_object_id,
     )
+    _require_reference_graph(
+        branes=branes,
+        relations=relations,
+        declaration=declaration,
+        version_id=row.current_version_brane_id,
+        document=document,
+        reference_target_types=reference_target_types,
+    )
+
+
+def _require_reference_graph(
+    *,
+    branes: SQLiteBraneStore,
+    relations: SQLiteRelationStore,
+    declaration: DomainRecordTypeDeclaration,
+    version_id: str,
+    document: Mapping[str, Any],
+    reference_target_types: Mapping[str, str],
+) -> None:
+    try:
+        for reference in declaration.record_references:
+            target_id = document.get(reference.field)
+            if target_id is None:
+                continue
+            target = branes.get_brane(str(target_id))
+            expected_brane_type = reference_target_types.get(reference.field)
+            relation = relations.find_relation_by_type_and_participants(
+                relation_type=reference.relation_type,
+                participants=(
+                    RelationParticipant(
+                        role="version",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=version_id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="target_record",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=str(target_id),
+                        position=2,
+                    ),
+                ),
+            )
+            if (
+                target is None
+                or expected_brane_type is None
+                or target.brane_type != expected_brane_type
+                or relation is None
+            ):
+                raise DomainRecordQueryUnavailable(
+                    "The domain-record reference graph does not match canonical content."
+                )
+    except (BraneValidationError, ValueError, sqlite3.Error) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record reference graph cannot be proven current and valid."
+        ) from exc
+
+
+def _reference_target_brane_types(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    activated: ActivatedDomainRecordType,
+) -> Mapping[str, str]:
+    if not activated.declaration.record_references:
+        return {}
+    active = list_activated_domain_record_types(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
+    by_type = {(item.declaring_plugin_id, item.declaration.record_type_id): item for item in active}
+    return _reference_target_brane_types_from_catalog(
+        activated=activated,
+        active_by_key=by_type,
+    )
+
+
+def _reference_target_brane_types_from_catalog(
+    *,
+    activated: ActivatedDomainRecordType,
+    active_by_key: Mapping[tuple[str, str], ActivatedDomainRecordType],
+) -> Mapping[str, str]:
+    target_types: dict[str, str] = {}
+    for reference in activated.declaration.record_references:
+        target = active_by_key.get((activated.declaring_plugin_id, reference.target_record_type_id))
+        if target is None:
+            raise DomainRecordQueryUnavailable(
+                "The domain-record reference declaration is unavailable."
+            )
+        target_types[reference.field] = target.declaration.stable_brane_type
+    return target_types
 
 
 def _require_lifecycle_event(

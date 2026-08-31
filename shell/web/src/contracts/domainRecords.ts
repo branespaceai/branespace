@@ -10,7 +10,7 @@ export interface DomainRecordDocument {
   readonly [member: string]: DomainRecordJsonValue;
 }
 
-export type DomainRecordFieldValueKind = "text" | "tags";
+export type DomainRecordFieldValueKind = "text" | "tags" | "integer";
 
 export type DomainRecordControlKind =
   | "text"
@@ -18,7 +18,9 @@ export type DomainRecordControlKind =
   | "tel"
   | "multiline_text"
   | "tags"
-  | "select";
+  | "select"
+  | "integer"
+  | "record_reference";
 
 export type DomainRecordOperation = "create" | "read" | "update" | "delete";
 
@@ -30,6 +32,14 @@ export interface DomainRecordTypeField {
   readonly maxLength: number;
   readonly maxItems?: number;
   readonly enumValues?: readonly string[];
+  readonly minimum?: number;
+  readonly maximum?: number;
+}
+
+export interface DomainRecordReference {
+  readonly fieldId: string;
+  readonly targetRecordTypeId: string;
+  readonly relationType: string;
 }
 
 export interface DomainRecordPresentationField {
@@ -59,6 +69,7 @@ export interface DomainRecordType {
   readonly declarationDigest: string;
   readonly recordSchemaId: string;
   readonly fields: readonly DomainRecordTypeField[];
+  readonly references: readonly DomainRecordReference[];
   readonly presentations: readonly DomainRecordPresentation[];
 }
 

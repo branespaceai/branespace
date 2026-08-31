@@ -6,6 +6,7 @@ import uuid
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordDisplayDeclaration,
     DomainRecordLifecycleState,
+    DomainRecordReferenceDeclaration,
     DomainRecordTypeDeclaration,
     DomainRecordValidationError,
     domain_record_declaration_digest,
@@ -109,6 +110,52 @@ class DomainRecordTests(unittest.TestCase):
                 declaration,
                 {"label": "counter", "count": 1 << 80},
             )
+
+    def test_record_reference_value_must_be_one_canonical_uuid(self) -> None:
+        declaration = DomainRecordTypeDeclaration(
+            record_type_id="fixture.contact.v1",
+            stable_brane_type="fixture.contact",
+            version_brane_type="fixture.contact_version",
+            has_version_relation_type="fixture.contact.has_version",
+            version_content_relation_type="fixture.contact.has_content",
+            created_event_type="fixture.contact.created",
+            replaced_event_type="fixture.contact.replaced",
+            tombstoned_event_type="fixture.contact.tombstoned",
+            record_schema_id="fixture.contact.schema.v1",
+            record_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 160},
+                    "account_id": {"type": "string", "minLength": 36, "maxLength": 36},
+                },
+                "required": ["name", "account_id"],
+                "additionalProperties": False,
+            },
+            display=DomainRecordDisplayDeclaration(label_field="/name", summary_fields=()),
+            semantic_fields=("/name",),
+            record_references=(
+                DomainRecordReferenceDeclaration(
+                    field="account_id",
+                    target_record_type_id="fixture.account.v1",
+                    relation_type="fixture.contact.belongs_to_account",
+                ),
+            ),
+        )
+        account_id = str(uuid.uuid4())
+
+        self.assertEqual(
+            validate_domain_record_document(
+                declaration,
+                {"name": "Ada", "account_id": account_id},
+            )["account_id"],
+            account_id,
+        )
+        for invalid in (account_id.upper(), "not-a-uuid"):
+            with self.subTest(invalid=invalid), self.assertRaises(DomainRecordValidationError):
+                validate_domain_record_document(
+                    declaration,
+                    {"name": "Ada", "account_id": invalid},
+                )
 
     def test_text_projection_follows_declared_selector_order(self) -> None:
         declaration = domain_record_declaration()

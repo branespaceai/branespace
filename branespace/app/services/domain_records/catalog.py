@@ -176,3 +176,13 @@ def _validate_active_identity_roles(
                 raise DomainRecordCatalogUnavailable(
                     "Activated domain-record identity roles are ambiguous."
                 )
+        for reference in declaration.record_references:
+            owner = (
+                declaration.record_type_id,
+                f"record_reference:{reference.field}",
+            )
+            existing = role_owners.setdefault(reference.relation_type, owner)
+            if existing != owner:
+                raise DomainRecordCatalogUnavailable(
+                    "Activated domain-record reference relation roles are ambiguous."
+                )

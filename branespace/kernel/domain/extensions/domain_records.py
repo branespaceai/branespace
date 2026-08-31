@@ -63,9 +63,12 @@ MAX_ACTIVATED_DOMAIN_RECORD_TYPES = 32
 MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES = 1_048_576
 MAX_DOMAIN_RECORD_SUMMARY_FIELDS = 8
 MAX_DOMAIN_RECORD_SEMANTIC_FIELDS = 16
+MAX_DOMAIN_RECORD_REFERENCES = 16
 MAX_DOMAIN_RECORD_DOCUMENT_BYTES = 65_536
 MAX_DOMAIN_RECORD_DISPLAY_BYTES = 4_096
 MAX_DOMAIN_RECORD_SEMANTIC_TEXT_BYTES = 2_048
+MIN_DOMAIN_RECORD_PRESENTED_INTEGER = -(2**53) + 1
+MAX_DOMAIN_RECORD_PRESENTED_INTEGER = 2**53 - 1
 
 MAX_DOMAIN_RECORD_PRESENTATIONS = 128
 MAX_DOMAIN_RECORD_PRESENTATION_FIELDS = 32
@@ -89,9 +92,11 @@ DOMAIN_RECORD_TYPE_FIELDS = frozenset(
         "record_schema",
         "display",
         "semantic_fields",
+        "record_references",
     }
 )
 DOMAIN_RECORD_DISPLAY_FIELDS = frozenset({"label_field", "summary_fields"})
+DOMAIN_RECORD_REFERENCE_FIELDS = frozenset({"field", "target_record_type_id", "relation_type"})
 DOMAIN_RECORD_PRESENTATION_BASE_FIELDS = frozenset(
     {"id", "domain_record_type_id", "operation", "title", "description"}
 )
@@ -134,6 +139,39 @@ class DomainRecordPresentationControl(StrEnum):
     MULTILINE_TEXT = "multiline_text"
     SELECT = "select"
     TAGS = "tags"
+    INTEGER = "integer"
+    RECORD_REFERENCE = "record_reference"
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordReferenceDeclaration:
+    field: str
+    target_record_type_id: str
+    relation_type: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "field",
+            _bounded_schema_property_name(
+                "domain_record_types.record_references.field",
+                self.field,
+                maximum_utf8_bytes=128,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "target_record_type_id",
+            validate_domain_record_declaration_identity(self.target_record_type_id),
+        )
+        object.__setattr__(
+            self,
+            "relation_type",
+            _domain_identifier(
+                "domain_record_types.record_references.relation_type",
+                self.relation_type,
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +210,7 @@ class DomainRecordTypeDeclaration:
     record_schema: Mapping[str, Any]
     display: DomainRecordDisplayDeclaration
     semantic_fields: tuple[str, ...]
+    record_references: tuple[DomainRecordReferenceDeclaration, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -233,6 +272,47 @@ class DomainRecordTypeDeclaration:
             self.semantic_fields,
             maximum_items=MAX_DOMAIN_RECORD_SEMANTIC_FIELDS,
         )
+        record_references = _bounded_sequence(
+            "record_references",
+            self.record_references,
+            maximum_items=MAX_DOMAIN_RECORD_REFERENCES,
+        )
+        if not all(
+            type(reference) is DomainRecordReferenceDeclaration for reference in record_references
+        ):
+            raise DomainRecordValidationError(
+                "record_references must contain domain-record reference declarations."
+            )
+        _reject_duplicate_member(
+            "record_references fields",
+            tuple(reference.field for reference in record_references),
+        )
+        _reject_duplicate_member(
+            "record_references relation types",
+            tuple(reference.relation_type for reference in record_references),
+        )
+        selected_fields = {
+            self.display.label_field,
+            *self.display.summary_fields,
+            *semantic_fields,
+        }
+        for reference in record_references:
+            property_schema = schema["properties"].get(reference.field)
+            if not isinstance(property_schema, Mapping):
+                raise DomainRecordValidationError(
+                    "record_references.field must name a top-level schema property."
+                )
+            if property_schema.get("type") != "string" or not _string_schema_is_bounded(
+                property_schema
+            ):
+                raise DomainRecordValidationError(
+                    "record reference fields must be bounded strings."
+                )
+            reference_selector = "/" + reference.field.replace("~", "~0").replace("/", "~1")
+            if reference_selector in selected_fields:
+                raise DomainRecordValidationError(
+                    "record reference fields must not be display or semantic selectors."
+                )
         label_schema, label_is_required = _schema_node_for_selector(
             schema, self.display.label_field
         )
@@ -258,6 +338,7 @@ class DomainRecordTypeDeclaration:
         object.__setattr__(self, "record_schema_id", schema_id)
         object.__setattr__(self, "record_schema", schema)
         object.__setattr__(self, "semantic_fields", semantic_fields)
+        object.__setattr__(self, "record_references", record_references)
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,6 +514,37 @@ def parse_domain_record_type_declarations(
                 "domain_record_types event roles must also appear in event_types."
             )
 
+    declarations_by_id = {item.record_type_id: item for item in declarations}
+    base_relation_roles = {
+        relation_type
+        for declaration in declarations
+        for relation_type in (
+            declaration.has_version_relation_type,
+            declaration.version_content_relation_type,
+        )
+    }
+    reference_relation_roles: list[str] = []
+    for declaration in declarations:
+        for reference in declaration.record_references:
+            if reference.target_record_type_id not in declarations_by_id:
+                raise DomainRecordValidationError(
+                    "record_references.target_record_type_id must reference a type "
+                    "declared by the same manifest."
+                )
+            if reference.relation_type not in declared_relation_types:
+                raise DomainRecordValidationError(
+                    "record_references.relation_type must also appear in relation_types."
+                )
+            if reference.relation_type in base_relation_roles:
+                raise DomainRecordValidationError(
+                    "record reference relation roles must differ from version graph roles."
+                )
+            reference_relation_roles.append(reference.relation_type)
+    _reject_duplicate_member(
+        "domain_record_types record reference relation types",
+        tuple(reference_relation_roles),
+    )
+
     for field_name in (
         "stable_brane_type",
         "version_brane_type",
@@ -511,6 +623,12 @@ def validate_domain_record_document(
         raise DomainRecordValidationError("domain record value could not be frozen.") from exc
     if not isinstance(frozen, Mapping):
         raise DomainRecordValidationError("domain record value must be an object.")
+    for reference in declaration.record_references:
+        if reference.field in frozen:
+            validate_domain_record_uuid(
+                f"domain record reference {reference.field}",
+                frozen[reference.field],
+            )
     return frozen
 
 
@@ -578,7 +696,7 @@ def domain_record_declaration_manifest_value(
 ) -> dict[str, Any]:
     if type(declaration) is not DomainRecordTypeDeclaration:
         raise DomainRecordValidationError("declaration must be a DomainRecordTypeDeclaration.")
-    return {
+    payload = {
         "record_type_id": declaration.record_type_id,
         "stable_brane_type": declaration.stable_brane_type,
         "version_brane_type": declaration.version_brane_type,
@@ -595,6 +713,16 @@ def domain_record_declaration_manifest_value(
         },
         "semantic_fields": list(declaration.semantic_fields),
     }
+    if declaration.record_references:
+        payload["record_references"] = [
+            {
+                "field": reference.field,
+                "target_record_type_id": reference.target_record_type_id,
+                "relation_type": reference.relation_type,
+            }
+            for reference in declaration.record_references
+        ]
+    return payload
 
 
 def domain_record_presentation_manifest_value(
@@ -675,11 +803,16 @@ def validate_domain_record_presentation_control(
 
 
 def _parse_domain_record_type_declaration(value: Any) -> DomainRecordTypeDeclaration:
-    mapping = _closed_mapping(
-        "domain_record_types item",
-        value,
-        expected=DOMAIN_RECORD_TYPE_FIELDS,
-    )
+    mapping = _mapping("domain_record_types item", value)
+    allowed = DOMAIN_RECORD_TYPE_FIELDS
+    required = allowed - {"record_references"}
+    if any(type(key) is not str or key not in allowed for key in mapping):
+        raise DomainRecordValidationError("domain_record_types item contains unknown fields.")
+    missing = required - set(mapping)
+    if missing:
+        raise DomainRecordValidationError(
+            f"domain_record_types item is missing fields: {', '.join(sorted(missing))}."
+        )
     display_mapping = _closed_mapping(
         "domain_record_types.display",
         mapping["display"],
@@ -701,6 +834,27 @@ def _parse_domain_record_type_declaration(value: Any) -> DomainRecordTypeDeclara
             summary_fields=display_mapping["summary_fields"],
         ),
         semantic_fields=mapping["semantic_fields"],
+        record_references=tuple(
+            _parse_domain_record_reference(item)
+            for item in _bounded_sequence(
+                "domain_record_types.record_references",
+                mapping.get("record_references", ()),
+                maximum_items=MAX_DOMAIN_RECORD_REFERENCES,
+            )
+        ),
+    )
+
+
+def _parse_domain_record_reference(value: Any) -> DomainRecordReferenceDeclaration:
+    mapping = _closed_mapping(
+        "domain_record_types.record_references item",
+        value,
+        expected=DOMAIN_RECORD_REFERENCE_FIELDS,
+    )
+    return DomainRecordReferenceDeclaration(
+        field=mapping["field"],
+        target_record_type_id=mapping["target_record_type_id"],
+        relation_type=mapping["relation_type"],
     )
 
 
@@ -776,6 +930,9 @@ def _validate_presentation_fields(
         raise DomainRecordValidationError("record_schema.properties must be an object.")
     names = tuple(field.name for field in fields)
     _reject_duplicate_member("domain_record_presentations.fields names", names)
+    references_by_field = {
+        reference.field: reference for reference in declaration.record_references
+    }
     for field in fields:
         field_schema = properties.get(field.name)
         if not isinstance(field_schema, Mapping):
@@ -784,6 +941,12 @@ def _validate_presentation_fields(
                 "record schema property."
             )
         _validate_presentation_control_schema(field.control, field_schema)
+        is_reference = field.name in references_by_field
+        if (field.control is DomainRecordPresentationControl.RECORD_REFERENCE) != is_reference:
+            raise DomainRecordValidationError(
+                "record reference fields require record_reference controls, and those "
+                "controls require declared record references."
+            )
     if operation in {
         DomainRecordPresentationOperation.CREATE,
         DomainRecordPresentationOperation.UPDATE,
@@ -800,6 +963,28 @@ def _validate_presentation_control_schema(
     control: DomainRecordPresentationControl,
     schema: Mapping[str, Any],
 ) -> None:
+    if control is DomainRecordPresentationControl.INTEGER:
+        if schema.get("type") != "integer":
+            raise DomainRecordValidationError("integer controls require integer schemas.")
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if (
+            type(minimum) is not int
+            or type(maximum) is not int
+            or minimum < MIN_DOMAIN_RECORD_PRESENTED_INTEGER
+            or maximum > MAX_DOMAIN_RECORD_PRESENTED_INTEGER
+            or minimum > maximum
+        ):
+            raise DomainRecordValidationError(
+                "integer controls require explicit JavaScript-safe minimum and maximum bounds."
+            )
+        return
+    if control is DomainRecordPresentationControl.RECORD_REFERENCE:
+        if schema.get("type") != "string" or not _string_schema_is_bounded(schema):
+            raise DomainRecordValidationError(
+                "record_reference controls require bounded string schemas."
+            )
+        return
     if control is DomainRecordPresentationControl.SELECT:
         if schema.get("type") != "string" or "enum" not in schema:
             raise DomainRecordValidationError("select controls require a bounded string enum.")
@@ -823,6 +1008,7 @@ def _validate_presentation_control_schema(
 
 __all__ = [
     "DOMAIN_RECORD_DISPLAY_FIELDS",
+    "DOMAIN_RECORD_REFERENCE_FIELDS",
     "DOMAIN_RECORD_PRESENTATION_BASE_FIELDS",
     "DOMAIN_RECORD_PRESENTATION_DELETE_FIELDS",
     "DOMAIN_RECORD_PRESENTATION_FIELD_FIELDS",
@@ -832,17 +1018,21 @@ __all__ = [
     "MAX_ACTIVATED_DOMAIN_RECORD_TYPES",
     "MAX_DOMAIN_RECORD_DOCUMENT_BYTES",
     "MAX_DOMAIN_RECORD_PRESENTATIONS",
+    "MAX_DOMAIN_RECORD_PRESENTED_INTEGER",
+    "MAX_DOMAIN_RECORD_REFERENCES",
     "MAX_DOMAIN_RECORD_PRESENTATION_FIELDS",
     "MAX_DOMAIN_RECORD_SEMANTIC_FIELDS",
     "MAX_DOMAIN_RECORD_SUMMARY_FIELDS",
     "MAX_DOMAIN_RECORD_TYPES",
     "MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES",
+    "MIN_DOMAIN_RECORD_PRESENTED_INTEGER",
     "DomainRecordDisplayDeclaration",
     "DomainRecordLifecycleState",
     "DomainRecordPresentationControl",
     "DomainRecordPresentationDeclaration",
     "DomainRecordPresentationField",
     "DomainRecordPresentationOperation",
+    "DomainRecordReferenceDeclaration",
     "DomainRecordTypeDeclaration",
     "DomainRecordValidationError",
     "domain_record_declaration_digest",

@@ -283,7 +283,11 @@ version branes, exact content-object relations, lifecycle facts, revision and
 idempotency semantics, and a generic rebuildable current projection. Plugin
 code receives no shared-store writer or mutation handler. A record declaration
 creates no UI, spatial result, model context, Agent tool, egress, physical
-deletion, or schema migration authority.
+deletion, or schema migration authority. Its 2026-08-31 in-place amendment
+admits bounded same-manifest record references: canonical UUID fields create
+immutable version-to-target-stable-brane relations in the same transaction,
+after exact active-target validation, without cross-type result queries,
+field-name inference, runtime writers, or synchronization.
 
 ADR-152 admits one inert `domain_record_presentations` family for host-rendered
 create, read, update, and logical-delete interactions. The trusted Shell owns

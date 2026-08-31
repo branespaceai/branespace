@@ -40,6 +40,17 @@ type DialogView =
 
 const OPERATION_FAILURE =
   "The operation outcome could not be confirmed. Branespace did not retry it automatically.";
+const MAX_REFERENCE_OPTIONS = 200;
+
+interface DomainRecordReferenceOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+type DomainRecordReferenceOptions = ReadonlyMap<
+  string,
+  readonly DomainRecordReferenceOption[]
+>;
 
 /**
  * Host-owned renderer for inert, Core-cross-validated record presentations.
@@ -393,7 +404,7 @@ export class DomainRecordPresentationHost implements Disposable {
     } else if (view.mode === "delete") {
       this.renderDelete(view.recordType, descriptor, view.record);
     } else {
-      this.renderForm(
+      void this.renderForm(
         view.recordType,
         descriptor,
         view.mode,
@@ -446,12 +457,64 @@ export class DomainRecordPresentationHost implements Disposable {
     mode: "create" | "update",
     existing: DomainRecord | undefined,
   ): void {
+    if (recordType.references.length === 0) {
+      this.renderFormWithOptions(
+        recordType,
+        descriptor,
+        mode,
+        existing,
+        new Map(),
+      );
+      return;
+    }
+    const loading = document.createElement("p");
+    loading.className = "domain-record-loading";
+    loading.setAttribute("role", "status");
+    loading.textContent = "Loading form options…";
+    this.#surface.append(loading);
+    void this.loadReferenceOptions(recordType).then((referenceOptions) => {
+      if (
+        this.#disposed ||
+        this.#view?.recordType.declarationDigest !== recordType.declarationDigest ||
+        this.#view.mode !== mode
+      ) return;
+      loading.remove();
+      this.renderFormWithOptions(
+        recordType,
+        descriptor,
+        mode,
+        existing,
+        referenceOptions,
+      );
+    }).catch(() => {
+      if (this.#view?.recordType.declarationDigest !== recordType.declarationDigest) return;
+      this.renderFailure(
+        "Form unavailable",
+        "The current record-reference choices could not be read from Core.",
+      );
+    });
+  }
+
+  private renderFormWithOptions(
+    recordType: DomainRecordType,
+    descriptor: DomainRecordPresentation,
+    mode: "create" | "update",
+    existing: DomainRecord | undefined,
+    referenceOptions: DomainRecordReferenceOptions,
+  ): void {
     const form = document.createElement("form");
     form.className = "domain-record-form";
     const fields = document.createElement("div");
     fields.className = "domain-record-fields";
     for (const field of descriptor.fields) {
-      fields.append(renderField(recordType, field, existing?.document?.[field.name]));
+      fields.append(
+        renderField(
+          recordType,
+          field,
+          existing?.document?.[field.name],
+          referenceOptions.get(field.name) ?? [],
+        ),
+      );
     }
     const status = document.createElement("p");
     status.className = "domain-record-dialog__status";
@@ -477,6 +540,50 @@ export class DomainRecordPresentationHost implements Disposable {
       void this.submitForm(form, status, submit, recordType, descriptor, mode, existing);
     }, { signal: this.#abort.signal });
     this.#surface.append(form);
+  }
+
+  private async loadReferenceOptions(
+    recordType: DomainRecordType,
+  ): Promise<DomainRecordReferenceOptions> {
+    const operations = this.options.operations();
+    if (operations === undefined) throw new TypeError("Record authority is unavailable.");
+    const result = new Map<string, readonly DomainRecordReferenceOption[]>();
+    const byTarget = new Map<string, readonly DomainRecordReferenceOption[]>();
+    for (const reference of recordType.references) {
+      let options = byTarget.get(reference.targetRecordTypeId);
+      if (options === undefined) {
+        const target = this.recordType(reference.targetRecordTypeId);
+        if (
+          target === undefined ||
+          target.declaringPluginId !== recordType.declaringPluginId
+        ) throw new TypeError("Record reference target is unavailable.");
+        const collected: DomainRecordReferenceOption[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await operations.queryDomainRecords({
+            declaringPluginId: target.declaringPluginId,
+            recordTypeId: target.recordTypeId,
+            declarationDigest: target.declarationDigest,
+            limit: 50,
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          collected.push(...page.records.map((record) => ({
+            value: record.recordId,
+            label: record.summary.length > 0
+              ? `${record.label} — ${record.summary.replaceAll("\n", " · ")}`
+              : record.label,
+          })));
+          cursor = page.nextCursor;
+          if (collected.length >= MAX_REFERENCE_OPTIONS && cursor !== undefined) {
+            throw new TypeError("Record reference choices exceed the bounded form limit.");
+          }
+        } while (cursor !== undefined);
+        options = collected;
+        byTarget.set(reference.targetRecordTypeId, options);
+      }
+      result.set(reference.fieldId, options);
+    }
+    return result;
   }
 
   private async submitForm(
@@ -813,6 +920,7 @@ function renderField(
   recordType: DomainRecordType,
   presentationField: DomainRecordPresentationField,
   value: unknown,
+  referenceOptions: readonly DomainRecordReferenceOption[],
 ): HTMLElement {
   const schema = recordType.fields.find(
     (candidate) => candidate.fieldId === presentationField.name,
@@ -835,7 +943,10 @@ function renderField(
       control.rows = 5;
       control.value = typeof value === "string" ? value : "";
     }
-  } else if (presentationField.control === "select") {
+  } else if (
+    presentationField.control === "select" ||
+    presentationField.control === "record_reference"
+  ) {
     control = document.createElement("select");
     if (!schema.required) {
       const empty = document.createElement("option");
@@ -843,17 +954,28 @@ function renderField(
       empty.textContent = "None";
       control.append(empty);
     }
-    for (const enumValue of schema.enumValues ?? []) {
+    const options = presentationField.control === "record_reference"
+      ? referenceOptions
+      : (schema.enumValues ?? []).map((item) => ({ value: item, label: item }));
+    for (const item of options) {
       const option = document.createElement("option");
-      option.value = enumValue;
-      option.textContent = enumValue;
-      option.selected = enumValue === value;
+      option.value = item.value;
+      option.textContent = item.label;
+      option.selected = item.value === value;
       control.append(option);
     }
   } else {
     control = document.createElement("input");
-    control.type = inputType(presentationField.control);
-    control.value = typeof value === "string" ? value : "";
+    if (presentationField.control === "integer") {
+      control.type = "number";
+      control.step = "1";
+      control.min = String(schema.minimum ?? Number.MIN_SAFE_INTEGER);
+      control.max = String(schema.maximum ?? Number.MAX_SAFE_INTEGER);
+      control.value = typeof value === "number" ? String(value) : "";
+    } else {
+      control.type = inputType(presentationField.control);
+      control.value = typeof value === "string" ? value : "";
+    }
   }
   control.name = presentationField.name;
   control.required = schema.required;
@@ -902,6 +1024,18 @@ function documentFromForm(
         throw new TypeError(`${field.label} contains a value that is too long.`);
       }
       result[field.name] = values;
+    } else if (field.control === "integer") {
+      if (!schema.required && control.value.length === 0) {
+        delete result[field.name];
+      } else {
+        const integer = Number(control.value);
+        if (
+          !Number.isSafeInteger(integer) ||
+          integer < (schema.minimum ?? Number.MIN_SAFE_INTEGER) ||
+          integer > (schema.maximum ?? Number.MAX_SAFE_INTEGER)
+        ) throw new TypeError(`${field.label} must be a whole number in range.`);
+        result[field.name] = integer;
+      }
     } else {
       if (!schema.required && control.value.length === 0) {
         delete result[field.name];
@@ -915,6 +1049,7 @@ function documentFromForm(
 
 function displayValue(value: unknown): string {
   if (typeof value === "string") return value.length === 0 ? "—" : value;
+  if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
   if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
     return value.length === 0 ? "—" : value.join(", ");
   }

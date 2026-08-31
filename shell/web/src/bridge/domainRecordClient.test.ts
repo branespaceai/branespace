@@ -217,7 +217,89 @@ describe("trusted domain-record bridge", () => {
       }],
     });
   });
+
+  test("cross-validates record references and bounded integer controls", async () => {
+    const value = relationalCatalog();
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(value),
+    } as unknown as TrustedRouteClient);
+
+    const parsed = await operations.listDomainRecordTypes();
+    expect(parsed.recordTypes[0]).toMatchObject({
+      recordTypeId: RECORD_TYPE_ID,
+      references: [{
+        fieldId: "account_id",
+        targetRecordTypeId: "example.account.v1",
+        relationType: "example.record.belongs_to_account",
+      }],
+      fields: expect.arrayContaining([{
+        fieldId: "score",
+        valueKind: "integer",
+        required: false,
+        minLength: 0,
+        maxLength: 0,
+        minimum: 0,
+        maximum: 100,
+      }]),
+    });
+
+    value.record_types.pop();
+    const invalid = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(value),
+    } as unknown as TrustedRouteClient);
+    await expect(invalid.listDomainRecordTypes()).rejects.toThrow(
+      "unavailable reference target",
+    );
+  });
 });
+
+function relationalCatalog() {
+  const value = catalog();
+  const records = value.record_types as unknown as Array<Record<string, unknown>>;
+  const record = records[0];
+  if (record === undefined) throw new TypeError("Missing record fixture.");
+  const schema = record.record_schema as {
+    properties: Record<string, unknown>;
+  };
+  Object.assign(schema.properties, {
+    account_id: { type: "string", minLength: 36, maxLength: 36 },
+    score: { type: "integer", minimum: 0, maximum: 100 },
+  });
+  Object.assign(record, {
+    record_references: [{
+      field: "account_id",
+      target_record_type_id: "example.account.v1",
+      relation_type: "example.record.belongs_to_account",
+    }],
+  });
+  const presentations = record.presentations as Array<{
+    fields: Array<Record<string, string>>;
+  }>;
+  const readPresentation = presentations[1];
+  if (readPresentation === undefined) throw new TypeError("Missing read fixture.");
+  readPresentation.fields.push(
+    { name: "account_id", label: "Account", control: "record_reference" },
+    { name: "score", label: "Score", control: "integer" },
+  );
+  records.push({
+    ...record,
+    record_type_id: "example.account.v1",
+    declaration_digest:
+      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    record_schema_id: "example.account.schema.v1",
+    record_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { name: { type: "string", minLength: 1, maxLength: 160 } },
+      required: ["name"],
+    },
+    display: { label_field: "/name", summary_fields: [] },
+    semantic_fields: ["/name"],
+    record_references: [],
+    presentations: [],
+  });
+  return value;
+}
 
 function catalog() {
   return {

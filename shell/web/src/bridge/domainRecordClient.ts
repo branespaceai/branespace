@@ -60,6 +60,8 @@ const FIELD_CONTROLS = new Set<DomainRecordControlKind>([
   "multiline_text",
   "tags",
   "select",
+  "integer",
+  "record_reference",
 ]);
 const OPERATIONS = new Set<DomainRecordOperation>([
   "create",
@@ -288,6 +290,20 @@ function parseCatalog(value: unknown): DomainRecordTypeCatalog {
     items.map((item) => typeKey(item.declaringPluginId, item.recordTypeId)),
     "Domain record catalog contains duplicate type identities.",
   );
+  const byType = new Map(
+    items.map((item) => [typeKey(item.declaringPluginId, item.recordTypeId), item]),
+  );
+  for (const item of items) {
+    for (const reference of item.references) {
+      if (
+        !byType.has(typeKey(item.declaringPluginId, reference.targetRecordTypeId))
+      ) {
+        throw new TypeError(
+          "Domain record catalog contains an unavailable reference target.",
+        );
+      }
+    }
+  }
   requireUnique(
     items.map((item) => item.recordTypeId),
     "Domain record catalog contains ambiguous semantic type identities.",
@@ -313,7 +329,7 @@ function parseRecordType(value: unknown): DomainRecordType {
     "display",
     "semantic_fields",
     "presentations",
-  ]);
+  ], ["record_references"]);
   const declaringPluginId = requireRouteId(
     record.declaring_plugin_id,
     "Declaring plugin identity",
@@ -345,11 +361,26 @@ function parseRecordType(value: unknown): DomainRecordType {
   const schema = parseRecordSchema(record.record_schema);
   parseDisplaySelection(record.display, schema);
   parseFieldSelection(record.semantic_fields, schema, "Semantic fields");
+  const references = record.record_references === undefined
+    ? []
+    : requireArray(
+      record.record_references,
+      MAX_FIELDS,
+      "Domain record references",
+    ).map((item) => parseRecordReference(item, schema));
+  requireUnique(
+    references.map((item) => item.fieldId),
+    "Domain record references contain duplicate fields.",
+  );
+  requireUnique(
+    references.map((item) => item.relationType),
+    "Domain record references contain duplicate relation identities.",
+  );
   const presentations = requireArray(
     record.presentations,
     MAX_PRESENTATIONS,
     "Record presentations",
-  ).map((item) => parsePresentation(item, recordTypeId, schema));
+  ).map((item) => parsePresentation(item, recordTypeId, schema, references));
   requireUnique(
     presentations.map((item) => item.id),
     "Record type contains duplicate presentation identities.",
@@ -374,7 +405,35 @@ function parseRecordType(value: unknown): DomainRecordType {
     declarationDigest,
     recordSchemaId,
     fields,
+    references,
     presentations,
+  };
+}
+
+function parseRecordReference(
+  value: unknown,
+  schema: ParsedRecordSchema,
+): DomainRecordType["references"][number] {
+  const record = requireRecord(value, "Domain record reference");
+  requireKeys(record, ["field", "target_record_type_id", "relation_type"]);
+  const fieldId = requireRouteId(record.field, "Record reference field");
+  const property = requireRecord(
+    schema.properties[fieldId],
+    "Record reference field schema",
+  );
+  if (property.type !== "string") {
+    throw new TypeError("Record references require string schema fields.");
+  }
+  return {
+    fieldId,
+    targetRecordTypeId: requireRouteId(
+      record.target_record_type_id,
+      "Record reference target type",
+    ),
+    relationType: requireRouteId(
+      record.relation_type,
+      "Record reference relation type",
+    ),
   };
 }
 
@@ -516,6 +575,34 @@ function parsePresentedRecordField(
       ),
     };
   }
+  if (property.type === "integer") {
+    requireKeys(property, ["type"], ["minimum", "maximum", "const"]);
+    const minimum = property.minimum === undefined
+      ? Number.MIN_SAFE_INTEGER
+      : requireInteger(
+        property.minimum,
+        Number.MIN_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER,
+        "Record field minimum",
+      );
+    const maximum = property.maximum === undefined
+      ? Number.MAX_SAFE_INTEGER
+      : requireInteger(
+        property.maximum,
+        minimum,
+        Number.MAX_SAFE_INTEGER,
+        "Record field maximum",
+      );
+    return {
+      fieldId,
+      valueKind: "integer",
+      required: schema.required.has(fieldId),
+      minLength: 0,
+      maxLength: 0,
+      minimum,
+      maximum,
+    };
+  }
   throw new TypeError("Domain record field schema is unsupported.");
 }
 
@@ -560,6 +647,7 @@ function parsePresentation(
   value: unknown,
   expectedRecordTypeId: string,
   schema: ParsedRecordSchema,
+  references: DomainRecordType["references"],
 ): DomainRecordPresentation {
   const record = requireRecord(value, "Domain record presentation");
   const operation = requireEnum(
@@ -594,7 +682,7 @@ function parsePresentation(
       record.fields,
       MAX_FIELDS,
       "Presentation fields",
-    ).map((item) => parsePresentationField(item, schema));
+    ).map((item) => parsePresentationField(item, schema, references));
   requireUnique(
     presentationFields.map((item) => item.name),
     "Presentation contains duplicate fields.",
@@ -634,6 +722,7 @@ function parsePresentation(
 function parsePresentationField(
   value: unknown,
   schema: ParsedRecordSchema,
+  references: DomainRecordType["references"],
 ): DomainRecordPresentationField {
   const record = requireRecord(value, "Presentation field");
   requireKeys(record, ["name", "label", "control"]);
@@ -652,6 +741,17 @@ function parsePresentationField(
   }
   if ((control === "select") !== (declared.enumValues !== undefined)) {
     throw new TypeError("Select presentation fields require a bounded schema enum.");
+  }
+  const isReference = references.some((item) => item.fieldId === fieldId);
+  if ((control === "record_reference") !== isReference) {
+    throw new TypeError(
+      "Record reference fields and presentation controls are inconsistent.",
+    );
+  }
+  if ((control === "integer") !== (declared.valueKind === "integer")) {
+    throw new TypeError(
+      "Integer presentation fields require integer record schemas.",
+    );
   }
   return {
     name: fieldId,

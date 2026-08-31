@@ -11,6 +11,7 @@ from branespace.app.services.domain_records.catalog import (
     list_activated_domain_record_types,
 )
 from branespace.app.services.domain_records.commands import (
+    DomainRecordCommandRejected,
     create_domain_record,
     replace_domain_record,
     tombstone_domain_record,
@@ -309,6 +310,153 @@ class DomainRecordCommandTests(unittest.TestCase):
                     4,
                 )
 
+    def test_record_reference_is_atomic_typed_and_historically_stable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app_home = initialized_home(root)
+            source_root = root / "sources"
+            _write_relational_plugin(source_root)
+            install_enable_activate_plugin(app_home, PLUGIN_ID, source_root)
+            activated = {
+                item.declaration.record_type_id: item
+                for item in list_activated_domain_record_types(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                )
+            }
+            account = activated["example.account.v1"]
+            contact = activated["example.contact.v1"]
+            account_action = str(uuid.uuid4())
+            account_result = create_domain_record(
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
+                authority_scope="local-test-authority",
+                idempotency_key=account_action,
+                declaring_plugin_id=PLUGIN_ID,
+                record_type_id="example.account.v1",
+                declaration_digest=account.declaration_digest,
+                action_id=account_action,
+                document={"name": "Analytical Engines Ltd"},
+            )
+            account_id = account_result.record_id or ""
+
+            invalid_action = str(uuid.uuid4())
+            with self.assertRaisesRegex(DomainRecordCommandRejected, "active record"):
+                create_domain_record(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                    authority_scope="local-test-authority",
+                    idempotency_key=invalid_action,
+                    declaring_plugin_id=PLUGIN_ID,
+                    record_type_id="example.contact.v1",
+                    declaration_digest=contact.declaration_digest,
+                    action_id=invalid_action,
+                    document={
+                        "name": "Ada Lovelace",
+                        "account_id": str(uuid.uuid4()),
+                    },
+                )
+            self.assertEqual(
+                query_domain_records(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                    declaring_plugin_id=PLUGIN_ID,
+                    record_type_id="example.contact.v1",
+                    declaration_digest=contact.declaration_digest,
+                    limit=50,
+                    cursor=None,
+                ).records,
+                (),
+            )
+
+            contact_action = str(uuid.uuid4())
+            contact_result = create_domain_record(
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
+                authority_scope="local-test-authority",
+                idempotency_key=contact_action,
+                declaring_plugin_id=PLUGIN_ID,
+                record_type_id="example.contact.v1",
+                declaration_digest=contact.declaration_digest,
+                action_id=contact_action,
+                document={"name": "Ada Lovelace", "account_id": account_id},
+            )
+            contact_id = contact_result.record_id or ""
+            with closing(connect_readonly_database(database_path(app_home))) as connection:
+                relation = connection.execute(
+                    """
+                    SELECT r.id
+                    FROM relations AS r
+                    JOIN relation_participants AS source
+                      ON source.relation_id = r.id
+                     AND source.role = 'version'
+                    JOIN relation_participants AS target
+                      ON target.relation_id = r.id
+                     AND target.role = 'target_record'
+                    WHERE r.relation_type = ?
+                      AND target.target_id = ?
+                    """,
+                    ("example.contact.belongs_to_account", account_id),
+                ).fetchone()
+                self.assertIsNotNone(relation)
+
+            tombstone_action = str(uuid.uuid4())
+            tombstone_domain_record(
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
+                authority_scope="local-test-authority",
+                idempotency_key=tombstone_action,
+                declaring_plugin_id=PLUGIN_ID,
+                record_type_id="example.account.v1",
+                declaration_digest=account.declaration_digest,
+                action_id=tombstone_action,
+                record_id=account_id,
+                expected_revision=1,
+            )
+            historical = read_domain_record(
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
+                declaring_plugin_id=PLUGIN_ID,
+                record_type_id="example.contact.v1",
+                declaration_digest=contact.declaration_digest,
+                record_id=contact_id,
+            )
+            self.assertEqual(
+                dict(historical.document or {}),
+                {
+                    "account_id": account_id,
+                    "name": "Ada Lovelace",
+                },
+            )
+            with self.assertRaisesRegex(DomainRecordCommandRejected, "active record"):
+                action = str(uuid.uuid4())
+                create_domain_record(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                    authority_scope="local-test-authority",
+                    idempotency_key=action,
+                    declaring_plugin_id=PLUGIN_ID,
+                    record_type_id="example.contact.v1",
+                    declaration_digest=contact.declaration_digest,
+                    action_id=action,
+                    document={"name": "Charles Babbage", "account_id": account_id},
+                )
+
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                connection.execute(
+                    "UPDATE relations SET relation_type = ? WHERE id = ?",
+                    ("example.contact.has_version", relation["id"]),
+                )
+            with self.assertRaises(DomainRecordQueryUnavailable):
+                read_domain_record(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                    declaring_plugin_id=PLUGIN_ID,
+                    record_type_id="example.contact.v1",
+                    declaration_digest=contact.declaration_digest,
+                    record_id=contact_id,
+                )
+
 
 def _write_plugin(source_root: Path) -> None:
     plugin_dir = source_root / "catalog_item"
@@ -402,6 +550,102 @@ def _write_plugin(source_root: Path) -> None:
                 "description": "Remove one item from active use.",
                 "action_label": "Remove",
                 "confirmation": "Remove this item?",
+            },
+        ],
+    }
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps(manifest, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _write_relational_plugin(source_root: Path) -> None:
+    plugin_dir = source_root / "catalog_item"
+    plugin_dir.mkdir(parents=True)
+    manifest = {
+        "id": PLUGIN_ID,
+        "name": "Relational Catalog",
+        "version": "0.2.0",
+        "type": "feature",
+        "entrypoints": {},
+        "capabilities": {"provides": [], "requires": []},
+        "brane_types": [
+            "example.account",
+            "example.account.version",
+            "example.contact",
+            "example.contact.version",
+        ],
+        "relation_types": [
+            "example.account.has_version",
+            "example.account.content",
+            "example.contact.has_version",
+            "example.contact.content",
+            "example.contact.belongs_to_account",
+        ],
+        "event_types": [
+            "example.account.created",
+            "example.account.replaced",
+            "example.account.tombstoned",
+            "example.contact.created",
+            "example.contact.replaced",
+            "example.contact.tombstoned",
+        ],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+        "domain_record_types": [
+            {
+                "record_type_id": "example.account.v1",
+                "stable_brane_type": "example.account",
+                "version_brane_type": "example.account.version",
+                "has_version_relation_type": "example.account.has_version",
+                "version_content_relation_type": "example.account.content",
+                "created_event_type": "example.account.created",
+                "replaced_event_type": "example.account.replaced",
+                "tombstoned_event_type": "example.account.tombstoned",
+                "record_schema_id": "example.account.schema.v1",
+                "record_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 160}},
+                    "required": ["name"],
+                },
+                "display": {"label_field": "/name", "summary_fields": []},
+                "semantic_fields": ["/name"],
+            },
+            {
+                "record_type_id": "example.contact.v1",
+                "stable_brane_type": "example.contact",
+                "version_brane_type": "example.contact.version",
+                "has_version_relation_type": "example.contact.has_version",
+                "version_content_relation_type": "example.contact.content",
+                "created_event_type": "example.contact.created",
+                "replaced_event_type": "example.contact.replaced",
+                "tombstoned_event_type": "example.contact.tombstoned",
+                "record_schema_id": "example.contact.schema.v1",
+                "record_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "name": {"type": "string", "minLength": 1, "maxLength": 160},
+                        "account_id": {
+                            "type": "string",
+                            "minLength": 36,
+                            "maxLength": 36,
+                        },
+                    },
+                    "required": ["name", "account_id"],
+                },
+                "display": {"label_field": "/name", "summary_fields": []},
+                "semantic_fields": ["/name"],
+                "record_references": [
+                    {
+                        "field": "account_id",
+                        "target_record_type_id": "example.account.v1",
+                        "relation_type": "example.contact.belongs_to_account",
+                    }
+                ],
             },
         ],
     }
