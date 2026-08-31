@@ -95,6 +95,8 @@ describe("generic record spatial projection", () => {
     const message = document.createElement("article");
     readerRoot.append(message);
     document.body.append(readerRoot, composerRoot);
+    let turnId = "turn-1";
+    let notifySpatialChange: (() => void) | undefined;
     const surface: AgenticSpatialSurfaceV2 = {
       apiVersion: 2,
       viewId: "view-1",
@@ -111,10 +113,16 @@ describe("generic record spatial projection", () => {
       }],
       getSemanticNeighborhood: () => null,
       getSemanticNeighborhoodFreshness: () => "unavailable",
-      getSemanticFocus: () => ({ sessionId: "session-1", turnId: "turn-1" }),
+      getSemanticFocus: () => ({
+        sessionId: "session-1",
+        turnId,
+      }),
       resolveMessageMedia: async () => [],
       navigateToTarget: async () => false,
-      subscribe: () => ({ dispose() {} }),
+      subscribe: (listener) => {
+        notifySpatialChange = listener;
+        return { dispose() {} };
+      },
     };
     const container = document.createElement("div");
     document.body.append(container);
@@ -129,6 +137,26 @@ describe("generic record spatial projection", () => {
     if (mounted !== undefined) disposables.push(mounted);
 
     await waitFor(() => semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls.length === 1);
+    expect(
+      semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls[0]?.[0],
+    ).toMatchObject({
+      focusSessionId: "session-1",
+      maxNeighbors: 24,
+    });
+    expect(
+      semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls[0]?.[0],
+    ).not.toHaveProperty("focusTurnId");
+    turnId = "turn-2";
+    notifySpatialChange?.();
+    await waitFor(() => semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls.length === 2);
+    expect(
+      semanticRecords.querySpatialSemanticRecordNeighborhood.mock.calls[1]?.[0],
+    ).not.toHaveProperty("focusTurnId");
+    notifySpatialChange?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      semanticRecords.querySpatialSemanticRecordNeighborhood,
+    ).toHaveBeenCalledTimes(2);
     await waitFor(() => container.querySelector(".spatial-reader-domain-record-card") !== null);
     const card = container.querySelector<HTMLButtonElement>(
       ".spatial-reader-domain-record-card",
@@ -247,7 +275,7 @@ function semanticRecordOperations() {
       schemaId: "spatial.semantic_record_neighborhood.v1",
       state: "ready",
       focusSessionId: "session-1",
-      focusTurnId: "turn-1",
+      focusTurnId: null,
       conversationWatermark: 2,
       domainRecordCorpusWatermark: `sha256:${"2".repeat(64)}`,
       providerId: "ai.example.semantic.default",

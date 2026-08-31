@@ -124,7 +124,7 @@ const MAX_SESSION_PAGES = 20;
 const MAX_COMPOSED_ARTIFACTS = 8;
 const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
 const MAX_COMPOSED_ARTIFACT_BYTES = 16 * 1024 * 1024;
-const MAX_SPATIAL_NEIGHBORS = 12;
+const MAX_SPATIAL_NEIGHBORS = 24;
 const MAX_LIVE_ACTIVITY_ITEMS = 512;
 const CONVERSATION_FOLLOW_THRESHOLD_PX = 96;
 const CONVERSATION_FOLLOW_POSITION_EPSILON_PX = 1;
@@ -4098,12 +4098,17 @@ class AgenticWorkspaceController implements FrontendViewController {
       getSemanticFocus: () => {
         const selected = this.#selectedSession;
         if (selected === undefined) return undefined;
-        const turn = [...selected.turns]
+        const latestCompletedTurn = [...selected.turns]
           .reverse()
           .find((candidate) => candidate.state === "completed");
         return {
           sessionId: selected.summary.sessionId,
-          ...(turn === undefined ? {} : { turnId: turn.turnId }),
+          ...(latestCompletedTurn === undefined
+            ? {}
+            : {
+                conversationRevision:
+                  latestCompletedTurn.latestEventSequence,
+              }),
         };
       },
       resolveMessageMedia: (query) => this.resolveMessageMedia(query),

@@ -176,11 +176,28 @@ describe("spatial reader CSS contract", () => {
       '.spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card',
     );
     expect(CSS).toContain(
-      "grid-template-columns: repeat(auto-fit, minmax(185px, 1fr))",
+      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr))",
     );
+    expect(CSS).toContain("grid-auto-rows: 4px");
+    expect(CSS).toContain("row-gap: 4px");
     expect(CSS).toContain("grid-template-rows: auto minmax(0, 1fr)");
     expect(CSS).toContain("overflow-y: auto");
     expect(CSS).toContain("--spatial-reader-preview-scale: 1.04");
+    expect(CSS).toContain(".spatial-reader-semantic-more:focus-visible");
+    const showMore = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more',
+    );
+    const showMoreHover = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more:hover',
+    );
+    const showMoreFocus = ruleBody(
+      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more:focus-visible',
+    );
+    expect(showMore).toContain("color: var(--shell-text)");
+    expect(showMore).toContain("border: 1px solid var(--shell-border)");
+    expect(showMore).toContain("background: var(--shell-control-bg)");
+    expect(showMoreHover).toContain("background: var(--shell-control-hover)");
+    expect(showMoreFocus).toContain("outline: 3px solid var(--shell-focus)");
     expect(gridRoot).toContain("background: transparent");
     expect(gridAtmosphere).toContain("mask-image: linear-gradient(");
     expect(gridAtmosphere).toContain("transparent 100%");

@@ -39,11 +39,12 @@ import {
   type ThreeSpatialRenderer,
 } from "./threeRenderer";
 import {
-  MAX_READER_SEMANTIC_SATELLITES,
   placeReaderSemanticArtifact,
   readerArtifactClusterTransform,
   readerArtifactPresentation,
   readerContentColumnExclusion,
+  readerMasonryRowSpan,
+  rankReaderSemanticRelations,
   selectReaderSemanticRelations,
   type ReaderArtifactLayout,
   type SemanticScreenRect,
@@ -57,7 +58,7 @@ const MAX_SUMMARY_LENGTH = 280;
 const MAX_NEIGHBORHOOD_FOCUS_NODES = 16;
 const MAX_NEIGHBORHOOD_NODES = 40;
 const MAX_NEIGHBORHOOD_EDGES = 24;
-const MAX_DOMAIN_RECORD_NEIGHBORS = 12;
+const MAX_DOMAIN_RECORD_NEIGHBORS = 24;
 const DOMAIN_RECORD_QUERY_DEADLINE_MS = 8_500;
 const MAX_SPATIAL_MEDIA_ITEMS = 24;
 const MAX_SPATIAL_MEDIA_BYTES = 48 * 1024 * 1024;
@@ -66,6 +67,13 @@ const MAX_SPATIAL_MEDIA_PIXELS = 33_554_432;
 const MAX_SPATIAL_THUMBNAIL_EDGE_PX = 512;
 const SPATIAL_MEDIA_DECODE_DEADLINE_MS = 5_000;
 const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
+const READER_MASONRY_COLUMN_MIN_PX = 185;
+const READER_MASONRY_COLUMN_GAP_PX = 14;
+const READER_MASONRY_ROW_PX = 4;
+const READER_MASONRY_ROW_GAP_PX = 4;
+const READER_MASONRY_PADDING_PX = 18;
+const READER_MASONRY_CARD_MIN_HEIGHT_PX = 120;
+const READER_MASONRY_FOOTER_MIN_HEIGHT_PX = 44;
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 
@@ -79,6 +87,18 @@ interface DomainRecordSpatialTarget {
   readonly id: string;
   readonly node: SpatialSemanticRecordNode;
   readonly typeLabel: string;
+}
+
+interface ReaderSemanticCandidate {
+  readonly anchorId: string;
+  readonly satelliteId: string;
+  readonly similarity: number;
+  readonly rank: number;
+  readonly streamOrder: number;
+  readonly edge: { readonly score: number };
+  readonly item: SpatialSemanticItem;
+  readonly card: HTMLButtonElement;
+  readonly anchorRect: DOMRect;
 }
 
 interface SpatialMediaTarget {
@@ -95,6 +115,8 @@ interface SpatialMediaPreview {
   readonly url: string;
   readonly image: HTMLImageElement;
 }
+
+let readerSemanticLayerSequence = 0;
 
 export function createSpatialModule(
   options: SpatialModuleOptions = {},
@@ -166,6 +188,18 @@ class SpatialFallbackController implements Disposable {
   readonly #readerSemanticLayer = element(
     "div",
     "spatial-reader-semantic-layer",
+  );
+  readonly #readerSemanticFooter = element(
+    "div",
+    "spatial-reader-semantic-footer",
+  );
+  readonly #readerSemanticCount = element(
+    "span",
+    "spatial-reader-semantic-count",
+  );
+  readonly #readerSemanticMore = button(
+    "Show more related objects",
+    "spatial-reader-semantic-more",
   );
   readonly #inspector = element("aside", "spatial-inspector");
   readonly #alternative = document.createElement("details");
@@ -245,6 +279,9 @@ class SpatialFallbackController implements Disposable {
   #accelerationLost = false;
   #gpuOmittedSemanticIds = new Set<string>();
   #semanticNavigationSequence = 0;
+  #readerVisibleHighWater = 0;
+  #readerRevealBatchSize = 1;
+  #readerGridProjectionKey: string | undefined;
 
   constructor(
     readonly container: HTMLElement,
@@ -289,8 +326,27 @@ class SpatialFallbackController implements Disposable {
       "aria-label",
       "Semantic neighborhood",
     );
+    this.#readerSemanticLayer.id =
+      `spatial-reader-semantic-layer-${++readerSemanticLayerSequence}`;
     this.#readerSemanticLayer.setAttribute("role", "region");
     this.#readerSemanticLayer.hidden = true;
+    this.#readerSemanticCount.setAttribute("role", "status");
+    this.#readerSemanticCount.setAttribute("aria-live", "polite");
+    this.#readerSemanticCount.setAttribute("aria-atomic", "true");
+    this.#readerSemanticMore.setAttribute(
+      "aria-controls",
+      this.#readerSemanticLayer.id,
+    );
+    setUiTooltip(
+      this.#readerSemanticMore,
+      "Show more related objects from the loaded results",
+    );
+    this.#readerSemanticFooter.append(
+      this.#readerSemanticCount,
+      this.#readerSemanticMore,
+    );
+    this.#readerSemanticFooter.hidden = true;
+    this.#readerSemanticLayer.append(this.#readerSemanticFooter);
     this.#field.append(this.#readerSemanticLayer);
     this.#inspector.hidden = true;
     this.#inspector.setAttribute("aria-live", "polite");
@@ -392,6 +448,13 @@ class SpatialFallbackController implements Disposable {
     this.#rotateRight.addEventListener("click", () => this.rotateBy(18), { signal });
     this.#zoomOut.addEventListener("click", () => this.zoomBy(-0.1), { signal });
     this.#zoomIn.addEventListener("click", () => this.zoomBy(0.1), { signal });
+    this.#readerSemanticMore.addEventListener("click", () => {
+      if (this.#readerSemanticMore.getAttribute("aria-disabled") === "true") {
+        return;
+      }
+      this.#readerVisibleHighWater += this.#readerRevealBatchSize;
+      this.scheduleLayout();
+    }, { signal });
     this.#field.addEventListener("wheel", (event) => this.onWheel(event), {
       signal,
       passive: false,
@@ -930,7 +993,11 @@ class SpatialFallbackController implements Disposable {
       .map((item) => `${item.recordTypeId}:${item.declarationDigest}`)
       .sort()
       .join("|");
-    const queryKey = `${focus.sessionId}:${focus.turnId ?? ""}:${catalogFence}`;
+    const queryKey = [
+      focus.sessionId,
+      focus.conversationRevision ?? focus.turnId ?? "",
+      catalogFence,
+    ].join(":");
     if (queryKey === this.#domainRecordQueryKey) return;
     this.#domainRecordQueryKey = queryKey;
     this.#domainRecordFreshness = "refreshing";
@@ -945,7 +1012,6 @@ class SpatialFallbackController implements Disposable {
     );
     void operations.querySpatialSemanticRecordNeighborhood({
       focusSessionId: focus.sessionId,
-      ...(focus.turnId === undefined ? {} : { focusTurnId: focus.turnId }),
       maxNeighbors: MAX_DOMAIN_RECORD_NEIGHBORS,
       signal: request.signal,
     }).then((projection) => {
@@ -1165,7 +1231,10 @@ class SpatialFallbackController implements Disposable {
           { signal: this.#abort.signal },
         );
         this.#readerDomainRecordCardById.set(target.id, card);
-        this.#readerSemanticLayer.append(card);
+        this.#readerSemanticLayer.insertBefore(
+          card,
+          this.#readerSemanticFooter,
+        );
       }
       card.hidden = true;
       card.dataset.spatialDomainRecordId = target.node.recordId;
@@ -1267,7 +1336,10 @@ class SpatialFallbackController implements Disposable {
           { signal: this.#abort.signal },
         );
         this.#readerSemanticCardById.set(node.braneId, card);
-        this.#readerSemanticLayer.append(card);
+        this.#readerSemanticLayer.insertBefore(
+          card,
+          this.#readerSemanticFooter,
+        );
       }
       card.hidden = true;
       card.dataset.spatialBraneId = node.braneId;
@@ -1519,6 +1591,7 @@ class SpatialFallbackController implements Disposable {
           satelliteId: edge.targetBraneId,
           similarity: edge.score,
           rank: edge.rank,
+          streamOrder: 0,
         });
       }
     }
@@ -1539,6 +1612,7 @@ class SpatialFallbackController implements Disposable {
             satelliteId: targetIdentity,
             similarity: edge.score,
             rank: edge.rank,
+            streamOrder: 1,
           });
         }
       }
@@ -2127,6 +2201,7 @@ class SpatialFallbackController implements Disposable {
   private hideReaderSemanticFallback(): void {
     this.setReaderClusterExpanded();
     this.#readerSemanticLayer.hidden = true;
+    this.#readerSemanticFooter.hidden = true;
     for (const card of this.#readerSemanticCardById.values()) {
       card.hidden = true;
     }
@@ -2180,16 +2255,7 @@ class SpatialFallbackController implements Disposable {
     appendVisibleScreenRect(occupied, this.#alternative.getBoundingClientRect());
 
     const placed: SemanticScreenRect[] = [];
-    const eligibleRelations: Array<{
-      readonly anchorId: string;
-      readonly satelliteId: string;
-      readonly similarity: number;
-      readonly rank: number;
-      readonly edge: { readonly score: number };
-      readonly item: SpatialSemanticItem;
-      readonly card: HTMLButtonElement;
-      readonly anchorRect: DOMRect;
-    }> = [];
+    const eligibleRelations: ReaderSemanticCandidate[] = [];
     if (this.#neighborhoodFreshness === "current") {
       for (const edge of this.#neighborhood?.edges ?? []) {
         const item = itemByBraneId.get(edge.sourceBraneId);
@@ -2208,6 +2274,7 @@ class SpatialFallbackController implements Disposable {
           satelliteId: edge.targetBraneId,
           similarity: edge.score,
           rank: edge.rank,
+          streamOrder: 0,
           edge,
           item,
           card,
@@ -2238,6 +2305,7 @@ class SpatialFallbackController implements Disposable {
           satelliteId: identity,
           similarity: edge.score,
           rank: edge.rank,
+          streamOrder: 1,
           edge: { score: edge.score },
           item,
           card,
@@ -2245,56 +2313,25 @@ class SpatialFallbackController implements Disposable {
         });
       }
     }
-    const readerCandidatePool = selectReaderSemanticRelations(
-      eligibleRelations,
-      MAX_READER_SEMANTIC_SATELLITES,
-    );
+    const readerCandidatePool = dedicatedGrid
+      ? rankReaderSemanticRelations(eligibleRelations)
+      : selectReaderSemanticRelations(
+        eligibleRelations,
+        eligibleRelations.length,
+      );
     if (dedicatedGrid) {
-      readerCandidatePool.forEach((candidate) => {
-        const { edge, card } = candidate;
-        const presentation = readerArtifactPresentation(0, 1, edge.score);
-        card.style.left = "";
-        card.style.top = "";
-        card.style.width = "";
-        card.style.height = "";
-        // Edge rank is validated as a contiguous array order, and cards are
-        // mounted from that same order. Keep visual and keyboard traversal in
-        // DOM order rather than using CSS `order` to create a second sequence.
-        card.style.order = "";
-        card.dataset.spatialAnchorId = candidate.anchorId;
-        card.dataset.spatialClusterIndex = "0";
-        card.dataset.spatialClusterCount = "1";
-        card.dataset.spatialClusterExpanded = "false";
-        card.dataset.spatialDepthBand = presentation.band;
-        card.style.setProperty("--spatial-reader-depth", "0px");
-        card.style.setProperty("--spatial-reader-scale", "1");
-        card.style.setProperty(
-          "--spatial-reader-opacity",
-          String(presentation.opacity),
-        );
-        card.style.setProperty("--spatial-reader-stack-order", "1");
-        card.style.setProperty("--spatial-reader-collapsed-x", "0px");
-        card.style.setProperty("--spatial-reader-collapsed-y", "0px");
-        card.style.setProperty(
-          "--spatial-reader-collapsed-rotation",
-          "0deg",
-        );
-        card.style.setProperty("--spatial-reader-expanded-x", "0px");
-        card.style.setProperty("--spatial-reader-expanded-y", "0px");
-        card.style.setProperty(
-          "--spatial-reader-expanded-rotation",
-          "0deg",
-        );
-        card.hidden = false;
-      });
-      this.#readerSemanticLayer.hidden = readerCandidatePool.length === 0;
+      this.layoutDedicatedReaderSemanticGrid(readerCandidatePool, fieldRect);
       return;
     }
+    this.#readerSemanticLayer.style.gridTemplateColumns = "";
+    this.#readerSemanticFooter.hidden = true;
     for (const card of [
       ...this.#readerSemanticCardById.values(),
       ...this.#readerDomainRecordCardById.values(),
     ]) {
       card.style.order = "";
+      card.style.gridColumn = "";
+      card.style.gridRow = "";
     }
     const candidatesByAnchor = new Map<
       string,
@@ -2312,7 +2349,6 @@ class SpatialFallbackController implements Disposable {
     }> = [];
     let placedCardCount = 0;
     for (const candidates of candidatesByAnchor.values()) {
-      if (placedCardCount >= MAX_READER_SEMANTIC_SATELLITES) break;
       const candidate = candidates[0];
       if (candidate === undefined) continue;
       const { item, anchorRect } = candidate;
@@ -2339,16 +2375,12 @@ class SpatialFallbackController implements Disposable {
           : item.role === "user"
             ? -1
             : 1;
-      const boundedCandidates = candidates.slice(
-        0,
-        MAX_READER_SEMANTIC_SATELLITES - placedCardCount,
-      );
       successfulClusters.push({
-        candidates: boundedCandidates,
+        candidates,
         layout,
         side,
       });
-      placedCardCount += boundedCandidates.length;
+      placedCardCount += candidates.length;
     }
     for (const { candidates, layout, side } of successfulClusters) {
       candidates.forEach((candidate, clusterIndex) => {
@@ -2393,6 +2425,187 @@ class SpatialFallbackController implements Disposable {
       });
     }
     this.#readerSemanticLayer.hidden = placedCardCount === 0;
+  }
+
+  private layoutDedicatedReaderSemanticGrid(
+    candidates: readonly ReaderSemanticCandidate[],
+    fieldRect: DOMRect,
+  ): void {
+    if (candidates.length === 0) {
+      this.#readerSemanticLayer.hidden = true;
+      this.#readerSemanticFooter.hidden = true;
+      return;
+    }
+    const projectionKey = [
+      this.#neighborhood?.sourceWatermark ?? "",
+      this.#domainRecordNeighborhood?.conversationWatermark ?? "",
+      this.#domainRecordNeighborhood?.domainRecordCorpusWatermark ?? "",
+      ...candidates.map((candidate) =>
+        `${candidate.rank}:${candidate.anchorId}:${candidate.satelliteId}`
+      ),
+    ].join("|");
+    if (projectionKey !== this.#readerGridProjectionKey) {
+      this.#readerGridProjectionKey = projectionKey;
+      this.#readerVisibleHighWater = 0;
+      this.#readerRevealBatchSize = 1;
+    }
+
+    const contentWidth = Math.max(
+      1,
+      fieldRect.width - READER_MASONRY_PADDING_PX * 2,
+    );
+    const columnCount = Math.max(
+      1,
+      Math.floor(
+        (contentWidth + READER_MASONRY_COLUMN_GAP_PX) /
+          (READER_MASONRY_COLUMN_MIN_PX + READER_MASONRY_COLUMN_GAP_PX),
+      ),
+    );
+    this.#readerSemanticLayer.style.gridTemplateColumns =
+      `repeat(${columnCount}, minmax(0, 1fr))`;
+    this.#readerSemanticLayer.hidden = false;
+    const orderedCards = candidates.map((candidate) => candidate.card);
+    const mountedCards = [...this.#readerSemanticLayer.children]
+      .filter((child): child is HTMLButtonElement =>
+        child instanceof HTMLButtonElement
+      );
+    const orderChanged = mountedCards.length !== orderedCards.length ||
+      mountedCards.some((card, index) => card !== orderedCards[index]);
+    if (orderChanged) {
+      const activeElement = document.activeElement;
+      const focused = activeElement instanceof HTMLElement &&
+          orderedCards.some((card) =>
+            card === activeElement || card.contains(activeElement)
+          )
+        ? activeElement
+        : undefined;
+      const fragment = document.createDocumentFragment();
+      fragment.append(...orderedCards);
+      this.#readerSemanticLayer.insertBefore(
+        fragment,
+        this.#readerSemanticFooter,
+      );
+      focused?.focus({ preventScroll: true });
+    }
+
+    candidates.forEach((candidate, index) => {
+      const { edge, card } = candidate;
+      const presentation = readerArtifactPresentation(0, 1, edge.score);
+      card.style.left = "";
+      card.style.top = "";
+      card.style.width = "";
+      card.style.height = "";
+      card.style.order = "";
+      card.style.gridColumn = String(index % columnCount + 1);
+      card.style.gridRow = "auto";
+      card.dataset.spatialAnchorId = candidate.anchorId;
+      card.dataset.spatialClusterIndex = "0";
+      card.dataset.spatialClusterCount = "1";
+      card.dataset.spatialClusterExpanded = "false";
+      card.dataset.spatialDepthBand = presentation.band;
+      card.style.setProperty("--spatial-reader-depth", "0px");
+      card.style.setProperty("--spatial-reader-scale", "1");
+      card.style.setProperty(
+        "--spatial-reader-opacity",
+        String(presentation.opacity),
+      );
+      card.style.setProperty("--spatial-reader-stack-order", "1");
+      card.style.setProperty("--spatial-reader-collapsed-x", "0px");
+      card.style.setProperty("--spatial-reader-collapsed-y", "0px");
+      card.style.setProperty("--spatial-reader-collapsed-rotation", "0deg");
+      card.style.setProperty("--spatial-reader-expanded-x", "0px");
+      card.style.setProperty("--spatial-reader-expanded-y", "0px");
+      card.style.setProperty("--spatial-reader-expanded-rotation", "0deg");
+      card.hidden = false;
+    });
+
+    const rowEnds = Array.from({ length: columnCount }, () => 1);
+    const visibleRowEnds = Array.from({ length: columnCount }, () => 1);
+    const viewportHeight = Math.max(
+      READER_MASONRY_CARD_MIN_HEIGHT_PX,
+      fieldRect.height - READER_MASONRY_PADDING_PX * 2,
+    );
+    let viewportVisibleCount = 0;
+    const placements: Array<{
+      readonly candidate: ReaderSemanticCandidate;
+      readonly column: number;
+      readonly startRow: number;
+      readonly rowSpan: number;
+    }> = [];
+    for (const candidate of candidates) {
+      const { card } = candidate;
+      let column = 0;
+      for (let index = 1; index < rowEnds.length; index += 1) {
+        if (rowEnds[index]! < rowEnds[column]!) column = index;
+      }
+      const startRow = rowEnds[column]!;
+      const measuredHeight = Math.max(
+        READER_MASONRY_CARD_MIN_HEIGHT_PX,
+        card.scrollHeight,
+        card.getBoundingClientRect().height,
+      );
+      const rowSpan = readerMasonryRowSpan(
+        measuredHeight,
+        READER_MASONRY_ROW_PX,
+        READER_MASONRY_ROW_GAP_PX,
+      );
+      card.style.gridColumn = String(column + 1);
+      card.style.gridRow = `${startRow} / span ${rowSpan}`;
+      rowEnds[column] = startRow + rowSpan;
+      const startPx = (startRow - 1) *
+        (READER_MASONRY_ROW_PX + READER_MASONRY_ROW_GAP_PX);
+      if (startPx < viewportHeight) viewportVisibleCount += 1;
+      placements.push({ candidate, column, startRow, rowSpan });
+    }
+    this.#readerRevealBatchSize = Math.max(1, viewportVisibleCount);
+    const visibleCount = Math.min(
+      candidates.length,
+      Math.max(viewportVisibleCount, this.#readerVisibleHighWater),
+    );
+    this.#readerVisibleHighWater = Math.max(
+      this.#readerVisibleHighWater,
+      visibleCount,
+    );
+    placements.forEach((placement, index) => {
+      const visible = index < visibleCount;
+      placement.candidate.card.hidden = !visible;
+      if (!visible) return;
+      visibleRowEnds[placement.column] = Math.max(
+        visibleRowEnds[placement.column]!,
+        placement.startRow + placement.rowSpan,
+      );
+    });
+
+    const footerStartRow = Math.max(...visibleRowEnds);
+    const footerRowSpan = readerMasonryRowSpan(
+      READER_MASONRY_FOOTER_MIN_HEIGHT_PX,
+      READER_MASONRY_ROW_PX,
+      READER_MASONRY_ROW_GAP_PX,
+    );
+    this.#readerSemanticFooter.style.gridColumn = "1 / -1";
+    this.#readerSemanticFooter.style.gridRow =
+      `${footerStartRow} / span ${footerRowSpan}`;
+    this.#readerSemanticFooter.hidden = false;
+    const countText =
+      `Showing ${visibleCount} of ${candidates.length} loaded related objects`;
+    if (this.#readerSemanticCount.textContent !== countText) {
+      this.#readerSemanticCount.textContent = countText;
+    }
+    const allRevealed = visibleCount >= candidates.length;
+    this.#readerSemanticMore.hidden = false;
+    this.#readerSemanticMore.textContent = allRevealed
+      ? "All related objects shown"
+      : "Show more related objects";
+    this.#readerSemanticMore.setAttribute(
+      "aria-disabled",
+      allRevealed ? "true" : "false",
+    );
+    setUiTooltip(
+      this.#readerSemanticMore,
+      allRevealed
+        ? "All loaded related objects are shown"
+        : "Show more related objects from the loaded results",
+    );
   }
 
   private layoutReaderSatellites(): void {

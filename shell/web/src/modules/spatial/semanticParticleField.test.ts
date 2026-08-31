@@ -4,12 +4,14 @@ import { DomAnchorProvider, type SpatialMessageAnchor } from "./domAnchorProvide
 import {
   MAX_READER_ARTIFACT_OVERLAP_RATIO,
   MAX_READER_SEMANTIC_CARDS_PER_CLUSTER,
-  MAX_READER_SEMANTIC_SATELLITES,
   readerArtifactClusterTransform,
   readerArtifactPresentation,
   readerContentColumnExclusion,
+  readerMasonryRowSpan,
+  rankReaderSemanticRelations,
   resolveSemanticRelationFocus,
   selectReaderSemanticRelations,
+  semanticRelationOrdinalSalience,
   semanticRelationKey,
   SemanticParticleField,
 } from "./semanticParticleField";
@@ -120,9 +122,9 @@ describe("SemanticParticleField", () => {
       { anchorId: "d", satelliteId: "d-1", similarity: 0.7, rank: 4 },
     ];
 
-    const selected = selectReaderSemanticRelations(relations);
+    const selected = selectReaderSemanticRelations(relations, 6);
 
-    expect(selected).toHaveLength(MAX_READER_SEMANTIC_SATELLITES);
+    expect(selected).toHaveLength(6);
     expect(selected.map((relation) => relation.satelliteId)).toEqual([
       "a-1",
       "c-1",
@@ -131,10 +133,49 @@ describe("SemanticParticleField", () => {
       "b-2",
       "c-2",
     ]);
-    expect(selectReaderSemanticRelations([...relations].reverse())).toEqual(
+    expect(selectReaderSemanticRelations([...relations].reverse(), 6)).toEqual(
       selected,
     );
+    expect(selectReaderSemanticRelations(relations)).toHaveLength(8);
     expect(relations).toHaveLength(8);
+  });
+
+  test("keeps the complete dedicated-wall pool in deterministic lane-interleaved rank order", () => {
+    const relations = [
+      { anchorId: "a", satelliteId: "message-2", similarity: 0.02, rank: 2, streamOrder: 0 },
+      { anchorId: "a", satelliteId: "record-1", similarity: 0.99, rank: 1, streamOrder: 1 },
+      { anchorId: "a", satelliteId: "message-1", similarity: 0.01, rank: 1, streamOrder: 0 },
+      { anchorId: "a", satelliteId: "record-2", similarity: 1, rank: 2, streamOrder: 1 },
+      { anchorId: "b", satelliteId: "message-1", similarity: 0.98, rank: 3, streamOrder: 0 },
+      { anchorId: "a", satelliteId: "message-3", similarity: 0.5, rank: 3, streamOrder: 0 },
+      { anchorId: "a", satelliteId: "record-3", similarity: 0.4, rank: 3, streamOrder: 1 },
+    ];
+
+    expect(
+      rankReaderSemanticRelations(relations).map((item) => item.satelliteId),
+    ).toEqual([
+      "message-1",
+      "record-1",
+      "message-2",
+      "record-2",
+      "message-3",
+      "record-3",
+    ]);
+    expect(rankReaderSemanticRelations([...relations].reverse())).toEqual(
+      rankReaderSemanticRelations(relations),
+    );
+  });
+
+  test("converts variable measured card heights to non-overlapping masonry rows", () => {
+    expect(readerMasonryRowSpan(120, 4, 4)).toBe(16);
+    expect(readerMasonryRowSpan(220, 4, 4)).toBe(28);
+    expect(readerMasonryRowSpan(Number.NaN, 4, 4)).toBe(1);
+  });
+
+  test("derives shared visual salience from ordinal rank rather than raw score", () => {
+    expect(semanticRelationOrdinalSalience(1)).toBe(1);
+    expect(semanticRelationOrdinalSalience(4)).toBe(0.5);
+    expect(semanticRelationOrdinalSalience(undefined, 3)).toBe(0.5);
   });
 
   test("keeps one legible cluster face with quieter rear layers", () => {
@@ -565,6 +606,65 @@ describe("SemanticParticleField", () => {
     field.setAnchors(new Map([[anchor.id, cloneAnchor(anchor)]]));
     field.update(1 / 60, true);
     expect([high.position.toArray(), low.position.toArray()]).toEqual(firstPositions);
+    field.dispose();
+  });
+
+  test("uses lane ordinal rank for full-spatial depth and emphasis", () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -9);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const canvas = document.createElement("canvas");
+    mockRect(canvas, rect(0, 0, 1000, 500));
+    const coordinates = new DomAnchorProvider(camera, canvas);
+    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    field.sync(
+      [
+        { id: "message-rank-two", type: "turn", title: "Message", summary: "High raw score" },
+        { id: "record-rank-one", type: "record", title: "Record", summary: "Low raw score" },
+      ],
+      [
+        {
+          anchorId: "message",
+          satelliteId: "message-rank-two",
+          similarity: 0.99,
+          rank: 2,
+          streamOrder: 0,
+        },
+        {
+          anchorId: "message",
+          satelliteId: "record-rank-one",
+          similarity: 0.01,
+          rank: 1,
+          streamOrder: 1,
+        },
+      ],
+    );
+    const anchor = messageAnchor();
+    field.setMode("helix");
+    field.setAnchors(new Map([[anchor.id, anchor]]));
+    field.update(1 / 60, true);
+
+    const message = scene.getObjectByName(
+      "semantic-satellite:message-rank-two",
+    ) as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    const record = scene.getObjectByName(
+      "semantic-satellite:record-rank-one",
+    ) as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    const right = anchor.rightWorld.clone().sub(anchor.leftWorld).normalize();
+    const normal = right.clone().cross(new THREE.Vector3(0, 1, 0)).normalize();
+    const messageDepth = Math.abs(
+      message.position.clone().sub(anchor.centerWorld).dot(normal),
+    );
+    const recordDepth = Math.abs(
+      record.position.clone().sub(anchor.centerWorld).dot(normal),
+    );
+
+    expect(recordDepth).toBeLessThan(messageDepth);
+    expect(record.scale.x).toBeGreaterThan(message.scale.x);
+    expect(record.material.opacity).toBeGreaterThan(message.material.opacity);
     field.dispose();
   });
 

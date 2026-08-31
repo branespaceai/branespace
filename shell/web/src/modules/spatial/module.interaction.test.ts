@@ -1419,6 +1419,123 @@ describe("Spatial semantic surface interaction", () => {
     expect(cards.every((card) => card.style.order === "")).toBe(true);
   });
 
+  test("reveals a measured rank-ordered masonry wall one viewport at a time", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = ++frame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const targetIds = Array.from({ length: 20 }, (_, index) => `target-${index + 1}`);
+    const { container, readerRoot, composerRoot, message } =
+      await mountNeighborhoodSurface(neighborhoodWithRelatedTargets(targetIds));
+    const field = container.querySelector<HTMLElement>(".spatial-field");
+    if (field === null) throw new Error("Spatial field was not mounted.");
+    const allCards = [
+      ...container.querySelectorAll<HTMLElement>(
+        ".spatial-reader-semantic-card",
+      ),
+    ];
+    allCards.forEach((card, index) => {
+      Object.defineProperty(card, "scrollHeight", {
+        configurable: true,
+        value: index % 2 === 0 ? 120 : 220,
+      });
+    });
+    mockRect(field, domRect(0, 0, 560, 720));
+    mockRect(readerRoot, domRect(560, 0, 560, 720));
+    mockRect(message, domRect(650, 180, 380, 120));
+    mockRect(composerRoot, domRect(610, 540, 460, 140));
+
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+
+    const rankedTitles = [
+      ...container.querySelectorAll<HTMLElement>(
+        ".spatial-reader-semantic-card .spatial-reader-semantic-card__title",
+      ),
+    ].map((title) => title.textContent);
+    expect(rankedTitles).toEqual(
+      Array.from({ length: 20 }, (_, index) => `Related ${index + 1}`),
+    );
+    const initiallyVisible = [
+      ...container.querySelectorAll<HTMLElement>(
+        ".spatial-reader-semantic-card:not([hidden])",
+      ),
+    ];
+    expect(initiallyVisible.length).toBeGreaterThan(6);
+    expect(initiallyVisible.length).toBeLessThan(20);
+    expect(new Set(initiallyVisible.map((card) => card.style.gridRow)).size)
+      .toBeGreaterThan(2);
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 16")))
+      .toBe(true);
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 28")))
+      .toBe(true);
+
+    const focusedCard = initiallyVisible[0];
+    if (focusedCard === undefined) throw new Error("Missing visible semantic card.");
+    focusedCard.focus();
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(focusedCard);
+
+    const count = container.querySelector<HTMLElement>(
+      ".spatial-reader-semantic-count",
+    );
+    const more = container.querySelector<HTMLButtonElement>(
+      ".spatial-reader-semantic-more",
+    );
+    if (more === null) throw new Error("Missing semantic disclosure control.");
+    expect(count?.getAttribute("role")).toBe("status");
+    expect(count?.getAttribute("aria-live")).toBe("polite");
+    expect(count?.textContent).toBe(
+      `Showing ${initiallyVisible.length} of 20 loaded related objects`,
+    );
+    expect(more.textContent).toBe("Show more related objects");
+    expect(more.getAttribute("aria-controls")).toBe(
+      container.querySelector(".spatial-reader-semantic-layer")?.id,
+    );
+    more.focus();
+    more.click();
+    await flushMicrotasks();
+
+    const nextVisibleCount = container.querySelectorAll(
+      ".spatial-reader-semantic-card:not([hidden])",
+    ).length;
+    expect(nextVisibleCount).toBeGreaterThan(initiallyVisible.length);
+    expect(document.activeElement).toBe(more);
+
+    const revealedCards = [
+      ...container.querySelectorAll<HTMLElement>(
+        ".spatial-reader-semantic-card:not([hidden])",
+      ),
+    ];
+    mockRect(field, domRect(0, 0, 560, 300));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    expect(revealedCards.every((card) => !card.hidden)).toBe(true);
+    expect(document.activeElement).toBe(more);
+
+    for (
+      let page = 0;
+      page < 10 && more.getAttribute("aria-disabled") !== "true";
+      page += 1
+    ) {
+      more.focus();
+      more.click();
+      await flushMicrotasks();
+    }
+    expect(more.hidden).toBe(false);
+    expect(more.getAttribute("aria-disabled")).toBe("true");
+    expect(more.textContent).toBe("All related objects shown");
+    expect(document.activeElement).toBe(more);
+  });
+
   test("leaves an empty split field blank without fabricating semantic cards", async () => {
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});

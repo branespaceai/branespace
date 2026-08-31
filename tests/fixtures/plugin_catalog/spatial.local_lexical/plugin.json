@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.spatial.local_lexical",
   "name": "Local Lexical Spatial Semantics",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "type": "feature",
   "entrypoints": {
     "python": "local_lexical_provider:register"

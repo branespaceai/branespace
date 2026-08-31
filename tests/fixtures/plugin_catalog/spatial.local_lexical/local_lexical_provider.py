@@ -120,11 +120,12 @@ def handle_semantic_neighborhood_rank(request):
 
     try:
         payload = object.__getattribute__(request, "payload")
-        max_neighbors, focus_items, candidate_items = _validated_payload(payload)
+        max_neighbors, focus_items, candidate_items, aggregate_focus = _validated_payload(payload)
         neighbors = _rank_neighbors(
             focus_items=focus_items,
             candidate_items=candidate_items,
             max_neighbors=max_neighbors,
+            aggregate_focus=aggregate_focus,
         )
         return {
             "schema_id": SEMANTIC_NEIGHBORHOOD_RESPONSE_SCHEMA_ID,
@@ -142,7 +143,9 @@ def handle_semantic_record_neighborhood_rank(request):
 
     try:
         payload = object.__getattribute__(request, "payload")
-        max_neighbors, focus_items, record_items = _validated_record_payload(payload)
+        max_neighbors, focus_items, record_items, aggregate_focus = _validated_record_payload(
+            payload
+        )
         return {
             "schema_id": SEMANTIC_RECORD_NEIGHBORHOOD_RESPONSE_SCHEMA_ID,
             "schema_version": 1,
@@ -150,6 +153,7 @@ def handle_semantic_record_neighborhood_rank(request):
                 focus_items=focus_items,
                 record_items=record_items,
                 max_neighbors=max_neighbors,
+                aggregate_focus=aggregate_focus,
             ),
         }
     except LocalLexicalProviderError:
@@ -160,7 +164,12 @@ def handle_semantic_record_neighborhood_rank(request):
 
 def _validated_record_payload(
     payload: object,
-) -> tuple[int, tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
+) -> tuple[
+    int,
+    tuple[dict[str, object], ...],
+    tuple[dict[str, object], ...],
+    bool,
+]:
     if not isinstance(payload, Mapping):
         raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
     fields = frozenset(payload)
@@ -184,7 +193,7 @@ def _validated_record_payload(
     record_items = _validated_record_items(payload["record_items"])
     if not focus_items:
         raise LocalLexicalProviderError(_INVALID_RECORD_REQUEST)
-    return max_neighbors, focus_items, record_items
+    return max_neighbors, focus_items, record_items, "focus_turn_id" not in payload
 
 
 def _validated_record_focus_items(value: object) -> tuple[dict[str, object], ...]:
@@ -293,7 +302,12 @@ def _record_uuid(value: object) -> str:
 
 def _validated_payload(
     payload: object,
-) -> tuple[int, tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
+) -> tuple[
+    int,
+    tuple[dict[str, object], ...],
+    tuple[dict[str, object], ...],
+    bool,
+]:
     if not isinstance(payload, Mapping):
         raise LocalLexicalProviderError(_INVALID_REQUEST)
     fields = frozenset(payload)
@@ -334,7 +348,7 @@ def _validated_payload(
     candidate_sessions = {str(item["session_id"]) for item in candidate_items}
     if len(candidate_sessions) > _MAX_CANDIDATE_SESSIONS:
         raise LocalLexicalProviderError(_INVALID_REQUEST)
-    return max_neighbors, focus_items, candidate_items
+    return max_neighbors, focus_items, candidate_items, "focus_turn_id" not in payload
 
 
 def _validated_items(
@@ -408,10 +422,33 @@ def _rank_neighbors(
     focus_items: tuple[dict[str, object], ...],
     candidate_items: tuple[dict[str, object], ...],
     max_neighbors: int,
+    aggregate_focus: bool,
 ) -> list[dict[str, object]]:
     focus_tokens = tuple(_lexical_tokens(str(item["text"])) for item in focus_items)
     candidate_tokens = tuple(_lexical_tokens(str(item["text"])) for item in candidate_items)
     scored: list[tuple[int, str, str, str, int]] = []
+    if aggregate_focus:
+        for target, target_tokens in zip(candidate_items, candidate_tokens, strict=True):
+            score_micros, source_message_id = _aggregate_focus_score(
+                focus_items=focus_items,
+                focus_tokens=focus_tokens,
+                target_tokens=target_tokens,
+                source_identity="message_id",
+            )
+            if score_micros == 0:
+                continue
+            scored.append(
+                (
+                    -score_micros,
+                    str(target["session_id"]),
+                    str(target["message_id"]),
+                    source_message_id,
+                    score_micros,
+                )
+            )
+        scored.sort()
+        return _message_neighbors(scored[:max_neighbors])
+
     for source, source_tokens in zip(focus_items, focus_tokens, strict=True):
         if not source_tokens:
             continue
@@ -438,6 +475,12 @@ def _rank_neighbors(
                 )
             )
     scored.sort()
+    return _message_neighbors(scored[:max_neighbors])
+
+
+def _message_neighbors(
+    scored: list[tuple[int, str, str, str, int]],
+) -> list[dict[str, object]]:
     return [
         {
             "source_message_id": source_message_id,
@@ -451,8 +494,63 @@ def _rank_neighbors(
             target_message_id,
             source_message_id,
             score_micros,
-        ) in scored[:max_neighbors]
+        ) in scored
     ]
+
+
+def _aggregate_focus_score(
+    *,
+    focus_items: tuple[dict[str, object], ...],
+    focus_tokens: tuple[frozenset[str], ...],
+    target_tokens: frozenset[str],
+    source_identity: str,
+) -> tuple[int, str]:
+    """Score one target against the bounded conversation without flattening it.
+
+    A union of every focus token makes a strong older topic progressively weaker
+    as unrelated turns are added.  Instead, retain every message as an
+    independent lexical observation.  The strongest match carries most of the
+    score while the mean of the best three rewards topics that recur across the
+    conversation.  A short social turn can therefore contribute, but cannot
+    displace an older, materially stronger topic merely because it is newest.
+
+    This is provider-owned ranking policy.  Core still owns the canonical,
+    bounded focus and candidate snapshot, and the selected source identity is
+    the message that supplied the strongest explanatory match.
+    """
+
+    scored_sources = sorted(
+        (
+            (
+                -_dice_score_micros(source_tokens, target_tokens),
+                str(source[source_identity]),
+            )
+            for source, source_tokens in zip(focus_items, focus_tokens, strict=True)
+        )
+    )
+    if not scored_sources:
+        return 0, ""
+    best_score = -scored_sources[0][0]
+    if best_score == 0:
+        return 0, scored_sources[0][1]
+    top_scores = tuple(-score for score, _ in scored_sources[:3])
+    top_mean = (sum(top_scores) + (len(top_scores) // 2)) // len(top_scores)
+    combined = ((7 * best_score) + (3 * top_mean) + 5) // 10
+    return min(_MAX_SCORE_MICROS, combined), scored_sources[0][1]
+
+
+def _dice_score_micros(
+    source_tokens: frozenset[str],
+    target_tokens: frozenset[str],
+) -> int:
+    overlap = len(source_tokens.intersection(target_tokens))
+    if overlap == 0:
+        return 0
+    denominator = len(source_tokens) + len(target_tokens)
+    return min(
+        _MAX_SCORE_MICROS,
+        ((2 * overlap * _MAX_SCORE_MICROS) + (denominator // 2)) // denominator,
+    )
 
 
 def _rank_record_neighbors(
@@ -460,10 +558,34 @@ def _rank_record_neighbors(
     focus_items: tuple[dict[str, object], ...],
     record_items: tuple[dict[str, object], ...],
     max_neighbors: int,
+    aggregate_focus: bool,
 ) -> list[dict[str, object]]:
     focus_tokens = tuple(_lexical_tokens(str(item["text"])) for item in focus_items)
     record_tokens = tuple(_lexical_tokens(str(item["text"])) for item in record_items)
     scored: list[tuple[int, str, str, str, int, int]] = []
+    if aggregate_focus:
+        for target, target_tokens in zip(record_items, record_tokens, strict=True):
+            score_micros, source_message_id = _aggregate_focus_score(
+                focus_items=focus_items,
+                focus_tokens=focus_tokens,
+                target_tokens=target_tokens,
+                source_identity="source_message_id",
+            )
+            if score_micros == 0:
+                continue
+            scored.append(
+                (
+                    -score_micros,
+                    str(target["record_type_id"]),
+                    str(target["record_id"]),
+                    source_message_id,
+                    int(target["revision"]),
+                    score_micros,
+                )
+            )
+        scored.sort()
+        return _record_neighbors(scored[:max_neighbors])
+
     for source, source_tokens in zip(focus_items, focus_tokens, strict=True):
         if not source_tokens:
             continue
@@ -487,6 +609,12 @@ def _rank_record_neighbors(
                 )
             )
     scored.sort()
+    return _record_neighbors(scored[:max_neighbors])
+
+
+def _record_neighbors(
+    scored: list[tuple[int, str, str, str, int, int]],
+) -> list[dict[str, object]]:
     return [
         {
             "source_message_id": source_message_id,
@@ -502,7 +630,7 @@ def _rank_record_neighbors(
             source_message_id,
             revision,
             score_micros,
-        ) in scored[:max_neighbors]
+        ) in scored
     ]
 
 

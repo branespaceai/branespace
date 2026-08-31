@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -324,7 +325,9 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.runtime = _load_conformance_provider()
 
-    def test_equal_score_ties_and_global_cap_are_stable_across_input_order(self) -> None:
+    def test_exact_turn_equal_score_ties_and_global_cap_are_stable_across_input_order(
+        self,
+    ) -> None:
         focus = (
             _provider_item(1, 900, "shared graph topic"),
             _provider_item(2, 900, "shared graph topic"),
@@ -340,6 +343,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
                     focus_items=focus,
                     candidate_items=candidates,
                     max_neighbors=3,
+                    focus_turn_id=_id(1_000),
                 )
             )
         )
@@ -349,6 +353,7 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
                     focus_items=tuple(reversed(focus)),
                     candidate_items=tuple(reversed(candidates)),
                     max_neighbors=3,
+                    focus_turn_id=_id(1_000),
                 )
             )
         )
@@ -526,12 +531,8 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
                     "handler": self.runtime.handle_semantic_neighborhood_rank,
                 },
                 {
-                    "provider_id": (
-                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID
-                    ),
-                    "capability_name": (
-                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME
-                    ),
+                    "provider_id": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID),
+                    "capability_name": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME),
                     "risk_class": "low",
                     "handler": self.runtime.handle_semantic_record_neighborhood_rank,
                 },
@@ -549,27 +550,25 @@ class LocalLexicalProviderAdversarialTests(unittest.TestCase):
                     "contract_digest": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
                 },
                 {
-                    "provider_id": (
-                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID
-                    ),
+                    "provider_id": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID),
                     "steward_plugin_id": (
                         SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
                     ),
-                    "contract_id": (
-                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_ID
-                    ),
-                    "contract_digest": (
-                        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_DIGEST
-                    ),
+                    "contract_id": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_ID),
+                    "contract_digest": (SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CONTRACT_DIGEST),
                 },
             ],
         )
 
     def test_conformance_provider_is_not_a_product_plugin_source(self) -> None:
         product_catalog = CONFORMANCE_PLUGIN_SOURCE_ROOT.parents[2] / "plugins"
+        manifest = json.loads(
+            (LOCAL_LEXICAL_FIXTURE_DIRECTORY / "plugin.json").read_text(encoding="utf-8")
+        )
 
         self.assertTrue(LOCAL_LEXICAL_RUNTIME_PATH.is_file())
         self.assertTrue(LOCAL_LEXICAL_RUNTIME_PATH.is_relative_to(CONFORMANCE_PLUGIN_SOURCE_ROOT))
+        self.assertEqual(manifest["version"], "0.2.2")
         self.assertFalse((product_catalog / "spatial.local_lexical").exists())
 
 
@@ -1389,6 +1388,84 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
         )
         self.assertNotIn("inactive", response.text.casefold())
 
+    def test_http_omitted_focus_turn_ranks_the_bounded_conversation_after_thanks(
+        self,
+    ) -> None:
+        runtime = _load_conformance_provider()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir)
+            focus_session_id = _id(1)
+            earlier_topic = _stored_record(
+                app_home,
+                identity=10,
+                session_id=focus_session_id,
+                submitted_text="Borland compiler Windows programming",
+                output_text="The requested source was created.",
+            )
+            terminal_social_turn = _stored_record(
+                app_home,
+                identity=20,
+                session_id=focus_session_id,
+                submitted_text="Thanks",
+                output_text="You're welcome.",
+            )
+            related = _stored_record(
+                app_home,
+                identity=30,
+                session_id=_id(2),
+                submitted_text="Borland compiler Windows programming",
+                output_text="Unrelated completion note.",
+            )
+            provider_payloads: list[object] = []
+            service = _service_with_admitted_test_provider(
+                app_home=app_home,
+                plugin_source_roots=(),
+                provider_invoker=_provider_invoking_runtime(
+                    runtime,
+                    payloads=provider_payloads,
+                ),
+            )
+            snapshot = SpatialSemanticCandidateSnapshot(
+                focus_archived=False,
+                focus_title="Focus",
+                focus_records=(earlier_topic, terminal_social_turn),
+                candidate_records=(related,),
+            )
+            endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                app_home=app_home,
+                plugin_source_roots=(),
+            )
+            endpoint._service = service
+
+            with patch.object(service, "_read_snapshot", return_value=snapshot):
+                response = _spatial_http_client(endpoint).post(
+                    SPATIAL_QUERY_PATH,
+                    headers=AUTHORIZATION,
+                    json={"focus_session_id": focus_session_id, "max_neighbors": 24},
+                )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["state"], "ready")
+        self.assertIsNone(body["focus_turn_id"])
+        self.assertEqual(len(provider_payloads), 1)
+        provider_payload = provider_payloads[0]
+        self.assertIsInstance(provider_payload, Mapping)
+        assert isinstance(provider_payload, Mapping)
+        self.assertNotIn("focus_turn_id", provider_payload)
+        self.assertEqual(
+            {item["message_id"] for item in provider_payload["focus_items"]},
+            {
+                earlier_topic.submitted_message_id,
+                earlier_topic.output_message_id,
+                terminal_social_turn.submitted_message_id,
+                terminal_social_turn.output_message_id,
+            },
+        )
+        self.assertEqual(len(body["edges"]), 1)
+        self.assertEqual(body["edges"][0]["source_brane_id"], earlier_topic.submitted_message_id)
+        self.assertEqual(body["edges"][0]["target_brane_id"], related.submitted_message_id)
+
     def test_http_projection_is_no_store_bounded_and_contains_no_private_spatial_data(
         self,
     ) -> None:
@@ -1586,8 +1663,9 @@ def _provider_payload(
     focus_items: tuple[dict[str, object], ...],
     candidate_items: tuple[dict[str, object], ...],
     max_neighbors: int = 24,
+    focus_turn_id: str | None = None,
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "schema_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_REQUEST_SCHEMA_ID,
         "schema_version": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_SCHEMA_VERSION,
         "focus_session_id": _id(900),
@@ -1595,6 +1673,9 @@ def _provider_payload(
         "focus_items": list(focus_items),
         "candidate_items": list(candidate_items),
     }
+    if focus_turn_id is not None:
+        payload["focus_turn_id"] = focus_turn_id
+    return payload
 
 
 def _provider_invoking_runtime(runtime, *, payloads: list[object]):

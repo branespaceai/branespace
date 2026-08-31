@@ -2067,6 +2067,96 @@ describe("Agentic workspace interaction boundary", () => {
     ).toBe(completed.outputMessageId);
   });
 
+  test("advances the whole-conversation semantic fence when a new turn completes", async () => {
+    const first = completedSessionTurn(
+      ["A durable first topic."],
+      completedSubmission(),
+    );
+    const secondRunning: AgentSessionTurn = {
+      ...first,
+      turnId: "4bbbbbbb-0000-4000-8000-000000000004",
+      submittedMessageId: "5bbbbbbb-0000-4000-8000-000000000005",
+      outputMessageId: null,
+      submittedTextBlocks: ["A second topic is running."],
+      outputTextBlocks: [],
+      state: "running",
+      revision: 2,
+      latestEventSequence: first.latestEventSequence + 8,
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    const secondCompleted: AgentSessionTurn = {
+      ...secondRunning,
+      outputMessageId: "6bbbbbbb-0000-4000-8000-000000000006",
+      outputTextBlocks: ["The second topic completed."],
+      state: "completed",
+      revision: 3,
+      latestEventSequence: first.latestEventSequence + 10,
+      reasonCode: "completed",
+      reason: "The bounded model call completed.",
+      terminalAt: "2026-08-22T10:02:02.000Z",
+    };
+    const viewWithTurns = (
+      turns: readonly AgentSessionTurn[],
+    ): AgentSessionView => {
+      const latest = turns.at(-1)!;
+      const active = latest.state === "running" ? latest : undefined;
+      return {
+        summary: {
+          ...emptySession().summary,
+          title: turns[0]?.submittedTextBlocks[0] ?? "Conversation",
+          updatedAt: latest.updatedAt,
+          turnCount: turns.length,
+          latestTurnId: latest.turnId,
+          latestTurnState: latest.state,
+          activeTurnId: active?.turnId ?? null,
+          activeTurnState: active === undefined ? null : "running",
+        },
+        turns,
+        hasMore: false,
+        nextCursor: null,
+      };
+    };
+    let publish: ((snapshot: AgentSessionView) => void) | undefined;
+    const stream = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onSnapshot, signal }) => {
+      publish = onSnapshot;
+      await waitForAbort(signal);
+    });
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: viewWithTurns([first]),
+      streamAgentSession: stream,
+    });
+    const surface = getSpatialSurface();
+    await waitFor(() => publish !== undefined);
+
+    expect(surface.getSemanticFocus?.()).toEqual({
+      sessionId: SESSION_ID,
+      conversationRevision: first.latestEventSequence,
+    });
+
+    publish?.(viewWithTurns([first, secondRunning]));
+    await waitFor(() => surface.getItems().some(
+      (item) => item.braneId === secondRunning.submittedMessageId,
+    ));
+    expect(surface.getSemanticFocus?.()).toEqual({
+      sessionId: SESSION_ID,
+      conversationRevision: first.latestEventSequence,
+    });
+
+    publish?.(viewWithTurns([first, secondCompleted]));
+    await waitFor(() =>
+      surface.getSemanticFocus?.()?.conversationRevision ===
+        secondCompleted.latestEventSequence
+    );
+    expect(surface.getSemanticFocus?.()).toEqual({
+      sessionId: SESSION_ID,
+      conversationRevision: secondCompleted.latestEventSequence,
+    });
+  });
+
   test("resolves bounded safe raster media for exact current user and image-only assistant messages", async () => {
     vi.stubGlobal(
       "IntersectionObserver",
@@ -2766,7 +2856,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(getSessionA).toHaveBeenCalledTimes(1);
     expect(querySessionA.mock.calls[1]?.[0]).toMatchObject({
       focusSessionId: SESSION_ID,
-      maxNeighbors: 12,
+      maxNeighbors: 24,
     });
     expect(querySessionA.mock.calls[1]?.[0]).not.toHaveProperty("focusTurnId");
   });
@@ -2800,7 +2890,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => query.mock.calls.length === 1);
     expect(query.mock.calls[0]?.[0]).toMatchObject({
       focusSessionId: SESSION_ID,
-      maxNeighbors: 12,
+      maxNeighbors: 24,
     });
     expect(query.mock.calls[0]?.[0]).not.toHaveProperty("focusTurnId");
   });

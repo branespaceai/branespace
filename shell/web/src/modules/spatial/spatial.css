@@ -1006,10 +1006,11 @@
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-    grid-auto-rows: minmax(120px, auto);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+    grid-auto-rows: 4px;
     align-content: start;
-    gap: 14px;
+    column-gap: 14px;
+    row-gap: 4px;
     overflow-y: auto;
     padding: 18px;
     overscroll-behavior: contain;
@@ -1028,6 +1029,7 @@
     width: auto;
     height: auto;
     min-height: 120px;
+    align-self: start;
     align-content: start;
     gap: 7px;
     padding: 14px;
@@ -1060,6 +1062,49 @@
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-previewed="true"] {
     --spatial-reader-preview-scale: 1.04;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 8px 0 2px;
+    color: var(--spatial-muted);
+    font-size: 0.68rem;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-footer[hidden],
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more[hidden] {
+    display: none;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more {
+    min-height: 34px;
+    padding: 7px 12px;
+    color: var(--shell-text);
+    border: 1px solid var(--shell-border);
+    border-radius: 999px;
+    background: var(--shell-control-bg);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more:hover {
+    background: var(--shell-control-hover);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more[aria-disabled="true"] {
+    color: var(--shell-muted);
+    background: var(--shell-control-bg);
+    cursor: default;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more:focus-visible {
+    outline: 3px solid var(--shell-focus);
+    outline-offset: 2px;
   }
 }
 

@@ -31,6 +31,8 @@ export interface SemanticRelationInput {
   readonly satelliteId: string;
   readonly similarity: number;
   readonly rank?: number;
+  /** Deterministic contract lane; similarity is comparable only within a lane. */
+  readonly streamOrder?: number;
 }
 
 export type SemanticRelationFocusSource =
@@ -181,6 +183,8 @@ export interface ReaderSemanticRelationCandidate {
   readonly satelliteId: string;
   readonly similarity: number;
   readonly rank?: number;
+  /** Deterministic provider-contract lane; scores compare only within one lane. */
+  readonly streamOrder?: number;
 }
 
 interface SatelliteRecord {
@@ -201,7 +205,6 @@ interface SatelliteRecord {
 
 const MAX_RENDERED_SATELLITES = 64;
 const MAX_RENDERED_RELATIONS = 192;
-export const MAX_READER_SEMANTIC_SATELLITES = 6;
 export const MAX_READER_SEMANTIC_CARDS_PER_CLUSTER = 3;
 export const MAX_READER_ARTIFACT_OVERLAP_RATIO = 0.24;
 const PARTICLE_SPRING_FREQUENCY = 10;
@@ -244,17 +247,10 @@ export function selectReaderSemanticRelations<
   T extends ReaderSemanticRelationCandidate,
 >(
   relations: readonly T[],
-  limit = MAX_READER_SEMANTIC_SATELLITES,
+  limit = Number.MAX_SAFE_INTEGER,
 ): readonly T[] {
   if (limit <= 0) return [];
-  const seenSatellites = new Set<string>();
-  const sorted = [...relations]
-    .sort(compareReaderRelations)
-    .filter((relation) => {
-      if (seenSatellites.has(relation.satelliteId)) return false;
-      seenSatellites.add(relation.satelliteId);
-      return true;
-    });
+  const sorted = rankReaderSemanticRelations(relations);
   const selected: T[] = [];
   const selectedIds = new Set<string>();
   const perAnchor = new Map<string, number>();
@@ -282,6 +278,68 @@ export function selectReaderSemanticRelations<
     if (selected.length >= limit) break;
   }
   return selected;
+}
+
+/**
+ * Preserves the provider-owned rank order while removing duplicate semantic
+ * targets. The dedicated reader wall uses the complete validated result pool;
+ * its progressive disclosure must not inherit the ambient layout's visual cap
+ * or per-message cluster restraint.
+ */
+export function rankReaderSemanticRelations<
+  T extends ReaderSemanticRelationCandidate,
+>(relations: readonly T[]): readonly T[] {
+  const seenSatellites = new Set<string>();
+  return [...relations]
+    .sort(compareReaderRelations)
+    .filter((relation) => {
+      if (seenSatellites.has(relation.satelliteId)) return false;
+      seenSatellites.add(relation.satelliteId);
+      return true;
+    });
+}
+
+/**
+ * Converts a measured card height to deterministic CSS Grid row occupancy.
+ * Including the row gap in both terms keeps adjacent measured cards flush
+ * without overlap while allowing variable-height media cards.
+ */
+export function readerMasonryRowSpan(
+  measuredHeightPx: number,
+  rowHeightPx: number,
+  rowGapPx: number,
+): number {
+  if (
+    !Number.isFinite(measuredHeightPx) ||
+    !Number.isFinite(rowHeightPx) ||
+    !Number.isFinite(rowGapPx) ||
+    rowHeightPx <= 0 ||
+    rowGapPx < 0
+  ) {
+    return 1;
+  }
+  return Math.max(
+    1,
+    Math.ceil((Math.max(0, measuredHeightPx) + rowGapPx) /
+      (rowHeightPx + rowGapPx)),
+  );
+}
+
+/**
+ * Converts provider-owned ordinal rank to a shared visual salience without
+ * assuming that raw scores from different capability contracts share a
+ * calibration. The square-root decay keeps the bounded tail discoverable.
+ */
+export function semanticRelationOrdinalSalience(
+  rank: number | undefined,
+  fallbackIndex = 0,
+): number {
+  const ordinal = typeof rank === "number" &&
+      Number.isSafeInteger(rank) &&
+      rank > 0
+    ? rank
+    : Math.max(1, Math.floor(fallbackIndex) + 1);
+  return 1 / Math.sqrt(ordinal);
 }
 
 /**
@@ -612,15 +670,14 @@ export class SemanticParticleField {
         rank: Number.isSafeInteger(relation.rank) && (relation.rank ?? 0) > 0
           ? relation.rank
           : undefined,
+        streamOrder:
+          Number.isSafeInteger(relation.streamOrder) &&
+            (relation.streamOrder ?? -1) >= 0
+            ? relation.streamOrder
+            : 0,
         similarity: THREE.MathUtils.clamp(relation.similarity, 0, 1),
       }))
-      .sort((left, right) =>
-        (left.rank ?? Number.MAX_SAFE_INTEGER) -
-          (right.rank ?? Number.MAX_SAFE_INTEGER) ||
-        right.similarity - left.similarity ||
-        left.satelliteId.localeCompare(right.satelliteId) ||
-        left.anchorId.localeCompare(right.anchorId)
-      )
+      .sort(compareReaderRelations)
       .filter((relation) => {
         const key = semanticRelationKey(relation);
         if (relationKeys.has(key)) return false;
@@ -955,9 +1012,14 @@ export class SemanticParticleField {
       ids.sort((leftId, rightId) => {
         const left = bestRelationBySatellite.get(leftId);
         const right = bestRelationBySatellite.get(rightId);
+        const leftStream = left?.streamOrder ?? 0;
+        const rightStream = right?.streamOrder ?? 0;
         return (left?.rank ?? Number.MAX_SAFE_INTEGER) -
             (right?.rank ?? Number.MAX_SAFE_INTEGER) ||
-          (right?.similarity ?? 0) - (left?.similarity ?? 0) ||
+          leftStream - rightStream ||
+          (leftStream === rightStream
+            ? (right?.similarity ?? 0) - (left?.similarity ?? 0)
+            : 0) ||
           leftId.localeCompare(rightId);
       });
     }
@@ -994,11 +1056,6 @@ export class SemanticParticleField {
         readonly layout: ReaderArtifactLayout;
       }> = [];
       for (const relation of readerCandidatePool) {
-        if (
-          successfulPlacements.length >= MAX_READER_SEMANTIC_SATELLITES
-        ) {
-          break;
-        }
         const anchor = this.#anchors.get(relation.anchorId);
         if (anchor?.visible !== true) continue;
         const layout = placeReaderSemanticArtifact({
@@ -1017,7 +1074,10 @@ export class SemanticParticleField {
           presentation: readerArtifactPresentation(
             index,
             successfulPlacements.length,
-            placement.relation.similarity,
+            semanticRelationOrdinalSalience(
+              placement.relation.rank,
+              index,
+            ),
           ),
         });
       }
@@ -1043,6 +1103,10 @@ export class SemanticParticleField {
 
       const cluster = satellitesByAnchor.get(relation.anchorId) ?? [satelliteId];
       const index = Math.max(0, cluster.indexOf(satelliteId));
+      const visualSalience = semanticRelationOrdinalSalience(
+        relation.rank,
+        index,
+      );
       let readerScale: number | undefined;
       let readerOpacity: number | undefined;
       if (this.#mode === "reader") {
@@ -1085,7 +1149,7 @@ export class SemanticParticleField {
               anchor,
               satelliteId,
               index,
-              relation.similarity,
+              visualSalience,
             ),
         );
         this.camera.getWorldQuaternion(record.targetQuaternion);
@@ -1103,7 +1167,7 @@ export class SemanticParticleField {
       record.targetScale.setScalar(
         this.#mode === "reader"
           ? readerScale ?? 0.01
-          : (0.78 + relation.similarity * 0.24) *
+          : (0.78 + visualSalience * 0.24) *
             (selected ? 1.18 : hovered ? 1.08 : muted ? 0.82 : 1),
       );
       record.targetOpacity = this.#mode === "reader"
@@ -1111,10 +1175,10 @@ export class SemanticParticleField {
         : muted
           ? 0.1
           : relationFocus.active
-            ? 0.82 + relation.similarity * 0.16
+            ? 0.82 + visualSalience * 0.16
             : anchor.overscanOnly
               ? 0.26
-              : 0.62 + relation.similarity * 0.34;
+              : 0.62 + visualSalience * 0.34;
       // Selection is communicated through scale and opacity. Keep the
       // material neutral so it never tints the theme-resolved card texture.
       record.material.color.set(0xffffff);
@@ -1221,8 +1285,10 @@ export class SemanticParticleField {
       const strength = emphasized
         ? 1
         : relationFocus.active
-          ? 0.045 + relation.similarity * 0.04
-          : 0.2 + relation.similarity * 0.42;
+          ? 0.045 +
+            semanticRelationOrdinalSalience(relation.rank) * 0.04
+          : 0.2 +
+            semanticRelationOrdinalSalience(relation.rank) * 0.42;
       this.#edgeColors.set(
         [
           color.r * strength,
@@ -1472,7 +1538,7 @@ function fullSpatialSatelliteTarget(
   anchor: SpatialMessageAnchor,
   satelliteId: string,
   rankIndex: number,
-  similarity: number,
+  salience: number,
 ): THREE.Vector3 {
   const right = anchor.rightWorld.clone().sub(anchor.leftWorld).normalize();
   if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
@@ -1483,9 +1549,9 @@ function fullSpatialSatelliteTarget(
   const ring = Math.floor(rankIndex / 6);
   const phase = (stableSignedUnit(satelliteId) + 1) * Math.PI +
     rankIndex * GOLDEN_ANGLE;
-  const lateralDistance = 0.95 + (1 - similarity) * 2.15 + ring * 0.5;
+  const lateralDistance = 0.95 + (1 - salience) * 2.15 + ring * 0.5;
   const depthDistance = FULL_SPATIAL_MIN_DEPTH +
-    (1 - similarity) * FULL_SPATIAL_SCORE_DEPTH +
+    (1 - salience) * FULL_SPATIAL_SCORE_DEPTH +
     ring * 0.45;
   const depthSign = stableSignedUnit(`${satelliteId}:depth`) < 0 ? -1 : 1;
 
@@ -1671,9 +1737,12 @@ function compareReaderRelations<T extends ReaderSemanticRelationCandidate>(
   left: T,
   right: T,
 ): number {
+  const leftStream = left.streamOrder ?? 0;
+  const rightStream = right.streamOrder ?? 0;
   return (left.rank ?? Number.MAX_SAFE_INTEGER) -
       (right.rank ?? Number.MAX_SAFE_INTEGER) ||
-    right.similarity - left.similarity ||
+    leftStream - rightStream ||
+    (leftStream === rightStream ? right.similarity - left.similarity : 0) ||
     left.satelliteId.localeCompare(right.satelliteId) ||
     left.anchorId.localeCompare(right.anchorId);
 }

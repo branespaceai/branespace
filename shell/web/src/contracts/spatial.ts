@@ -180,6 +180,8 @@ export interface SpatialSemanticRecordQueryOptions {
 export interface SpatialSemanticFocus {
   readonly sessionId: string;
   readonly turnId?: string;
+  /** Shell-local completed-conversation fence; never provider input. */
+  readonly conversationRevision?: number;
 }
 
 /**
