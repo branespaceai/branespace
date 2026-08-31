@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import json
-import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,8 @@ from branespace.app.services.domain_records.dtos import (
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    DatabaseConnection,
     connect_readonly_database,
     database_path,
 )
@@ -290,8 +291,7 @@ def read_domain_record_semantic_snapshot(
         DomainRecordCatalogUnavailable,
         DomainRecordValidationError,
         DomainRecordProjectionConflict,
-        OSError,
-        sqlite3.Error,
+        *DATABASE_OPERATION_ERRORS,
     ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record semantic snapshot is unavailable."
@@ -338,7 +338,7 @@ def _require_row_matches_declaration(
 
 
 def _require_graph_matches_declaration(
-    connection: sqlite3.Connection,
+    connection: DatabaseConnection,
     *,
     row: DomainRecordCurrentRow,
     activated: ActivatedDomainRecordType,
@@ -388,7 +388,7 @@ def _require_graph_matches_declaration(
         events = SQLiteEventStore(connection)
         created_event = events.get_event(row.created_event_id)
         changed_event = events.get_event(row.changed_event_id)
-    except (BraneValidationError, ValueError, sqlite3.Error) as exc:
+    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record graph cannot be proven current and valid."
         ) from exc
@@ -504,7 +504,7 @@ def _require_reference_graph(
                 raise DomainRecordQueryUnavailable(
                     "The domain-record reference graph does not match canonical content."
                 )
-    except (BraneValidationError, ValueError, sqlite3.Error) as exc:
+    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record reference graph cannot be proven current and valid."
         ) from exc
@@ -644,7 +644,7 @@ def _require_version_graph(
                 ),
             ),
         )
-    except (BraneValidationError, ValueError, sqlite3.Error) as exc:
+    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record version graph cannot be proven current and valid."
         ) from exc

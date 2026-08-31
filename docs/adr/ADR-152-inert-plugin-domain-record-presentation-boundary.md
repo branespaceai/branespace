@@ -17,6 +17,14 @@ closed bridge. The declaration and renderer here remain inert and host-owned;
 the iframe supplies no values, action id, direct mutation, or tombstone
 confirmation.
 
+Amended in place on 2026-08-31 after ADR-150's bounded same-manifest record
+references and one bounded integer field required the existing fixed host
+renderer to represent those two generic schema shapes. The old rule admitted
+six control kinds; the amended rule also admits `integer` and
+`record_reference` under the exact schema and reference constraints below. It
+adds no domain vocabulary, inferred field meaning, plugin code, private-store
+access, or mutation authority.
+
 Amends: ADR-064, ADR-149
 
 Builds on ADR-004, ADR-006, ADR-013, ADR-016, ADR-023, ADR-040, ADR-117,
@@ -61,7 +69,8 @@ Every declaration contains only:
 - bounded plain-text title and description;
 - for create, read, and update, an ordered bounded list of top-level record
   field names, bounded plain-text labels, and one control kind from `text`,
-  `email`, `tel`, `multiline_text`, `select`, or `tags`; and
+  `email`, `tel`, `multiline_text`, `select`, `tags`, `integer`, or
+  `record_reference`; and
 - for create, update, and delete, bounded plain-text action copy, with an
   additional bounded plain-text confirmation message for delete.
 
@@ -82,8 +91,15 @@ exact manifest. Create and update fields must exist in the record schema and
 must not contradict its required members or value shape. Read fields must also
 exist. `select` is valid only for a bounded string enum; `tags` only for a
 bounded array of bounded strings; `text`, `email`, `tel`, and
-`multiline_text` only for bounded strings. Control names are presentation hints,
-not extra validators: the ADR-150 closed record schema remains authoritative.
+`multiline_text` only for bounded strings; and `integer` only for an integer
+schema with explicit JavaScript-safe minimum and maximum bounds.
+`record_reference` is valid only for a bounded string field named by one exact
+ADR-150 `record_references` declaration, and every such declared reference
+field rendered in a presentation must use that control. The renderer resolves
+choices by an explicit bounded query of the declared same-manifest target type;
+it neither infers a target from the field name nor performs an implicit join.
+Control names are presentation hints, not extra validators: the ADR-150 closed
+record schema and active-target validation remain authoritative.
 
 An activated presentation is current only with the exact plugin id, record
 type id, presentation id, manifest digest, and lifecycle generation that were
@@ -105,7 +121,11 @@ The trusted Shell owns the renderer, DOM, design tokens, theme contrast,
 accessibility semantics, focus and keyboard behavior, loading and error state,
 dialog chrome, value collection, destructive confirmation, and safe-mode
 unloading. It renders only the closed controls above and escapes every
-plugin-authored string as text.
+plugin-authored string as text. Integer input is collected only as a safe whole
+number inside the declaration's explicit range. A record-reference selector
+contains only bounded current display projections from the exact declared
+target type and submits the selected canonical record UUID; it exposes no
+target document or cross-type result expansion.
 
 The spatial surface may expose create as a generic domain-record affordance and
 read, update, and delete from the inspector for an exact ADR-151 target. The

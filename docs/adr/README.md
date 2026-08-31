@@ -293,7 +293,10 @@ ADR-152 admits one inert `domain_record_presentations` family for host-rendered
 create, read, update, and logical-delete interactions. The trusted Shell owns
 the DOM, accessibility, theme, confirmation, and typed record facade. Installed
 plugins supply no JavaScript, HTML, CSS, URL, generic transport, or executable
-frontend authority.
+frontend authority. Its 2026-08-31 in-place amendment adds only bounded
+JavaScript-safe `integer` and same-manifest `record_reference` controls to the
+fixed host renderer; record targets come from explicit typed queries and are
+never inferred from domain field names.
 
 ADR-153 admits the inert `view_types` family and one separately trusted
 installed-plugin application class. Exact verified local JavaScript and

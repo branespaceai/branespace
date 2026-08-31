@@ -19,6 +19,8 @@ TRANSACTION_CONTROL_KEYWORDS = frozenset(
     {"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"}
 )
 
+type DatabaseConnection = sqlite3.Connection
+
 
 class MigrationError(RuntimeError):
     """Raised when a migration cannot be applied safely."""

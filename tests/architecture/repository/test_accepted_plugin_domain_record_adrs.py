@@ -30,9 +30,7 @@ def _normalized_decision(number: str) -> str:
 class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
     def test_generic_core_and_shell_implementation_has_no_domain_vocabulary(self) -> None:
         roots = (
-            REPOSITORY_ROOT / "branespace/kernel/domain/extensions/domain_records.py",
-            REPOSITORY_ROOT
-            / "branespace/kernel/domain/spatial/semantic_record_neighborhood_rank.py",
+            REPOSITORY_ROOT / "branespace/kernel",
             REPOSITORY_ROOT
             / "branespace/plugin_api/contracts/spatial/semantic_record_neighborhood_rank_v1.py",
             REPOSITORY_ROOT / "branespace/app/services/domain_records",
@@ -49,8 +47,7 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             REPOSITORY_ROOT / "branespace/app/server/features/plugin_views",
             REPOSITORY_ROOT / "branespace/surfaces/http/features/plugin_views",
             REPOSITORY_ROOT / "shell/web/src/bridge/domainRecordClient.ts",
-            REPOSITORY_ROOT
-            / "shell/web/src/bridge/domainRecordContractValidation.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/domainRecordContractValidation.ts",
             REPOSITORY_ROOT / "shell/web/src/bridge/spatialSemanticRecordClient.ts",
             REPOSITORY_ROOT / "shell/web/src/bridge/pluginViewClient.ts",
             REPOSITORY_ROOT / "shell/web/src/contracts/domainRecords.ts",
@@ -73,7 +70,12 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             )
         )
         self.assertTrue(implementation_files)
-        domain_vocabulary = re.compile(r"\b(?:crm|contacts?)\b", re.IGNORECASE)
+        domain_vocabulary = re.compile(
+            r"\b(?:crm|contacts?|supabase|postgrest|salesforce|hubspot)\b"
+            r"|service[_ -]?role|primary_account_id|primary_contact_id"
+            r"|amount_cents|probability_percent",
+            re.IGNORECASE,
+        )
         for path in implementation_files:
             with self.subTest(path=path.relative_to(REPOSITORY_ROOT)):
                 self.assertIsNone(domain_vocabulary.search(path.read_text(encoding="utf-8")))
@@ -137,6 +139,14 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         )
         self.assertIn(
             "It is source data, not executable UI, authority, a route, or a provider handler.",
+            decisions["152"],
+        )
+        self.assertIn(
+            "`email`, `tel`, `multiline_text`, `select`, `tags`, `integer`, or `record_reference`",
+            decisions["152"],
+        )
+        self.assertIn(
+            "it neither infers a target from the field name nor performs an implicit join",
             decisions["152"],
         )
         self.assertIn("It contains no domain-specific column", decisions["150"])

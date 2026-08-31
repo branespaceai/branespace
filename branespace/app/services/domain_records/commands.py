@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +17,7 @@ from branespace.data_layer.sqlite.command_idempotency.store import (
     SQLiteCommandIdempotencyRegistry,
 )
 from branespace.data_layer.sqlite.database.manager import (
+    DatabaseConnection,
     connect_existing_database,
     database_path,
 )
@@ -572,7 +572,7 @@ def _preflight(
 
 
 def _transaction_services(
-    connection: sqlite3.Connection,
+    connection: DatabaseConnection,
 ) -> tuple[
     SQLiteUnitOfWork,
     SQLiteEventStore,
