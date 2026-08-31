@@ -18,7 +18,7 @@ describe("agentic spatial primary projection", () => {
     document.body.append(elements.root);
 
     renderAgentSession(elements, sessionView(turns));
-    const items = collectSpatialItems(elements);
+    const items = collectSpatialItems(elements, SESSION_ID);
     const expectedBraneIds = turns
       .flatMap((turn) => [turn.submittedMessageId, turn.outputMessageId])
       .filter((id): id is string => id !== null)
@@ -31,6 +31,12 @@ describe("agentic spatial primary projection", () => {
     expect(items.map((item) => item.braneId)).not.toContain(
       turns[4]?.outputMessageId,
     );
+    expect(items.at(-1)?.target).toEqual({
+      sessionId: SESSION_ID,
+      turnId: turns.at(-1)?.turnId,
+      messageBraneId: turns.at(-1)?.outputMessageId,
+    });
+    expect(items.at(-1)?.sourceRevision).toBe(turns.at(-1)?.revision);
     expect(
       items.every(
         (item) =>
@@ -38,6 +44,90 @@ describe("agentic spatial primary projection", () => {
           item.braneId === item.element.dataset.spatialId,
       ),
     ).toBe(true);
+  });
+
+  test("keeps image-only assistant output and user attachments as exact message targets", () => {
+    const base = completedTurn(1);
+    const userImage = {
+      position: 1,
+      artifactId: durableId("8", 1),
+      versionId: durableId("9", 1),
+      contentObjectId: "a".repeat(64),
+      contentSizeBytes: 1_024,
+      displayName: "input.png",
+      mediaType: "image/png",
+    };
+    const outputImage = {
+      ...userImage,
+      artifactId: durableId("a", 1),
+      versionId: durableId("b", 1),
+      displayName: "answer.webp",
+      mediaType: "image/webp",
+      sessionId: SESSION_ID,
+      turnId: base.turnId,
+    };
+    const turn: AgentSessionTurn = {
+      ...base,
+      submittedTextBlocks: [],
+      attachments: [userImage],
+      outputTextBlocks: [],
+      outputArtifacts: [outputImage],
+    };
+    const elements = buildWorkspace("image-only-spatial-message");
+    document.body.append(elements.root);
+
+    renderAgentSession(elements, sessionView([turn]));
+    const items = collectSpatialItems(elements, SESSION_ID);
+
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      braneId: turn.submittedMessageId,
+      summary: "Attached image: input.png",
+      target: {
+        sessionId: SESSION_ID,
+        turnId: turn.turnId,
+        messageBraneId: turn.submittedMessageId,
+      },
+    });
+    expect(items[1]).toMatchObject({
+      braneId: turn.outputMessageId,
+      summary: "Created image: answer.webp",
+      target: {
+        sessionId: SESSION_ID,
+        turnId: turn.turnId,
+        messageBraneId: turn.outputMessageId,
+      },
+    });
+  });
+
+  test("does not fabricate an image-only message target for an unsafe raster type", () => {
+    const base = completedTurn(2);
+    const turn: AgentSessionTurn = {
+      ...base,
+      outputTextBlocks: [],
+      outputArtifacts: [
+        {
+          position: 1,
+          artifactId: durableId("a", 2),
+          versionId: durableId("b", 2),
+          contentObjectId: "b".repeat(64),
+          contentSizeBytes: 1_024,
+          displayName: "vector.svg",
+          mediaType: "image/svg+xml",
+          sessionId: SESSION_ID,
+          turnId: base.turnId,
+        },
+      ],
+    };
+    const elements = buildWorkspace("unsafe-image-spatial-message");
+    document.body.append(elements.root);
+
+    renderAgentSession(elements, sessionView([turn]));
+    const items = collectSpatialItems(elements, SESSION_ID);
+
+    expect(items.map((item) => item.braneId)).toEqual([
+      turn.submittedMessageId,
+    ]);
   });
 });
 

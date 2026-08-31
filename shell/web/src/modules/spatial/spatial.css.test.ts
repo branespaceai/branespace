@@ -130,6 +130,23 @@ describe("spatial reader CSS contract", () => {
     );
   });
 
+  test("bounds media thumbnails inside reader and full-spatial particles", () => {
+    const media = ruleBody(
+      ".spatial-reader-semantic-card__media,\n.spatial-card__media",
+    );
+    const thumbnail = ruleBody(
+      ".spatial-reader-semantic-card__thumbnail,\n.spatial-card__thumbnail",
+    );
+    const fullThumbnail = ruleBody(
+      ".spatial-enhancement--full .spatial-card__thumbnail",
+    );
+
+    expect(media).toContain("overflow: hidden");
+    expect(thumbnail).toContain("object-fit: cover");
+    expect(thumbnail).toContain("height: 38px");
+    expect(fullThumbnail).toContain("height: 64px");
+  });
+
   test("presents a dedicated semantic grid on wide product workspaces", () => {
     const heading = ruleBody(".spatial-heading");
     const gridRoot = ruleBody(

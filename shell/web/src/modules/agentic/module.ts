@@ -29,9 +29,15 @@ import type {
 } from "../../contracts/onboarding";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
-  type AgenticSpatialSurfaceV1,
+  MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
+  MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
+  MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
+  type AgenticSpatialSurfaceV2,
+  type SpatialSemanticMedia,
+  type SpatialSemanticMediaQuery,
   type SpatialSemanticNavigationTarget,
   type SpatialSemanticNeighborhood,
+  type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticNeighborhoodFreshness,
 } from "../../contracts/spatial";
 import {
@@ -124,6 +130,14 @@ const CONVERSATION_FOLLOW_THRESHOLD_PX = 96;
 const CONVERSATION_FOLLOW_POSITION_EPSILON_PX = 1;
 const MAX_ARTIFACT_PREVIEW_CACHE_ITEMS = 24;
 const MAX_ARTIFACT_PREVIEW_CACHE_BYTES = 48 * 1024 * 1024;
+const SPATIAL_SAFE_RASTER_MEDIA_TYPES = new Set([
+  "image/avif",
+  "image/bmp",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
 
 function setRunActionLabel(button: HTMLButtonElement, label: string): void {
   const text = button.querySelector<HTMLElement>(".agentic-run-action__label");
@@ -520,7 +534,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
     this.#tooltipBinding = bindUiTooltips(elements.root);
-    this.context.extensions.createOutlet<AgenticSpatialSurfaceV1>({
+    this.context.extensions.createOutlet<AgenticSpatialSurfaceV2>({
       target: AGENTIC_SPATIAL_EXTENSION_TARGET,
       instanceId: "agentic-spatial-surface",
       container: elements.spatialOutlet,
@@ -3728,13 +3742,356 @@ class AgenticWorkspaceController implements FrontendViewController {
     );
   }
 
-  private spatialSurface(elements: WorkspaceElements): AgenticSpatialSurfaceV1 {
+  private async resolveMessageMedia(
+    query: SpatialSemanticMediaQuery,
+  ): Promise<readonly SpatialSemanticMedia[]> {
+    const byteBudget = boundedSpatialMediaByteBudget(query.maxContentBytes);
+    const itemBudget = boundedSpatialMediaItemBudget(query.maxItems);
+    validateSpatialMediaTarget(query.target);
+    if (
+      query.sourceWatermark !== undefined &&
+      (!Number.isSafeInteger(query.sourceWatermark) ||
+        query.sourceWatermark < 0)
+    ) {
+      throw new TypeError("Spatial media watermark is invalid.");
+    }
+    if (
+      query.sourceRevision !== undefined &&
+      (!Number.isSafeInteger(query.sourceRevision) ||
+        query.sourceRevision <= 0)
+    ) {
+      throw new TypeError("Spatial media source revision is invalid.");
+    }
+    throwIfAborted(query.signal);
+
+    const target = query.target;
+    const currentTarget = target.sessionId === this.#sessionId;
+    if (
+      (currentTarget && query.sourceWatermark !== undefined) ||
+      (!currentTarget && query.sourceRevision !== undefined)
+    ) {
+      throw new TypeError("Spatial media freshness fence is invalid.");
+    }
+    let turn: AgentSessionTurn | undefined;
+    let relatedProjection: SpatialSemanticNeighborhood | undefined;
+    let relatedNode: SpatialSemanticNeighborhoodNode | undefined;
+    if (currentTarget) {
+      if (query.sourceRevision === undefined) return [];
+      const projectedTurn = this.currentMediaTurn(target, query.sourceRevision);
+      if (projectedTurn === undefined) return [];
+      if (
+        projectedTurn.submittedMessageId === target.messageBraneId &&
+        !this.sessionProjectionProvesFirstAppearance(projectedTurn)
+      ) {
+        return [];
+      }
+      const projectedArtifacts = messageArtifactsForTarget(
+        projectedTurn,
+        target,
+        undefined,
+      );
+      if (
+        projectedArtifacts === undefined ||
+        boundedSpatialMediaCandidates(
+          this.firstAppearanceArtifacts(projectedTurn, projectedArtifacts),
+          byteBudget,
+          itemBudget,
+        ).length === 0
+      ) {
+        return [];
+      }
+      const readTurn = this.#operations?.getAgentSessionTurn;
+      if (typeof readTurn !== "function") {
+        throw new TypeError("Exact conversation message delivery is unavailable.");
+      }
+      turn = await this.withSpatialMediaRequest(
+        QUERY_DEADLINE_MS,
+        query.signal,
+        (signal) =>
+          readTurn({
+            sessionId: target.sessionId,
+            turnId: target.turnId,
+            signal,
+          }),
+      );
+      if (
+        turn.revision !== query.sourceRevision ||
+        !this.currentMediaEvidenceIsCurrent(target, query.sourceRevision)
+      ) {
+        return [];
+      }
+    } else {
+      const evidence = this.relatedMediaEvidence(
+        target,
+        query.sourceWatermark,
+      );
+      if (evidence === undefined) return [];
+      relatedProjection = evidence.projection;
+      relatedNode = evidence.node;
+      if (relatedNode.role === "user") {
+        // Exact cross-session turn reads retain inherited context selectors
+        // but do not prove which earlier message introduced them. Never
+        // decorate a later related user message with uncertain-origin media.
+        return [];
+      }
+      const readTurn = this.#operations?.getAgentSessionTurn;
+      if (typeof readTurn !== "function") {
+        throw new TypeError("Exact conversation message delivery is unavailable.");
+      }
+      turn = await this.withSpatialMediaRequest(
+        QUERY_DEADLINE_MS,
+        query.signal,
+        (signal) =>
+          readTurn({
+            sessionId: target.sessionId,
+            turnId: target.turnId,
+            signal,
+          }),
+      );
+      if (
+        !this.relatedMediaEvidenceIsCurrent(
+          target,
+          query.sourceWatermark,
+          relatedProjection,
+          relatedNode,
+        ) ||
+        turn.state !== "completed"
+      ) {
+        return [];
+      }
+    }
+
+    if (
+      turn === undefined ||
+      turn.sessionId !== target.sessionId ||
+      turn.turnId !== target.turnId
+    ) {
+      return [];
+    }
+    const role = relatedNode?.role;
+    let artifacts = messageArtifactsForTarget(turn, target, role);
+    if (artifacts === undefined) return [];
+    if (currentTarget) {
+      artifacts = this.firstAppearanceArtifacts(turn, artifacts);
+    }
+    const candidates = boundedSpatialMediaCandidates(
+      artifacts,
+      byteBudget,
+      itemBudget,
+    );
+    if (candidates.length === 0) return [];
+
+    const media: SpatialSemanticMedia[] = [];
+    for (const artifact of candidates) {
+      throwIfAborted(query.signal);
+      if (
+        !this.currentMediaEvidenceIsCurrent(target, query.sourceRevision) ||
+        (relatedProjection !== undefined &&
+          relatedNode !== undefined &&
+          !this.relatedMediaEvidenceIsCurrent(
+            target,
+            query.sourceWatermark,
+            relatedProjection,
+            relatedNode,
+          ))
+      ) {
+        return [];
+      }
+      const content = await this.readExactSpatialMediaContent(
+        target.sessionId,
+        target.turnId,
+        artifact,
+        query.signal,
+      );
+      if (
+        content.size !== artifact.contentSizeBytes ||
+        content.type !== artifact.mediaType
+      ) {
+        throw new TypeError(
+          "Spatial media content does not match its exact durable selector.",
+        );
+      }
+      if (
+        !this.currentMediaEvidenceIsCurrent(target, query.sourceRevision) ||
+        (relatedProjection !== undefined &&
+          relatedNode !== undefined &&
+          !this.relatedMediaEvidenceIsCurrent(
+            target,
+            query.sourceWatermark,
+            relatedProjection,
+            relatedNode,
+          ))
+      ) {
+        return [];
+      }
+      media.push({
+        versionId: artifact.versionId,
+        displayName: artifact.displayName,
+        mediaType: artifact.mediaType,
+        contentSizeBytes: artifact.contentSizeBytes,
+        content,
+      });
+    }
+    return media;
+  }
+
+  private currentMediaTurn(
+    target: SpatialSemanticNavigationTarget,
+    sourceRevision: number,
+  ): AgentSessionTurn | undefined {
+    const selected = this.#selectedSession;
+    if (selected?.summary.sessionId !== target.sessionId) return undefined;
+    return selected.turns.find(
+      (candidate) =>
+        candidate.turnId === target.turnId &&
+        candidate.revision === sourceRevision &&
+        (candidate.submittedMessageId === target.messageBraneId ||
+          candidate.outputMessageId === target.messageBraneId),
+    );
+  }
+
+  private currentMediaEvidenceIsCurrent(
+    target: SpatialSemanticNavigationTarget,
+    sourceRevision: number | undefined,
+  ): boolean {
+    return (
+      target.sessionId !== this.#sessionId ||
+      (sourceRevision !== undefined &&
+        this.currentMediaTurn(target, sourceRevision) !== undefined)
+    );
+  }
+
+  private firstAppearanceArtifacts(
+    turn: AgentSessionTurn,
+    artifacts: readonly ImportedLocalArtifact[],
+  ): readonly ImportedLocalArtifact[] {
+    const earlierVersionIds = new Set<string>();
+    for (const candidate of this.#selectedSession?.turns ?? []) {
+      if (
+        candidate.turnId === turn.turnId ||
+        candidate.acceptedEventSequence >= turn.acceptedEventSequence
+      ) {
+        continue;
+      }
+      for (const artifact of [
+        ...candidate.attachments,
+        ...candidate.outputArtifacts,
+      ]) {
+        earlierVersionIds.add(artifact.versionId);
+      }
+    }
+    return artifacts.filter(
+      (artifact) => !earlierVersionIds.has(artifact.versionId),
+    );
+  }
+
+  private sessionProjectionProvesFirstAppearance(
+    turn: AgentSessionTurn,
+  ): boolean {
+    const selected = this.#selectedSession;
+    return (
+      selected !== undefined &&
+      selected.summary.sessionId === turn.sessionId &&
+      !selected.hasMore &&
+      selected.turns.length === selected.summary.turnCount &&
+      selected.turns.some(
+        (candidate) =>
+          candidate.turnId === turn.turnId &&
+          candidate.revision === turn.revision,
+      )
+    );
+  }
+
+  private relatedMediaEvidence(
+    target: SpatialSemanticNavigationTarget,
+    sourceWatermark: number | undefined,
+  ):
+    | {
+        readonly projection: SpatialSemanticNeighborhood;
+        readonly node: SpatialSemanticNeighborhoodNode;
+      }
+    | undefined {
+    const projection = this.#spatialNeighborhood;
+    if (
+      sourceWatermark === undefined ||
+      projection === null ||
+      this.#spatialNeighborhoodFreshness !== "current" ||
+      projection.sourceWatermark !== sourceWatermark ||
+      projection.focusSessionId !== this.#sessionId
+    ) {
+      return undefined;
+    }
+    const matches = projection.nodes.filter(
+      (node) =>
+        !node.isFocus &&
+        node.sessionId === target.sessionId &&
+        node.turnId === target.turnId &&
+        node.braneId === target.messageBraneId,
+    );
+    if (matches.length !== 1) return undefined;
+    return { projection, node: matches[0]! };
+  }
+
+  private relatedMediaEvidenceIsCurrent(
+    target: SpatialSemanticNavigationTarget,
+    sourceWatermark: number | undefined,
+    projection: SpatialSemanticNeighborhood,
+    node: SpatialSemanticNeighborhoodNode,
+  ): boolean {
+    const current = this.relatedMediaEvidence(target, sourceWatermark);
+    return current?.projection === projection && current.node === node;
+  }
+
+  private async readExactSpatialMediaContent(
+    sessionId: string,
+    turnId: string,
+    artifact: ImportedLocalArtifact,
+    signal: AbortSignal | undefined,
+  ): Promise<Blob> {
+    const readContent = this.#operations?.getAgentSessionArtifactContent;
+    if (typeof readContent !== "function") {
+      throw new TypeError("Conversation artifact delivery is unavailable.");
+    }
+    return this.withSpatialMediaRequest(
+      ARTIFACT_CONTENT_DEADLINE_MS,
+      signal,
+      (requestSignal) =>
+        readContent({
+          sessionId,
+          turnId,
+          artifact,
+          signal: requestSignal,
+        }),
+    );
+  }
+
+  private async withSpatialMediaRequest<T>(
+    deadlineMs: number,
+    signal: AbortSignal | undefined,
+    operation: (requestSignal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    throwIfAborted(signal);
+    const request = this.request(deadlineMs);
+    const abort = () => request.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      const value = await operation(request.signal);
+      throwIfAborted(request.signal);
+      throwIfAborted(signal);
+      return value;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      request.finish();
+    }
+  }
+
+  private spatialSurface(elements: WorkspaceElements): AgenticSpatialSurfaceV2 {
     return {
-      apiVersion: 1,
+      apiVersion: 2,
       viewId: this.context.view.id,
       readerRoot: elements.reader,
       composerRoot: elements.composer,
-      getItems: () => collectSpatialItems(elements),
+      getItems: () => collectSpatialItems(elements, this.#sessionId),
       getSemanticNeighborhood: () => this.#spatialNeighborhood,
       getSemanticNeighborhoodFreshness: () =>
         this.#spatialNeighborhoodFreshness,
@@ -3749,6 +4106,7 @@ class AgenticWorkspaceController implements FrontendViewController {
           ...(turn === undefined ? {} : { turnId: turn.turnId }),
         };
       },
+      resolveMessageMedia: (query) => this.resolveMessageMedia(query),
       navigateToTarget: (target) =>
         this.#onNavigateSemanticTarget?.(target) ?? Promise.resolve(false),
       subscribe: (listener) => {
@@ -3771,6 +4129,117 @@ class AgenticWorkspaceController implements FrontendViewController {
       }
     }
   }
+}
+
+function boundedSpatialMediaByteBudget(requested: number): number {
+  if (!Number.isSafeInteger(requested) || requested <= 0) {
+    throw new TypeError("Spatial media byte budget is invalid.");
+  }
+  return Math.min(requested, MAX_SPATIAL_MESSAGE_MEDIA_BYTES);
+}
+
+function boundedSpatialMediaItemBudget(requested: number | undefined): number {
+  if (requested === undefined) return MAX_SPATIAL_MESSAGE_MEDIA_ITEMS;
+  if (!Number.isSafeInteger(requested) || requested <= 0) {
+    throw new TypeError("Spatial media item budget is invalid.");
+  }
+  return Math.min(requested, MAX_SPATIAL_MESSAGE_MEDIA_ITEMS);
+}
+
+function validateSpatialMediaTarget(
+  target: SpatialSemanticNavigationTarget,
+): void {
+  if (
+    target === null ||
+    typeof target !== "object" ||
+    !validSpatialMediaIdentity(target.sessionId) ||
+    !validSpatialMediaIdentity(target.turnId) ||
+    !validSpatialMediaIdentity(target.messageBraneId)
+  ) {
+    throw new TypeError("Spatial media target is invalid.");
+  }
+}
+
+function validSpatialMediaIdentity(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 255 &&
+    !value.includes("\0")
+  );
+}
+
+function supportsSpatialSafeRasterMedia(mediaType: string): boolean {
+  return (
+    mediaType === mediaType.trim() &&
+    mediaType === mediaType.toLocaleLowerCase() &&
+    !mediaType.includes(";") &&
+    SPATIAL_SAFE_RASTER_MEDIA_TYPES.has(mediaType)
+  );
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted !== true) return;
+  if (signal.reason !== undefined) throw signal.reason;
+  throw new DOMException("Spatial media read was aborted.", "AbortError");
+}
+
+function messageArtifactsForTarget(
+  turn: AgentSessionTurn,
+  target: SpatialSemanticNavigationTarget,
+  requiredRole: SpatialSemanticNeighborhoodNode["role"] | undefined,
+): readonly ImportedLocalArtifact[] | undefined {
+  const userMatches = turn.submittedMessageId === target.messageBraneId;
+  const assistantMatches = turn.outputMessageId === target.messageBraneId;
+  if (requiredRole === "user") {
+    return userMatches ? turn.attachments : undefined;
+  }
+  if (requiredRole === "assistant") {
+    return assistantMatches
+      ? turn.outputArtifacts.filter(
+          (artifact) =>
+            artifact.sessionId === target.sessionId &&
+            artifact.turnId === target.turnId,
+        )
+      : undefined;
+  }
+  if (requiredRole === "neutral" || userMatches === assistantMatches) {
+    return undefined;
+  }
+  return userMatches
+    ? turn.attachments
+    : turn.outputArtifacts.filter(
+        (artifact) =>
+          artifact.sessionId === target.sessionId &&
+          artifact.turnId === target.turnId,
+      );
+}
+
+function boundedSpatialMediaCandidates(
+  artifacts: readonly ImportedLocalArtifact[],
+  maxContentBytes: number,
+  maxItems: number,
+): readonly ImportedLocalArtifact[] {
+  const candidates: ImportedLocalArtifact[] = [];
+  const seenVersionIds = new Set<string>();
+  let acceptedBytes = 0;
+  for (const artifact of artifacts) {
+    if (candidates.length >= maxItems) break;
+    if (
+      seenVersionIds.has(artifact.versionId) ||
+      !supportsSpatialSafeRasterMedia(artifact.mediaType) ||
+      !Number.isSafeInteger(artifact.contentSizeBytes) ||
+      artifact.contentSizeBytes <= 0 ||
+      artifact.contentSizeBytes > MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES ||
+      acceptedBytes + artifact.contentSizeBytes > maxContentBytes
+    ) {
+      continue;
+    }
+    seenVersionIds.add(artifact.versionId);
+    candidates.push(artifact);
+    acceptedBytes += artifact.contentSizeBytes;
+  }
+  return candidates;
 }
 
 function renderPresetCatalog(

@@ -1,7 +1,11 @@
 import type { Disposable } from "../composition/contracts";
 
 export const AGENTIC_SPATIAL_EXTENSION_TARGET =
-  "ai.branespace.agentic.spatial-surface.v1";
+  "ai.branespace.agentic.spatial-surface.v2";
+
+export const MAX_SPATIAL_MESSAGE_MEDIA_ITEMS = 2;
+export const MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES = 8 * 1024 * 1024;
+export const MAX_SPATIAL_MESSAGE_MEDIA_BYTES = 12 * 1024 * 1024;
 
 export const SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID =
   "spatial.semantic_neighborhood.v1";
@@ -36,6 +40,8 @@ export interface SpatialSemanticItem {
   readonly title: string;
   readonly summary: string;
   readonly createdAt?: string;
+  readonly sourceRevision?: number;
+  readonly target?: SpatialSemanticNavigationTarget;
   readonly element: HTMLElement;
 }
 
@@ -68,6 +74,33 @@ export interface SpatialSemanticNavigationTarget {
   readonly sessionId: string;
   readonly messageBraneId: string;
   readonly turnId: string;
+}
+
+/**
+ * One exact, bounded raster artifact returned to the trusted spatial
+ * presentation. Durable storage selectors and route authority remain inside
+ * the Agentic module; only the stable version identity and validated local
+ * bytes cross this same-realm seam.
+ */
+export interface SpatialSemanticMedia {
+  readonly versionId: string;
+  readonly displayName: string;
+  readonly mediaType: string;
+  readonly contentSizeBytes: number;
+  readonly content: Blob;
+}
+
+export interface SpatialSemanticMediaQuery {
+  readonly target: SpatialSemanticNavigationTarget;
+  /** Required for current-session targets derived from a rendered exact turn. */
+  readonly sourceRevision?: number;
+  /** Required for non-focus targets from a validated semantic projection. */
+  readonly sourceWatermark?: number;
+  /** Caller-owned live-projection budget, additionally capped by this seam. */
+  readonly maxContentBytes: number;
+  /** Defaults to the seam's two-item per-message maximum. */
+  readonly maxItems?: number;
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -167,8 +200,8 @@ export type SpatialSemanticNeighborhoodFreshness =
  * approval operation. DOM references and spatial state are intentionally
  * ephemeral and die with the owning view.
  */
-export interface AgenticSpatialSurfaceV1 {
-  readonly apiVersion: 1;
+export interface AgenticSpatialSurfaceV2 {
+  readonly apiVersion: 2;
   readonly viewId: string;
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
@@ -176,6 +209,9 @@ export interface AgenticSpatialSurfaceV1 {
   getSemanticNeighborhood(): SpatialSemanticNeighborhood | null;
   getSemanticNeighborhoodFreshness(): SpatialSemanticNeighborhoodFreshness;
   getSemanticFocus?(): SpatialSemanticFocus | undefined;
+  resolveMessageMedia(
+    query: SpatialSemanticMediaQuery,
+  ): Promise<readonly SpatialSemanticMedia[]>;
   /** Resolves true only after the exact canonical message is rendered and focused. */
   navigateToTarget(target: SpatialSemanticNavigationTarget): Promise<boolean>;
   subscribe(listener: () => void): Disposable;

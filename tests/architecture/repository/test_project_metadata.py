@@ -449,7 +449,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_declared_amendment_targets(adr), {"088", "133", "134"})
         self.assertNotIn("Normative companion:", status)
-        self.assertLessEqual(len(adr.splitlines()), 300)
+        self.assertLessEqual(len(adr.splitlines()), 360)
         for required in (
             "ai.branespace.core.spatial_semantics",
             "ai.branespace.spatial.local_lexical",
@@ -481,6 +481,26 @@ class ProjectMetadataTests(unittest.TestCase):
             "must not fabricate particles when Core returned no neighbors",
             "ADR-133's closed onboarding expansion",
             "no other spatial provider or generic runtime operation inherits eligibility",
+            "an `assistant` node may select only that generated message's ordered output artifacts",
+            "a cross-session `user` node receives no thumbnail",
+            "complete session projection proves that immutable version's first turn appearance",
+            "image-only candidate discovery are not eligible",
+            "provider response, ranking input, validated semantic projection, and public node schema "
+            "remain text-and-identity only",
+            "AVIF, BMP, GIF, JPEG, PNG, and WebP",
+            "Per message node the first at most two eligible artifacts",
+            "at most twenty-four media items and 48 MiB of exact encoded content",
+            "no more than four content reads concurrently",
+            "no more than two image decodes concurrently",
+            "intrinsic edge exceeds 8192 pixels",
+            "total intrinsic area exceeds 33,554,432 pixels",
+            "at most 512 by 512 pixels",
+            "its `source_watermark`, current freshness",
+            "Any mismatch suppresses the result",
+            "Stale cards are noninteractive",
+            "Browser object URLs are ephemeral",
+            "revoked on replacement, projection invalidation, view disposal, or eviction",
+            "may not enter particle DOM metadata, URLs, logs, telemetry, or model/provider egress",
         ):
             self.assertIn(required, normalized, path)
 

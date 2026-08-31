@@ -20,6 +20,10 @@ export interface SemanticSatelliteInput {
   readonly role?: "user" | "assistant" | "neutral";
   readonly accent?: string;
   readonly sessionId?: string;
+  /** Already-decoded, Shell-custodied image used only by this projection. */
+  readonly thumbnail?: HTMLImageElement;
+  /** Stable exact-content identity used to invalidate the disposable texture. */
+  readonly thumbnailIdentity?: string;
 }
 
 export interface SemanticRelationInput {
@@ -1271,20 +1275,109 @@ function createCardTexture(
   context.lineWidth = 4;
   context.stroke();
 
+  const hasThumbnail = drawCardThumbnail(
+    context,
+    data.thumbnail,
+    semanticColor,
+  );
+  const textWidth = hasThumbnail ? 350 : 568;
   context.fillStyle = semanticColor;
   context.font = "700 25px system-ui, sans-serif";
-  context.fillText(truncate(data.type.toUpperCase(), 36), 34, 52, 566);
+  context.fillText(
+    truncate(data.type.toUpperCase(), hasThumbnail ? 22 : 36),
+    34,
+    52,
+    textWidth,
+  );
   context.fillStyle = palette.text;
   context.font = "700 36px system-ui, sans-serif";
-  context.fillText(truncate(data.title, 34), 34, 111, 566);
+  context.fillText(
+    truncate(data.title, hasThumbnail ? 20 : 34),
+    34,
+    111,
+    textWidth,
+  );
   context.fillStyle = palette.muted;
   context.font = "25px system-ui, sans-serif";
-  drawWrappedText(context, truncate(data.summary, 112), 34, 158, 568, 34, 2);
+  drawWrappedText(
+    context,
+    truncate(data.summary, hasThumbnail ? 68 : 112),
+    34,
+    158,
+    textWidth,
+    34,
+    2,
+  );
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
+}
+
+function drawCardThumbnail(
+  context: CanvasRenderingContext2D,
+  thumbnail: HTMLImageElement | undefined,
+  borderColor: string,
+): boolean {
+  const sourceWidth = thumbnail?.naturalWidth ?? 0;
+  const sourceHeight = thumbnail?.naturalHeight ?? 0;
+  if (
+    thumbnail === undefined ||
+    !Number.isFinite(sourceWidth) ||
+    !Number.isFinite(sourceHeight) ||
+    sourceWidth <= 0 ||
+    sourceHeight <= 0
+  ) {
+    return false;
+  }
+
+  const x = 420;
+  const y = 28;
+  const width = 184;
+  const height = 194;
+  const targetAspect = width / height;
+  const sourceAspect = sourceWidth / sourceHeight;
+  const cropWidth = sourceAspect > targetAspect
+    ? sourceHeight * targetAspect
+    : sourceWidth;
+  const cropHeight = sourceAspect > targetAspect
+    ? sourceHeight
+    : sourceWidth / targetAspect;
+  const cropX = (sourceWidth - cropWidth) * 0.5;
+  const cropY = (sourceHeight - cropHeight) * 0.5;
+
+  try {
+    context.save();
+    roundedRect(context, x, y, width, height, 18);
+    context.clip();
+    context.drawImage(
+      thumbnail,
+      cropX,
+      cropY,
+      cropWidth,
+      cropHeight,
+      x,
+      y,
+      width,
+      height,
+    );
+    context.restore();
+  } catch {
+    // A broken or not-yet-decoded image must not suppress the readable card.
+    try {
+      context.restore();
+    } catch {
+      // The drawing context may have failed before saving any state.
+    }
+    return false;
+  }
+
+  roundedRect(context, x, y, width, height, 18);
+  context.strokeStyle = borderColor;
+  context.lineWidth = 3;
+  context.stroke();
+  return true;
 }
 
 function roundedRect(
@@ -1428,7 +1521,9 @@ function sameTextureData(
     left.title === right.title &&
     left.summary === right.summary &&
     left.role === right.role &&
-    left.accent === right.accent;
+    left.accent === right.accent &&
+    left.thumbnailIdentity === right.thumbnailIdentity &&
+    (left.thumbnailIdentity !== undefined || left.thumbnail === right.thumbnail);
 }
 
 function truncate(value: string, maximum: number): string {

@@ -6,7 +6,7 @@ import type {
   FrontendViewContext,
 } from "../../composition/contracts";
 import type {
-  AgenticSpatialSurfaceV1,
+  AgenticSpatialSurfaceV2,
   SpatialSemanticNavigationTarget,
   SpatialSemanticNeighborhood,
 } from "../../contracts/spatial";
@@ -2067,6 +2067,507 @@ describe("Agentic workspace interaction boundary", () => {
     ).toBe(completed.outputMessageId);
   });
 
+  test("resolves bounded safe raster media for exact current user and image-only assistant messages", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        readonly root = null;
+        readonly rootMargin = "";
+        readonly thresholds: readonly number[] = [];
+        disconnect(): void {}
+        observe(): void {}
+        takeRecords(): readonly IntersectionObserverEntry[] { return []; }
+        unobserve(): void {}
+      },
+    );
+    const base = completedSessionTurn([], completedSubmission());
+    const userContent = new Blob(["user"], { type: "image/png" });
+    const assistantContent = new Blob(["answer"], { type: "image/webp" });
+    const unsafeContent = new Blob(["<svg/>"], { type: "image/svg+xml" });
+    const parameterizedContent = new Blob(["png"], {
+      type: "image/png; charset=binary",
+    });
+    const userImage: ImportedLocalArtifact & { readonly position: number } = {
+      position: 1,
+      artifactId: `brane_${"1".repeat(32)}`,
+      versionId: `brane_${"2".repeat(32)}`,
+      contentObjectId: "1".repeat(64),
+      contentSizeBytes: userContent.size,
+      displayName: "question.png",
+      mediaType: userContent.type,
+    };
+    const unsafeImage: ImportedLocalArtifact & { readonly position: number } = {
+      position: 2,
+      artifactId: `brane_${"3".repeat(32)}`,
+      versionId: `brane_${"4".repeat(32)}`,
+      contentObjectId: "2".repeat(64),
+      contentSizeBytes: unsafeContent.size,
+      displayName: "unsafe.svg",
+      mediaType: unsafeContent.type,
+    };
+    const parameterizedImage: ImportedLocalArtifact & {
+      readonly position: number;
+    } = {
+      position: 3,
+      artifactId: `brane_${"b".repeat(32)}`,
+      versionId: `brane_${"c".repeat(32)}`,
+      contentObjectId: "6".repeat(64),
+      contentSizeBytes: parameterizedContent.size,
+      displayName: "parameterized.png",
+      mediaType: parameterizedContent.type,
+    };
+    const assistantImage = {
+      position: 1,
+      artifactId: `brane_${"5".repeat(32)}`,
+      versionId: `brane_${"6".repeat(32)}`,
+      contentObjectId: "3".repeat(64),
+      contentSizeBytes: assistantContent.size,
+      displayName: "answer.webp",
+      mediaType: assistantContent.type,
+      sessionId: SESSION_ID,
+      turnId: base.turnId,
+    };
+    const turn: AgentSessionTurn = {
+      ...base,
+      submittedTextBlocks: [],
+      attachments: [userImage, unsafeImage, parameterizedImage],
+      outputTextBlocks: [],
+      outputArtifacts: [assistantImage],
+    };
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async ({ artifact }) =>
+      artifact.versionId === userImage.versionId
+        ? userContent
+        : assistantContent,
+    );
+    const getTurn = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
+    >(async () => turn);
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn),
+      getAgentSessionTurn: getTurn,
+      getAgentSessionArtifactContent: getContent,
+    });
+    const surface = getSpatialSurface();
+    const items = surface.getItems();
+    const user = items.find((item) => item.braneId === turn.submittedMessageId);
+    const assistant = items.find(
+      (item) => item.braneId === turn.outputMessageId,
+    );
+
+    expect(surface.apiVersion).toBe(2);
+    expect(user?.target).toBeDefined();
+    expect(assistant?.target).toBeDefined();
+    const userMedia = await surface.resolveMessageMedia({
+      target: user!.target!,
+      sourceRevision: user!.sourceRevision,
+      maxContentBytes: 12 * 1024 * 1024,
+    });
+    const assistantMedia = await surface.resolveMessageMedia({
+      target: assistant!.target!,
+      sourceRevision: assistant!.sourceRevision,
+      maxContentBytes: 12 * 1024 * 1024,
+      maxItems: 1,
+    });
+
+    expect(userMedia).toEqual([
+      {
+        versionId: userImage.versionId,
+        displayName: userImage.displayName,
+        mediaType: userImage.mediaType,
+        contentSizeBytes: userImage.contentSizeBytes,
+        content: userContent,
+      },
+    ]);
+    expect(assistantMedia).toEqual([
+      {
+        versionId: assistantImage.versionId,
+        displayName: assistantImage.displayName,
+        mediaType: assistantImage.mediaType,
+        contentSizeBytes: assistantImage.contentSizeBytes,
+        content: assistantContent,
+      },
+    ]);
+    expect(userMedia[0]).not.toHaveProperty("contentObjectId");
+    expect(getTurn).toHaveBeenCalledTimes(2);
+    expect(getContent).toHaveBeenNthCalledWith(1, {
+      sessionId: SESSION_ID,
+      turnId: turn.turnId,
+      artifact: userImage,
+      signal: expect.any(AbortSignal),
+    });
+    expect(getContent).toHaveBeenNthCalledWith(2, {
+      sessionId: SESSION_ID,
+      turnId: turn.turnId,
+      artifact: assistantImage,
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  test("fences current message media by the exact turn revision as output arrives", async () => {
+    const initialTurn = completedSessionTurn(
+      ["Create an image."],
+      completedSubmission(),
+    );
+    const initialSession = sessionWithTurn(emptySession(), initialTurn);
+    const content = new Blob(["later-image"], { type: "image/png" });
+    const image = {
+      position: 1,
+      artifactId: `brane_${"9".repeat(32)}`,
+      versionId: `brane_${"a".repeat(32)}`,
+      contentObjectId: "5".repeat(64),
+      contentSizeBytes: content.size,
+      displayName: "later.png",
+      mediaType: content.type,
+      sessionId: SESSION_ID,
+      turnId: initialTurn.turnId,
+    };
+    const revisedTurn: AgentSessionTurn = {
+      ...initialTurn,
+      revision: initialTurn.revision + 1,
+      outputArtifacts: [image],
+      latestEventSequence: initialTurn.latestEventSequence + 1,
+      updatedAt: "2026-08-22T10:01:03.000Z",
+    };
+    let exactTurn = initialTurn;
+    let publish: ((snapshot: AgentSessionView) => void) | undefined;
+    const stream = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onSnapshot, signal }) => {
+      publish = onSnapshot;
+      await waitForAbort(signal);
+    });
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async () => content);
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: initialSession,
+      streamAgentSession: stream,
+      getAgentSessionTurn: vi.fn(async () => exactTurn),
+      getAgentSessionArtifactContent: getContent,
+    });
+    const surface = getSpatialSurface();
+    await waitFor(() => publish !== undefined);
+    const initialItem = surface
+      .getItems()
+      .find((item) => item.braneId === initialTurn.outputMessageId)!;
+
+    expect(initialItem.sourceRevision).toBe(initialTurn.revision);
+    await expect(
+      surface.resolveMessageMedia({
+        target: initialItem.target!,
+        sourceRevision: initialItem.sourceRevision,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([]);
+    expect(getContent).not.toHaveBeenCalled();
+
+    exactTurn = revisedTurn;
+    publish?.(sessionWithTurn(emptySession(), revisedTurn));
+    await waitFor(
+      () =>
+        surface
+          .getItems()
+          .find((item) => item.braneId === revisedTurn.outputMessageId)
+          ?.sourceRevision === revisedTurn.revision,
+    );
+    const revisedItem = surface
+      .getItems()
+      .find((item) => item.braneId === revisedTurn.outputMessageId)!;
+    await expect(
+      surface.resolveMessageMedia({
+        target: revisedItem.target!,
+        sourceRevision: revisedItem.sourceRevision,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([
+      {
+        versionId: image.versionId,
+        displayName: image.displayName,
+        mediaType: image.mediaType,
+        contentSizeBytes: image.contentSizeBytes,
+        content,
+      },
+    ]);
+    const contentReadsAtCurrentRevision = getContent.mock.calls.length;
+    expect(contentReadsAtCurrentRevision).toBeGreaterThanOrEqual(1);
+    await expect(
+      surface.resolveMessageMedia({
+        target: revisedItem.target!,
+        sourceRevision: initialTurn.revision,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([]);
+    expect(getContent).toHaveBeenCalledTimes(contentReadsAtCurrentRevision);
+  });
+
+  test("resolves cross-session media only through the current exact neighborhood target and watermark", async () => {
+    const focusTurn = completedSessionTurn(
+      ["Find the earlier diagram."],
+      completedSubmission(),
+    );
+    const relatedSessionId = "3bbbbbbb-0000-4000-8000-000000000003";
+    const relatedTurn = completedTurnForSession(
+      relatedSessionId,
+      "4bbbbbbb-0000-4000-8000-000000000004",
+      "5bbbbbbb-0000-4000-8000-000000000005",
+      "6bbbbbbb-0000-4000-8000-000000000006",
+    );
+    const content = new Blob(["related"], { type: "image/jpeg" });
+    const image = {
+      position: 1,
+      artifactId: `brane_${"7".repeat(32)}`,
+      versionId: `brane_${"8".repeat(32)}`,
+      contentObjectId: "4".repeat(64),
+      contentSizeBytes: content.size,
+      displayName: "related.jpg",
+      mediaType: content.type,
+      sessionId: relatedSessionId,
+      turnId: relatedTurn.turnId,
+    };
+    const exactTurn: AgentSessionTurn = {
+      ...relatedTurn,
+      outputArtifacts: [image],
+    };
+    const sourceWatermark = 41;
+    const projection: SpatialSemanticNeighborhood = {
+      ...semanticNeighborhood(SESSION_ID, sourceWatermark),
+      state: "ready",
+      focusTurnId: focusTurn.turnId,
+      nodes: [
+        {
+          braneId: exactTurn.outputMessageId!,
+          sessionId: relatedSessionId,
+          turnId: exactTurn.turnId,
+          role: "assistant",
+          title: "Assistant",
+          summary: "The earlier diagram.",
+          createdAt: exactTurn.updatedAt,
+          sourceEventSequence: exactTurn.latestEventSequence,
+          isFocus: false,
+        },
+      ],
+    };
+    const getTurn = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
+    >(async () => exactTurn);
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async () => content);
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), focusTurn),
+      querySpatialSemanticNeighborhood: vi.fn(async () => projection),
+      getAgentSessionTurn: getTurn,
+      getAgentSessionArtifactContent: getContent,
+    });
+    const surface = getSpatialSurface();
+    await waitFor(
+      () => surface.getSemanticNeighborhoodFreshness() === "current",
+    );
+    const target = {
+      sessionId: relatedSessionId,
+      turnId: exactTurn.turnId,
+      messageBraneId: exactTurn.outputMessageId!,
+    };
+
+    await expect(
+      surface.resolveMessageMedia({
+        target,
+        sourceWatermark: sourceWatermark - 1,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([]);
+    expect(getTurn).not.toHaveBeenCalled();
+
+    await expect(
+      surface.resolveMessageMedia({
+        target,
+        sourceWatermark,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([
+      {
+        versionId: image.versionId,
+        displayName: image.displayName,
+        mediaType: image.mediaType,
+        contentSizeBytes: image.contentSizeBytes,
+        content,
+      },
+    ]);
+    expect(getTurn).toHaveBeenCalledWith({
+      sessionId: relatedSessionId,
+      turnId: exactTurn.turnId,
+      signal: expect.any(AbortSignal),
+    });
+    expect(getContent).toHaveBeenCalledWith({
+      sessionId: relatedSessionId,
+      turnId: exactTurn.turnId,
+      artifact: image,
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  test("does not attribute inherited cross-session input media to a later user message", async () => {
+    const focusTurn = completedSessionTurn(
+      ["Find the earlier image."],
+      completedSubmission(),
+    );
+    const relatedSessionId = "3ddddddd-0000-4000-8000-000000000003";
+    const relatedTurn = completedTurnForSession(
+      relatedSessionId,
+      "4ddddddd-0000-4000-8000-000000000004",
+      "5ddddddd-0000-4000-8000-000000000005",
+      "6ddddddd-0000-4000-8000-000000000006",
+    );
+    const content = new Blob(["inherited"], { type: "image/png" });
+    const inheritedImage: ImportedLocalArtifact & {
+      readonly position: number;
+    } = {
+      position: 1,
+      artifactId: `brane_${"d".repeat(32)}`,
+      versionId: `brane_${"e".repeat(32)}`,
+      contentObjectId: "7".repeat(64),
+      contentSizeBytes: content.size,
+      displayName: "earlier.png",
+      mediaType: content.type,
+    };
+    const exactTurn: AgentSessionTurn = {
+      ...relatedTurn,
+      attachments: [inheritedImage],
+    };
+    const sourceWatermark = 44;
+    const projection: SpatialSemanticNeighborhood = {
+      ...semanticNeighborhood(SESSION_ID, sourceWatermark),
+      state: "ready",
+      focusTurnId: focusTurn.turnId,
+      nodes: [
+        {
+          braneId: exactTurn.submittedMessageId,
+          sessionId: relatedSessionId,
+          turnId: exactTurn.turnId,
+          role: "user",
+          title: "You",
+          summary: "A later message retaining earlier context.",
+          createdAt: exactTurn.createdAt,
+          sourceEventSequence: exactTurn.latestEventSequence,
+          isFocus: false,
+        },
+      ],
+    };
+    const getTurn = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
+    >(async () => exactTurn);
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async () => content);
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), focusTurn),
+      querySpatialSemanticNeighborhood: vi.fn(async () => projection),
+      getAgentSessionTurn: getTurn,
+      getAgentSessionArtifactContent: getContent,
+    });
+    const surface = getSpatialSurface();
+    await waitFor(
+      () => surface.getSemanticNeighborhoodFreshness() === "current",
+    );
+
+    await expect(
+      surface.resolveMessageMedia({
+        target: {
+          sessionId: relatedSessionId,
+          turnId: exactTurn.turnId,
+          messageBraneId: exactTurn.submittedMessageId,
+        },
+        sourceWatermark,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([]);
+    expect(getTurn).not.toHaveBeenCalled();
+    expect(getContent).not.toHaveBeenCalled();
+  });
+
+  test("discards cross-session media when its projection becomes stale", async () => {
+    const focusTurn = completedSessionTurn(["Find media."], completedSubmission());
+    const relatedSessionId = "3ccccccc-0000-4000-8000-000000000003";
+    const exactTurn = completedTurnForSession(
+      relatedSessionId,
+      "4ccccccc-0000-4000-8000-000000000004",
+      "5ccccccc-0000-4000-8000-000000000005",
+      "6ccccccc-0000-4000-8000-000000000006",
+    );
+    const sourceWatermark = 51;
+    const projection: SpatialSemanticNeighborhood = {
+      ...semanticNeighborhood(SESSION_ID, sourceWatermark),
+      state: "ready",
+      focusTurnId: focusTurn.turnId,
+      nodes: [
+        {
+          braneId: exactTurn.outputMessageId!,
+          sessionId: relatedSessionId,
+          turnId: exactTurn.turnId,
+          role: "assistant",
+          title: "Assistant",
+          summary: "Related response.",
+          createdAt: exactTurn.updatedAt,
+          sourceEventSequence: exactTurn.latestEventSequence,
+          isFocus: false,
+        },
+      ],
+    };
+    let invalidate:
+      | ((observation: "changed" | "unavailable" | "recovered") => void)
+      | undefined;
+    const getTurn = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
+    >(async () => exactTurn);
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >();
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), focusTurn),
+      querySpatialSemanticNeighborhood: vi.fn(async () => projection),
+      getAgentSessionTurn: getTurn,
+      getAgentSessionArtifactContent: getContent,
+      subscribeSpatialCandidateCorpusInvalidation(listener) {
+        invalidate = listener;
+        return { dispose: () => (invalidate = undefined) };
+      },
+    });
+    const surface = getSpatialSurface();
+    await waitFor(
+      () => surface.getSemanticNeighborhoodFreshness() === "current",
+    );
+    const target = {
+      sessionId: relatedSessionId,
+      turnId: exactTurn.turnId,
+      messageBraneId: exactTurn.outputMessageId!,
+    };
+
+    await expect(
+      surface.resolveMessageMedia({
+        target,
+        sourceWatermark,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([]);
+    expect(getContent).not.toHaveBeenCalled();
+
+    getTurn.mockImplementationOnce(async () => {
+      invalidate?.("unavailable");
+      return exactTurn;
+    });
+    await expect(
+      surface.resolveMessageMedia({
+        target,
+        sourceWatermark,
+        maxContentBytes: 12 * 1024 * 1024,
+      }),
+    ).resolves.toEqual([]);
+    expect(surface.getSemanticNeighborhoodFreshness()).toBe("degraded");
+    expect(getContent).not.toHaveBeenCalled();
+  });
+
   test("materializes an exact semantic target omitted from the bounded 20-page transcript", async () => {
     const ordinaryTurn = completedTurnForSession(
       SESSION_ID,
@@ -2405,14 +2906,14 @@ describe("Agentic workspace interaction boundary", () => {
       { schemaVersion: 1, sessionId: sessionBId },
       viewBId,
     );
-    let spatialSurfaceA: AgenticSpatialSurfaceV1 | undefined;
-    let spatialSurfaceB: AgenticSpatialSurfaceV1 | undefined;
+    let spatialSurfaceA: AgenticSpatialSurfaceV2 | undefined;
+    let spatialSurfaceB: AgenticSpatialSurfaceV2 | undefined;
     contextA.extensions.createOutlet = (descriptor) => {
-      spatialSurfaceA = descriptor.getSnapshot() as AgenticSpatialSurfaceV1;
+      spatialSurfaceA = descriptor.getSnapshot() as AgenticSpatialSurfaceV2;
       return { dispose() {} };
     };
     contextB.extensions.createOutlet = (descriptor) => {
-      spatialSurfaceB = descriptor.getSnapshot() as AgenticSpatialSurfaceV1;
+      spatialSurfaceB = descriptor.getSnapshot() as AgenticSpatialSurfaceV2;
       return { dispose() {} };
     };
     const controllerA = await moduleRuntime.createView(
@@ -5745,10 +6246,10 @@ async function renderAgentic(options: RenderOptions = {}) {
   });
   const moduleRuntime = await module.activate(moduleContext());
   disposers.push(moduleRuntime);
-  let spatialSurface: AgenticSpatialSurfaceV1 | undefined;
+  let spatialSurface: AgenticSpatialSurfaceV2 | undefined;
   const context = viewContext();
   context.extensions.createOutlet = (descriptor) => {
-    spatialSurface = descriptor.getSnapshot() as AgenticSpatialSurfaceV1;
+    spatialSurface = descriptor.getSnapshot() as AgenticSpatialSurfaceV2;
     return { dispose() {} };
   };
   const controller = await moduleRuntime.createView(

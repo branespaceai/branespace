@@ -36,6 +36,14 @@ Amended by ADR-151 on 2026-08-29. ADR-151 admits one separate bounded semantic n
 ADR-150 domain records. ADR-140's message-only package and projection remain unchanged; no arbitrary brane search,
 model context, or plugin frontend authority follows.
 
+Amended in place on 2026-08-31. The prior rule limited accepted-neighbor enrichment
+to bounded display metadata and an authorized text preview, so an image-bearing
+canonical message had no bounded media representation in the spatial projection.
+The new rule permits the trusted Shell to enrich an already-ranked, currently
+validated message node with bounded safe-raster thumbnails after an exact canonical
+re-read. Candidate selection, provider request and response, ranking, public
+semantic-node identity, and image-only semantic discovery remain unchanged.
+
 Amends: ADR-088, ADR-133, ADR-134
 
 Builds on ADR-004, ADR-040, ADR-042, ADR-065, ADR-079, ADR-095, ADR-105,
@@ -229,6 +237,57 @@ session/message reads; it does not copy that message into the current session.
 The linear conversation remains the accessible primary view, and a keyboard
 and reduced-motion compatible list exposes the same neighbor identities.
 
+### Bounded Safe-Raster Thumbnail Enrichment
+
+Only after a semantic projection is `current` may the trusted Shell resolve media
+for one of its exact message nodes. It must re-read the exact canonical session,
+turn, and message through the existing authority-verified bounded turn operation.
+The returned message identity and role must still match the node: a `user` node
+may select only that submitted message's ordered input attachments, and an
+`assistant` node may select only that generated message's ordered output artifacts.
+Prior-turn context, inherited artifacts, ambient conversation files, filesystem
+scans, and image-only candidate discovery are not eligible.
+
+Because accepted turn projections retain inherited input selectors without a separate
+first-appearance marker, a cross-session `user` node receives no thumbnail.
+A current-session `user` node is eligible only when the Shell's complete session
+projection proves that immutable version's first turn appearance. Cross-session
+`assistant` output remains eligible because the exact turn's output-artifact relation
+proves that message-specific origin.
+
+The provider request, provider response, ranking input, validated semantic
+projection, and public node schema remain text-and-identity only. The Shell
+may read exact artifact content only through the existing authorized local
+content operation. Eligible parameter-free media types are exactly AVIF, BMP,
+GIF, JPEG, PNG, and WebP. SVG, HTML, PDF, video, audio, unknown or parameterized
+types, malformed content, and decode failures produce no thumbnail.
+
+Per message node the first at most two eligible artifacts in canonical order
+may appear. One live spatial projection may retain at most twenty-four media
+items and 48 MiB of exact encoded content. Resolution performs no more than
+four content reads concurrently and no more than two image decodes concurrently.
+A source image is rejected when either intrinsic edge exceeds
+8192 pixels or total intrinsic area exceeds 33,554,432 pixels; each static
+display bitmap is downscaled to at most 512 by 512 pixels. Animated source
+timing is not presentation authority; the thumbnail may use one bounded
+static frame.
+
+Every asynchronous read and decode is fenced by the exact Shell projection
+generation, its `source_watermark`, current freshness, and the node's exact
+session/turn/message tuple before work begins and again before presentation.
+Any mismatch suppresses the result. Invalidation removes media actions and
+revokes their browser object URLs before a stale text card may remain under
+the existing degraded-state rule. Stale cards are noninteractive.
+
+Thumbnail bytes and decoded bitmaps are disposable local presentation state.
+Browser object URLs are ephemeral, never persisted or disclosed, and are
+revoked on replacement, projection invalidation, view disposal, or eviction.
+Raw filesystem paths, artifact/content ids, provider payloads, bearer material,
+and private diagnostics may not enter particle DOM metadata, URLs, logs,
+telemetry, or model/provider egress. A current thumbnail may invoke only the
+existing exact local artifact-preview interaction; it creates no new content
+authority, mutation, ranking evidence, semantic relation, or durable fact.
+
 Any durable turn change or semantic invalidation marks the last validated
 Shell projection stale before a replacement query begins. While refreshing,
 the Shell may retain those prior objects only with an explicit updating state
@@ -294,7 +353,8 @@ projection loss leave conversation truth unchanged.
 
 The cost is one inert contract steward, one separately versioned provider, one
 bounded content-bearing application operation, exact result validation, and a
-clear degraded state when the provider is unavailable. Generic semantic search,
-arbitrary brane corpora, durable user-authored semantic links, background remote
-embedding, clustering, cross-device synchronization, and persisted spatial
-layouts remain separate decisions.
+clear degraded state when the provider is unavailable. Optional thumbnails add
+bounded local artifact re-reads, bitmap budgeting, and browser-URL lifecycle,
+but no provider or canonical semantic schema. Generic semantic search,
+arbitrary brane corpora, durable user-authored semantic links, background remote embedding,
+clustering, cross-device synchronization, and persisted spatial layouts remain separate decisions.

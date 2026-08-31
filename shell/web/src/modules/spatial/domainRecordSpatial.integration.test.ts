@@ -33,7 +33,7 @@ import type {
 } from "../../composition/contracts";
 import type { DomainRecordOperations } from "../../contracts/domainRecords";
 import type {
-  AgenticSpatialSurfaceV1,
+  AgenticSpatialSurfaceV2,
   SpatialSemanticRecordOperations,
 } from "../../contracts/spatial";
 import { createSpatialModule } from "./module";
@@ -67,7 +67,7 @@ describe("generic record spatial projection", () => {
 
     const domainRecords = domainRecordOperations();
     const semanticRecords = semanticRecordOperations();
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV1> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
     const module = createSpatialModule({
       domainRecords: () => domainRecords,
       semanticRecords: () => semanticRecords,
@@ -78,7 +78,7 @@ describe("generic record spatial projection", () => {
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV1>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
           return { dispose() {} };
         },
       },
@@ -95,8 +95,8 @@ describe("generic record spatial projection", () => {
     const message = document.createElement("article");
     readerRoot.append(message);
     document.body.append(readerRoot, composerRoot);
-    const surface: AgenticSpatialSurfaceV1 = {
-      apiVersion: 1,
+    const surface: AgenticSpatialSurfaceV2 = {
+      apiVersion: 2,
       viewId: "view-1",
       readerRoot,
       composerRoot,
@@ -112,6 +112,7 @@ describe("generic record spatial projection", () => {
       getSemanticNeighborhood: () => null,
       getSemanticNeighborhoodFreshness: () => "unavailable",
       getSemanticFocus: () => ({ sessionId: "session-1", turnId: "turn-1" }),
+      resolveMessageMedia: async () => [],
       navigateToTarget: async () => false,
       subscribe: () => ({ dispose() {} }),
     };

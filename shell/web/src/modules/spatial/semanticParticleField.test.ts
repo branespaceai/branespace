@@ -312,6 +312,144 @@ describe("SemanticParticleField", () => {
     field.dispose();
   });
 
+  test("draws a decoded thumbnail with a centered cover crop and narrower readable text", () => {
+    const context = fakeCanvasContext();
+    const drawImage = vi.fn();
+    context.drawImage = drawImage as unknown as CanvasRenderingContext2D["drawImage"];
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(
+      () => context as unknown as CanvasRenderingContext2D,
+    );
+    const thumbnail = decodedImage(1600, 900);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+    const canvas = document.createElement("canvas");
+    mockRect(canvas, rect(0, 0, 1000, 500));
+    const field = new SemanticParticleField(
+      scene,
+      camera,
+      canvas,
+      new DomAnchorProvider(camera, canvas),
+    );
+
+    field.sync(
+      [{
+        id: "image-response",
+        type: "Related response",
+        title: "Generated illustration",
+        summary: "A message with a locally decoded image",
+        thumbnail,
+        thumbnailIdentity: "content-version:2",
+      }],
+      [{ anchorId: "message", satelliteId: "image-response", similarity: 0.92 }],
+    );
+
+    expect(drawImage).toHaveBeenCalledOnce();
+    const imageCall = drawImage.mock.calls[0]!;
+    expect(imageCall[0]).toBe(thumbnail);
+    expect(imageCall.slice(5)).toEqual([420, 28, 184, 194]);
+    expect(imageCall[1]).toBeGreaterThan(0);
+    expect(imageCall[2]).toBe(0);
+    expect(imageCall[3]).toBeLessThan(1600);
+    expect(imageCall[4]).toBe(900);
+    expect(context.clip).toHaveBeenCalledOnce();
+    expect(context.fillText).toHaveBeenCalledWith(
+      "A message with a locally",
+      34,
+      158,
+      350,
+    );
+    expect(context.fillText).toHaveBeenCalledWith(
+      "decoded image",
+      34,
+      192,
+      350,
+    );
+    field.dispose();
+  });
+
+  test("keeps the complete text layout when an optional thumbnail is not decoded", () => {
+    const context = fakeCanvasContext();
+    const drawImage = vi.fn();
+    context.drawImage = drawImage as unknown as CanvasRenderingContext2D["drawImage"];
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(
+      () => context as unknown as CanvasRenderingContext2D,
+    );
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+    const canvas = document.createElement("canvas");
+    mockRect(canvas, rect(0, 0, 1000, 500));
+    const field = new SemanticParticleField(
+      scene,
+      camera,
+      canvas,
+      new DomAnchorProvider(camera, canvas),
+    );
+
+    field.sync(
+      [{
+        id: "text-response",
+        type: "Related response",
+        title: "Readable fallback",
+        summary: "No decoded thumbnail is available",
+        thumbnail: decodedImage(0, 0),
+        thumbnailIdentity: "pending-content",
+      }],
+      [{ anchorId: "message", satelliteId: "text-response", similarity: 0.92 }],
+    );
+
+    expect(drawImage).not.toHaveBeenCalled();
+    expect(context.fillText).toHaveBeenCalledWith(
+      "No decoded thumbnail is available",
+      34,
+      158,
+      568,
+    );
+    field.dispose();
+  });
+
+  test("rebuilds and disposes a thumbnail texture only when its exact identity changes", () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+    const canvas = document.createElement("canvas");
+    mockRect(canvas, rect(0, 0, 1000, 500));
+    const field = new SemanticParticleField(
+      scene,
+      camera,
+      canvas,
+      new DomAnchorProvider(camera, canvas),
+    );
+    const satellite = {
+      id: "image-response",
+      type: "Related response",
+      title: "Generated illustration",
+      summary: "Stable semantic text",
+      thumbnail: decodedImage(800, 600),
+      thumbnailIdentity: "content-version:1",
+    };
+    const relations = [
+      { anchorId: "message", satelliteId: "image-response", similarity: 0.92 },
+    ];
+
+    field.sync([satellite], relations);
+    const card = scene.getObjectByName("semantic-satellite:image-response") as
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    const firstTexture = card.material.map as THREE.CanvasTexture;
+    const firstDispose = vi.spyOn(firstTexture, "dispose");
+
+    field.sync([{ ...satellite }], relations);
+    expect(card.material.map).toBe(firstTexture);
+    expect(firstDispose).not.toHaveBeenCalled();
+
+    field.sync([{
+      ...satellite,
+      thumbnail: decodedImage(900, 900),
+      thumbnailIdentity: "content-version:2",
+    }], relations);
+    expect(firstDispose).toHaveBeenCalledOnce();
+    expect(card.material.map).not.toBe(firstTexture);
+    field.dispose();
+  });
+
   test.each(["missing", "throwing"] as const)(
     "omits anonymous semantic meshes and their edges for a %s label context",
     (failureMode) => {
@@ -1084,16 +1222,29 @@ function edgeColorPeak(
 function fakeCanvasContext(): Partial<CanvasRenderingContext2D> {
   return {
     beginPath: vi.fn(),
+    clip: vi.fn(),
     clearRect: vi.fn(),
     closePath: vi.fn(),
+    drawImage: vi.fn(),
     fill: vi.fn(),
     fillText: vi.fn(),
     lineTo: vi.fn(),
     measureText: vi.fn((value: string) => ({ width: value.length * 12 }) as TextMetrics),
     moveTo: vi.fn(),
     quadraticCurveTo: vi.fn(),
+    restore: vi.fn(),
+    save: vi.fn(),
     stroke: vi.fn(),
   };
+}
+
+function decodedImage(naturalWidth: number, naturalHeight: number): HTMLImageElement {
+  const image = document.createElement("img");
+  Object.defineProperties(image, {
+    naturalWidth: { configurable: true, value: naturalWidth },
+    naturalHeight: { configurable: true, value: naturalHeight },
+  });
+  return image;
 }
 
 function palette(

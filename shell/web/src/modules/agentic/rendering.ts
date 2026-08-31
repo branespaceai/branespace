@@ -22,7 +22,10 @@ import type {
   SequentialCompositionPresetV3,
   SequentialCompositionPresetV4,
 } from "../../contracts/onboarding";
-import type { SpatialSemanticItem } from "../../contracts/spatial";
+import type {
+  SpatialSemanticItem,
+  SpatialSemanticNavigationTarget,
+} from "../../contracts/spatial";
 import { ApiClientError } from "../../bridge/apiClient";
 import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
 import { setUiTooltip } from "../../host/tooltipOverlay";
@@ -37,6 +40,7 @@ import {
   artifactPreviewKind,
   attachmentTypeLabel,
   humanFileSize,
+  supportsSafeRasterPreview,
 } from "./attachments";
 
 const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> = {
@@ -975,9 +979,13 @@ function renderSessionMessage(
   const hasDurableAssistantContent = blocks.some(
     (block) => block.trim().length > 0,
   );
+  const hasDurableAssistantImage = turn.outputArtifacts.some((artifact) =>
+    supportsSafeRasterPreview(artifact.mediaType),
+  );
   const durableMessageId = isUser
     ? turn.submittedMessageId
-    : turn.outputMessageId !== null && hasDurableAssistantContent
+    : turn.outputMessageId !== null &&
+        (hasDurableAssistantContent || hasDurableAssistantImage)
       ? turn.outputMessageId
       : undefined;
   if (durableMessageId !== undefined) {
@@ -987,8 +995,12 @@ function renderSessionMessage(
     card.dataset.spatialType = "conversation.message";
     card.dataset.spatialRole = role;
     card.dataset.spatialCreatedAt = isUser ? turn.createdAt : turn.updatedAt;
-    card.dataset.spatialSummary = boundedSpatialText(
-      blocks.join("\n") || fallback,
+    card.dataset.spatialSourceRevision = String(turn.revision);
+    card.dataset.spatialSummary = spatialMessageSummary(
+      blocks,
+      isUser ? turn.attachments : turn.outputArtifacts,
+      isUser ? "Attached" : "Created",
+      fallback,
     );
   }
   card.tabIndex = -1;
@@ -1619,6 +1631,7 @@ function outcomeClass(state: string): string {
 
 export function collectSpatialItems(
   elements: WorkspaceElements,
+  sessionId: string,
 ): readonly SpatialSemanticItem[] {
   const items: SpatialSemanticItem[] = [];
   if (
@@ -1639,7 +1652,7 @@ export function collectSpatialItems(
   const recentDurableMessages = Array.from(elements.history.children)
     .flatMap((child) => {
       if (!(child instanceof HTMLElement)) return [];
-      const item = spatialItemFromHistoryElement(child);
+      const item = spatialItemFromHistoryElement(child, sessionId);
       return item === undefined ? [] : [item];
     })
     .slice(-MAX_SPATIAL_HISTORY_ITEMS);
@@ -1649,6 +1662,7 @@ export function collectSpatialItems(
 
 function spatialItemFromHistoryElement(
   child: HTMLElement,
+  sessionId: string,
 ): SpatialSemanticItem | undefined {
   const id = child.dataset.spatialId;
   const title = child.dataset.spatialTitle;
@@ -1672,8 +1686,45 @@ function spatialItemFromHistoryElement(
     title,
     summary,
     createdAt: child.dataset.spatialCreatedAt,
+    sourceRevision: spatialSourceRevision(child),
+    target: spatialNavigationTarget(sessionId, child, id),
     element: child,
   };
+}
+
+function spatialSourceRevision(child: HTMLElement): number | undefined {
+  const revision = Number(child.dataset.spatialSourceRevision);
+  return Number.isSafeInteger(revision) && revision > 0 ? revision : undefined;
+}
+
+function spatialNavigationTarget(
+  sessionId: string,
+  child: HTMLElement,
+  messageBraneId: string,
+): SpatialSemanticNavigationTarget | undefined {
+  const turnId = child.dataset.spatialTurnId;
+  if (turnId === undefined) return undefined;
+  return { sessionId, turnId, messageBraneId };
+}
+
+function spatialMessageSummary(
+  blocks: readonly string[],
+  artifacts: readonly ImportedLocalArtifact[],
+  verb: "Attached" | "Created",
+  fallback: string,
+): string {
+  const text = blocks.join("\n");
+  if (text.trim().length > 0) return boundedSpatialText(text);
+  const images = artifacts.filter((artifact) =>
+    supportsSafeRasterPreview(artifact.mediaType),
+  );
+  if (images.length > 0) {
+    const names = images.map((artifact) => artifact.displayName).join(", ");
+    return boundedSpatialText(
+      `${verb} ${images.length === 1 ? "image" : `${images.length} images`}: ${names}`,
+    );
+  }
+  return boundedSpatialText(fallback);
 }
 
 function boundedSpatialText(value: string): string {

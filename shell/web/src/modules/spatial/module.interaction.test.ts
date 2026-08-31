@@ -116,13 +116,18 @@ import {
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
-  type AgenticSpatialSurfaceV1,
+  type AgenticSpatialSurfaceV2,
+  type SpatialSemanticMedia,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
 } from "../../contracts/spatial";
 import { createSpatialModule } from "./module";
 
 const disposables: Disposable[] = [];
+const originalImageDecode = Object.getOwnPropertyDescriptor(
+  HTMLImageElement.prototype,
+  "decode",
+);
 const malformedNeighborhoods: readonly (readonly [
   string,
   (base: SpatialSemanticNeighborhood) => SpatialSemanticNeighborhood,
@@ -197,8 +202,18 @@ describe("Spatial semantic surface interaction", () => {
     for (const disposable of disposables.splice(0).reverse()) {
       await disposable.dispose();
     }
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    if (originalImageDecode === undefined) {
+      Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+    } else {
+      Object.defineProperty(
+        HTMLImageElement.prototype,
+        "decode",
+        originalImageDecode,
+      );
+    }
     rendererTransitionState.calls.length = 0;
     document.body.replaceChildren();
   });
@@ -208,14 +223,14 @@ describe("Spatial semantic surface interaction", () => {
       "matchMedia",
       vi.fn((query: string) => mediaQuery(query, true)),
     );
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV1> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV1>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
           return { dispose() {} };
         },
       },
@@ -234,8 +249,8 @@ describe("Spatial semantic surface interaction", () => {
     let neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness =
       "current";
     let notifySpatialChange: (() => void) | undefined;
-    const surface: AgenticSpatialSurfaceV1 = {
-      apiVersion: 1,
+    const surface: AgenticSpatialSurfaceV2 = {
+      apiVersion: 2,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -295,6 +310,7 @@ describe("Spatial semantic surface interaction", () => {
         ],
       }),
       getSemanticNeighborhoodFreshness: () => neighborhoodFreshness,
+      resolveMessageMedia: async () => [],
       navigateToTarget,
       subscribe(listener) {
         notifySpatialChange = listener;
@@ -384,14 +400,14 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("withholds an unlinked target when the exact focus is absent", async () => {
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV1> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV1>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
           return { dispose() {} };
         },
       },
@@ -404,8 +420,8 @@ describe("Spatial semantic surface interaction", () => {
     const composerRoot = document.createElement("form");
     document.body.append(readerRoot, composerRoot);
     const navigateToTarget = vi.fn(async () => false);
-    const surface: AgenticSpatialSurfaceV1 = {
-      apiVersion: 1,
+    const surface: AgenticSpatialSurfaceV2 = {
+      apiVersion: 2,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -436,6 +452,7 @@ describe("Spatial semantic surface interaction", () => {
         edges: [],
       }),
       getSemanticNeighborhoodFreshness: () => "current",
+      resolveMessageMedia: async () => [],
       navigateToTarget,
       subscribe: () => ({ dispose() {} }),
     };
@@ -470,6 +487,627 @@ describe("Spatial semantic surface interaction", () => {
       0,
     );
     expect(navigateToTarget).not.toHaveBeenCalled();
+  });
+
+  test("shows bounded related-message media in the reader particle and releases it when stale", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const createObjectUrl = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValueOnce("blob:spatial-related-source")
+      .mockReturnValueOnce("blob:spatial-related-image");
+    const revokeObjectUrl = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const naturalWidth = vi
+      .spyOn(HTMLImageElement.prototype, "naturalWidth", "get")
+      .mockReturnValue(96);
+    const naturalHeight = vi
+      .spyOn(HTMLImageElement.prototype, "naturalHeight", "get")
+      .mockReturnValue(64);
+    const previousDecode = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    let finishSourceDecode: (() => void) | undefined;
+    const pendingSourceDecode = new Promise<void>((resolve) => {
+      finishSourceDecode = resolve;
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: vi
+        .fn()
+        .mockImplementationOnce(() => pendingSourceDecode)
+        .mockResolvedValue(undefined),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
+    );
+    try {
+      const content = new Blob(["png"], { type: "image/png" });
+      const resolveMessageMedia = vi.fn(async (
+        _query: Parameters<AgenticSpatialSurfaceV2["resolveMessageMedia"]>[0],
+      ) => [{
+        versionId: "version-image",
+        displayName: "generated-map.png",
+        mediaType: "image/png",
+        contentSizeBytes: content.size,
+        content,
+      }]);
+      const { container, navigateToTarget, setFreshness } =
+        await mountNeighborhoodSurface(
+          validNeighborhood(),
+          "brane-current",
+          undefined,
+          resolveMessageMedia,
+        );
+      await vi.waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(1));
+      // A same-evidence surface refresh during decode must neither stale the
+      // result nor strand the target without a queued replacement.
+      setFreshness("current");
+      finishSourceDecode?.();
+      await vi.waitFor(() => {
+        expect(
+          container.querySelector<HTMLImageElement>(
+            ".spatial-reader-semantic-card__thumbnail",
+          )?.src,
+        ).toBe("blob:spatial-related-image");
+      });
+
+      const card = container.querySelector<HTMLButtonElement>(
+        ".spatial-reader-semantic-card",
+      );
+      const image = card?.querySelector<HTMLImageElement>(
+        ".spatial-reader-semantic-card__thumbnail",
+      );
+      expect(image?.src).toBe("blob:spatial-related-image");
+      expect(image?.alt).toBe("");
+      expect(card?.getAttribute("aria-label")).toContain(
+        "Includes image: generated-map.png",
+      );
+      expect(resolveMessageMedia).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: {
+            sessionId: "session-related",
+            turnId: "turn-related",
+            messageBraneId: "brane-related",
+          },
+          sourceWatermark: 42,
+          maxContentBytes: 12 * 1024 * 1024,
+          maxItems: 2,
+        }),
+      );
+      card?.click();
+      await flushMicrotasks();
+      expect(navigateToTarget).toHaveBeenCalledOnce();
+
+      setFreshness("degraded");
+      expect(
+        card?.querySelector(".spatial-reader-semantic-card__thumbnail"),
+      ).toBeNull();
+      expect(revokeObjectUrl).toHaveBeenCalledWith(
+        "blob:spatial-related-image",
+      );
+      expect(revokeObjectUrl).toHaveBeenCalledWith(
+        "blob:spatial-related-source",
+      );
+      expect(createObjectUrl).toHaveBeenCalledTimes(2);
+    } finally {
+      naturalWidth.mockRestore();
+      naturalHeight.mockRestore();
+      if (previousDecode === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(
+          HTMLImageElement.prototype,
+          "decode",
+          previousDecode,
+        );
+      }
+    }
+  });
+
+  test("projects current-message media into the CSS3D conversation particle", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    vi.spyOn(URL, "createObjectURL")
+      .mockReturnValueOnce("blob:spatial-current-source")
+      .mockReturnValueOnce("blob:spatial-current-image");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const naturalWidth = vi
+      .spyOn(HTMLImageElement.prototype, "naturalWidth", "get")
+      .mockReturnValue(120);
+    const naturalHeight = vi
+      .spyOn(HTMLImageElement.prototype, "naturalHeight", "get")
+      .mockReturnValue(90);
+    const previousDecode = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: vi.fn(async () => {}),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
+    );
+    try {
+      const content = new Blob(["jpeg"], { type: "image/jpeg" });
+      const resolveMessageMedia = vi.fn(async (
+        _query: Parameters<AgenticSpatialSurfaceV2["resolveMessageMedia"]>[0],
+      ) => [{
+        versionId: "version-current-image",
+        displayName: "assistant-image.jpg",
+        mediaType: "image/jpeg",
+        contentSizeBytes: content.size,
+        content,
+      }]);
+      const { container } = await mountNeighborhoodSurface(
+        emptyNeighborhood(),
+        "brane-current",
+        undefined,
+        resolveMessageMedia,
+        true,
+      );
+      await vi.waitFor(() => {
+        expect(
+          container.querySelector<HTMLImageElement>(
+            ".spatial-card__thumbnail",
+          )?.src,
+        ).toBe("blob:spatial-current-image");
+      });
+
+      const card = container.querySelector<HTMLButtonElement>(".spatial-card");
+      expect(
+        card?.querySelector<HTMLImageElement>(".spatial-card__thumbnail")?.src,
+      ).toBe("blob:spatial-current-image");
+      expect(card?.getAttribute("aria-label")).toContain(
+        "Includes image: assistant-image.jpg",
+      );
+      expect(resolveMessageMedia).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: {
+            sessionId: "session-current",
+            turnId: "turn-current",
+            messageBraneId: "brane-current",
+          },
+          sourceRevision: 1,
+        }),
+      );
+      expect(resolveMessageMedia.mock.calls[0]?.[0]).not.toHaveProperty(
+        "sourceWatermark",
+      );
+    } finally {
+      naturalWidth.mockRestore();
+      naturalHeight.mockRestore();
+      if (previousDecode === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(
+          HTMLImageElement.prototype,
+          "decode",
+          previousDecode,
+        );
+      }
+    }
+  });
+
+  test("rejects a media surface result that exceeds the per-message item bound", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const createObjectUrl = vi.spyOn(URL, "createObjectURL");
+    const content = new Blob(["png"], { type: "image/png" });
+    const resolveMessageMedia = vi.fn(async () =>
+      [1, 2, 3].map((position) => ({
+        versionId: `version-image-${position}`,
+        displayName: `image-${position}.png`,
+        mediaType: "image/png",
+        contentSizeBytes: content.size,
+        content,
+      })),
+    );
+    const { container } = await mountNeighborhoodSurface(
+      validNeighborhood(),
+      "brane-current",
+      undefined,
+      resolveMessageMedia,
+    );
+
+    await vi.waitFor(() => expect(resolveMessageMedia).toHaveBeenCalledOnce());
+    await flushMicrotasks();
+    expect(
+      container.querySelector(".spatial-reader-semantic-card__thumbnail"),
+    ).toBeNull();
+    expect(createObjectUrl).not.toHaveBeenCalled();
+  });
+
+  test("keeps higher-priority thumbnails when a lower-priority target reaches the live bound", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    let objectUrlSequence = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `blob:priority-${++objectUrlSequence}`,
+    );
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
+      64,
+    );
+    vi.spyOn(
+      HTMLImageElement.prototype,
+      "naturalHeight",
+      "get",
+    ).mockReturnValue(64);
+    const previousDecode = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: vi.fn(async () => {}),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
+    );
+    try {
+      const base = validNeighborhood();
+      const relatedNodes = Array.from({ length: 13 }, (_, index) => ({
+        ...base.nodes[1]!,
+        braneId: `brane-related-${String(index + 1).padStart(2, "0")}`,
+        sessionId: `session-related-${String(index + 1).padStart(2, "0")}`,
+        turnId: `turn-related-${String(index + 1).padStart(2, "0")}`,
+        sourceEventSequence: 100 + index,
+      }));
+      const neighborhood: SpatialSemanticNeighborhood = {
+        ...base,
+        nodes: [base.nodes[0]!, ...relatedNodes],
+        edges: relatedNodes.map((node, index) => ({
+          sourceBraneId: base.nodes[0]!.braneId,
+          targetBraneId: node.braneId,
+          kind: "semantic_similarity" as const,
+          score: 0.9 - index * 0.01,
+          rank: index + 1,
+        })),
+      };
+      const content = new Blob(["png"], { type: "image/png" });
+      const resolveMessageMedia = vi.fn(
+        async (
+          query: Parameters<
+            AgenticSpatialSurfaceV2["resolveMessageMedia"]
+          >[0],
+        ) =>
+          [1, 2].map((position) => ({
+            versionId: `${query.target.messageBraneId}-version-${position}`,
+            displayName: `image-${position}.png`,
+            mediaType: "image/png",
+            contentSizeBytes: content.size,
+            content,
+          })),
+      );
+      const { container } = await mountNeighborhoodSurface(
+        neighborhood,
+        "brane-current",
+        undefined,
+        resolveMessageMedia,
+      );
+
+      await vi.waitFor(() =>
+        expect(resolveMessageMedia).toHaveBeenCalledTimes(12),
+      );
+      await flushMicrotasks();
+      expect(
+        container.querySelector(
+          '[data-spatial-brane-id="brane-related-01"] .spatial-reader-semantic-card__thumbnail',
+        ),
+      ).not.toBeNull();
+      expect(
+        container.querySelector(
+          '[data-spatial-brane-id="brane-related-13"] .spatial-reader-semantic-card__thumbnail',
+        ),
+      ).toBeNull();
+    } finally {
+      if (previousDecode === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(
+          HTMLImageElement.prototype,
+          "decode",
+          previousDecode,
+        );
+      }
+    }
+  });
+
+  test.each([
+    ["an oversized edge", 8_193, 1],
+    ["an oversized pixel area", 8_192, 4_097],
+  ])("rejects source media with %s", async (_case, width, height) => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const raster = installSpatialRasterPipeline(
+      "rejected-source",
+      { width, height },
+      { width: 1, height: 1 },
+    );
+    const media = sizedRasterMedia("rejected-version");
+    const { container } = await mountNeighborhoodSurface(
+      validNeighborhood(),
+      "brane-current",
+      undefined,
+      async () => [media],
+    );
+
+    await vi.waitFor(() =>
+      expect(raster.revokeObjectUrl).toHaveBeenCalledWith(
+        "blob:rejected-source-source-1",
+      ),
+    );
+    expect(raster.toBlob).not.toHaveBeenCalled();
+    expect(
+      container.querySelector(".spatial-reader-semantic-card__thumbnail"),
+    ).toBeNull();
+  });
+
+  test("admits the exact intrinsic bounds and downscales the display bitmap to 512 pixels", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const raster = installSpatialRasterPipeline(
+      "bounded-source",
+      { width: 8_192, height: 4_096 },
+      { width: 512, height: 256 },
+    );
+    const media = sizedRasterMedia("bounded-version");
+    const { container } = await mountNeighborhoodSurface(
+      validNeighborhood(),
+      "brane-current",
+      undefined,
+      async () => [media],
+    );
+
+    await vi.waitFor(() =>
+      expect(
+        container.querySelector<HTMLImageElement>(
+          ".spatial-reader-semantic-card__thumbnail",
+        )?.src,
+      ).toBe("blob:bounded-source-thumbnail-1"),
+    );
+    expect(raster.encodedSizes).toEqual([[512, 256]]);
+    expect(raster.revokeObjectUrl).toHaveBeenCalledWith(
+      "blob:bounded-source-source-1",
+    );
+  });
+
+  test("releases the source URL when native image decode reaches its deadline", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const createObjectUrl = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:decode-timeout");
+    const revokeObjectUrl = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const previousDecode = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: vi.fn(() => new Promise<void>(() => {})),
+    });
+    try {
+      await mountNeighborhoodSurface(
+        validNeighborhood(),
+        "brane-current",
+        undefined,
+        async () => [sizedRasterMedia("timeout-version")],
+      );
+      await flushMicrotasks();
+      expect(createObjectUrl).toHaveBeenCalledOnce();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushMicrotasks();
+
+      expect(revokeObjectUrl).toHaveBeenCalledWith("blob:decode-timeout");
+    } finally {
+      if (previousDecode === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(
+          HTMLImageElement.prototype,
+          "decode",
+          previousDecode,
+        );
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  test("aborts pending native image decode and releases its source URL on invalidation", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:decode-abort");
+    const revokeObjectUrl = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const previousDecode = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: vi.fn(() => new Promise<void>(() => {})),
+    });
+    let requestSignal: AbortSignal | undefined;
+    try {
+      const { setFreshness } = await mountNeighborhoodSurface(
+        validNeighborhood(),
+        "brane-current",
+        undefined,
+        async (query) => {
+          requestSignal = query.signal;
+          return [sizedRasterMedia("abort-version")];
+        },
+      );
+      await flushMicrotasks();
+
+      setFreshness("degraded");
+
+      await vi.waitFor(() =>
+        expect(revokeObjectUrl).toHaveBeenCalledWith("blob:decode-abort"),
+      );
+      expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      if (previousDecode === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(
+          HTMLImageElement.prototype,
+          "decode",
+          previousDecode,
+        );
+      }
+    }
+  });
+
+  test("caps aggregate encoded media at 48 MiB and revokes an evicted thumbnail URL", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const raster = installSpatialRasterPipeline(
+      "aggregate",
+      { width: 64, height: 64 },
+      { width: 64, height: 64 },
+    );
+    const initialTargets = Array.from(
+      { length: 7 },
+      (_, index) => `bounded-${index + 1}`,
+    );
+    const resolveMessageMedia = vi.fn(
+      async (
+        query: Parameters<AgenticSpatialSurfaceV2["resolveMessageMedia"]>[0],
+      ) => [
+        sizedRasterMedia(
+          `version-${query.target.messageBraneId}`,
+          8 * 1024 * 1024,
+        ),
+      ],
+    );
+    const mounted = await mountNeighborhoodSurface(
+      neighborhoodWithRelatedTargets(initialTargets),
+      "brane-current",
+      undefined,
+      resolveMessageMedia,
+    );
+
+    await vi.waitFor(() =>
+      expect(resolveMessageMedia).toHaveBeenCalledTimes(6),
+    );
+    await flushMicrotasks();
+    expect(resolveMessageMedia).toHaveBeenCalledTimes(6);
+    expect(resolveMessageMedia.mock.calls[5]?.[0].maxContentBytes).toBe(
+      8 * 1024 * 1024,
+    );
+    const admittedThumbnailUrls = raster.createdUrls.filter((url) =>
+      url.includes("-thumbnail-"),
+    );
+    expect(admittedThumbnailUrls).toHaveLength(6);
+    expect(
+      raster.revokeObjectUrl.mock.calls.some((call: unknown[]) =>
+        admittedThumbnailUrls.includes(String(call[0])),
+      ),
+    ).toBe(false);
+
+    mounted.setNeighborhood(
+      neighborhoodWithRelatedTargets(["new-priority", ...initialTargets]),
+    );
+
+    await vi.waitFor(() =>
+      expect(resolveMessageMedia).toHaveBeenCalledTimes(7),
+    );
+    expect(resolveMessageMedia.mock.calls[6]?.[0].target.messageBraneId).toBe(
+      "brane-new-priority",
+    );
+    expect(
+      raster.revokeObjectUrl.mock.calls.some((call: unknown[]) =>
+        admittedThumbnailUrls.includes(String(call[0])),
+      ),
+    ).toBe(true);
+  });
+
+  test("revokes thumbnail URLs on exact projection replacement and view disposal", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const raster = installSpatialRasterPipeline(
+      "lifecycle",
+      { width: 64, height: 64 },
+      { width: 64, height: 64 },
+    );
+    const resolveMessageMedia = vi.fn(async () => [
+      sizedRasterMedia("lifecycle-version"),
+    ]);
+    const mounted = await mountNeighborhoodSurface(
+      validNeighborhood(),
+      "brane-current",
+      undefined,
+      resolveMessageMedia,
+    );
+    await vi.waitFor(() =>
+      expect(
+        mounted.container.querySelector<HTMLImageElement>(
+          ".spatial-reader-semantic-card__thumbnail",
+        )?.src,
+      ).toBe("blob:lifecycle-thumbnail-1"),
+    );
+
+    mounted.setNeighborhood({
+      ...validNeighborhood(),
+      sourceWatermark: 43,
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        mounted.container.querySelector<HTMLImageElement>(
+          ".spatial-reader-semantic-card__thumbnail",
+        )?.src,
+      ).toBe("blob:lifecycle-thumbnail-2"),
+    );
+    expect(raster.revokeObjectUrl).toHaveBeenCalledWith(
+      "blob:lifecycle-thumbnail-1",
+    );
+
+    await mounted.disposeSpatial();
+
+    expect(raster.revokeObjectUrl).toHaveBeenCalledWith(
+      "blob:lifecycle-thumbnail-2",
+    );
   });
 
   test("leaves ordinary reader actions pointer-transparent in normal motion", async () => {
@@ -1094,14 +1732,14 @@ describe("Spatial semantic surface interaction", () => {
   );
 
   test("does not render semantic targets attributed to another provider plugin", async () => {
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV1> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV1>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
           return { dispose() {} };
         },
       },
@@ -1114,8 +1752,8 @@ describe("Spatial semantic surface interaction", () => {
     const composerRoot = document.createElement("form");
     document.body.append(readerRoot, composerRoot);
     const navigateToTarget = vi.fn(async () => true);
-    const surface: AgenticSpatialSurfaceV1 = {
-      apiVersion: 1,
+    const surface: AgenticSpatialSurfaceV2 = {
+      apiVersion: 2,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -1146,6 +1784,7 @@ describe("Spatial semantic surface interaction", () => {
         edges: [],
       }),
       getSemanticNeighborhoodFreshness: () => "current",
+      resolveMessageMedia: async () => [],
       navigateToTarget,
       subscribe: () => ({ dispose() {} }),
     };
@@ -1456,6 +2095,35 @@ function emptyNeighborhood(): SpatialSemanticNeighborhood {
   };
 }
 
+function neighborhoodWithRelatedTargets(
+  targetIds: readonly string[],
+): SpatialSemanticNeighborhood {
+  const base = validNeighborhood();
+  const focus = base.nodes[0]!;
+  const related = targetIds.map((targetId, index) => ({
+    braneId: `brane-${targetId}`,
+    sessionId: `session-${targetId}`,
+    turnId: `turn-${targetId}`,
+    role: "assistant" as const,
+    title: `Related ${index + 1}`,
+    summary: `Bounded media target ${index + 1}.`,
+    createdAt: "2026-08-23T11:00:00.000Z",
+    sourceEventSequence: 100 + index,
+    isFocus: false,
+  }));
+  return {
+    ...base,
+    nodes: [focus, ...related],
+    edges: related.map((node, index) => ({
+      sourceBraneId: focus.braneId,
+      targetBraneId: node.braneId,
+      kind: "semantic_similarity" as const,
+      score: 0.99 - index * 0.01,
+      rank: index + 1,
+    })),
+  };
+}
+
 async function mountNeighborhoodSurface(
   neighborhood: SpatialSemanticNeighborhood,
   primaryBraneId = "brane-current",
@@ -1465,6 +2133,9 @@ async function mountNeighborhoodSurface(
     composerRoot: HTMLFormElement;
     message: HTMLElement;
   }) => void,
+  resolveMessageMedia: AgenticSpatialSurfaceV2["resolveMessageMedia"] =
+    async () => [],
+  includeCurrentTarget = false,
 ): Promise<{
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
@@ -1472,15 +2143,17 @@ async function mountNeighborhoodSurface(
   composerRoot: HTMLFormElement;
   message: HTMLElement;
   setFreshness(value: SpatialSemanticNeighborhoodFreshness): void;
+  setNeighborhood(value: SpatialSemanticNeighborhood): void;
+  disposeSpatial(): Promise<void>;
 }> {
-  let contribution: ExtensionContribution<AgenticSpatialSurfaceV1> | undefined;
+  let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
   const module = createSpatialModule();
   const runtime = await module.activate({
     moduleId: "ai.branespace.shell.spatial",
     abortSignal: new AbortController().signal,
     extensions: {
       contribute(candidate) {
-        contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV1>;
+        contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
         return { dispose() {} };
       },
     },
@@ -1495,10 +2168,11 @@ async function mountNeighborhoodSurface(
   readerRoot.append(message);
   document.body.append(readerRoot, composerRoot);
   const navigateToTarget = vi.fn(async () => true);
+  let currentNeighborhood = neighborhood;
   let freshness: SpatialSemanticNeighborhoodFreshness = "current";
   let notifyChange: (() => void) | undefined;
-  const surface: AgenticSpatialSurfaceV1 = {
-    apiVersion: 1,
+  const surface: AgenticSpatialSurfaceV2 = {
+    apiVersion: 2,
     viewId: "view-current",
     readerRoot,
     composerRoot,
@@ -1510,11 +2184,22 @@ async function mountNeighborhoodSurface(
         role: "user",
         title: "Current question",
         summary: "Tell me about John von Neumann.",
+        ...(includeCurrentTarget
+          ? {
+              sourceRevision: 1,
+              target: {
+                sessionId: neighborhood.focusSessionId,
+                turnId: neighborhood.focusTurnId ?? "turn-current",
+                messageBraneId: primaryBraneId,
+              },
+            }
+          : {}),
         element: message,
       },
     ],
-    getSemanticNeighborhood: () => neighborhood,
+    getSemanticNeighborhood: () => currentNeighborhood,
     getSemanticNeighborhoodFreshness: () => freshness,
+    resolveMessageMedia,
     navigateToTarget,
     subscribe(listener) {
       notifyChange = listener;
@@ -1546,7 +2231,93 @@ async function mountNeighborhoodSurface(
       freshness = value;
       notifyChange?.();
     },
+    setNeighborhood(value) {
+      currentNeighborhood = value;
+      notifyChange?.();
+    },
+    async disposeSpatial() {
+      await mounted?.dispose();
+    },
   };
+}
+
+function sizedRasterMedia(
+  versionId: string,
+  contentSizeBytes = 3,
+): SpatialSemanticMedia {
+  const content = new Blob(["png"], { type: "image/png" });
+  Object.defineProperty(content, "size", {
+    configurable: true,
+    value: contentSizeBytes,
+  });
+  return {
+    versionId,
+    displayName: `${versionId}.png`,
+    mediaType: content.type,
+    contentSizeBytes,
+    content,
+  };
+}
+
+function installSpatialRasterPipeline(
+  prefix: string,
+  source: { readonly width: number; readonly height: number },
+  thumbnail: { readonly width: number; readonly height: number },
+): {
+  readonly createdUrls: string[];
+  readonly encodedSizes: Array<readonly [number, number]>;
+  readonly revokeObjectUrl: ReturnType<typeof vi.spyOn>;
+  readonly toBlob: ReturnType<typeof vi.spyOn>;
+} {
+  const createdUrls: string[] = [];
+  let sourceSequence = 0;
+  let thumbnailSequence = 0;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((content) => {
+    const url = content instanceof Blob && content.type === "image/webp"
+      ? `blob:${prefix}-thumbnail-${++thumbnailSequence}`
+      : `blob:${prefix}-source-${++sourceSequence}`;
+    createdUrls.push(url);
+    return url;
+  });
+  const revokeObjectUrl = vi
+    .spyOn(URL, "revokeObjectURL")
+    .mockImplementation(() => {});
+  vi.spyOn(
+    HTMLImageElement.prototype,
+    "naturalWidth",
+    "get",
+  ).mockImplementation(function (this: HTMLImageElement) {
+    return this.src.includes(`blob:${prefix}-thumbnail-`)
+      ? thumbnail.width
+      : source.width;
+  });
+  vi.spyOn(
+    HTMLImageElement.prototype,
+    "naturalHeight",
+    "get",
+  ).mockImplementation(function (this: HTMLImageElement) {
+    return this.src.includes(`blob:${prefix}-thumbnail-`)
+      ? thumbnail.height
+      : source.height;
+  });
+  Object.defineProperty(HTMLImageElement.prototype, "decode", {
+    configurable: true,
+    value: vi.fn(async () => {}),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  const encodedSizes: Array<readonly [number, number]> = [];
+  const toBlob = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementation(function (
+      this: HTMLCanvasElement,
+      callback: BlobCallback,
+    ) {
+      encodedSizes.push([this.width, this.height]);
+      callback(new Blob(["thumb"], { type: "image/webp" }));
+    });
+  return { createdUrls, encodedSizes, revokeObjectUrl, toBlob };
 }
 
 async function flushMicrotasks(): Promise<void> {

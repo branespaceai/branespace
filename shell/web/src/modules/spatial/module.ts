@@ -7,12 +7,17 @@ import type {
 import { setUiTooltip } from "../../host/tooltipOverlay";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
+  MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
+  MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
+  MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
-  type AgenticSpatialSurfaceV1,
+  type AgenticSpatialSurfaceV2,
+  type SpatialSemanticMedia,
   type SpatialSemanticItem,
+  type SpatialSemanticNavigationTarget,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
@@ -54,6 +59,12 @@ const MAX_NEIGHBORHOOD_NODES = 40;
 const MAX_NEIGHBORHOOD_EDGES = 24;
 const MAX_DOMAIN_RECORD_NEIGHBORS = 12;
 const DOMAIN_RECORD_QUERY_DEADLINE_MS = 8_500;
+const MAX_SPATIAL_MEDIA_ITEMS = 24;
+const MAX_SPATIAL_MEDIA_BYTES = 48 * 1024 * 1024;
+const MAX_SPATIAL_MEDIA_EDGE_PX = 8_192;
+const MAX_SPATIAL_MEDIA_PIXELS = 33_554_432;
+const MAX_SPATIAL_THUMBNAIL_EDGE_PX = 512;
+const SPATIAL_MEDIA_DECODE_DEADLINE_MS = 5_000;
 const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
@@ -70,13 +81,28 @@ interface DomainRecordSpatialTarget {
   readonly typeLabel: string;
 }
 
+interface SpatialMediaTarget {
+  readonly target: SpatialSemanticNavigationTarget;
+  readonly sourceRevision?: number;
+  readonly sourceWatermark?: number;
+}
+
+interface SpatialMediaPreview {
+  readonly versionId: string;
+  readonly displayName: string;
+  readonly mediaType: string;
+  readonly contentSizeBytes: number;
+  readonly url: string;
+  readonly image: HTMLImageElement;
+}
+
 export function createSpatialModule(
   options: SpatialModuleOptions = {},
 ): FrontendContributionModule {
   return {
     apiVersion: 1,
     activate(context): FrontendModuleRuntime {
-      context.extensions.contribute<AgenticSpatialSurfaceV1>({
+      context.extensions.contribute<AgenticSpatialSurfaceV2>({
         id: "ai.branespace.shell.spatial.agentic-surface",
         target: AGENTIC_SPATIAL_EXTENSION_TARGET,
         priority: 100,
@@ -172,6 +198,21 @@ class SpatialFallbackController implements Disposable {
   readonly #relatedDomainRecordButtonById = new Map<string, HTMLButtonElement>();
   readonly #satelliteById = new Map<string, SpatialSemanticNeighborhoodNode>();
   readonly #domainRecordTargetById = new Map<string, DomainRecordSpatialTarget>();
+  readonly #mediaDesiredByKey = new Map<string, SpatialMediaTarget>();
+  readonly #mediaByKey = new Map<string, readonly SpatialMediaPreview[]>();
+  readonly #mediaAdmissionByKey = new Map<
+    string,
+    { readonly items: number; readonly bytes: number }
+  >();
+  readonly #mediaResolvedKeys = new Set<string>();
+  readonly #mediaQueuedKeys = new Set<string>();
+  #mediaQueue: string[] = [];
+  #mediaRequest:
+    | {
+        readonly key: string;
+        readonly controller: AbortController;
+      }
+    | undefined;
   #items: readonly SpatialSemanticItem[] = [];
   #neighborhood: SpatialSemanticNeighborhood | null = null;
   #neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
@@ -205,8 +246,8 @@ class SpatialFallbackController implements Disposable {
 
   constructor(
     readonly container: HTMLElement,
-    readonly surface: AgenticSpatialSurfaceV1,
-    readonly context: ExtensionMountContext<AgenticSpatialSurfaceV1>,
+    readonly surface: AgenticSpatialSurfaceV2,
+    readonly context: ExtensionMountContext<AgenticSpatialSurfaceV2>,
     readonly options: SpatialModuleOptions,
   ) {
     this.#reducedMotion = typeof window === "undefined"
@@ -413,6 +454,13 @@ class SpatialFallbackController implements Disposable {
       this.#onReducedMotionChange,
     );
     this.#abort.abort();
+    this.#mediaRequest?.controller.abort();
+    this.#mediaRequest = undefined;
+    this.#mediaQueue = [];
+    this.#mediaQueuedKeys.clear();
+    this.#mediaDesiredByKey.clear();
+    this.releaseAllMessageMedia();
+    this.#mediaResolvedKeys.clear();
     this.#domainRecordRequest?.abort();
     this.#domainRecordRequest = undefined;
     this.#domainRecordHost?.dispose();
@@ -474,6 +522,7 @@ class SpatialFallbackController implements Disposable {
       this.#hoveredId = undefined;
     }
     this.rebuildSatelliteIndex();
+    this.syncMessageMedia();
     this.rebuildDomainRecordIndex();
     if (
       this.#selectedSatelliteId !== undefined &&
@@ -530,6 +579,270 @@ class SpatialFallbackController implements Disposable {
       if (target !== undefined && !primaryBraneIds.has(target.braneId)) {
         this.#satelliteById.set(target.braneId, target);
       }
+    }
+  }
+
+  /**
+   * Joins only the exact message targets already admitted to this disposable
+   * projection. Agentic retains Core custody; Spatial owns only bounded local
+   * thumbnail URLs and releases them as soon as the target or watermark leaves
+   * the live projection.
+   */
+  private syncMessageMedia(): void {
+    const desired = new Map<string, SpatialMediaTarget>();
+    if (
+      this.#neighborhoodFreshness === "current" &&
+      this.#neighborhood !== null
+    ) {
+      for (const node of this.#satelliteById.values()) {
+        const mediaTarget = {
+          target: {
+            sessionId: node.sessionId,
+            turnId: node.turnId,
+            messageBraneId: node.braneId,
+          },
+          sourceWatermark: this.#neighborhood.sourceWatermark,
+        } satisfies SpatialMediaTarget;
+        desired.set(spatialMediaTargetKey(mediaTarget), mediaTarget);
+      }
+    }
+    // Related reader particles are visible before spatial entry. Prioritize
+    // them, then the newest current-session message particles.
+    for (const item of [...this.#items].reverse()) {
+      if (item.target === undefined) continue;
+      const mediaTarget = {
+        target: item.target,
+        sourceRevision: item.sourceRevision,
+      } satisfies SpatialMediaTarget;
+      desired.set(spatialMediaTargetKey(mediaTarget), mediaTarget);
+    }
+
+    for (const key of this.#mediaDesiredByKey.keys()) {
+      if (desired.has(key)) continue;
+      if (this.#mediaRequest?.key === key) {
+        this.#mediaRequest.controller.abort();
+      }
+      this.releaseMessageMedia(key);
+      this.#mediaResolvedKeys.delete(key);
+      this.#mediaQueuedKeys.delete(key);
+    }
+    this.#mediaQueue = this.#mediaQueue.filter((key) => desired.has(key));
+    this.#mediaDesiredByKey.clear();
+    for (const [key, target] of desired) {
+      this.#mediaDesiredByKey.set(key, target);
+      if (
+        this.#mediaResolvedKeys.has(key) ||
+        this.#mediaQueuedKeys.has(key) ||
+        this.#mediaRequest?.key === key
+      ) {
+        continue;
+      }
+      this.#mediaQueuedKeys.add(key);
+      this.#mediaQueue.push(key);
+    }
+    this.pumpMessageMedia();
+  }
+
+  private pumpMessageMedia(): void {
+    if (this.#disposed || this.#mediaRequest !== undefined) return;
+    while (this.#mediaQueue.length > 0) {
+      const queued = this.#mediaQueue[0]!;
+      if (
+        this.#mediaDesiredByKey.has(queued) &&
+        !this.#mediaResolvedKeys.has(queued)
+      ) {
+        break;
+      }
+      this.#mediaQueue.shift();
+      this.#mediaQueuedKeys.delete(queued);
+    }
+    const nextQueuedKey = this.#mediaQueue[0];
+    if (nextQueuedKey === undefined) return;
+    let admittedItemCount = Array.from(this.#mediaAdmissionByKey.values()).reduce(
+      (total, admission) => total + admission.items,
+      0,
+    );
+    let admittedBytes = Array.from(this.#mediaAdmissionByKey.values()).reduce(
+      (total, admission) => total + admission.bytes,
+      0,
+    );
+    let remainingItems = MAX_SPATIAL_MEDIA_ITEMS - admittedItemCount;
+    let remainingBytes = MAX_SPATIAL_MEDIA_BYTES - admittedBytes;
+    if (
+      remainingItems <= 0 ||
+      remainingBytes <= 0
+    ) {
+      const desiredPriority = [...this.#mediaDesiredByKey.keys()];
+      const nextPriority = desiredPriority.indexOf(nextQueuedKey);
+      const evictedKey = [...desiredPriority].reverse().find(
+        (candidate) => {
+          const admission = this.#mediaAdmissionByKey.get(candidate);
+          return (
+            desiredPriority.indexOf(candidate) > nextPriority &&
+            admission !== undefined &&
+            (admission.items > 0 || admission.bytes > 0)
+          );
+        },
+      );
+      if (evictedKey === undefined) {
+        // The queued target ranks below every admitted target. Mark this exact
+        // projection resolved-without-media rather than evicting a higher
+        // priority thumbnail or repeatedly requeueing the same target.
+        this.#mediaQueue.shift();
+        this.#mediaQueuedKeys.delete(nextQueuedKey);
+        this.#mediaResolvedKeys.add(nextQueuedKey);
+        this.pumpMessageMedia();
+        return;
+      }
+      const evicted = this.#mediaAdmissionByKey.get(evictedKey)!;
+      // Preserve the evicted target's resolved marker so it cannot immediately
+      // queue itself again and starve the higher-priority target.
+      this.releaseMessageMedia(evictedKey);
+      admittedItemCount -= evicted.items;
+      admittedBytes -= evicted.bytes;
+      remainingItems = MAX_SPATIAL_MEDIA_ITEMS - admittedItemCount;
+      remainingBytes = MAX_SPATIAL_MEDIA_BYTES - admittedBytes;
+      this.rebuildCards();
+      this.syncRendererProjection();
+      this.scheduleLayout();
+    }
+    if (remainingItems <= 0 || remainingBytes <= 0) return;
+    const requestItemLimit = Math.min(
+      remainingItems,
+      MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
+    );
+    const requestByteLimit = Math.min(
+      remainingBytes,
+      MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
+    );
+
+    let key: string | undefined;
+    let mediaTarget: SpatialMediaTarget | undefined;
+    while (this.#mediaQueue.length > 0 && mediaTarget === undefined) {
+      const candidate = this.#mediaQueue.shift();
+      if (candidate === undefined) break;
+      this.#mediaQueuedKeys.delete(candidate);
+      const desired = this.#mediaDesiredByKey.get(candidate);
+      if (desired === undefined || this.#mediaResolvedKeys.has(candidate)) {
+        continue;
+      }
+      key = candidate;
+      mediaTarget = desired;
+    }
+    if (key === undefined || mediaTarget === undefined) return;
+
+    const controller = new AbortController();
+    this.#mediaRequest = { key, controller };
+    void this.surface.resolveMessageMedia({
+      target: mediaTarget.target,
+      ...(mediaTarget.sourceRevision === undefined
+        ? {}
+        : { sourceRevision: mediaTarget.sourceRevision }),
+      ...(mediaTarget.sourceWatermark === undefined
+        ? {}
+        : { sourceWatermark: mediaTarget.sourceWatermark }),
+      maxContentBytes: requestByteLimit,
+      maxItems: requestItemLimit,
+      signal: controller.signal,
+    }).then(async (media) => {
+      const current = this.#mediaDesiredByKey.get(key);
+      if (
+        this.#disposed ||
+        controller.signal.aborted ||
+        current === undefined ||
+        spatialMediaTargetKey(current) !== key
+      ) {
+        return;
+      }
+      const exact = validateResolvedSpatialMedia(
+        media,
+        requestItemLimit,
+        requestByteLimit,
+      );
+      this.releaseMessageMedia(key);
+      this.#mediaAdmissionByKey.set(key, {
+        items: exact.length,
+        bytes: exact.reduce((total, item) => total + item.contentSizeBytes, 0),
+      });
+      const previews = (
+        await Promise.all(
+          exact.map((item) => createSpatialMediaPreview(item, controller.signal)),
+        )
+      ).filter((item): item is SpatialMediaPreview => item !== undefined);
+      if (
+        this.#disposed ||
+        controller.signal.aborted ||
+        !this.#mediaDesiredByKey.has(key)
+      ) {
+        for (const preview of previews) revokeSpatialMediaUrl(preview.url);
+        this.releaseMessageMedia(key);
+        return;
+      }
+      this.#mediaByKey.set(key, previews);
+      this.#mediaResolvedKeys.add(key);
+      this.rebuildCards();
+      this.syncRendererProjection();
+      this.scheduleLayout();
+    }).catch(() => {
+      if (!controller.signal.aborted && this.#mediaDesiredByKey.has(key)) {
+        // One bounded attempt per exact live projection. A failed thumbnail is
+        // a presentation fallback, never a reason to retry content reads.
+        if (!this.#mediaByKey.has(key)) this.#mediaByKey.set(key, []);
+        this.#mediaResolvedKeys.add(key);
+      } else {
+        this.releaseMessageMedia(key);
+      }
+    }).finally(() => {
+      if (this.#mediaRequest?.key === key) this.#mediaRequest = undefined;
+      this.pumpMessageMedia();
+    });
+  }
+
+  private mediaForItem(item: SpatialSemanticItem): readonly SpatialMediaPreview[] {
+    if (item.target === undefined) return [];
+    return this.#mediaByKey.get(
+      spatialMediaTargetKey({
+        target: item.target,
+        sourceRevision: item.sourceRevision,
+      }),
+    ) ?? [];
+  }
+
+  private mediaForSatellite(
+    node: SpatialSemanticNeighborhoodNode,
+  ): readonly SpatialMediaPreview[] {
+    if (
+      this.#neighborhood === null ||
+      this.#neighborhoodFreshness !== "current"
+    ) {
+      return [];
+    }
+    return this.#mediaByKey.get(
+      spatialMediaTargetKey({
+        target: {
+          sessionId: node.sessionId,
+          turnId: node.turnId,
+          messageBraneId: node.braneId,
+        },
+        sourceWatermark: this.#neighborhood.sourceWatermark,
+      }),
+    ) ?? [];
+  }
+
+  private releaseMessageMedia(key: string): void {
+    const previews = this.#mediaByKey.get(key);
+    this.#mediaAdmissionByKey.delete(key);
+    if (previews === undefined) return;
+    this.#mediaByKey.delete(key);
+    for (const preview of previews) revokeSpatialMediaUrl(preview.url);
+  }
+
+  private releaseAllMessageMedia(): void {
+    for (const key of new Set([
+      ...this.#mediaByKey.keys(),
+      ...this.#mediaAdmissionByKey.keys(),
+    ])) {
+      this.releaseMessageMedia(key);
     }
   }
 
@@ -730,12 +1043,21 @@ class SpatialFallbackController implements Disposable {
       );
       card.classList.toggle("spatial-card--neutral", item.role === "neutral");
       card.dataset.spatialItemId = item.id;
-      card.setAttribute("aria-label", `${item.title}: ${item.summary}`);
+      const media = this.mediaForItem(item);
+      card.setAttribute(
+        "aria-label",
+        spatialCardAccessibleLabel(item.title, item.summary, media),
+      );
       requireCardPart(card, ".spatial-card__title").textContent = item.title;
       requireCardPart(card, ".spatial-card__ordinal").textContent = String(
         index + 1,
       ).padStart(2, "0");
       requireCardPart(card, ".spatial-card__summary").textContent = item.summary;
+      renderSpatialMediaStrip(
+        requireCardPart(card, ".spatial-card__media"),
+        media,
+        "spatial-card__thumbnail",
+      );
       requireCardPart(card, ".spatial-card__time").textContent =
         formatSpatialTime(item.createdAt);
     });
@@ -900,6 +1222,7 @@ class SpatialFallbackController implements Disposable {
         card.append(
           element("span", "spatial-reader-semantic-card__type"),
           element("strong", "spatial-reader-semantic-card__title"),
+          element("span", "spatial-reader-semantic-card__media"),
           element("span", "spatial-reader-semantic-card__summary"),
           semanticCardDetails(),
         );
@@ -959,6 +1282,12 @@ class SpatialFallbackController implements Disposable {
         card,
         ".spatial-reader-semantic-card__summary",
       ).textContent = node.summary;
+      const media = this.mediaForSatellite(node);
+      renderSpatialMediaStrip(
+        requireElementPart(card, ".spatial-reader-semantic-card__media"),
+        media,
+        "spatial-reader-semantic-card__thumbnail",
+      );
       const provider = semanticProviderLabel(
         this.#neighborhood?.providerPluginId ?? "Core",
       );
@@ -972,7 +1301,11 @@ class SpatialFallbackController implements Disposable {
       setSemanticCardDetail(card, "provider", provider);
       card.setAttribute(
         "aria-label",
-        `Open related session: ${node.title}. ${node.role} message; ` +
+        `${spatialCardAccessibleLabel(
+          `Open related session: ${node.title}`,
+          node.summary,
+          media,
+        )} ${node.role} message; ` +
           `session ${compactSemanticIdentity(node.sessionId)}; ` +
           `provider ${provider}.`,
       );
@@ -1086,6 +1419,7 @@ class SpatialFallbackController implements Disposable {
     );
     card.append(
       header,
+      element("span", "spatial-card__media"),
       element("span", "spatial-card__summary"),
       footer,
     );
@@ -1136,6 +1470,7 @@ class SpatialFallbackController implements Disposable {
     const satellites: SpatialRendererSatellite[] = [];
     if (this.#neighborhoodFreshness === "current") {
       satellites.push(...[...this.#satelliteById.values()].map((node) => ({
+            ...spatialSatelliteMedia(this.mediaForSatellite(node)),
             id: node.braneId,
             type:
               node.role === "user" ? "Related question" : "Related response",
@@ -2182,26 +2517,319 @@ class SpatialFallbackController implements Disposable {
   }
 }
 
-function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV1 {
+function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV2 {
   if (
     value === null ||
     typeof value !== "object" ||
-    (value as Partial<AgenticSpatialSurfaceV1>).apiVersion !== 1 ||
-    typeof (value as Partial<AgenticSpatialSurfaceV1>).viewId !== "string" ||
-    !((value as Partial<AgenticSpatialSurfaceV1>).readerRoot instanceof HTMLElement) ||
-    !((value as Partial<AgenticSpatialSurfaceV1>).composerRoot instanceof HTMLElement) ||
-    typeof (value as Partial<AgenticSpatialSurfaceV1>).getItems !== "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV1>).getSemanticNeighborhood !==
+    (value as Partial<AgenticSpatialSurfaceV2>).apiVersion !== 2 ||
+    typeof (value as Partial<AgenticSpatialSurfaceV2>).viewId !== "string" ||
+    !((value as Partial<AgenticSpatialSurfaceV2>).readerRoot instanceof HTMLElement) ||
+    !((value as Partial<AgenticSpatialSurfaceV2>).composerRoot instanceof HTMLElement) ||
+    typeof (value as Partial<AgenticSpatialSurfaceV2>).getItems !== "function" ||
+    typeof (value as Partial<AgenticSpatialSurfaceV2>).getSemanticNeighborhood !==
       "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV1>)
+    typeof (value as Partial<AgenticSpatialSurfaceV2>)
       .getSemanticNeighborhoodFreshness !== "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV1>).navigateToTarget !==
+    typeof (value as Partial<AgenticSpatialSurfaceV2>).resolveMessageMedia !==
       "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV1>).subscribe !== "function"
+    typeof (value as Partial<AgenticSpatialSurfaceV2>).navigateToTarget !==
+      "function" ||
+    typeof (value as Partial<AgenticSpatialSurfaceV2>).subscribe !== "function"
   ) {
     throw new TypeError("Agentic spatial surface contract is invalid.");
   }
-  return value as AgenticSpatialSurfaceV1;
+  return value as AgenticSpatialSurfaceV2;
+}
+
+function spatialMediaTargetKey(value: SpatialMediaTarget): string {
+  const { target } = value;
+  return [
+    value.sourceWatermark === undefined
+      ? `revision:${value.sourceRevision ?? "missing"}`
+      : `watermark:${value.sourceWatermark}`,
+    target.sessionId,
+    target.turnId,
+    target.messageBraneId,
+  ].join("\0");
+}
+
+function validateResolvedSpatialMedia(
+  value: readonly SpatialSemanticMedia[],
+  maximumItems: number,
+  maximumBytes: number,
+): readonly SpatialSemanticMedia[] {
+  if (!Array.isArray(value) || value.length > maximumItems) {
+    throw new TypeError("Spatial message media collection is invalid.");
+  }
+  const versionIds = new Set<string>();
+  let contentBytes = 0;
+  for (const item of value) {
+    if (
+      item === null ||
+      typeof item !== "object" ||
+      !boundedString(item.versionId, 1, MAX_IDENTITY_LENGTH) ||
+      versionIds.has(item.versionId) ||
+      !boundedString(item.displayName, 1, 512) ||
+      !safeSpatialRasterMediaType(item.mediaType) ||
+      !Number.isSafeInteger(item.contentSizeBytes) ||
+      item.contentSizeBytes <= 0 ||
+      item.contentSizeBytes > MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES ||
+      !(item.content instanceof Blob) ||
+      item.content.size !== item.contentSizeBytes ||
+      item.content.type.toLocaleLowerCase() !== item.mediaType.toLocaleLowerCase()
+    ) {
+      throw new TypeError("Spatial message media item is invalid.");
+    }
+    contentBytes += item.contentSizeBytes;
+    if (contentBytes > maximumBytes) {
+      throw new TypeError("Spatial message media byte bound was exceeded.");
+    }
+    versionIds.add(item.versionId);
+  }
+  return value;
+}
+
+function safeSpatialRasterMediaType(value: unknown): value is string {
+  return typeof value === "string" &&
+    value === value.trim() &&
+    value === value.toLocaleLowerCase() &&
+    !value.includes(";") && [
+    "image/avif",
+    "image/bmp",
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+  ].includes(value);
+}
+
+async function createSpatialMediaPreview(
+  media: SpatialSemanticMedia,
+  signal: AbortSignal,
+): Promise<SpatialMediaPreview | undefined> {
+  let ownedUrl: string | undefined;
+  try {
+    if (signal.aborted) return undefined;
+    ownedUrl = URL.createObjectURL(media.content);
+    let image = await decodeSpatialMediaImage(ownedUrl, signal);
+    const sourceWidth = image.naturalWidth;
+    const sourceHeight = image.naturalHeight;
+    if (
+      sourceWidth <= 0 ||
+      sourceHeight <= 0 ||
+      sourceWidth > MAX_SPATIAL_MEDIA_EDGE_PX ||
+      sourceHeight > MAX_SPATIAL_MEDIA_EDGE_PX ||
+      sourceWidth * sourceHeight > MAX_SPATIAL_MEDIA_PIXELS
+    ) {
+      return undefined;
+    }
+    const thumbnail = await downscaleSpatialMediaImage(image, signal);
+    if (
+      thumbnail === undefined ||
+      thumbnail.size <= 0 ||
+      thumbnail.size > MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES ||
+      signal.aborted
+    ) {
+      return undefined;
+    }
+    revokeSpatialMediaUrl(ownedUrl);
+    ownedUrl = URL.createObjectURL(thumbnail);
+    image = await decodeSpatialMediaImage(ownedUrl, signal);
+    if (
+      image.naturalWidth <= 0 ||
+      image.naturalHeight <= 0 ||
+      image.naturalWidth > MAX_SPATIAL_THUMBNAIL_EDGE_PX ||
+      image.naturalHeight > MAX_SPATIAL_THUMBNAIL_EDGE_PX
+    ) {
+      return undefined;
+    }
+    if (signal.aborted) return undefined;
+    const preview = {
+      versionId: media.versionId,
+      displayName: media.displayName,
+      mediaType: media.mediaType,
+      contentSizeBytes: media.contentSizeBytes,
+      url: ownedUrl,
+      image,
+    } satisfies SpatialMediaPreview;
+    ownedUrl = undefined;
+    return preview;
+  } catch {
+    return undefined;
+  } finally {
+    if (ownedUrl !== undefined) revokeSpatialMediaUrl(ownedUrl);
+  }
+}
+
+async function decodeSpatialMediaImage(
+  url: string,
+  signal: AbortSignal,
+): Promise<HTMLImageElement> {
+  const image = document.createElement("img");
+  image.decoding = "async";
+  let cancelFallback: (() => void) | undefined;
+  let decode: Promise<void>;
+  if (typeof image.decode === "function") {
+    image.src = url;
+    decode = image.decode();
+  } else {
+    decode = new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        image.removeEventListener("load", onLoad);
+        image.removeEventListener("error", onError);
+      };
+      const onLoad = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(new TypeError("Spatial thumbnail image is invalid."));
+      };
+      cancelFallback = () => {
+        cleanup();
+        reject(new DOMException("Spatial image decode cancelled.", "AbortError"));
+      };
+      image.addEventListener("load", onLoad, { once: true });
+      image.addEventListener("error", onError, { once: true });
+    });
+    image.src = url;
+  }
+  try {
+    await promiseWithAbort(decode, signal);
+  } catch (error) {
+    image.removeAttribute("src");
+    cancelFallback?.();
+    // Native `HTMLImageElement.decode()` has no cancellation API and may
+    // remain pending after its source is cleared. Observe a later rejection
+    // without awaiting it so the deadline/abort fence can release the owned
+    // object URL immediately.
+    void decode.catch(() => {});
+    throw error;
+  }
+  return image;
+}
+
+async function downscaleSpatialMediaImage(
+  image: HTMLImageElement,
+  signal: AbortSignal,
+): Promise<Blob | undefined> {
+  if (signal.aborted) return undefined;
+  const scale = Math.min(
+    1,
+    MAX_SPATIAL_THUMBNAIL_EDGE_PX / image.naturalWidth,
+    MAX_SPATIAL_THUMBNAIL_EDGE_PX / image.naturalHeight,
+  );
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  let context: CanvasRenderingContext2D | null = null;
+  try {
+    context = canvas.getContext("2d");
+  } catch {
+    return undefined;
+  }
+  if (context === null) return undefined;
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const thumbnail = await new Promise<Blob | undefined>((resolve, reject) => {
+    try {
+      canvas.toBlob(
+        (blob) => resolve(blob ?? undefined),
+        "image/webp",
+        0.82,
+      );
+    } catch (error) {
+      reject(error);
+    }
+  });
+  return signal.aborted ? undefined : thumbnail;
+}
+
+async function promiseWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let deadline = 0;
+    const finish = (operation: () => void) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(deadline);
+      signal.removeEventListener("abort", onAbort);
+      operation();
+    };
+    const onAbort = () =>
+      finish(() => reject(new DOMException("Aborted", "AbortError")));
+    deadline = window.setTimeout(
+      () =>
+        finish(() =>
+          reject(
+            new DOMException(
+              "Spatial media decode timed out.",
+              "TimeoutError",
+            ),
+          ),
+        ),
+      SPATIAL_MEDIA_DECODE_DEADLINE_MS,
+    );
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => finish(() => resolve(value)),
+      (error: unknown) => finish(() => reject(error)),
+    );
+  });
+}
+
+function renderSpatialMediaStrip(
+  container: HTMLElement,
+  media: readonly SpatialMediaPreview[],
+  imageClassName: string,
+): void {
+  container.replaceChildren();
+  for (const item of media) {
+    const image = document.createElement("img");
+    image.className = imageClassName;
+    image.src = item.url;
+    image.alt = "";
+    image.draggable = false;
+    image.setAttribute("aria-hidden", "true");
+    container.append(image);
+  }
+}
+
+function spatialCardAccessibleLabel(
+  title: string,
+  summary: string,
+  media: readonly SpatialMediaPreview[],
+): string {
+  const mediaLabel = media.length === 0
+    ? ""
+    : ` Includes ${media.length === 1 ? "image" : `${media.length} images`}: ${
+      media.map((item) => item.displayName).join(", ")
+    }.`;
+  return `${title}: ${summary}.${mediaLabel}`;
+}
+
+function spatialSatelliteMedia(
+  media: readonly SpatialMediaPreview[],
+): Pick<SpatialRendererSatellite, "thumbnail" | "thumbnailIdentity"> {
+  const preview = media[0];
+  return preview === undefined
+    ? {}
+    : {
+        thumbnail: preview.image,
+        thumbnailIdentity: preview.versionId,
+      };
+}
+
+function revokeSpatialMediaUrl(url: string): void {
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // A disposable thumbnail URL may already have been released by teardown.
+  }
 }
 
 function domainRecordTargetIdentity(
@@ -2231,6 +2859,13 @@ function validateItems(value: readonly SpatialSemanticItem[]): readonly SpatialS
       !boundedString(item.summary, 0, MAX_SUMMARY_LENGTH) ||
       (item.createdAt !== undefined &&
         !boundedString(item.createdAt, 1, MAX_IDENTITY_LENGTH)) ||
+      (item.sourceRevision !== undefined &&
+        (!Number.isSafeInteger(item.sourceRevision) ||
+          item.sourceRevision <= 0)) ||
+      (item.target !== undefined &&
+        (!validSpatialNavigationTarget(item.target) ||
+          item.braneId !== item.target.messageBraneId ||
+          item.sourceRevision === undefined)) ||
       !(item.element instanceof HTMLElement)
     ) {
       throw new TypeError("Spatial semantic item is invalid.");
@@ -2238,6 +2873,18 @@ function validateItems(value: readonly SpatialSemanticItem[]): readonly SpatialS
     ids.add(item.id);
     return item;
   });
+}
+
+function validSpatialNavigationTarget(
+  value: SpatialSemanticNavigationTarget,
+): boolean {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    boundedString(value.sessionId, 1, MAX_IDENTITY_LENGTH) &&
+    boundedString(value.turnId, 1, MAX_IDENTITY_LENGTH) &&
+    boundedString(value.messageBraneId, 1, MAX_IDENTITY_LENGTH)
+  );
 }
 
 function validateNeighborhood(
