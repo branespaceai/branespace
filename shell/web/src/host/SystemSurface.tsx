@@ -39,8 +39,10 @@ import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
+import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import { RegistryManager } from "./RegistryManager";
 import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
+import { SystemDomainRecordAuthoritiesPanel } from "./SystemDomainRecordAuthoritiesPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { SystemOverviewPanel } from "./SystemOverviewPanel";
 import { SystemPluginSettingsPanel } from "./SystemPluginSettingsPanel";
@@ -57,6 +59,7 @@ export type SystemSection =
   | "registries"
   | "plugins"
   | "connections"
+  | "data-authority"
   | "settings"
   | "profiles";
 
@@ -80,6 +83,7 @@ const SYSTEM_SECTIONS: readonly {
   { id: "registries", label: "Registries" },
   { id: "plugins", label: "Plugins" },
   { id: "connections", label: "Connections" },
+  { id: "data-authority", label: "Data Authority" },
   { id: "profiles", label: "Profiles" },
   { id: "settings", label: "Settings" },
 ];
@@ -93,6 +97,7 @@ interface SystemSurfaceProps {
   agenticHost?: AgenticHostOperations;
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
+  domainRecordAuthorities?: DomainRecordAuthorityOperations;
   sectionRequest?: SystemSectionRequest;
   coreConfigurationRevision?: number;
   onClose?: () => void;
@@ -609,6 +614,22 @@ export function SystemSurface(props: SystemSurfaceProps) {
           catalogError={settingsCatalogError()}
           catalogLoading={systemLoading()}
           refreshRevision={props.coreConfigurationRevision ?? 0}
+        />
+      </SystemPanel>
+
+      <SystemPanel
+        id="data-authority"
+        active={section() === "data-authority"}
+      >
+        <SystemDomainRecordAuthoritiesPanel
+          authorityAvailable={props.domainRecordAuthorities !== undefined}
+          operations={props.domainRecordAuthorities}
+          refreshRevision={props.coreConfigurationRevision ?? 0}
+          onOpenConnections={() => setSection("connections")}
+          onOpenModuleSettings={(pluginId) => {
+            setSelectedPluginId(pluginId);
+            setSection("settings");
+          }}
         />
       </SystemPanel>
 

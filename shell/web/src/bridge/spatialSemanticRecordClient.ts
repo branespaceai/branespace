@@ -15,6 +15,7 @@ const MAX_ID_LENGTH = 255;
 const MAX_LABEL_LENGTH = 160;
 const MAX_SUMMARY_LENGTH = 512;
 const ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
+const SHA256 = /^sha256:[0-9a-f]{64}$/;
 
 export function createSpatialSemanticRecordOperations(
   client: TrustedRouteClient,
@@ -155,10 +156,8 @@ function parseNeighborhood(
       Number.MAX_SAFE_INTEGER,
       "Conversation watermark",
     ),
-    domainRecordCorpusWatermark: integer(
+    domainRecordCorpusWatermark: digest(
       record.domain_record_corpus_watermark,
-      0,
-      Number.MAX_SAFE_INTEGER,
       "Domain record corpus watermark",
     ),
     providerId: identifier(record.provider_id, "Semantic record provider"),
@@ -354,6 +353,13 @@ function integer(
     throw new TypeError(`${label} is invalid.`);
   }
   return value as number;
+}
+
+function digest(value: unknown, label: string): string {
+  if (typeof value !== "string" || !SHA256.test(value)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
 }
 
 function timestamp(value: unknown, label: string): string {

@@ -43,6 +43,9 @@ from branespace.surfaces.http.features.computer_executions.routes import (
 from branespace.surfaces.http.features.connections.routes import (
     router as connections_router,
 )
+from branespace.surfaces.http.features.domain_record_authorities.routes import (
+    domain_record_authority_router,
+)
 from branespace.surfaces.http.features.domain_records.routes import (
     router as domain_records_router,
 )
@@ -152,6 +155,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(sequential_agent_run_composition_presets_router)
     app.include_router(connections_router)
     app.include_router(computer_executions_router)
+    app.include_router(domain_record_authority_router)
     app.include_router(domain_records_router)
     app.include_router(events_router)
     app.include_router(memory_aware_agent_runs_router)
@@ -197,6 +201,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/connections",
         "/api/v1/connection-defaults",
         "/api/v1/domain-records",
+        "/api/v1/domain-record-authorities",
         "/api/v1/domain-record-types",
         "/api/v1/model-provider-options",
         "/api/v1/model-embedding-target-presets",
@@ -243,10 +248,12 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         "/api/v1/agent-runs/memory-aware/"
     ):
         return "Memory-aware agent run endpoint is unavailable."
-    if path == "/api/v1/domain-record-types" or path.startswith(
-        "/api/v1/domain-records/"
-    ):
+    if path == "/api/v1/domain-record-types" or path.startswith("/api/v1/domain-records/"):
         return "Domain-record endpoint is unavailable."
+    if path == "/api/v1/domain-record-authorities" or path.startswith(
+        "/api/v1/domain-record-authorities/"
+    ):
+        return "Domain-record authority endpoint is unavailable."
     if path == "/api/v1/agent-runs" or path.startswith("/api/v1/agent-runs/"):
         return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
@@ -279,9 +286,7 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Plugin registry source endpoint is unavailable."
     if path == "/api/v1/plugins/runtime" or path.startswith("/api/v1/plugins/runtime/"):
         return "Plugin runtime inspection endpoint is unavailable."
-    if path == "/api/v1/plugin-view-types" or path.startswith(
-        "/api/v1/plugin-view-assets/"
-    ):
+    if path == "/api/v1/plugin-view-types" or path.startswith("/api/v1/plugin-view-assets/"):
         return "Plugin view endpoint is unavailable."
     if path == "/api/v1/plugins" or path.startswith("/api/v1/plugins/"):
         return "Plugin management endpoint is unavailable."

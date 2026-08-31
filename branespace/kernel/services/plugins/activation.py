@@ -11,6 +11,9 @@ from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_reference_manifest_value,
     required_capability_contract_requirement_manifest_value,
 )
+from branespace.kernel.domain.extensions.domain_record_authorities import (
+    domain_record_authority_manifest_value,
+)
 from branespace.kernel.domain.extensions.domain_records import (
     MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
     MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES,
@@ -342,6 +345,10 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
             domain_record_declaration_manifest_value(declaration)
             for declaration in manifest.domain_record_types
         ]
+    if manifest.domain_record_authority is not None:
+        payload["domain_record_authority"] = domain_record_authority_manifest_value(
+            manifest.domain_record_authority
+        )
     if manifest.domain_record_presentations:
         payload["domain_record_presentations"] = [
             domain_record_presentation_manifest_value(declaration)

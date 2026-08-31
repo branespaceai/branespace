@@ -19,7 +19,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ class ScopedPermissionGrantService:
         *,
         grants: ScopedPermissionGrantStore,
         events: EventAppender,
-        transactions: TransactionManager,
+        transactions: ScopedTransactionManager,
     ) -> None:
         self._grants = grants
         self._events = events
@@ -85,6 +88,34 @@ class ScopedPermissionGrantService:
         )
         return self.grant_many(requests=(request,), actor_id=actor_id)[0]
 
+    def grant_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass | str,
+        authority_scope_schema_id: str,
+        authority_scope: Mapping[str, Any],
+        authority_scope_digest: str,
+        actor_id: str | None,
+    ) -> ScopedPermissionGrantRecord:
+        request = ScopedPermissionGrantRequest(
+            grant=ScopedPermissionGrant(
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
+                risk_class=risk_class,
+                authority_scope_schema_id=authority_scope_schema_id,
+                authority_scope_digest=authority_scope_digest,
+            ),
+            authority_scope=authority_scope,
+        )
+        return self.grant_many_in_current_transaction(
+            scope=scope,
+            requests=(request,),
+            actor_id=actor_id,
+        )[0]
+
     def grant_many(
         self,
         *,
@@ -95,29 +126,40 @@ class ScopedPermissionGrantService:
 
         if not isinstance(requests, Sequence) or not requests:
             raise ScopedPermissionValidationError("grant requests must not be empty.")
-        normalized = tuple(requests)
-        if not all(isinstance(request, ScopedPermissionGrantRequest) for request in normalized):
-            raise ScopedPermissionValidationError("grant requests are invalid.")
-        identities = tuple(
-            (
-                request.grant.caller_plugin_id,
-                request.grant.capability_name,
-                request.grant.risk_class,
-                request.grant.authority_scope_schema_id,
-                request.grant.authority_scope_digest,
+        normalized = _validated_grant_requests(requests=requests, actor_id=actor_id)
+        with self._transactions.transaction() as scope:
+            return self._grant_many_validated_in_current_transaction(
+                scope=scope,
+                requests=normalized,
+                actor_id=actor_id,
             )
-            for request in normalized
-        )
-        if len(set(identities)) != len(identities):
-            raise ScopedPermissionValidationError("grant requests contain duplicates.")
-        if actor_id is not None:
-            require_non_empty("actor_id", actor_id)
 
-        with self._transactions.transaction():
-            return tuple(
-                self._grant_in_current_transaction(request=request, actor_id=actor_id)
-                for request in normalized
-            )
+    def grant_many_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        requests: Sequence[ScopedPermissionGrantRequest],
+        actor_id: str | None,
+    ) -> tuple[ScopedPermissionGrantRecord, ...]:
+        normalized = _validated_grant_requests(requests=requests, actor_id=actor_id)
+        return self._grant_many_validated_in_current_transaction(
+            scope=scope,
+            requests=normalized,
+            actor_id=actor_id,
+        )
+
+    def _grant_many_validated_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        requests: tuple[ScopedPermissionGrantRequest, ...],
+        actor_id: str | None,
+    ) -> tuple[ScopedPermissionGrantRecord, ...]:
+        self._transactions.require_active(scope)
+        return tuple(
+            self._grant_in_current_transaction(request=request, actor_id=actor_id)
+            for request in requests
+        )
 
     def _grant_in_current_transaction(
         self,
@@ -177,46 +219,113 @@ class ScopedPermissionGrantService:
         if actor_id is not None:
             require_non_empty("actor_id", actor_id)
 
-        with self._transactions.transaction():
-            existing = self._grants.get(
-                caller_plugin_id=grant.caller_plugin_id,
-                capability_name=grant.capability_name,
-                risk_class=grant.risk_class,
-                authority_scope_schema_id=grant.authority_scope_schema_id,
-                authority_scope_digest=grant.authority_scope_digest,
-            )
-            if existing is None:
-                return ScopedPermissionRevokeResult(
-                    record=None,
-                    grant_found=False,
-                    already_revoked=True,
-                )
-            if existing.status is ScopedPermissionGrantStatus.REVOKED:
-                return ScopedPermissionRevokeResult(
-                    record=existing,
-                    grant_found=True,
-                    already_revoked=True,
-                )
-
-            record = self._grants.revoke(
-                caller_plugin_id=grant.caller_plugin_id,
-                capability_name=grant.capability_name,
-                risk_class=grant.risk_class,
-                authority_scope_schema_id=grant.authority_scope_schema_id,
-                authority_scope_digest=grant.authority_scope_digest,
-                revoked_by=actor_id,
-            )
-            self._events.append(
-                event_type=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+        with self._transactions.transaction() as scope:
+            return self._revoke_validated_in_current_transaction(
+                scope=scope,
+                grant=grant,
                 actor_id=actor_id,
-                source=SCOPED_PERMISSION_EVENT_SOURCE,
-                payload=_event_payload(record),
             )
+
+    def revoke_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass | str,
+        authority_scope_schema_id: str,
+        authority_scope_digest: str,
+        actor_id: str | None,
+    ) -> ScopedPermissionRevokeResult:
+        grant = ScopedPermissionGrant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            authority_scope_schema_id=authority_scope_schema_id,
+            authority_scope_digest=authority_scope_digest,
+        )
+        if actor_id is not None:
+            require_non_empty("actor_id", actor_id)
+        return self._revoke_validated_in_current_transaction(
+            scope=scope,
+            grant=grant,
+            actor_id=actor_id,
+        )
+
+    def _revoke_validated_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        grant: ScopedPermissionGrant,
+        actor_id: str | None,
+    ) -> ScopedPermissionRevokeResult:
+        self._transactions.require_active(scope)
+        existing = self._grants.get(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+        )
+        if existing is None:
             return ScopedPermissionRevokeResult(
-                record=record,
-                grant_found=True,
-                already_revoked=False,
+                record=None,
+                grant_found=False,
+                already_revoked=True,
             )
+        if existing.status is ScopedPermissionGrantStatus.REVOKED:
+            return ScopedPermissionRevokeResult(
+                record=existing,
+                grant_found=True,
+                already_revoked=True,
+            )
+
+        record = self._grants.revoke(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+            revoked_by=actor_id,
+        )
+        self._events.append(
+            event_type=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+            actor_id=actor_id,
+            source=SCOPED_PERMISSION_EVENT_SOURCE,
+            payload=_event_payload(record),
+        )
+        return ScopedPermissionRevokeResult(
+            record=record,
+            grant_found=True,
+            already_revoked=False,
+        )
+
+
+def _validated_grant_requests(
+    *,
+    requests: Sequence[ScopedPermissionGrantRequest],
+    actor_id: str | None,
+) -> tuple[ScopedPermissionGrantRequest, ...]:
+    if not isinstance(requests, Sequence) or not requests:
+        raise ScopedPermissionValidationError("grant requests must not be empty.")
+    normalized = tuple(requests)
+    if not all(isinstance(request, ScopedPermissionGrantRequest) for request in normalized):
+        raise ScopedPermissionValidationError("grant requests are invalid.")
+    identities = tuple(
+        (
+            request.grant.caller_plugin_id,
+            request.grant.capability_name,
+            request.grant.risk_class,
+            request.grant.authority_scope_schema_id,
+            request.grant.authority_scope_digest,
+        )
+        for request in normalized
+    )
+    if len(set(identities)) != len(identities):
+        raise ScopedPermissionValidationError("grant requests contain duplicates.")
+    if actor_id is not None:
+        require_non_empty("actor_id", actor_id)
+    return normalized
 
 
 def _event_payload(record: ScopedPermissionGrantRecord) -> Mapping[str, Any]:

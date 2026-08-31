@@ -57,7 +57,7 @@ class SpatialSemanticRecordNeighborhoodResult:
     focus_session_id: str
     focus_turn_id: str | None
     conversation_watermark: int
-    domain_record_corpus_watermark: int
+    domain_record_corpus_watermark: str
     provider: SpatialSemanticRecordNeighborhoodProvider
     truncated: bool
     records: tuple[SpatialSemanticRecord, ...]

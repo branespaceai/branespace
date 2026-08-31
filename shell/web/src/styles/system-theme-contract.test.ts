@@ -6,11 +6,20 @@ import { describe, expect, test } from "vitest";
 const CORE = css("system-core.css");
 const PLUGINS = css("system-plugins.css");
 const PROFILES = css("system-profiles.css");
+const DATA_AUTHORITIES = css("system-domain-authorities.css");
 const PRODUCT_SHELL = css("product-shell.css");
 const THEMES = css("themes.css");
 const UI_PRIMITIVES = css("ui-primitives.css");
+const VITE_CONFIG = source("vite.config.ts");
+const PRODUCTION_SERVER = source("server.mjs");
 
 describe("System settings semantic theme contract", () => {
+  test("keeps bundled fonts compatible with the strict production Shell CSP", () => {
+    expect(VITE_CONFIG).toMatch(/build:\s*\{[\s\S]*assetsInlineLimit:\s*0/);
+    expect(PRODUCTION_SERVER).toContain("font-src 'self'");
+    expect(PRODUCTION_SERVER).not.toContain("font-src 'self' data:");
+  });
+
   test("keeps the shared portaled tooltip readable above every theme", () => {
     const tooltip = ruleBody(UI_PRIMITIVES, ".ui-tooltip");
     const dark = ruleBody(THEMES, '[data-theme="dark"]');
@@ -127,10 +136,33 @@ describe("System settings semantic theme contract", () => {
     expect(scroll).toContain("background: var(--system-panel)");
     expect(table).toContain("color: var(--system-text)");
   });
+
+  test("uses semantic status pairs for data-authority consent and blockers", () => {
+    const disclosures = ruleBody(
+      DATA_AUTHORITIES,
+      ".domain-authority-disclosures li",
+    );
+    const blockers = ruleBody(DATA_AUTHORITIES, ".domain-authority-blockers");
+    const current = ruleBody(
+      DATA_AUTHORITIES,
+      ".domain-authority-card__current,\n.domain-authority-mode__selected",
+    );
+
+    expect(disclosures).toContain("var(--shell-warn-bg)");
+    expect(disclosures).toContain("var(--system-amber)");
+    expect(blockers).toContain("color: var(--system-amber)");
+    expect(blockers).toContain("background: var(--shell-warn-bg)");
+    expect(current).toContain("color: var(--system-green)");
+    expect(current).toContain("background: var(--shell-pass-bg)");
+  });
 });
 
 function css(name: string): string {
   return readFileSync(resolve(process.cwd(), `src/styles/${name}`), "utf8");
+}
+
+function source(name: string): string {
+  return readFileSync(resolve(process.cwd(), name), "utf8");
 }
 
 function ruleBody(source: string, selector: string): string {

@@ -54,6 +54,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [fixedPluginViewHost(), solid()],
+    build: {
+      // Production CSP admits local font files, not data-URL font payloads.
+      assetsInlineLimit: 0,
+    },
     server: {
       host: "127.0.0.1",
       port: 5173,

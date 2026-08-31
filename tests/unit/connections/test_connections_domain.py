@@ -225,6 +225,45 @@ class ConnectionDomainTests(unittest.TestCase):
                 origin=ConnectionOrigin(surface="cli", authority="trusted_local_command"),
             )
 
+    def test_connection_settings_reject_credentials_embedded_in_urls(self) -> None:
+        for endpoint_url in (
+            "https://fixture-user:embedded-value@example.invalid/api",
+            "https://example.invalid/api?access_token=embedded-value",
+            "https://example.invalid/api?key=embedded-value",
+            "https://example.invalid/api?X-Amz-Signature=embedded-value",
+            "https://example.invalid/api#token=embedded-value",
+        ):
+            with (
+                self.subTest(endpoint_url=endpoint_url),
+                self.assertRaises(ConnectionValidationError),
+            ):
+                connection_created_payload(
+                    connection_id="conn_0123456789abcdef0123456789abcdef",
+                    display_name="Remote service",
+                    connection_type_id="example.remote.connection",
+                    declaring_plugin_id="example.remote",
+                    connection_type_digest="sha256:" + "a" * 64,
+                    settings={"endpoint_url": endpoint_url},
+                    secret_refs={"authority_credential": "os:example.remote"},
+                    origin=ConnectionOrigin(surface="cli", authority="trusted_local_command"),
+                )
+
+        payload = connection_created_payload(
+            connection_id="conn_0123456789abcdef0123456789abcdef",
+            display_name="Remote service",
+            connection_type_id="example.remote.connection",
+            declaring_plugin_id="example.remote",
+            connection_type_digest="sha256:" + "a" * 64,
+            settings={"endpoint_url": "https://example.invalid/api?region=eu&limit=10"},
+            secret_refs={"authority_credential": "os:example.remote"},
+            origin=ConnectionOrigin(surface="cli", authority="trusted_local_command"),
+        )
+
+        self.assertEqual(
+            payload["settings"]["endpoint_url"],
+            "https://example.invalid/api?region=eu&limit=10",
+        )
+
     def test_lifecycle_payloads_round_trip(self) -> None:
         origin = ConnectionOrigin(surface="cli", authority="trusted_local_command")
 

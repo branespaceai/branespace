@@ -54,9 +54,11 @@ class DomainRecordMutationResult:
 
 @dataclass(frozen=True, slots=True)
 class DomainRecordSemanticSnapshot:
-    corpus_revision: int
+    corpus_revision: int | None
     latest_event_sequence: int
     rows: tuple[DomainRecordSemanticRow, ...]
+    corpus_watermark: str | None = None
+    truncated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,3 +76,4 @@ class DomainRecordSemanticRow:
     created_event_sequence: int
     changed_event_sequence: int
     changed_at: str
+    authority_coordinate_digest: str | None = None

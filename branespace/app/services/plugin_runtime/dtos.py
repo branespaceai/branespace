@@ -410,6 +410,11 @@ class PluginRuntimeLoadResult:
         repr=False,
         compare=False,
     )
+    _domain_record_external_authorities: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
 
     @property
     def agent_run_sequential_worker_facets(self) -> tuple[Any, ...]:
@@ -431,6 +436,10 @@ class PluginRuntimeLoadResult:
     @property
     def agent_tool_provider_option_resolvers(self) -> tuple[Any, ...]:
         return self._agent_tool_provider_option_resolvers
+
+    @property
+    def domain_record_external_authorities(self) -> tuple[Any, ...]:
+        return self._domain_record_external_authorities
 
 
 @dataclass(frozen=True)

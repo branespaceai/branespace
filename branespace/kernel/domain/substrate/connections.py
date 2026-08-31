@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Mapping
@@ -8,6 +9,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any
 
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.events import (
     EventValidationError,
     require_non_empty,
@@ -171,6 +173,31 @@ class ConnectionDefaultRecord:
         )
         object.__setattr__(self, "connection_id", validate_connection_id(self.connection_id))
         object.__setattr__(self, "set_at", _required_text("set_at", self.set_at))
+
+
+def connection_binding_digest(record: ConnectionRecord) -> str:
+    """Commit one exact usable connection binding without exposing its inputs."""
+
+    if type(record) is not ConnectionRecord:
+        raise ConnectionValidationError("record must be a ConnectionRecord.")
+    payload = {
+        "protocol": "branespace.connection_binding_digest.v1",
+        "connection_id": record.connection_id,
+        "connection_type_id": record.connection_type_id,
+        "declaring_plugin_id": record.declaring_plugin_id,
+        "connection_type_digest": record.connection_type_digest,
+        "status": record.status.value,
+        "settings": record.settings,
+        "secret_ref_bindings": {
+            name: record.secret_refs[name] for name in sorted(record.secret_refs)
+        },
+        "updated_at": record.updated_at,
+    }
+    try:
+        encoded = canonical_json_bytes(payload)
+    except Exception as exc:
+        raise ConnectionValidationError("connection binding digest could not be encoded.") from exc
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
 def validate_connection_id(value: Any) -> str:

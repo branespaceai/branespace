@@ -13,7 +13,10 @@ from branespace.kernel.ports.plugin_settings import (
     PluginSettingsSchemaCurrentReader,
     PluginSettingsStore,
 )
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 
 class PluginSettingsRevisionConflictError(RuntimeError):
@@ -34,7 +37,7 @@ class PluginSettingsService:
         *,
         settings: PluginSettingsStore,
         events: EventAppender,
-        transactions: TransactionManager,
+        transactions: ScopedTransactionManager,
     ) -> None:
         self._settings = settings
         self._events = events
@@ -57,46 +60,69 @@ class PluginSettingsService:
     ) -> PluginSettingsSnapshot:
         normalized_expected_revision = validate_plugin_settings_revision(expected_revision)
 
-        with self._transactions.transaction():
-            if current_schema_artifact() != schema_artifact:
-                raise PluginSettingsSchemaDriftError("plugin settings schema is no longer current.")
-            current = self._settings.get(plugin_id=schema_artifact.plugin_id)
-            current_revision = None if current is None else current.revision
-            if current_revision != normalized_expected_revision:
-                raise PluginSettingsRevisionConflictError(
-                    "plugin settings revision is no longer current."
-                )
-
-            event = self._events.append(
-                event_type=PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-                actor_id=actor_id,
-                source=PLUGIN_SETTINGS_EVENT_SOURCE,
-                payload={
-                    "plugin_id": schema_artifact.plugin_id,
-                    "plugin_version": schema_artifact.plugin_version,
-                    "manifest_digest": schema_artifact.manifest_digest,
-                    "previous_revision": current_revision,
-                    "settings": document.settings,
-                },
-            )
-            self._settings.upsert(
-                plugin_id=schema_artifact.plugin_id,
-                plugin_version=schema_artifact.plugin_version,
-                manifest_digest=schema_artifact.manifest_digest,
-                revision=event.id,
-                settings=document.settings,
-            )
-            persisted = self._settings.get(plugin_id=schema_artifact.plugin_id)
-            if persisted is None or not _snapshot_matches_replacement(
-                persisted,
+        with self._transactions.transaction() as scope:
+            return self.replace_in_current_transaction(
+                scope=scope,
                 schema_artifact=schema_artifact,
-                revision=event.id,
                 document=document,
-            ):
-                raise PluginSettingsPersistenceError(
-                    "plugin settings projection could not be verified."
-                )
-            return persisted
+                expected_revision=normalized_expected_revision,
+                actor_id=actor_id,
+                current_schema_artifact=current_schema_artifact,
+            )
+
+    def replace_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        schema_artifact: PluginSettingsSchemaArtifact,
+        document: ValidatedPluginSettingsDocument,
+        expected_revision: str | None,
+        actor_id: str | None,
+        current_schema_artifact: PluginSettingsSchemaCurrentReader,
+    ) -> PluginSettingsSnapshot:
+        """Replace settings inside this service's exact active transaction."""
+
+        normalized_expected_revision = validate_plugin_settings_revision(expected_revision)
+        self._transactions.require_active(scope)
+        if current_schema_artifact() != schema_artifact:
+            raise PluginSettingsSchemaDriftError("plugin settings schema is no longer current.")
+        current = self._settings.get(plugin_id=schema_artifact.plugin_id)
+        current_revision = None if current is None else current.revision
+        if current_revision != normalized_expected_revision:
+            raise PluginSettingsRevisionConflictError(
+                "plugin settings revision is no longer current."
+            )
+
+        event = self._events.append(
+            event_type=PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
+            actor_id=actor_id,
+            source=PLUGIN_SETTINGS_EVENT_SOURCE,
+            payload={
+                "plugin_id": schema_artifact.plugin_id,
+                "plugin_version": schema_artifact.plugin_version,
+                "manifest_digest": schema_artifact.manifest_digest,
+                "previous_revision": current_revision,
+                "settings": document.settings,
+            },
+        )
+        self._settings.upsert(
+            plugin_id=schema_artifact.plugin_id,
+            plugin_version=schema_artifact.plugin_version,
+            manifest_digest=schema_artifact.manifest_digest,
+            revision=event.id,
+            settings=document.settings,
+        )
+        persisted = self._settings.get(plugin_id=schema_artifact.plugin_id)
+        if persisted is None or not _snapshot_matches_replacement(
+            persisted,
+            schema_artifact=schema_artifact,
+            revision=event.id,
+            document=document,
+        ):
+            raise PluginSettingsPersistenceError(
+                "plugin settings projection could not be verified."
+            )
+        return persisted
 
 
 def _snapshot_matches_replacement(

@@ -1,0 +1,430 @@
+{
+  "id": "ai.branespace.core.domain_records",
+  "name": "Core Domain Record Contracts",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "domain.records.external_authority.v1",
+        "capability_name": "domain.records.external_authority",
+        "semantic_profile": {
+          "profile_id": "domain.records.external_authority.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# domain.records.external_authority.semantics.v1\n\n- Effect: one exact selected same-plugin provider reads or mutates one externally authoritative domain-record dataset; required risk is high.\n- Ownership: the provider system is the sole canonical record store for the selected release. Core retains no durable local record mirror, canonical cursor, lifecycle projection, or fallback to local mode. Core may retain only bounded process-local opaque cursor custody so raw provider cursor data never reaches a client.\n- Selection: Core binds and immediately revalidates the exact activated plugin release, manifest, runtime artifact, settings revision, authority declaration, complete record-declaration set, provider, contract claim, connection type, current connection binding, and domain.records.external_authority_scope.v1 grant before every dispatch. Request data cannot select or widen them.\n- Context: the operation-scoped provider context exposes only immutable selected authority and declaration coordinates plus resolution of the manifest-bound current connection and its declared secrets by requirement name. It grants no provider override, arbitrary connection, vault, local record store, event or brane writer, generic capability invoker, or Core-supplied HTTP client.\n- Operations: query, read, semantic_snapshot, create, replace, tombstone, and inspect_action are the complete closed v1 set. Query requests one through fifty records; semantic_snapshot requests at most 257 active records; cursors are bounded opaque provider data and never client authority.\n- Coordinates: each record-type operation carries the exact record_type_id and declaration_digest selected by Core. Records preserve that declaration coordinate, canonical RFC 4122 stable and version-brane UUIDs, positive JSON-safe revisions and sequences no greater than 9007199254740991, canonical content digest, lifecycle state, and UTC timestamps.\n- Documents: create and replace carry one schema-valid canonical JSON object string of at most 65536 UTF-8 bytes. Returned active records carry the same bounded canonical form; Core validates the declared record schema, references, display, and semantic selectors before release.\n- Mutation: create, replace, and tombstone carry one host-issued action UUID and exact request digest. Replace and tombstone also carry the exact record UUID and positive expected revision. The provider transaction atomically reserves the action, checks expected revision and references, advances immutable record state and corpus revision, and records the bounded result.\n- Replay: the same action and digest returns only the proven prior result with replayed=true; a changed digest is an idempotency conflict and changes nothing. Core never automatically retries a mutation whose effect may have occurred.\n- Inspection: inspect_action is read-only and identifies only the exact action and request digest. Missing or pending inspection returns no stored-result detail; completed or failed inspection returns the exact closed mutation result.\n- Response: provider_trace identifies the exact provider, declaring plugin, and public request and response schema ids. Result states are sanitized and closed; positive corpus revision is honest provider evidence, not a cross-authority clock.\n- Bounds: responses contain at most 50 query records or 257 semantic records and at most 4 MiB of canonical record data. Truncation is explicit; only a truncated query carries a bounded cursor.\n- Failure: pre-dispatch drift or denial fails closed. Read-only failures are sanitized unavailable. Timeout, cancellation, exception, connection loss, or malformed output after mutation dispatch is outcome_unknown at the host and is never converted into a provider success or failure.\n- Egress: record documents may leave the local node only for the exact user-owned-remote egress class and sealed connection. Secrets, connection interiors, provider diagnostics, statements, URLs, headers, and private response bodies never appear in public payloads, errors, logs, traces, or evidence."
+        },
+        "request_schema": {
+          "schema_id": "domain.records.external_authority.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "query",
+                  "read",
+                  "semantic_snapshot",
+                  "create",
+                  "replace",
+                  "tombstone",
+                  "inspect_action"
+                ]
+              },
+              "record_type_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "declaration_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 257
+              },
+              "cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "unpadded": true
+              },
+              "record_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "action_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "request_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "expected_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "document_json": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 65536,
+                "unpadded": true
+              }
+            },
+            "required": [
+              "schema_version",
+              "operation"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "domain.records.external_authority.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "query",
+                  "read",
+                  "semantic_snapshot",
+                  "create",
+                  "replace",
+                  "tombstone",
+                  "inspect_action"
+                ]
+              },
+              "corpus_revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "domain.records.external_authority.request.v1"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "domain.records.external_authority.response.v1"
+                  }
+                },
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
+                "additionalProperties": false
+              },
+              "record_type_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "declaration_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "records": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "record_type_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "declaration_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71,
+                      "unpadded": true
+                    },
+                    "record_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "version_brane_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "content_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71,
+                      "unpadded": true
+                    },
+                    "lifecycle_state": {
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "tombstoned"
+                      ]
+                    },
+                    "created_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "unpadded": true
+                    },
+                    "changed_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "changed_at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "unpadded": true
+                    },
+                    "document_json": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 65536,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "record_type_id",
+                    "declaration_digest",
+                    "record_id",
+                    "revision",
+                    "version_brane_id",
+                    "content_digest",
+                    "lifecycle_state",
+                    "created_sequence",
+                    "created_at",
+                    "changed_sequence",
+                    "changed_at"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 257
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "unpadded": true
+              },
+              "found": {
+                "type": "boolean"
+              },
+              "record": {
+                "type": "object",
+                "properties": {
+                  "record_type_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "declaration_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "record_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "version_brane_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "content_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "lifecycle_state": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "tombstoned"
+                    ]
+                  },
+                  "created_sequence": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "changed_sequence": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "changed_at": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "document_json": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 65536,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "record_type_id",
+                  "declaration_digest",
+                  "record_id",
+                  "revision",
+                  "version_brane_id",
+                  "content_digest",
+                  "lifecycle_state",
+                  "created_sequence",
+                  "created_at",
+                  "changed_sequence",
+                  "changed_at"
+                ],
+                "additionalProperties": false
+              },
+              "action_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "request_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "result_state": {
+                "type": "string",
+                "enum": [
+                  "created",
+                  "updated",
+                  "tombstoned",
+                  "not_found",
+                  "revision_conflict",
+                  "already_tombstoned",
+                  "idempotency_conflict"
+                ]
+              },
+              "replayed": {
+                "type": "boolean"
+              },
+              "inspection_state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "pending",
+                  "completed",
+                  "failed"
+                ]
+              },
+              "original_operation": {
+                "type": "string",
+                "enum": [
+                  "create",
+                  "replace",
+                  "tombstone"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "operation",
+              "corpus_revision",
+              "provider_trace"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

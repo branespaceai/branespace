@@ -35,6 +35,7 @@ import { createSpatialSemanticRecordOperations } from "./spatialSemanticRecordCl
 import { createPluginViewOperations } from "./pluginViewClient";
 import { createDefaultConnectionCredentialOperations } from "./defaultConnectionCredentialClient";
 import { createConnectionOperations } from "./connectionClient";
+import { createDomainRecordAuthorityOperations } from "./domainRecordAuthorityClient";
 import {
   signWebShellPresenterProof,
   type UnsignedWebShellPresenterProof,
@@ -45,6 +46,7 @@ import type { OnboardingOperations } from "../contracts/onboarding";
 import type { MemoryManagerOperations } from "../contracts/memoryManager";
 import type { DefaultConnectionCredentialOperations } from "../contracts/defaultConnectionCredential";
 import type { ConnectionOperations } from "../contracts/connections";
+import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type { DomainRecordOperations } from "../contracts/domainRecords";
 import type { SpatialSemanticRecordOperations } from "../contracts/spatial";
 import type { PluginViewOperations } from "../contracts/pluginViews";
@@ -74,7 +76,8 @@ export interface TrustedCommandOperations
     PluginViewOperations,
     MemoryManagerOperations,
     DefaultConnectionCredentialOperations,
-    ConnectionOperations {}
+    ConnectionOperations,
+    DomainRecordAuthorityOperations {}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -372,6 +375,7 @@ export function createTrustedShellSession(
     ...createMemoryManagerOperations(routeClient),
     ...createDefaultConnectionCredentialOperations(routeClient),
     ...createConnectionOperations(routeClient),
+    ...createDomainRecordAuthorityOperations(routeClient),
     ...createDomainRecordOperations(routeClient),
     ...createSpatialSemanticRecordOperations(routeClient),
     ...createPluginViewOperations(routeClient),

@@ -62,7 +62,7 @@ class SpatialSemanticRecordNeighborhoodProjection:
     focus_session_id: str
     focus_turn_id: str | None
     conversation_watermark: int
-    domain_record_corpus_watermark: int
+    domain_record_corpus_watermark: str
     provider_id: str
     provider_plugin_id: str
     provider_capability_name: str

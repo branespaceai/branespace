@@ -24,14 +24,15 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 
-from .computer_facets import (
-    ComputerExecutionHandlerRegistration,
-    ComputerProviderRuntimeFacet,
-)
 from .agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
 )
+from .computer_facets import (
+    ComputerExecutionHandlerRegistration,
+    ComputerProviderRuntimeFacet,
+)
+from .domain_record_facets import DomainRecordExternalAuthorityDescriptor
 from .dtos import (
     ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
@@ -70,9 +71,8 @@ class PluginRuntimeLoadingResult:
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
     agent_tool_authorities: tuple[AgentToolProviderAuthorityDescriptor, ...] = ()
-    agent_tool_provider_option_resolvers: tuple[
-        AgentToolProviderOptionsResolverReference, ...
-    ] = ()
+    domain_record_external_authorities: tuple[DomainRecordExternalAuthorityDescriptor, ...] = ()
+    agent_tool_provider_option_resolvers: tuple[AgentToolProviderOptionsResolverReference, ...] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
     model_provider_account_catalog_resolvers: tuple[
         ModelProviderAccountCatalogResolverReference, ...
@@ -213,6 +213,7 @@ def runtime_inspection_from_loading_result(
                 plugin_result,
                 provider_contract_sidecars=(),
                 _agent_run_sequential_worker_facets=(),
+                _domain_record_external_authorities=(),
             )
             for plugin_result in result.plugin_results
         ),

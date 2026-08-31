@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote_plus, urlsplit
 
 SECRET_KEYS = frozenset(
     {
@@ -54,6 +55,17 @@ SECRET_REF_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 SECRET_CONNECTION_ID_PATTERN = re.compile(r"^conn_[0-9a-f]{32}$")
 SECRET_REQUIREMENT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 RAW_SECRET_SCALAR_PATTERN = re.compile(r"^(?:sk[-_]|ghp_|xoxb-)[A-Za-z0-9._-]+$")
+SECRET_URL_QUERY_KEYS = frozenset(
+    {
+        "auth",
+        "jwt",
+        "key",
+        "sas",
+        "sig",
+        "signature",
+        "signed",
+    }
+)
 SECRET_EVENT_SOURCE = "kernel.secrets"
 SECRET_STORED_EVENT_TYPE = "kernel.secret.stored"
 SECRET_UPDATED_EVENT_TYPE = "kernel.secret.updated"
@@ -259,6 +271,8 @@ def validate_no_raw_secret_values(value: Any) -> None:
     if isinstance(value, str):
         if is_raw_secret_shaped_scalar(value):
             raise SecretValueValidationError("value must not look like raw secret material.")
+        if is_secret_bearing_url(value):
+            raise SecretValueValidationError("URL values must not embed credential material.")
         return
 
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
@@ -584,6 +598,36 @@ def reject_raw_secret_scalar(label: str, value: str) -> None:
 
 def is_raw_secret_shaped_scalar(value: str) -> bool:
     return RAW_SECRET_SCALAR_PATTERN.fullmatch(value) is not None
+
+
+def is_secret_bearing_url(value: str) -> bool:
+    if type(value) is not str or "://" not in value:
+        return False
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    if not parsed.scheme or not parsed.netloc:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return True
+    return _url_component_contains_secret_key(parsed.query) or _url_component_contains_secret_key(
+        parsed.fragment
+    )
+
+
+def _url_component_contains_secret_key(value: str) -> bool:
+    for field in value.split("&"):
+        if not field:
+            continue
+        key = unquote_plus(field.partition("=")[0])
+        normalized = normalize_secret_key(key)
+        if is_secret_key(key) or any(
+            normalized == suffix or normalized.endswith(f"_{suffix}")
+            for suffix in SECRET_URL_QUERY_KEYS
+        ):
+            return True
+    return False
 
 
 def validate_secret_material(value: Any) -> str:

@@ -1,6 +1,9 @@
 from branespace.app.services.plugin_runtime.commands import (
     record_plugin_runtime_observation,
 )
+from branespace.app.services.plugin_runtime.domain_record_facets import (
+    DomainRecordExternalAuthorityDescriptor,
+)
 from branespace.app.services.plugin_runtime.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
@@ -118,6 +121,7 @@ __all__ = [
     "AgentRunModelRequirementDescriptor",
     "AgentRunMemoryAwareRuntimeRequirementDescriptor",
     "AgentRunSequentialWorkerRuntimeFacet",
+    "DomainRecordExternalAuthorityDescriptor",
     "MemoryActiveGenerationPinResolverReference",
     "ModelEmbeddingProviderAuthorityDescriptor",
     "ModelInferenceDownstreamProviderRequirementDescriptor",

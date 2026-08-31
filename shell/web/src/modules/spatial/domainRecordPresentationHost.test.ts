@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ApiClientError } from "../../bridge/apiClient";
-import type {
-  DomainRecord,
-  DomainRecordMutationResult,
-  DomainRecordOperations,
-  DomainRecordType,
-  DomainRecordTypeCatalog,
+import {
+  DomainRecordMutationOutcomeUnknownError,
+  type DomainRecord,
+  type DomainRecordMutationResult,
+  type DomainRecordOperations,
+  type DomainRecordType,
+  type DomainRecordTypeCatalog,
 } from "../../contracts/domainRecords";
 import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 
@@ -84,6 +85,29 @@ describe("host-owned domain-record presentations", () => {
     });
     await waitFor(() => dialog?.textContent?.includes("Record details") === true);
     expect(dialog?.textContent).toContain("Record details");
+    host.dispose();
+  });
+
+  test("keeps trusted one-shot recovery uncertainty out of the presentation result", async () => {
+    const operations = operationsFixture({
+      createDomainRecord: vi.fn().mockRejectedValue(
+        new DomainRecordMutationOutcomeUnknownError(),
+      ),
+    });
+    const { host } = mountedHost(operations);
+    const outcome = host.presentCreate(reference());
+    await waitFor(() =>
+      document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open === true
+    );
+    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    input(dialog, "label").value = "Uncertain";
+    select(dialog, "status").value = "open";
+    submit(dialog);
+
+    await expect(outcome).resolves.toBe("outcome_unknown");
+    expect(operations.createDomainRecord).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("request_digest");
+    expect(document.body.textContent).not.toContain("authority_scope_digest");
     host.dispose();
   });
 

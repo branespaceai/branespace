@@ -6,6 +6,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from branespace.app.services.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
@@ -18,7 +19,10 @@ from branespace.app.services.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
+)
 from branespace.app.services.plugin_runtime.dtos import ActivatedPluginManifestDigest
 from branespace.app.services.spatial_semantic_record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodQuery,
@@ -47,6 +51,7 @@ from branespace.kernel.domain.substrate.message_content import (
 _PLUGIN_ID = "example.neutral_records"
 _PROVIDER_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
 _RECORD_TYPE_ID = "example.neutral_record.v1"
+_CORPUS_WATERMARK = "sha256:" + "3" * 64
 _PROVIDER_IDENTITY = ActivatedPluginManifestDigest(
     plugin_id=_PROVIDER_PLUGIN_ID,
     manifest_digest="sha256:" + "1" * 64,
@@ -59,6 +64,50 @@ _RUNTIME = replace(
 
 
 class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
+    def test_default_reader_uses_the_authority_aware_snapshot_service(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            focus = _focus_snapshot(home)
+            declaration = _activated_declaration()
+            record_snapshot = _record_snapshot(declaration)
+            vault = SimpleNamespace()
+            mounted_runtime = mount_plugin_runtime(
+                home=home,
+                loading_result=_RUNTIME,
+                source_roots=(),
+            )
+            with patch(
+                "branespace.app.services.spatial_semantic_record_neighborhoods.queries."
+                "read_domain_record_semantic_authority_snapshot",
+                return_value=record_snapshot,
+            ) as reader:
+                service = SpatialSemanticRecordNeighborhoodService(
+                    app_home=home,
+                    plugin_source_roots=(),
+                    runtime_loading_result=mounted_runtime,
+                    secret_vault=vault,
+                    focus_snapshot_reader=lambda **_: focus,
+                    activated_record_catalog_reader=lambda **_: (declaration,),
+                    provider_preflight_inspector=_preflight,
+                    provider_invoker=_provider([]),
+                    provider_runtime_route_sealer=lambda **kwargs: kwargs["runtime_snapshot"],
+                    provider_runtime_route_revalidator=lambda **_: None,
+                    provider_durable_lifecycle_inspector=lambda **_: _PROVIDER_IDENTITY,
+                )
+
+                result = service.query(
+                    SpatialSemanticRecordNeighborhoodQuery(
+                        focus_session_id=_id(1),
+                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    )
+                )
+
+        self.assertEqual(result.state, "ready")
+        self.assertEqual(reader.call_count, 3)
+        for call in reader.call_args_list:
+            self.assertIs(call.kwargs["mounted_runtime"], mounted_runtime)
+            self.assertIs(call.kwargs["vault"], vault)
+
     def test_returns_only_typed_current_record_projection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -83,7 +132,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
 
         self.assertEqual(result.state, "ready")
         self.assertEqual(result.conversation_watermark, 12)
-        self.assertEqual(result.domain_record_corpus_watermark, 3)
+        self.assertEqual(result.domain_record_corpus_watermark, _CORPUS_WATERMARK)
         self.assertEqual(
             result.records[0].record_type_id,
             _RECORD_TYPE_ID,
@@ -275,6 +324,7 @@ def _record_snapshot(
     return DomainRecordSemanticSnapshot(
         corpus_revision=3,
         latest_event_sequence=22,
+        corpus_watermark=_CORPUS_WATERMARK,
         rows=(
             DomainRecordSemanticRow(
                 declaring_plugin_id=_PLUGIN_ID,

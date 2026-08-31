@@ -523,6 +523,55 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                     ),
                 ),
             ),
+            (
+                "branespace.plugin_api.contracts.domain_records.external_authority_v1",
+                (
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCOPE_SCHEMA_ID",
+                    "DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS",
+                    "DomainRecordExternalAuthorityContractValidationError",
+                    "DomainRecordExternalAuthorityRequest",
+                    "DomainRecordExternalAuthorityResponse",
+                    "validate_domain_record_external_authority_request_payload",
+                    "validate_domain_record_external_authority_response_for_request",
+                ),
+                (
+                    (
+                        "branespace.kernel.domain.domain_records.external_authority",
+                        (
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID",
+                            "DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCOPE_SCHEMA_ID",
+                            "DomainRecordExternalAuthorityContractValidationError",
+                            "DomainRecordExternalAuthorityRequest",
+                            "DomainRecordExternalAuthorityResponse",
+                            "validate_domain_record_external_authority_request_payload",
+                            "validate_domain_record_external_authority_response_for_request",
+                        ),
+                    ),
+                ),
+            ),
+            (
+                "branespace.plugin_api.runtime.domain_records.external_authority_v1",
+                ("DomainRecordExternalAuthorityProviderContext",),
+                (
+                    (
+                        "branespace.kernel.domain.domain_records."
+                        "external_authority_provider_context",
+                        ("DomainRecordExternalAuthorityProviderContext",),
+                    ),
+                ),
+            ),
         )
         identity_count = 0
         for leaf_name, expected_exports, expected_owner_imports in leaf_specs:
@@ -575,18 +624,20 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                         )
                         identity_count += 1
 
-        self.assertEqual(identity_count, 109)
+        self.assertEqual(identity_count, 123)
 
         intermediate_packages = (
             "branespace.plugin_api",
             "branespace.plugin_api.contracts",
             "branespace.plugin_api.contracts.computer",
+            "branespace.plugin_api.contracts.domain_records",
             "branespace.plugin_api.contracts.models",
             "branespace.plugin_api.contracts.tools",
             "branespace.plugin_api.runtime",
             "branespace.plugin_api.runtime.computer",
+            "branespace.plugin_api.runtime.domain_records",
         )
-        self.assertEqual(len(intermediate_packages), 7)
+        self.assertEqual(len(intermediate_packages), 9)
         for package_name in intermediate_packages:
             with self.subTest(intermediate_package=package_name):
                 self.assertEqual(importlib.import_module(package_name).__all__, ())

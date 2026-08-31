@@ -107,7 +107,7 @@ function projection() {
     focus_session_id: "session-1",
     focus_turn_id: "turn-1" as string | null,
     conversation_watermark: 4,
-    domain_record_corpus_watermark: 8,
+    domain_record_corpus_watermark: `sha256:${"8".repeat(64)}`,
     provider_id: "ai.example.semantic.default",
     provider_plugin_id: "ai.example.semantic",
     provider_capability_name: "spatial.semantic_record_neighborhood.rank",

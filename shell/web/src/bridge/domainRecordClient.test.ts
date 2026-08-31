@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
+import { DomainRecordMutationOutcomeUnknownError } from "../contracts/domainRecords";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 import { createDomainRecordOperations } from "./domainRecordClient";
 
@@ -9,6 +10,8 @@ const RECORD_TYPE_ID = "example.record.v1";
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const DECLARATION_DIGEST =
   "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REQUEST_DIGEST = `sha256:${"c".repeat(64)}`;
+const AUTHORITY_SCOPE_DIGEST = `sha256:${"d".repeat(64)}`;
 
 describe("trusted domain-record bridge", () => {
   test("parses one cross-validated activated catalog with four inert operations", async () => {
@@ -128,7 +131,7 @@ describe("trusted domain-record bridge", () => {
           opaque: { preserved: true },
         },
       },
-      acceptedStatuses: [200, 201, 202, 404, 409],
+      acceptedStatuses: [200, 201, 202, 404, 409, 503],
     });
     expect(post.mock.calls[3]?.[1].body).toMatchObject({ record_id: RECORD_ID });
     expect(post.mock.calls[4]?.[1].body).toMatchObject({ record_id: RECORD_ID });
@@ -250,6 +253,176 @@ describe("trusted domain-record bridge", () => {
     await expect(invalid.listDomainRecordTypes()).rejects.toThrow(
       "unavailable reference target",
     );
+  });
+
+  test("inspects one exact Core-issued recovery custody without redispatching the mutation", async () => {
+    const post = vi
+      .fn<TrustedRouteClient["post"]>()
+      .mockResolvedValueOnce(outcomeUnknown())
+      .mockResolvedValueOnce(completedInspection());
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+      post,
+    } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+
+    const result = await operations.createDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      document: { label: "Example", status: "open" },
+    });
+
+    expect(result).toEqual({
+      schemaVersion: 1,
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      resultState: "created",
+      recordId: RECORD_ID,
+      revision: 1,
+      lifecycleState: "active",
+      corpusRevision: 7,
+      replayed: false,
+    });
+    expect(result).not.toHaveProperty("requestDigest");
+    expect(result).not.toHaveProperty("authorityScopeDigest");
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      "/api/v1/domain-records/create",
+      "/api/v1/domain-records/inspect-action",
+    ]);
+    expect(post.mock.calls[1]?.[1]).toEqual({
+      body: {
+        declaring_plugin_id: PLUGIN_ID,
+        action_id: ACTION_ID,
+        request_digest: REQUEST_DIGEST,
+        authority_scope_digest: AUTHORITY_SCOPE_DIGEST,
+      },
+      signal: undefined,
+      maxResponseBytes: 1_048_576,
+    });
+  });
+
+  test("maps a proven recovered tombstone from minimal record identity", async () => {
+    const post = vi
+      .fn<TrustedRouteClient["post"]>()
+      .mockResolvedValueOnce(outcomeUnknown())
+      .mockResolvedValueOnce(completedInspection({
+        original_operation: "tombstone",
+        result_state: "tombstoned",
+        record: {
+          record_id: RECORD_ID,
+          revision: 3,
+          lifecycle_state: "tombstoned",
+        },
+      }));
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+      post,
+    } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+
+    await expect(operations.tombstoneDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      recordId: RECORD_ID,
+      expectedRevision: 2,
+    })).resolves.toMatchObject({
+      resultState: "tombstoned",
+      recordId: RECORD_ID,
+      revision: 3,
+      lifecycleState: "tombstoned",
+    });
+    expect(post.mock.calls.map(([path]) => path)).toEqual([
+      "/api/v1/domain-records/tombstone",
+      "/api/v1/domain-records/inspect-action",
+    ]);
+  });
+
+  test.each(["missing", "pending", "failed"] as const)(
+    "keeps a %s one-shot inspection outcome unknown",
+    async (inspectionState) => {
+      const post = vi
+        .fn<TrustedRouteClient["post"]>()
+        .mockResolvedValueOnce(outcomeUnknown())
+        .mockResolvedValueOnce(unresolvedInspection(inspectionState));
+      const operations = createDomainRecordOperations({
+        get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+        post,
+      } as unknown as TrustedRouteClient);
+      await operations.listDomainRecordTypes();
+
+      const mutation = operations.createDomainRecord({
+        declaringPluginId: PLUGIN_ID,
+        recordTypeId: RECORD_TYPE_ID,
+        declarationDigest: DECLARATION_DIGEST,
+        actionId: ACTION_ID,
+        document: { label: "Example", status: "open" },
+      });
+
+      await expect(mutation).rejects.toMatchObject({
+        name: "DomainRecordMutationOutcomeUnknownError",
+        outcome: "outcome_unknown",
+      });
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post.mock.calls.filter(([path]) =>
+        path === "/api/v1/domain-records/create"
+      )).toHaveLength(1);
+    },
+  );
+
+  test("keeps an unavailable one-shot inspection outcome unknown", async () => {
+    const post = vi
+      .fn<TrustedRouteClient["post"]>()
+      .mockResolvedValueOnce(outcomeUnknown())
+      .mockRejectedValueOnce(new Error("unavailable"));
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+      post,
+    } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+
+    await expect(operations.createDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      document: { label: "Example", status: "open" },
+    })).rejects.toBeInstanceOf(DomainRecordMutationOutcomeUnknownError);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    { label: "missing custody", response: { ...outcomeUnknown(), recovery: undefined } },
+    {
+      label: "wrong action",
+      response: outcomeUnknown({ action_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" }),
+    },
+    {
+      label: "wrong scope digest",
+      response: outcomeUnknown({ authority_scope_digest: "not-a-digest" }),
+    },
+    { label: "ordinary 503", response: { detail: "Domain-record mutation is unavailable." } },
+  ])("does not inspect $label", async ({ response }) => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(response);
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+      post,
+    } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+
+    await expect(operations.createDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      actionId: ACTION_ID,
+      document: { label: "Example", status: "open" },
+    })).rejects.toThrow();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -447,5 +620,68 @@ function mutation(
     lifecycle_state: outcome === "tombstoned" ? "tombstoned" : "active",
     corpus_revision: outcome === "created" ? 3 : outcome === "updated" ? 4 : 5,
     replayed: false,
+  };
+}
+
+function outcomeUnknown(
+  requestOverrides: Record<string, unknown> = {},
+) {
+  return {
+    schema_version: 1,
+    result_state: "outcome_unknown",
+    detail:
+      "Domain-record mutation outcome is unknown; inspect the exact action before retrying.",
+    recovery: {
+      method: "POST",
+      path: "/api/v1/domain-records/inspect-action",
+      request: {
+        declaring_plugin_id: PLUGIN_ID,
+        action_id: ACTION_ID,
+        request_digest: REQUEST_DIGEST,
+        authority_scope_digest: AUTHORITY_SCOPE_DIGEST,
+        ...requestOverrides,
+      },
+    },
+  };
+}
+
+function completedInspection(
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    schema_version: 1,
+    declaring_plugin_id: PLUGIN_ID,
+    authority_kind: "external_provider",
+    action_id: ACTION_ID,
+    request_digest: REQUEST_DIGEST,
+    authority_scope_digest: AUTHORITY_SCOPE_DIGEST,
+    inspection_state: "completed",
+    corpus_revision: 7,
+    original_operation: "create",
+    record_type_id: RECORD_TYPE_ID,
+    declaration_digest: DECLARATION_DIGEST,
+    result_state: "created",
+    replayed: false,
+    record: {
+      record_id: RECORD_ID,
+      revision: 1,
+      lifecycle_state: "active",
+    },
+    ...overrides,
+  };
+}
+
+function unresolvedInspection(
+  inspectionState: "missing" | "pending" | "failed",
+) {
+  return {
+    schema_version: 1,
+    declaring_plugin_id: PLUGIN_ID,
+    authority_kind: "external_provider",
+    action_id: ACTION_ID,
+    request_digest: REQUEST_DIGEST,
+    authority_scope_digest: AUTHORITY_SCOPE_DIGEST,
+    inspection_state: inspectionState,
+    corpus_revision: 7,
   };
 }

@@ -17,6 +17,7 @@ from branespace.app.services.spatial_semantic_record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodService,
     SpatialSemanticRecordNeighborhoodUnavailable,
 )
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
@@ -52,6 +53,7 @@ class AppSpatialSemanticRecordNeighborhoodEndpoint:
             plugin_source_roots=self._plugin_source_roots,
             runtime_loading_result=self._runtime_loading_result,
             provider_invocation_lane=self._provider_invocation_lane,
+            secret_vault=default_secret_vault_registry(),
         )
 
     def query(

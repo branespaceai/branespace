@@ -26,6 +26,10 @@ from branespace.kernel.services.capabilities.registry import (
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
+from .agent_tool_facets import (
+    typed_agent_tool_contributions_from_context,
+    validate_agent_tool_runtime_facets,
+)
 from .commands import (
     retained_computer_resource_resolver_with_runtime_import_scope,
     retained_handler_with_runtime_import_scope,
@@ -37,10 +41,6 @@ from .commands import (
     typed_model_inference_authorities_from_context,
     typed_model_provider_account_catalog_resolvers_from_context,
     validate_model_inference_composite_authority_contract,
-)
-from .agent_tool_facets import (
-    typed_agent_tool_contributions_from_context,
-    validate_agent_tool_runtime_facets,
 )
 from .computer_facets import (
     ComputerProviderRuntimeFacet,
@@ -59,6 +59,10 @@ from .contribution_publication import (
 )
 from .contribution_publication import (
     validate_providers_against_activated_contracts as validate_providers_against_activated_contracts,
+)
+from .domain_record_facets import (
+    typed_domain_record_external_authorities_from_context,
+    validate_domain_record_external_authority_runtime_contract,
 )
 from .dtos import (
     AppLifecycleHookDescriptor,
@@ -142,6 +146,11 @@ def materialize_runtime_contribution(
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, staged_handler_error)
+    domain_record_external_authorities, staged_domain_record_error = (
+        typed_domain_record_external_authorities_from_context(context)
+    )
+    if staged_domain_record_error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, staged_domain_record_error)
     (
         agent_tool_authorities,
         agent_tool_provider_option_resolvers,
@@ -447,6 +456,19 @@ def materialize_runtime_contribution(
     if sidecar_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, sidecar_error)
 
+    domain_record_contract_error = validate_domain_record_external_authority_runtime_contract(
+        activated,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+        sidecars=provider_contract_sidecars,
+        authorities=domain_record_external_authorities,
+    )
+    if domain_record_contract_error is not None:
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            domain_record_contract_error,
+        )
+
     agent_tool_contract_error = validate_agent_tool_runtime_facets(
         providers=provider_descriptors,
         handlers=provider_handlers,
@@ -526,6 +548,7 @@ def materialize_runtime_contribution(
             _model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
             _agent_tool_authorities=agent_tool_authorities,
             _agent_tool_provider_option_resolvers=(agent_tool_provider_option_resolvers),
+            _domain_record_external_authorities=domain_record_external_authorities,
         ),
         active_plugin,
         provider_descriptors,

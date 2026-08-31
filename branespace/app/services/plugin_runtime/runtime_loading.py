@@ -253,6 +253,12 @@ def load_plugin_runtime_providers(
         if result.plugin_id in loaded_plugin_ids
         for resolver in result.agent_tool_provider_option_resolvers
     )
+    domain_record_external_authorities = tuple(
+        authority
+        for result in plugin_results
+        if result.plugin_id in loaded_plugin_ids
+        for authority in result.domain_record_external_authorities
+    )
 
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
@@ -275,6 +281,7 @@ def load_plugin_runtime_providers(
         model_inference_authorities=model_inference_authorities,
         model_embedding_authorities=model_embedding_authorities,
         agent_tool_authorities=agent_tool_authorities,
+        domain_record_external_authorities=domain_record_external_authorities,
         agent_tool_provider_option_resolvers=agent_tool_provider_option_resolvers,
         model_provider_option_resolvers=model_provider_option_resolvers,
         model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),

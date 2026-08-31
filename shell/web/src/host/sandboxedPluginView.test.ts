@@ -108,6 +108,33 @@ describe("ADR-153 sandboxed installed-plugin view", () => {
     harness.controller.dispose();
   });
 
+  test("projects recovery uncertainty without trusted correlation custody", async () => {
+    const harness = await mountedController({
+      presentCreate: vi.fn().mockResolvedValue("outcome_unknown"),
+    });
+    const responses: unknown[] = [];
+    harness.pluginPort.onmessage = (event) => responses.push(event.data);
+
+    harness.pluginPort.postMessage(request(
+      harness.mountNonce,
+      "uncertain",
+      "domain_records.present_create",
+    ));
+    await waitFor(() => responses.length === 1);
+
+    expect(responses[0]).toEqual({
+      protocol: SANDBOX_VIEW_PROTOCOL,
+      kind: "response",
+      mount_nonce: harness.mountNonce,
+      request_id: "uncertain",
+      method: "domain_records.present_create",
+      outcome: "outcome_unknown",
+    });
+    expect(JSON.stringify(responses[0])).not.toContain("request_digest");
+    expect(JSON.stringify(responses[0])).not.toContain("authority_scope_digest");
+    harness.controller.dispose();
+  });
+
   test("tears down on non-JSON and oversized application messages", async () => {
     const first = await mountedController();
     first.pluginPort.postMessage(new Map([["kind", "request"]]));

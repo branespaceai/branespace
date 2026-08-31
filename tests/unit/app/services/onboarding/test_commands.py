@@ -135,7 +135,7 @@ class OnboardingCommandTests(unittest.TestCase):
 
         self.assertEqual(plan.schema_version, 1)
         self.assertEqual(
-            plan.required_plugin_ids[:10],
+            plan.required_plugin_ids[:11],
             (
                 "ai.branespace.core.models",
                 "ai.branespace.core.agent_runtime",
@@ -143,6 +143,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "ai.branespace.core.computer_resources",
                 "ai.branespace.core.tools",
                 "ai.branespace.core.spatial_semantics",
+                "ai.branespace.core.domain_records",
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.memory.local_vector",
                 "ai.branespace.provider.computer.local_macos",
@@ -293,7 +294,7 @@ class OnboardingCommandTests(unittest.TestCase):
             )
 
         preflight.assert_called_once()
-        self.assertEqual(reconcile_source.call_count, 6)
+        self.assertEqual(reconcile_source.call_count, 7)
         self.assertEqual(ensure_enabled.call_count, 6)
         self.assertEqual(ensure_activated.call_count, 6)
         self.assertEqual(
@@ -305,6 +306,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 ("source", "ai.branespace.core.computer_resources"),
                 ("source", "ai.branespace.core.tools"),
                 ("source", "ai.branespace.core.spatial_semantics"),
+                ("source", "ai.branespace.core.domain_records"),
                 ("enable", "ai.branespace.core.agentic_engine"),
                 ("enable", "ai.branespace.memory.local_vector"),
                 ("enable", "ai.branespace.provider.computer.local_macos"),
@@ -325,7 +327,7 @@ class OnboardingCommandTests(unittest.TestCase):
         self.assertEqual(result.inference_preset_id, "preset_test")
         self.assertEqual(result.embedding_preset_id, "embed_preset_test")
         self.assertEqual(
-            result.completed_steps[:13],
+            result.completed_steps[:14],
             (
                 "plugin:ai.branespace.core.models:disabled",
                 "source:ai.branespace.core.models",
@@ -334,6 +336,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "source:ai.branespace.core.computer_resources",
                 "source:ai.branespace.core.tools",
                 "source:ai.branespace.core.spatial_semantics",
+                "source:ai.branespace.core.domain_records",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
                 "plugin:ai.branespace.provider.computer.local_macos:enabled",
@@ -573,6 +576,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "source:ai.branespace.core.computer_resources",
                 "source:ai.branespace.core.tools",
                 "source:ai.branespace.core.spatial_semantics",
+                "source:ai.branespace.core.domain_records",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
                 "plugin:ai.branespace.provider.computer.local_macos:enabled",

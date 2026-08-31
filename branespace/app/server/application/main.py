@@ -46,6 +46,9 @@ from branespace.app.server.features.connections.composition import (
     AppConnectionCommand,
     AppConnectionReader,
 )
+from branespace.app.server.features.domain_record_authorities import (
+    AppDomainRecordAuthorityEndpoint,
+)
 from branespace.app.server.features.domain_records.composition import AppDomainRecordEndpoint
 from branespace.app.server.features.local_access.composition import (
     AppShellAuthorityHandoffCommand,
@@ -551,6 +554,12 @@ def create_server_app(
         domain_record_endpoint=AppDomainRecordEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+        ),
+        domain_record_authority_endpoint=AppDomainRecordAuthorityEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
         ),
         plugin_view_endpoint=AppPluginViewEndpoint(
             app_home=app_home,

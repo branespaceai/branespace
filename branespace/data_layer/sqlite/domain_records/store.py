@@ -354,6 +354,50 @@ class SQLiteDomainRecordProjectionStore:
         ).fetchall()
         return tuple(_row_from_sqlite(row) for row in rows)
 
+    def list_semantic_snapshot_for_plugin(
+        self,
+        *,
+        declaring_plugin_id: str,
+        declaration_identities: tuple[tuple[str, str], ...],
+        limit: int,
+    ) -> tuple[DomainRecordCurrentRow, ...]:
+        """Read one plugin's bounded active lane for authority-fair admission."""
+
+        declaring_plugin_id = _require_unpadded(
+            "declaring_plugin_id",
+            declaring_plugin_id,
+        )
+        if not isinstance(declaration_identities, tuple) or not declaration_identities:
+            raise ValueError("semantic snapshot declarations must be a non-empty tuple.")
+        normalized_identities: list[tuple[str, str]] = []
+        for identity in declaration_identities:
+            if not isinstance(identity, tuple) or len(identity) != 2:
+                raise ValueError("semantic snapshot declaration identity is invalid.")
+            record_type_id = _require_unpadded("record_type_id", identity[0])
+            declaration_digest = identity[1]
+            if _SHA256_DIGEST_PATTERN.fullmatch(declaration_digest) is None:
+                raise ValueError("declaration_digest must be a sha256 digest.")
+            normalized_identities.append((record_type_id, declaration_digest))
+        if len(set(normalized_identities)) != len(normalized_identities):
+            raise ValueError("semantic snapshot declaration identities must be unique.")
+        if type(limit) is not int or not 1 <= limit <= 257:
+            raise ValueError("semantic snapshot limit must be between one and 257.")
+        declaration_clause = " OR ".join(
+            "(record_type_id = ? AND declaration_digest = ?)" for _identity in normalized_identities
+        )
+        declaration_values = tuple(
+            value for identity in normalized_identities for value in identity
+        )
+        rows = self._connection.execute(
+            _SELECT_CURRENT
+            + " WHERE declaring_plugin_id = ? AND lifecycle_state = 'active'"
+            + f" AND ({declaration_clause})"
+            + " ORDER BY changed_event_sequence DESC, record_type_id ASC, record_id ASC"
+            + " LIMIT ?",
+            (declaring_plugin_id, *declaration_values, limit),
+        ).fetchall()
+        return tuple(_row_from_sqlite(row) for row in rows)
+
     def advance_corpus_revision(self, *, source_event_sequence: int) -> int:
         if type(source_event_sequence) is not int or source_event_sequence < 1:
             raise ValueError("source_event_sequence must be positive.")

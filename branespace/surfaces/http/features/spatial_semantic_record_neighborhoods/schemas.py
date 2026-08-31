@@ -49,7 +49,7 @@ class SpatialSemanticRecordNeighborhoodResponse(BaseModel):
     focus_session_id: str
     focus_turn_id: str | None
     conversation_watermark: int = Field(ge=0)
-    domain_record_corpus_watermark: int = Field(ge=0)
+    domain_record_corpus_watermark: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     provider_id: str
     provider_plugin_id: str
     provider_capability_name: Literal["spatial.semantic_record_neighborhood.rank"]

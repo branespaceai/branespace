@@ -18,7 +18,32 @@ class DomainRecordEndpointUnavailable(RuntimeError):
 
 
 class DomainRecordEndpointOutcomeUnknown(DomainRecordEndpointUnavailable):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        declaring_plugin_id: str | None = None,
+        action_id: str | None = None,
+        request_digest: str | None = None,
+        authority_scope_digest: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.declaring_plugin_id = declaring_plugin_id
+        self.action_id = action_id
+        self.request_digest = request_digest
+        self.authority_scope_digest = authority_scope_digest
+
+    @property
+    def has_recovery_correlation(self) -> bool:
+        return all(
+            type(value) is str and bool(value)
+            for value in (
+                self.declaring_plugin_id,
+                self.action_id,
+                self.request_digest,
+                self.authority_scope_digest,
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +96,30 @@ class DomainRecordMutationProjection:
     lifecycle_state: str | None
     corpus_revision: int | None
     replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordActionInspectionRecordProjection:
+    record_id: str
+    revision: int
+    lifecycle_state: str
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordActionInspectionProjection:
+    declaring_plugin_id: str
+    authority_kind: str
+    action_id: str
+    request_digest: str
+    authority_scope_digest: str
+    inspection_state: str
+    corpus_revision: int | None
+    original_operation: str | None
+    record_type_id: str | None
+    declaration_digest: str | None
+    result_state: str | None
+    replayed: bool | None
+    record: DomainRecordActionInspectionRecordProjection | None
 
 
 class DomainRecordEndpoint(Protocol):
@@ -133,3 +182,12 @@ class DomainRecordEndpoint(Protocol):
         record_id: str,
         expected_revision: int,
     ) -> DomainRecordMutationProjection: ...
+
+    def inspect_action(
+        self,
+        *,
+        declaring_plugin_id: str,
+        action_id: str,
+        request_digest: str,
+        authority_scope_digest: str,
+    ) -> DomainRecordActionInspectionProjection: ...

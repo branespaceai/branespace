@@ -24,6 +24,9 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.domain_records.external_authority import (
+    DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -68,6 +71,7 @@ _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
         AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
         COMPUTER_EXECUTE_CAPABILITY_NAME,
         CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
+        DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
         MODEL_EMBED_CAPABILITY_NAME,
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,

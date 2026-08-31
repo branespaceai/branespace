@@ -17,6 +17,7 @@ from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 _PATH = "/api/v1/spatial-semantic-record-neighborhoods/query"
 _AUTHORIZATION = {"Authorization": "Bearer spatial-record-test"}
+_CORPUS_WATERMARK = "sha256:" + "9" * 64
 
 
 class HttpSpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class HttpSpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 "focus_session_id": _id(1),
                 "focus_turn_id": None,
                 "conversation_watermark": 40,
-                "domain_record_corpus_watermark": 9,
+                "domain_record_corpus_watermark": _CORPUS_WATERMARK,
                 "provider_id": "ai.branespace.spatial.local_lexical.semantic_record",
                 "provider_plugin_id": "ai.branespace.spatial.local_lexical",
                 "provider_capability_name": "spatial.semantic_record_neighborhood.rank",
@@ -141,7 +142,7 @@ class _Endpoint:
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
             conversation_watermark=40,
-            domain_record_corpus_watermark=9,
+            domain_record_corpus_watermark=_CORPUS_WATERMARK,
             provider_id="ai.branespace.spatial.local_lexical.semantic_record",
             provider_plugin_id="ai.branespace.spatial.local_lexical",
             provider_capability_name="spatial.semantic_record_neighborhood.rank",

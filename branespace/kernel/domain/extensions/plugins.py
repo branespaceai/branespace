@@ -29,6 +29,11 @@ from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
     CONSTRUCTION_TRANSFORM_REQUIRED_RISK_CLASS,
 )
+from branespace.kernel.domain.extensions.domain_record_authorities import (
+    DomainRecordAuthorityDeclaration,
+    DomainRecordAuthorityValidationError,
+    parse_domain_record_authority_declaration,
+)
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordPresentationDeclaration,
     DomainRecordTypeDeclaration,
@@ -76,6 +81,7 @@ OPTIONAL_MANIFEST_FIELDS = frozenset(
         "connection_types",
         "domain_record_types",
         "domain_record_presentations",
+        "domain_record_authority",
         "view_types",
         "runtime_artifacts",
         "settings_actions",
@@ -504,6 +510,7 @@ class PluginManifest:
     connection_types: tuple[PluginConnectionType, ...]
     domain_record_types: tuple[DomainRecordTypeDeclaration, ...] = ()
     domain_record_presentations: tuple[DomainRecordPresentationDeclaration, ...] = ()
+    domain_record_authority: DomainRecordAuthorityDeclaration | None = None
     view_types: tuple[PluginViewTypeDeclaration, ...] = ()
 
     @classmethod
@@ -537,6 +544,12 @@ class PluginManifest:
         )
         event_types = validate_identifier_sequence("event_types", value["event_types"])
         runtime_artifacts = validate_manifest_runtime_artifacts(value.get("runtime_artifacts", ()))
+        entrypoints = validate_entrypoints(
+            value["entrypoints"],
+            allow_empty=allow_empty_entrypoints_for_phase(value, phase=phase),
+        )
+        settings_schema = validate_settings_schema(value["settings_schema"])
+        connection_types = validate_connection_types(value.get("connection_types", ()))
         try:
             domain_record_types = parse_domain_record_type_declarations(
                 value.get("domain_record_types", ()),
@@ -554,7 +567,19 @@ class PluginManifest:
                 domain_record_presentations=domain_record_presentations,
                 runtime_artifacts=runtime_artifacts,
             )
+            domain_record_authority = parse_domain_record_authority_declaration(
+                value.get("domain_record_authority"),
+                plugin_id=plugin_id,
+                settings_schema=settings_schema,
+                connection_types=connection_types,
+                domain_record_types=domain_record_types,
+                capabilities=capabilities,
+                entrypoints=entrypoints,
+                runtime_artifacts=runtime_artifacts,
+            )
         except DomainRecordValidationError as exc:
+            raise PluginManifestValidationError(str(exc)) from exc
+        except DomainRecordAuthorityValidationError as exc:
             raise PluginManifestValidationError(str(exc)) from exc
         except ViewTypeValidationError as exc:
             raise PluginManifestValidationError(str(exc)) from exc
@@ -568,10 +593,7 @@ class PluginManifest:
             name=plugin_name,
             version=plugin_version,
             type=plugin_type,
-            entrypoints=validate_entrypoints(
-                value["entrypoints"],
-                allow_empty=allow_empty_entrypoints_for_phase(value, phase=phase),
-            ),
+            entrypoints=entrypoints,
             capabilities=capabilities,
             brane_types=brane_types,
             relation_types=relation_types,
@@ -579,15 +601,16 @@ class PluginManifest:
             projections=validate_identifier_sequence("projections", value["projections"]),
             streams=validate_identifier_sequence("streams", value["streams"]),
             migrations=validate_migrations(value["migrations"]),
-            settings_schema=validate_settings_schema(value["settings_schema"]),
+            settings_schema=settings_schema,
             settings_actions=validate_plugin_settings_actions(value.get("settings_actions", ())),
             runtime_artifacts=runtime_artifacts,
             metadata_facet_schemas=validate_metadata_facet_schemas(
                 value.get("metadata_facet_schemas", ())
             ),
-            connection_types=validate_connection_types(value.get("connection_types", ())),
+            connection_types=connection_types,
             domain_record_types=domain_record_types,
             domain_record_presentations=domain_record_presentations,
+            domain_record_authority=domain_record_authority,
             view_types=view_types,
         )
 

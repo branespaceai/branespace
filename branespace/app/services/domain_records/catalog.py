@@ -13,6 +13,10 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
     activation_statuses_for_home,
     lifecycle_records_for_home,
 )
+from branespace.kernel.domain.extensions.domain_record_authorities import (
+    DomainRecordAuthorityDeclaration,
+    domain_record_authority_declaration_digest,
+)
 from branespace.kernel.domain.extensions.domain_records import (
     MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
     MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES,
@@ -37,6 +41,11 @@ class ActivatedDomainRecordType:
     declaration_digest: str
     declaration: DomainRecordTypeDeclaration
     presentations: tuple[DomainRecordPresentationDeclaration, ...]
+    plugin_version: str | None = None
+    manifest_digest: str | None = None
+    runtime_artifact_revision: str | None = None
+    authority: DomainRecordAuthorityDeclaration | None = None
+    authority_digest: str | None = None
 
 
 def list_activated_domain_record_types(
@@ -59,6 +68,15 @@ def list_activated_domain_record_types(
     )
     records: list[ActivatedDomainRecordType] = []
     for plugin in activated:
+        authority_digest = (
+            None
+            if plugin.manifest.domain_record_authority is None
+            else domain_record_authority_declaration_digest(
+                plugin.plugin_id,
+                plugin.manifest.domain_record_authority,
+                plugin.manifest.domain_record_types,
+            )
+        )
         for declaration in plugin.manifest.domain_record_types:
             records.append(
                 ActivatedDomainRecordType(
@@ -73,6 +91,11 @@ def list_activated_domain_record_types(
                         for presentation in plugin.manifest.domain_record_presentations
                         if presentation.domain_record_type_id == declaration.record_type_id
                     ),
+                    plugin_version=plugin.version,
+                    manifest_digest=plugin.manifest_digest,
+                    runtime_artifact_revision=plugin.runtime_artifact_revision,
+                    authority=plugin.manifest.domain_record_authority,
+                    authority_digest=authority_digest,
                 )
             )
             if len(records) > MAX_ACTIVATED_DOMAIN_RECORD_TYPES:

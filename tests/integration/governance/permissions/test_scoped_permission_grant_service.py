@@ -16,6 +16,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
@@ -536,14 +537,23 @@ class FakeEventAppender:
 class FakeTransactionManager:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.active_scope: TransactionScope | None = None
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Iterator[TransactionScope]:
         self.calls.append("begin")
+        scope = TransactionScope()
+        self.active_scope = scope
         try:
-            yield
+            yield scope
         except Exception:
             self.calls.append("rollback")
             raise
         else:
             self.calls.append("commit")
+        finally:
+            self.active_scope = None
+
+    def require_active(self, scope: TransactionScope | None) -> None:
+        if scope is None or scope is not self.active_scope:
+            raise TransactionScopeError("transaction scope is not active")

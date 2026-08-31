@@ -20,8 +20,6 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from types import FrameType
-from typing import Any
 
 from branespace.app.runtime.web_shell_protocol import (
     TrustedWebShellLaunch,
@@ -40,8 +38,13 @@ from branespace.app.runtime.web_shell_release_custody import (
     verify_web_shell_release,
 )
 from branespace.app.server.application.main import (
-    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
     create_server_app,
+)
+from branespace.app.server.application.web_shell_core_child import (
+    WebShellCoreChildError,
+)
+from branespace.app.server.application.web_shell_core_child import (
+    serve_web_shell_core_child as _serve_core_child,
 )
 
 WEB_SHELL_STARTUP_TIMEOUT_SECONDS = 30.0
@@ -570,10 +573,6 @@ def _validate_launch_spec(spec: WebShellLaunchSpec) -> None:
         raise WebShellLaunchError("Web Shell launch paths must be absolute.")
 
 
-class WebShellCoreChildError(RuntimeError):
-    """The private supervised Core child could not start safely."""
-
-
 def _core_child_main(argv: list[str] | None = None) -> int:
     args = _parse_core_child_args(argv)
     listener = _adopt_bound_loopback_listener(args.listen_fd)
@@ -622,41 +621,6 @@ def _core_child_main(argv: list[str] | None = None) -> int:
         listener.close()
         if not ready_sent:
             _close_quietly(args.ready_fd)
-
-
-def _serve_core_child(
-    *,
-    app: Any,
-    listener: socket.socket,
-    request_drain_signal: asyncio.Event,
-    publish_ready: Any,
-) -> None:
-    try:
-        import uvicorn
-    except ImportError as exc:
-        raise WebShellCoreChildError("Branespace server dependencies are unavailable.") from exc
-
-    class ReadyServer(uvicorn.Server):
-        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            await super().startup(sockets=sockets)
-            if self.started:
-                publish_ready()
-
-        def handle_exit(self, sig: int, frame: FrameType | None) -> None:
-            request_drain_signal.set()
-            super().handle_exit(sig, frame)
-
-    config = uvicorn.Config(
-        app,
-        access_log=False,
-        host="127.0.0.1",
-        port=listener.getsockname()[1],
-        timeout_graceful_shutdown=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
-    )
-    server = ReadyServer(config=config)
-    server.run(sockets=[listener])
-    if not server.started:
-        raise WebShellCoreChildError("Branespace Core listener did not start.")
 
 
 def _adopt_bound_loopback_listener(descriptor: int) -> socket.socket:

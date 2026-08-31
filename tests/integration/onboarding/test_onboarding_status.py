@@ -117,6 +117,29 @@ class OnboardingStatusTests(unittest.TestCase):
             with (
                 patch(
                     "branespace.app.services.onboarding.queries.list_plugins",
+                    return_value=_ready_plugin_inventory(
+                        home,
+                        omitted_plugin_id="ai.branespace.core.domain_records",
+                    ),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "inspect_standard_memory_settings_currentness",
+                    return_value=SimpleNamespace(state="current"),
+                ),
+                patch(
+                    "branespace.app.services.onboarding.queries."
+                    "list_sequential_agent_run_composition_presets",
+                    return_value=SimpleNamespace(default=SimpleNamespace()),
+                ),
+            ):
+                missing_domain_record_contract_source = inspect_onboarding(
+                    home=home,
+                    plugin_source_roots=(Path("plugins"),),
+                )
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.list_plugins",
                     return_value=_ready_plugin_inventory(home),
                 ),
                 patch(
@@ -201,6 +224,23 @@ class OnboardingStatusTests(unittest.TestCase):
             "repair_required",
         )
         self.assertFalse(existing_home_before_tools_source.restart_required)
+        self.assertEqual(
+            tuple(
+                (blocker.plugin_id, blocker.phase, blocker.code)
+                for blocker in missing_domain_record_contract_source.readiness_blockers
+            ),
+            (
+                (
+                    "ai.branespace.core.domain_records",
+                    "source",
+                    "source_not_discovered",
+                ),
+            ),
+        )
+        self.assertEqual(
+            missing_domain_record_contract_source.readiness_state,
+            "repair_required",
+        )
         self.assertEqual(missing_sequential_default.readiness_state, "repair_required")
         self.assertIn(
             (
@@ -313,6 +353,14 @@ class OnboardingStatusTests(unittest.TestCase):
             "source",
         )
         self.assertEqual(
+            foundations["ai.branespace.core.domain_records"].readiness_requirement,
+            "source",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.core.domain_records"].label,
+            "Core domain-record contracts",
+        )
+        self.assertEqual(
             foundations["ai.branespace.core.memory"].readiness_requirement,
             "source",
         )
@@ -358,6 +406,7 @@ def _ready_plugin_inventory(
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.agentic_engine",
         "ai.branespace.core.computer_resources",
+        "ai.branespace.core.domain_records",
         "ai.branespace.core.memory",
         "ai.branespace.core.models",
         "ai.branespace.core.spatial_semantics",
@@ -372,6 +421,7 @@ def _ready_plugin_inventory(
         {
             "ai.branespace.core.agent_runtime",
             "ai.branespace.core.computer_resources",
+            "ai.branespace.core.domain_records",
             "ai.branespace.core.memory",
             "ai.branespace.core.models",
             "ai.branespace.core.spatial_semantics",

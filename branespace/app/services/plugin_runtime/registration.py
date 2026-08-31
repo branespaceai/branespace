@@ -32,6 +32,10 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.domain_records.external_authority import (
+    DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+    DOMAIN_RECORD_EXTERNAL_AUTHORITY_DATA_EGRESS_CLASS,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -77,6 +81,7 @@ from .agent_tool_facets import (
 from .computer_facets import (
     ComputerResourceResolverReference,
 )
+from .domain_record_facets import DomainRecordExternalAuthorityDescriptor
 from .dtos import (
     AgentRunSequentialWorkerHandlerDeclaration,
     AppLifecycleHookDescriptor,
@@ -131,6 +136,9 @@ class RuntimeRegistrationContext:
     _agent_tool_authorities: list[AgentToolProviderAuthorityDescriptor] = field(
         default_factory=list,
         init=False,
+    )
+    _domain_record_external_authorities: list[DomainRecordExternalAuthorityDescriptor] = field(
+        default_factory=list, init=False
     )
     _agent_tool_provider_option_resolvers: list[AgentToolProviderOptionsResolverReference] = field(
         default_factory=list, init=False
@@ -207,6 +215,12 @@ class RuntimeRegistrationContext:
     @property
     def agent_tool_authorities(self) -> tuple[AgentToolProviderAuthorityDescriptor, ...]:
         return tuple(self._agent_tool_authorities)
+
+    @property
+    def domain_record_external_authorities(
+        self,
+    ) -> tuple[DomainRecordExternalAuthorityDescriptor, ...]:
+        return tuple(self._domain_record_external_authorities)
 
     @property
     def agent_tool_provider_option_resolvers(
@@ -405,6 +419,57 @@ class RuntimeRegistrationContext:
                 connection_type_id=connection_type_id,
             )
         )
+
+    def declare_domain_record_external_authority(
+        self,
+        *,
+        mode_id: str,
+        provider_id: str,
+        connection_type_id: str,
+    ) -> None:
+        """Bind one declared external mode to its same-plugin runtime provider."""
+
+        try:
+            descriptor = DomainRecordExternalAuthorityDescriptor(
+                mode_id=mode_id,
+                provider_id=provider_id,
+                provider_plugin_id=self.plugin_id,
+                data_egress_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_DATA_EGRESS_CLASS,
+                connection_type_id=connection_type_id,
+            )
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        matching_providers = tuple(
+            provider
+            for provider in self._provider_descriptors
+            if provider.provider_id == descriptor.provider_id
+            and provider.provider_plugin_id == self.plugin_id
+            and provider.capability_name == DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME
+            and provider.risk_class is RiskClass.HIGH
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "external domain-record authority requires one exact high-risk provider."
+            )
+        matching_handlers = tuple(
+            handler
+            for handler in self._provider_handlers
+            if handler.provider_id == descriptor.provider_id
+            and handler.provider_plugin_id == self.plugin_id
+            and handler.capability_name == DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1 or not matching_handlers[0].accepts_context:
+            raise CapabilityRegistrationError(
+                "external domain-record authority requires one context-accepting handler."
+            )
+        if any(
+            item.mode_id == descriptor.mode_id or item.provider_id == descriptor.provider_id
+            for item in self._domain_record_external_authorities
+        ):
+            raise CapabilityRegistrationError(
+                "external domain-record authority is already declared."
+            )
+        self._domain_record_external_authorities.append(descriptor)
 
     def declare_model_embedding_authority(
         self,

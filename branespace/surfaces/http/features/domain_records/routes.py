@@ -21,7 +21,11 @@ from branespace.surfaces.http.features.domain_records.contracts import (
     DomainRecordMutationProjection,
 )
 from branespace.surfaces.http.features.domain_records.schemas import (
+    DomainRecordActionInspectionRequest,
+    DomainRecordActionInspectionResponse,
+    DomainRecordActionRecoveryInstruction,
     DomainRecordCreateRequest,
+    DomainRecordMutationOutcomeUnknownResponse,
     DomainRecordMutationResponse,
     DomainRecordPageResponse,
     DomainRecordQueryRequest,
@@ -41,6 +45,15 @@ router = APIRouter(prefix="/api/v1", tags=["domain-records"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_DOMAIN_RECORD_REQUEST_BYTES = 70 * 1_024
+DOMAIN_RECORD_MUTATION_ERROR_RESPONSES = {
+    503: {
+        "model": DomainRecordMutationOutcomeUnknownResponse,
+        "description": (
+            "An external mutation may have occurred. The response carries only the exact "
+            "read-only action-inspection correlation needed for recovery."
+        ),
+    }
+}
 
 
 @router.get("/domain-record-types", response_model=DomainRecordTypeCatalogResponse)
@@ -117,7 +130,43 @@ async def post_domain_record_read(
     )
 
 
-@router.post("/domain-records/create", response_model=DomainRecordMutationResponse)
+@router.post(
+    "/domain-records/inspect-action",
+    response_model=DomainRecordActionInspectionResponse,
+)
+async def post_domain_record_inspect_action(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    body = await parse_request(request, DomainRecordActionInspectionRequest)
+    try:
+        projection = await run_in_threadpool(
+            require_endpoint(services).inspect_action,
+            declaring_plugin_id=body.declaring_plugin_id,
+            action_id=body.action_id,
+            request_digest=body.request_digest,
+            authority_scope_digest=body.authority_scope_digest,
+        )
+    except DomainRecordEndpointInvalid:
+        raise_http_error(422, "Domain-record action inspection is invalid.")
+    except DomainRecordEndpointUnavailable:
+        raise_http_error(503, "Domain-record action inspection is unavailable.")
+    return JSONResponse(
+        content=DomainRecordActionInspectionResponse.from_projection(projection).model_dump(
+            mode="json",
+            exclude_none=True,
+        ),
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@router.post(
+    "/domain-records/create",
+    response_model=DomainRecordMutationResponse,
+    responses=DOMAIN_RECORD_MUTATION_ERROR_RESPONSES,
+)
 async def post_domain_record_create(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
@@ -128,7 +177,7 @@ async def post_domain_record_create(
     key = require_exact_idempotency_key(services, idempotency_key)
     body = await parse_request(request, DomainRecordCreateRequest)
     require_matching_action_id(key, body.action_id)
-    projection = await execute_mutation(
+    return await execute_mutation(
         require_endpoint(services).create,
         authority_scope=authority_scope,
         idempotency_key=key,
@@ -138,10 +187,13 @@ async def post_domain_record_create(
         action_id=body.action_id,
         document=body.document,
     )
-    return mutation_response(projection)
 
 
-@router.post("/domain-records/replace", response_model=DomainRecordMutationResponse)
+@router.post(
+    "/domain-records/replace",
+    response_model=DomainRecordMutationResponse,
+    responses=DOMAIN_RECORD_MUTATION_ERROR_RESPONSES,
+)
 async def post_domain_record_replace(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
@@ -152,7 +204,7 @@ async def post_domain_record_replace(
     key = require_exact_idempotency_key(services, idempotency_key)
     body = await parse_request(request, DomainRecordReplaceRequest)
     require_matching_action_id(key, body.action_id)
-    projection = await execute_mutation(
+    return await execute_mutation(
         require_endpoint(services).replace,
         authority_scope=authority_scope,
         idempotency_key=key,
@@ -164,10 +216,13 @@ async def post_domain_record_replace(
         expected_revision=body.expected_revision,
         document=body.document,
     )
-    return mutation_response(projection)
 
 
-@router.post("/domain-records/tombstone", response_model=DomainRecordMutationResponse)
+@router.post(
+    "/domain-records/tombstone",
+    response_model=DomainRecordMutationResponse,
+    responses=DOMAIN_RECORD_MUTATION_ERROR_RESPONSES,
+)
 async def post_domain_record_tombstone(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
@@ -178,7 +233,7 @@ async def post_domain_record_tombstone(
     key = require_exact_idempotency_key(services, idempotency_key)
     body = await parse_request(request, DomainRecordTombstoneRequest)
     require_matching_action_id(key, body.action_id)
-    projection = await execute_mutation(
+    return await execute_mutation(
         require_endpoint(services).tombstone,
         authority_scope=authority_scope,
         idempotency_key=key,
@@ -189,7 +244,6 @@ async def post_domain_record_tombstone(
         record_id=body.record_id,
         expected_revision=body.expected_revision,
     )
-    return mutation_response(projection)
 
 
 async def parse_request[RequestType: BaseModel](
@@ -261,18 +315,49 @@ def require_endpoint(services: HttpServices) -> DomainRecordEndpoint:
     return endpoint
 
 
-async def execute_mutation(command, **values) -> DomainRecordMutationProjection:
+async def execute_mutation(command, **values) -> JSONResponse:
     try:
-        return await run_in_threadpool(command, **values)
+        projection = await run_in_threadpool(command, **values)
     except DomainRecordEndpointInvalid:
         raise_http_error(422, "Domain-record mutation is invalid.")
-    except DomainRecordEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Domain-record mutation outcome is unknown; inspect the action before retrying.",
+    except DomainRecordEndpointOutcomeUnknown as exc:
+        recovery = _validated_recovery_instruction(exc)
+        response = DomainRecordMutationOutcomeUnknownResponse(
+            detail=(
+                "Domain-record mutation outcome is unknown; inspect the exact action before "
+                "retrying."
+                if recovery is not None
+                else "Domain-record mutation outcome is unknown. Do not retry automatically."
+            ),
+            recovery=recovery,
+        )
+        return JSONResponse(
+            status_code=503,
+            content=response.model_dump(mode="json", exclude_none=True),
+            headers=NO_STORE_HEADERS,
         )
     except DomainRecordEndpointUnavailable:
         raise_http_error(503, "Domain-record mutation is unavailable.")
+    return mutation_response(projection)
+
+
+def _validated_recovery_instruction(
+    exc: DomainRecordEndpointOutcomeUnknown,
+) -> DomainRecordActionRecoveryInstruction | None:
+    if not exc.has_recovery_correlation:
+        return None
+    try:
+        request = DomainRecordActionInspectionRequest.model_validate(
+            {
+                "declaring_plugin_id": exc.declaring_plugin_id,
+                "action_id": exc.action_id,
+                "request_digest": exc.request_digest,
+                "authority_scope_digest": exc.authority_scope_digest,
+            }
+        )
+    except ValidationError:
+        return None
+    return DomainRecordActionRecoveryInstruction(request=request)
 
 
 def mutation_response(projection: DomainRecordMutationProjection) -> JSONResponse:

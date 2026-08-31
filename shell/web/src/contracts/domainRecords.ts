@@ -181,6 +181,22 @@ export interface DomainRecordMutationResult extends DomainRecordTypeReference {
 }
 
 /**
+ * Reports a mutation whose external effect could not be proven even after the
+ * trusted Shell performed Core's one bounded read-only recovery inspection.
+ * Recovery correlation remains private to the trusted bridge.
+ */
+export class DomainRecordMutationOutcomeUnknownError extends Error {
+  readonly outcome = "outcome_unknown" as const;
+
+  constructor() {
+    super(
+      "Domain record mutation outcome is unknown. Refresh before deciding whether to retry.",
+    );
+    this.name = "DomainRecordMutationOutcomeUnknownError";
+  }
+}
+
+/**
  * Exact trusted-host facade for inert plugin record declarations. It exposes
  * neither bearer credentials nor a generic route/capability/runtime handle.
  */

@@ -334,11 +334,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             ("features/domain_records/routes.py", "/domain-records/query", "post"): 1,
             ("features/domain_records/routes.py", "/domain-records/read", "post"): 1,
+            (
+                "features/domain_records/routes.py",
+                "/domain-records/inspect-action",
+                "post",
+            ): 1,
             ("features/domain_records/routes.py", "/domain-records/create", "post"): 1,
             ("features/domain_records/routes.py", "/domain-records/replace", "post"): 1,
             (
                 "features/domain_records/routes.py",
                 "/domain-records/tombstone",
+                "post",
+            ): 1,
+            (
+                "features/domain_record_authorities/routes.py",
+                "/{plugin_id}/select-external",
+                "post",
+            ): 1,
+            (
+                "features/domain_record_authorities/routes.py",
+                "/{plugin_id}/select-local",
                 "post",
             ): 1,
             (
@@ -399,7 +414,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            127,
+            133,
         )
         self.assertEqual(
             tuple(

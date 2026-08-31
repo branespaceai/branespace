@@ -2,7 +2,6 @@ import type {
   DomainRecord,
   DomainRecordControlKind,
   DomainRecordLifecycleState,
-  DomainRecordMutationResultState,
   DomainRecordMutationResult,
   DomainRecordOperation,
   DomainRecordOperations,
@@ -39,6 +38,10 @@ import {
   typeKey,
   validatePresentedDocument,
 } from "./domainRecordContractValidation";
+import {
+  parseDomainRecordMutation,
+  recoverDomainRecordMutationOutcome,
+} from "./domainRecordMutationRecovery";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 1_048_576;
@@ -51,7 +54,7 @@ const MAX_LABEL_LENGTH = 160;
 const MAX_DESCRIPTION_LENGTH = 1_024;
 const MAX_CURSOR_LENGTH = 512;
 const MAX_TAG_ITEMS = 64;
-const ACCEPTED_MUTATION_STATUSES = [200, 201, 202, 404, 409] as const;
+const ACCEPTED_MUTATION_STATUSES = [200, 201, 202, 404, 409, 503] as const;
 const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const FIELD_CONTROLS = new Set<DomainRecordControlKind>([
   "text",
@@ -68,18 +71,6 @@ const OPERATIONS = new Set<DomainRecordOperation>([
   "read",
   "update",
   "delete",
-]);
-const MUTATION_RESULT_STATES = new Set<DomainRecordMutationResultState>([
-  "created",
-  "updated",
-  "tombstoned",
-  "not_found",
-  "revision_conflict",
-  "already_tombstoned",
-  "duplicate_completed",
-  "duplicate_in_progress",
-  "duplicate_failed",
-  "idempotency_conflict",
 ]);
 
 /**
@@ -197,7 +188,15 @@ export function createDomainRecordOperations(
         acceptedStatuses: ACCEPTED_MUTATION_STATUSES,
         maxResponseBytes: MAX_RESPONSE_BYTES,
       });
-      return parseMutation(response, declared, actionId);
+      const recovered = await recoverDomainRecordMutationOutcome({
+        client,
+        response,
+        declared,
+        operation: "create",
+        actionId,
+        signal: options.signal,
+      });
+      return recovered ?? parseDomainRecordMutation(response, declared, actionId);
     },
 
     async replaceDomainRecord(options): Promise<DomainRecordMutationResult> {
@@ -234,7 +233,21 @@ export function createDomainRecordOperations(
           maxResponseBytes: MAX_RESPONSE_BYTES,
         },
       );
-      return parseMutation(response, declared, actionId, recordId);
+      const recovered = await recoverDomainRecordMutationOutcome({
+        client,
+        response,
+        declared,
+        operation: "replace",
+        actionId,
+        expectedRecordId: recordId,
+        signal: options.signal,
+      });
+      return recovered ?? parseDomainRecordMutation(
+        response,
+        declared,
+        actionId,
+        recordId,
+      );
     },
 
     async tombstoneDomainRecord(options): Promise<DomainRecordMutationResult> {
@@ -268,7 +281,21 @@ export function createDomainRecordOperations(
           maxResponseBytes: MAX_RESPONSE_BYTES,
         },
       );
-      return parseMutation(response, declared, actionId, recordId);
+      const recovered = await recoverDomainRecordMutationOutcome({
+        client,
+        response,
+        declared,
+        operation: "tombstone",
+        actionId,
+        expectedRecordId: recordId,
+        signal: options.signal,
+      });
+      return recovered ?? parseDomainRecordMutation(
+        response,
+        declared,
+        actionId,
+        recordId,
+      );
     },
 
   };
@@ -902,85 +929,5 @@ function parseRecord(
       "Domain record corpus revision",
     ),
     document,
-  };
-}
-
-function parseMutation(
-  value: unknown,
-  declared: DomainRecordType,
-  expectedActionId: string,
-  expectedRecordId?: string,
-): DomainRecordMutationResult {
-  const record = requireRecord(value, "Domain record mutation");
-  requireKeys(
-    record,
-    [
-      "schema_version",
-      "declaring_plugin_id",
-      "record_type_id",
-      "declaration_digest",
-      "action_id",
-      "result_state",
-      "replayed",
-    ],
-    ["record_id", "revision", "lifecycle_state", "corpus_revision"],
-  );
-  requireSchemaVersion(record.schema_version, "Domain record mutation");
-  requireTypeIdentity(record, declared);
-  const actionId = requireActionId(record.action_id);
-  const recordId = record.record_id === undefined
-    ? undefined
-    : requireRecordId(record.record_id);
-  const resultState = requireEnum(
-    record.result_state,
-    MUTATION_RESULT_STATES,
-    "Record mutation result state",
-  );
-  if (
-    actionId !== expectedActionId ||
-    (expectedRecordId !== undefined &&
-      recordId !== undefined &&
-      recordId !== expectedRecordId)
-  ) {
-    throw new TypeError("Domain record mutation identity is inconsistent.");
-  }
-  const revision = record.revision === undefined
-    ? undefined
-    : requireInteger(
-      record.revision,
-      1,
-      Number.MAX_SAFE_INTEGER,
-      "Record revision",
-    );
-  const lifecycleState = record.lifecycle_state === undefined
-    ? undefined
-    : requireEnum(
-      record.lifecycle_state,
-      new Set<DomainRecordLifecycleState>(["active", "tombstoned"]),
-      "Record lifecycle state",
-    );
-  const corpusRevision = record.corpus_revision === undefined
-    ? undefined
-    : requireInteger(
-      record.corpus_revision,
-      0,
-      Number.MAX_SAFE_INTEGER,
-      "Domain record corpus revision",
-    );
-  if (typeof record.replayed !== "boolean") {
-    throw new TypeError("Domain record mutation replay marker is invalid.");
-  }
-  return {
-    schemaVersion: 1,
-    declaringPluginId: declared.declaringPluginId,
-    recordTypeId: declared.recordTypeId,
-    declarationDigest: declared.declarationDigest,
-    actionId,
-    resultState,
-    ...(recordId === undefined ? {} : { recordId }),
-    ...(revision === undefined ? {} : { revision }),
-    ...(lifecycleState === undefined ? {} : { lifecycleState }),
-    ...(corpusRevision === undefined ? {} : { corpusRevision }),
-    replayed: record.replayed,
   };
 }

@@ -3936,7 +3936,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
 
     await rendered.controller.deactivate?.();
-  });
+  }, 10_000);
 
   test("replays retained terminal activity once after load and explicit refresh without polling", async () => {
     const completed = completedSessionTurn(

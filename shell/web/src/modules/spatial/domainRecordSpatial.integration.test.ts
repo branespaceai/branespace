@@ -249,7 +249,7 @@ function semanticRecordOperations() {
       focusSessionId: "session-1",
       focusTurnId: "turn-1",
       conversationWatermark: 2,
-      domainRecordCorpusWatermark: 2,
+      domainRecordCorpusWatermark: `sha256:${"2".repeat(64)}`,
       providerId: "ai.example.semantic.default",
       providerPluginId: "ai.example.semantic",
       providerCapabilityName: "spatial.semantic_record_neighborhood.rank",

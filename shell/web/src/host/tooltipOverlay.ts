@@ -86,6 +86,7 @@ export function bindUiTooltips(
   tooltip.setAttribute("aria-hidden", "true");
   tooltip.style.left = "-10000px";
   tooltip.style.top = "-10000px";
+  tooltip.textContent = tooltipLabel(root) ?? "";
   overlayOwner(root).append(tooltip);
 
   let disposed = false;

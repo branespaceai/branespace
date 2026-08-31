@@ -43,20 +43,20 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 706)
+        self.assertEqual(len(structure.assignments), 769)
         self.assertEqual(
             Counter(structure.assignments.values()),
             {
-                "unit": 147,
-                "contract": 45,
-                "architecture": 42,
-                "integration": 392,
-                "system": 80,
+                "unit": 175,
+                "contract": 54,
+                "architecture": 48,
+                "integration": 410,
+                "system": 82,
             },
         )
         self.assertEqual(
             module_map_digest(structure.assignments),
-            "433f4ab9b34c73db28c2b3b1b381f0a051b5d9e29cdca258a603679bbd2018a1",
+            "b52422512632605da064f6eb1ce6407d92ee246d58fc46008439e2e22433299e",
         )
         self.assertEqual(
             structure.fast_support,
@@ -65,10 +65,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 6838)
+        self.assertEqual(manifest.test_count, 7366)
         self.assertEqual(
             manifest.test_id_sha256,
-            "f0599b050ddf6567bd3c0b5c915f03661684929e693dc973654f8b2d7ba5ecac",
+            "b9b37fba7c807b4600d5c05bfd63d50c1f5cd49e51840d165215a470e7968384",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -82,32 +82,32 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             },
             {
                 "unit": (
-                    1492,
-                    "5b38920935143730fe360530842493cd6a9a634ef8e7405c96cf418b068a2999",
+                    1716,
+                    "ed0c488864f11927c066141981ef8a884a8bba3bb472d59e22a3620b7c12f6b5",
                 ),
                 "contract": (
-                    476,
-                    "d0b0ed232b8955c2555d88e79d4b3e237a0ef3603ec0b7777964b0e745c19f7e",
+                    561,
+                    "ef5b714a01f128df0f04385692bb2473fc4498befc1ed7c61b8b75c16ced700a",
                 ),
                 "architecture": (
-                    367,
-                    "208c739ef9efaa459901d5dd86b001881e5a7222beb6fa19a5c4d7146c1d5e58",
+                    395,
+                    "cca22f6e1fd1f5fbeae95a89a420f13707b24eff2f5cfa8764a71eb022bbfae9",
                 ),
                 "fast": (
-                    2335,
-                    "b1af9eef720510c0dfe09aa6202be2312c6412f9b261c55dad5d504b244dca45",
+                    2672,
+                    "185a9338df7aa0b4d01e62052476266d3c5c22443ea6c2d57bf81cd2bfaecacd",
                 ),
                 "integration": (
-                    3774,
-                    "3c4e47e4a78c40db0f3bc87a622f9224118e6d4b31471b1f9b158c0e80159343",
+                    3953,
+                    "200034f88684d6138b7c7388496c459a3e47c0b7a7b96cb30358e7aa9b69d34e",
                 ),
                 "system": (
-                    728,
-                    "d9d1cdd5d5adb1942b08a7d2e21c9fc544cd4cf96a333d98eef77e078cdf13c7",
+                    740,
+                    "e5ebf33fd3005f3bea6219ac3bbfe592df3b79459065eec3d766b124b617159d",
                 ),
                 "extended": (
-                    4502,
-                    "5bd4f1a40dc9eca15a8e1f9066424ad9c07912638ebb7d5c036092c03256fd40",
+                    4693,
+                    "8c5dd256d68dd7aafe69691740ba1bb9e85e377b7741608d6332212c8de44cfe",
                 ),
                 "live": (
                     1,
@@ -320,6 +320,17 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                         "import ComputerExecutionProviderContext",
                         "from branespace.plugin_api.runtime.provider_failure_v1 "
                         "import CapabilityProviderFailure",
+                        "from branespace.plugin_api.contracts.tools.image_generate_v1 "
+                        "import ImageGenerationRequest",
+                        "from branespace.plugin_api.contracts.tools.image_generate_v2 "
+                        "import ImageGenerationResponse",
+                        "from branespace.plugin_api.contracts.tools.web_search_v1 "
+                        "import WebSearchRequest",
+                        "from branespace.plugin_api.contracts.domain_records."
+                        "external_authority_v1 import DomainRecordExternalAuthorityRequest",
+                        "from branespace.plugin_api.runtime.domain_records."
+                        "external_authority_v1 import "
+                        "DomainRecordExternalAuthorityProviderContext",
                     )
                 ),
                 encoding="utf-8",
@@ -343,19 +354,19 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 (
                     "plugin/runtime.py",
                     "imports an unapproved Core module branespace.app on line 3; "
-                    "production plugins may import only the eight exact versioned "
+                    "production plugins may import only the eleven exact versioned "
                     "plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports non-leaf plugin-author API module "
                     "branespace.plugin_api on line 2; production plugins may import "
-                    "only the eight exact versioned plugin_api leaves",
+                    "only the eleven exact versioned plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports private Core module branespace.kernel.domain on line 1; "
-                    "production plugins may import only the eight exact versioned "
+                    "production plugins may import only the eleven exact versioned "
                     "plugin_api leaves",
                 ),
             ),

@@ -1,16 +1,22 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from branespace.surfaces.http.features.domain_records.contracts import (
+    DomainRecordActionInspectionProjection,
+    DomainRecordActionInspectionRecordProjection,
     DomainRecordDisplayProjection,
     DomainRecordMutationProjection,
     DomainRecordPageProjection,
     DomainRecordReadProjection,
     DomainRecordTypeCatalogProjection,
 )
+
+_CANONICAL_UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_PLUGIN_ID_PATTERN = r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$"
+_SHA256_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 
 class _StrictRequest(BaseModel):
@@ -46,6 +52,17 @@ class DomainRecordTombstoneRequest(DomainRecordTypeReferenceRequest):
     action_id: str
     record_id: str
     expected_revision: int = Field(ge=1)
+
+
+class DomainRecordActionInspectionRequest(_StrictRequest):
+    declaring_plugin_id: str = Field(
+        min_length=1,
+        max_length=255,
+        pattern=_PLUGIN_ID_PATTERN,
+    )
+    action_id: str = Field(pattern=_CANONICAL_UUID_PATTERN)
+    request_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
+    authority_scope_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
 
 
 class DomainRecordTypeCatalogResponse(BaseModel):
@@ -148,3 +165,91 @@ class DomainRecordMutationResponse(BaseModel):
                 if field != "schema_version"
             }
         )
+
+
+class DomainRecordActionInspectionRecordResponse(BaseModel):
+    record_id: str = Field(pattern=_CANONICAL_UUID_PATTERN)
+    revision: int = Field(ge=1, le=9_007_199_254_740_991)
+    lifecycle_state: Literal["active", "tombstoned"]
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: DomainRecordActionInspectionRecordProjection,
+    ) -> DomainRecordActionInspectionRecordResponse:
+        return cls(
+            record_id=projection.record_id,
+            revision=projection.revision,
+            lifecycle_state=projection.lifecycle_state,
+        )
+
+
+class DomainRecordActionInspectionResponse(BaseModel):
+    schema_version: Literal[1] = 1
+    declaring_plugin_id: str = Field(pattern=_PLUGIN_ID_PATTERN)
+    authority_kind: Literal["external_provider"]
+    action_id: str = Field(pattern=_CANONICAL_UUID_PATTERN)
+    request_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
+    authority_scope_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
+    inspection_state: Literal[
+        "missing",
+        "pending",
+        "completed",
+        "failed",
+    ]
+    corpus_revision: int | None = Field(default=None, ge=1, le=9_007_199_254_740_991)
+    original_operation: Literal["create", "replace", "tombstone"] | None = None
+    record_type_id: str | None = Field(default=None, pattern=_PLUGIN_ID_PATTERN)
+    declaration_digest: str | None = Field(default=None, pattern=_SHA256_DIGEST_PATTERN)
+    result_state: (
+        Literal[
+            "created",
+            "updated",
+            "tombstoned",
+            "not_found",
+            "revision_conflict",
+            "already_tombstoned",
+            "idempotency_conflict",
+        ]
+        | None
+    ) = None
+    replayed: bool | None = None
+    record: DomainRecordActionInspectionRecordResponse | None = None
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: DomainRecordActionInspectionProjection,
+    ) -> DomainRecordActionInspectionResponse:
+        return cls(
+            declaring_plugin_id=projection.declaring_plugin_id,
+            authority_kind=projection.authority_kind,
+            action_id=projection.action_id,
+            request_digest=projection.request_digest,
+            authority_scope_digest=projection.authority_scope_digest,
+            inspection_state=projection.inspection_state,
+            corpus_revision=projection.corpus_revision,
+            original_operation=projection.original_operation,
+            record_type_id=projection.record_type_id,
+            declaration_digest=projection.declaration_digest,
+            result_state=projection.result_state,
+            replayed=projection.replayed,
+            record=(
+                None
+                if projection.record is None
+                else DomainRecordActionInspectionRecordResponse.from_projection(projection.record)
+            ),
+        )
+
+
+class DomainRecordActionRecoveryInstruction(BaseModel):
+    method: Literal["POST"] = "POST"
+    path: Literal["/api/v1/domain-records/inspect-action"] = "/api/v1/domain-records/inspect-action"
+    request: DomainRecordActionInspectionRequest
+
+
+class DomainRecordMutationOutcomeUnknownResponse(BaseModel):
+    schema_version: Literal[1] = 1
+    result_state: Literal["outcome_unknown"] = "outcome_unknown"
+    detail: str
+    recovery: DomainRecordActionRecoveryInstruction | None = None

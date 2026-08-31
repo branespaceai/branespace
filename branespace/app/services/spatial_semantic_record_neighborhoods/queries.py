@@ -23,9 +23,12 @@ from branespace.app.services.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.domain_records.queries import (
-    DomainRecordQueryUnavailable,
-    read_domain_record_semantic_snapshot,
+from branespace.app.services.domain_records.queries import DomainRecordQueryUnavailable
+from branespace.app.services.domain_records.semantic_authorities import (
+    EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK,
+)
+from branespace.app.services.domain_records.semantic_snapshots import (
+    read_domain_record_semantic_authority_snapshot,
 )
 from branespace.app.services.plugin_management.lifecycle.queries import (
     activation_statuses_for_home,
@@ -97,6 +100,7 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
+from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import (
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_PROJECTION_SCHEMA_ID,
@@ -305,10 +309,11 @@ class SpatialSemanticRecordNeighborhoodService:
         provider_invocation_lane: SpatialProviderInvocationLane | None = None,
         provider_deadline_seconds: float = DEFAULT_SPATIAL_PROVIDER_DEADLINE_SECONDS,
         focus_snapshot_reader: _FocusSnapshotReader = (read_spatial_semantic_candidate_snapshot),
-        record_snapshot_reader: _RecordSnapshotReader = (read_domain_record_semantic_snapshot),
+        record_snapshot_reader: _RecordSnapshotReader | None = None,
         activated_record_catalog_reader: _ActivatedRecordCatalogReader = (
             list_activated_domain_record_types
         ),
+        secret_vault: SecretVault | None = None,
     ) -> None:
         _validate_deadline(provider_deadline_seconds)
         self._app_home = resolve_home(app_home)
@@ -322,7 +327,17 @@ class SpatialSemanticRecordNeighborhoodService:
         self._provider_invocation_lane = provider_invocation_lane or SpatialProviderInvocationLane()
         self._provider_deadline_seconds = provider_deadline_seconds
         self._focus_snapshot_reader = focus_snapshot_reader
-        self._record_snapshot_reader = record_snapshot_reader
+        self._record_snapshot_reader = record_snapshot_reader or (
+            lambda **kwargs: read_domain_record_semantic_authority_snapshot(
+                **kwargs,
+                mounted_runtime=(
+                    self._runtime_source
+                    if type(self._runtime_source) is MountedPluginRuntime
+                    else None
+                ),
+                vault=secret_vault,
+            )
+        )
         self._activated_record_catalog_reader = activated_record_catalog_reader
 
     def query(
@@ -363,11 +378,14 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=0,
+                domain_record_corpus_watermark=EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK,
                 truncated=True,
             )
 
         record_snapshot, catalog = self._read_record_inputs()
+        record_corpus_watermark = (
+            record_snapshot.corpus_watermark or EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK
+        )
         record_items, record_truncated = _materialize_records(record_snapshot, catalog)
         truncated = (
             focus_truncated
@@ -381,7 +399,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
             )
         if not self._inputs_are_current(
@@ -401,7 +419,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 provider=selection.provider,
             )
         if not self._provider_runtime_route_is_current(selection):
@@ -411,7 +429,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 provider=selection.provider,
             )
         if not focus_items or not record_items:
@@ -430,7 +448,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
                 provider=selection.provider,
             )
@@ -463,7 +481,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
                 provider=selection.provider,
             )
@@ -474,7 +492,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
                 provider=selection.provider,
             )
@@ -485,7 +503,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 provider=selection.provider,
             )
         provider = selection.provider
@@ -505,7 +523,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
                 provider=provider,
             )
@@ -517,7 +535,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
                 provider=provider,
             )
@@ -534,7 +552,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 truncated=truncated,
                 provider=provider,
             )
@@ -555,7 +573,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 conversation_watermark=conversation_watermark,
-                domain_record_corpus_watermark=record_snapshot.corpus_revision,
+                domain_record_corpus_watermark=record_corpus_watermark,
                 provider=provider,
             )
 
@@ -602,7 +620,7 @@ class SpatialSemanticRecordNeighborhoodService:
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
             conversation_watermark=conversation_watermark,
-            domain_record_corpus_watermark=record_snapshot.corpus_revision,
+            domain_record_corpus_watermark=record_corpus_watermark,
             truncated=truncated or len(response.neighbors) == query.max_neighbors,
             provider=provider,
             records=records,
@@ -897,7 +915,7 @@ class SpatialSemanticRecordNeighborhoodService:
         focus_session_id: str,
         focus_turn_id: str | None,
         conversation_watermark: int,
-        domain_record_corpus_watermark: int,
+        domain_record_corpus_watermark: str,
         truncated: bool,
     ) -> SpatialSemanticRecordNeighborhoodResult:
         denied = selection.state == "denied"
@@ -924,7 +942,7 @@ class SpatialSemanticRecordNeighborhoodService:
         focus_session_id: str,
         focus_turn_id: str | None,
         conversation_watermark: int,
-        domain_record_corpus_watermark: int,
+        domain_record_corpus_watermark: str,
         truncated: bool,
         provider: SpatialSemanticRecordNeighborhoodProvider | None,
     ) -> SpatialSemanticRecordNeighborhoodResult:
@@ -957,7 +975,7 @@ class SpatialSemanticRecordNeighborhoodService:
         focus_session_id: str,
         focus_turn_id: str | None,
         conversation_watermark: int,
-        domain_record_corpus_watermark: int,
+        domain_record_corpus_watermark: str,
         provider: SpatialSemanticRecordNeighborhoodProvider | None,
     ) -> SpatialSemanticRecordNeighborhoodResult:
         return self._result(
@@ -981,7 +999,7 @@ class SpatialSemanticRecordNeighborhoodService:
         focus_session_id: str,
         focus_turn_id: str | None,
         conversation_watermark: int,
-        domain_record_corpus_watermark: int,
+        domain_record_corpus_watermark: str,
         truncated: bool,
         provider: SpatialSemanticRecordNeighborhoodProvider | None = None,
         records: tuple[SpatialSemanticRecord, ...] = (),
@@ -1023,7 +1041,7 @@ def _materialize_records(
     }
     items: list[_RecordItem] = []
     aggregate = 0
-    truncated = len(snapshot.rows) > MAX_SPATIAL_RECORD_CANDIDATE_ITEMS
+    truncated = snapshot.truncated or len(snapshot.rows) > MAX_SPATIAL_RECORD_CANDIDATE_ITEMS
     for row in snapshot.rows[:MAX_SPATIAL_RECORD_CANDIDATE_ITEMS]:
         declaration = declarations.get(
             (row.declaring_plugin_id, row.record_type_id, row.declaration_digest)

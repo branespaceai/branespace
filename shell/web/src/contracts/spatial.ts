@@ -155,7 +155,7 @@ export interface SpatialSemanticRecordNeighborhood {
   readonly focusSessionId: string;
   readonly focusTurnId: string | null;
   readonly conversationWatermark: number;
-  readonly domainRecordCorpusWatermark: number;
+  readonly domainRecordCorpusWatermark: string;
   readonly providerId: string;
   readonly providerPluginId: string;
   readonly providerCapabilityName: typeof SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY;

@@ -9,6 +9,10 @@ import type {
 } from "../contracts/agentic";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type {
+  DomainRecordAuthority,
+  DomainRecordAuthorityOperations,
+} from "../contracts/domainRecordAuthorities";
+import type {
   PluginSettingsList,
   PluginSettingsOperations,
   PluginSettingsSnapshot,
@@ -70,6 +74,7 @@ describe("SystemSurface Core projection boundary", () => {
       "Registries",
       "Plugins",
       "Connections",
+      "Data Authority",
       "Profiles",
       "Settings",
     ]);
@@ -588,6 +593,68 @@ describe("SystemSurface Core projection boundary", () => {
           .querySelector("#system-tab-profiles")
           ?.getAttribute("aria-selected") === "true",
     );
+  });
+
+  test("opens Connections from a generic data-authority blocker action", async () => {
+    const domainRecordAuthorities = authorityOperations({
+      listDomainRecordAuthorities: vi.fn().mockResolvedValue({
+        authorities: [blockedAuthority("connection_unavailable")],
+      }),
+    });
+    const { host } = renderSystem(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      domainRecordAuthorities,
+    );
+
+    clickButton(host, "Data Authority");
+    await waitFor(() => host.textContent?.includes("Open connections"));
+    clickButton(host, "Open connections");
+
+    expect(
+      host
+        .querySelector("#system-tab-connections")
+        ?.getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+      host.querySelector<HTMLElement>("#system-panel-connections")?.hidden,
+    ).toBe(false);
+  });
+
+  test("opens the declaring module settings from its exact blocker", async () => {
+    const pluginSettings = {
+      listPluginSettings: vi
+        .fn<PluginSettingsOperations["listPluginSettings"]>()
+        .mockResolvedValue(settingsList(settingsSnapshot("revision-1", "safe"))),
+      replacePluginSettings: vi.fn(),
+    };
+    const domainRecordAuthorities = authorityOperations({
+      listDomainRecordAuthorities: vi.fn().mockResolvedValue({
+        authorities: [blockedAuthority("settings_required")],
+      }),
+    });
+    const { host } = renderSystem(
+      pluginSettings,
+      undefined,
+      undefined,
+      undefined,
+      domainRecordAuthorities,
+    );
+
+    clickButton(host, "Data Authority");
+    await waitFor(() => host.textContent?.includes("Open module settings"));
+    clickButton(host, "Open module settings");
+
+    expect(
+      host.querySelector("#system-tab-settings")?.getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+      host
+        .querySelector(`[aria-label="Example settings"]`)
+        ?.getAttribute("aria-current"),
+    ).toBe("true");
   });
 
   test("refreshes Core projections after onboarding expands the runtime", async () => {
@@ -1200,6 +1267,7 @@ function renderSystem(
   pluginLifecycle: PluginLifecycleOperations | undefined = undefined,
   compositionPresets: OnboardingOperations | undefined = undefined,
   agenticHost: AgenticHostOperations | undefined = undefined,
+  domainRecordAuthorities: DomainRecordAuthorityOperations | undefined = undefined,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -1208,6 +1276,7 @@ function renderSystem(
       <SystemSurface
         agenticHost={agenticHost}
         compositionPresets={compositionPresets}
+        domainRecordAuthorities={domainRecordAuthorities}
         pluginLifecycle={pluginLifecycle}
         pluginSettings={pluginSettings}
       />
@@ -1220,6 +1289,52 @@ function renderSystem(
   };
   activeDisposers.push(dispose);
   return { host, dispose };
+}
+
+function authorityOperations(
+  overrides: Partial<DomainRecordAuthorityOperations>,
+): DomainRecordAuthorityOperations {
+  return {
+    listDomainRecordAuthorities: vi.fn().mockResolvedValue({ authorities: [] }),
+    inspectDomainRecordAuthority: vi.fn(),
+    selectExternalDomainRecordAuthority: vi.fn(),
+    selectLocalDomainRecordAuthority: vi.fn(),
+    ...overrides,
+  };
+}
+
+function blockedAuthority(blockerCode: string): DomainRecordAuthority {
+  return {
+    pluginId: PLUGIN_ID,
+    pluginVersion: "1.0.0",
+    manifestDigest: DIGEST,
+    settingsRevision: "revision-1",
+    selectedModeId: "local",
+    recordTypeIds: ["ai.branespace.example.record.v1"],
+    disclosureCodes: [
+      "remote_canonical_ownership",
+      "user_owned_remote_egress",
+      "remote_record_mutation",
+      "no_synchronization",
+      "dataset_switch",
+    ],
+    modes: [
+      {
+        modeId: "local",
+        kind: "core_local",
+        selected: true,
+        ready: true,
+        blockerCodes: [],
+      },
+      {
+        modeId: "remote",
+        kind: "external_provider",
+        selected: false,
+        ready: false,
+        blockerCodes: [blockerCode],
+      },
+    ],
+  };
 }
 
 function readProjection(
