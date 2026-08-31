@@ -13,6 +13,12 @@ during revectorization start admission, and one per newly acquired exact
 revectorization context without creating shared plugin storage or a generic
 private-SQL service.
 
+Amended by ADR-154 on 2026-08-31 to distinguish an exact, already-provisioned
+remote-authoritative domain-record provider from plugin-private local SQLite.
+Remote schema provisioning is not admitted as a plugin-owned migration, and
+the local migration context gains no network, remote SQL, or shared-record
+authority.
+
 ## Context
 
 Activation should be the single user operation that makes an admitted plugin

@@ -33,6 +33,13 @@ mutation response may report only the typed follow-up state `completed`,
 credential outcome nor reveals profile identity, provider selection, secret
 metadata, or new mutation authority.
 
+Amended by ADR-154 on 2026-08-31 to admit one narrower operation-scoped
+external-domain-record context. It resolves only the exact manifest-bound
+same-plugin connection and its declared secrets after selected-authority,
+runtime, scoped-grant, and currentness admission; it exposes no selector,
+arbitrary connection or ref, vault, database handle, provider override, or
+generic invoker.
+
 ## Context
 
 Model providers, search providers, channels, developer services, devices, and

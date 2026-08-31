@@ -10,6 +10,12 @@ Accepted on 2026-08-29 after the owner required plugin-defined domain-record
 branes to appear as semantically relevant spatial context beside an ordinary
 conversation without adding domain names or fields to Core or the Shell.
 
+Amended by ADR-154 on 2026-08-31 to admit bounded in-memory candidate snapshots
+from independently authoritative record stores without a local mirror. Core
+validates and fairly merges authority-local recency lists before ranking, and
+the prior single local corpus integer becomes an exact composite authority
+watermark rather than a fabricated global sequence.
+
 Amends: ADR-140
 
 Builds on ADR-004, ADR-006, ADR-023, ADR-040, ADR-064, ADR-117, ADR-118,

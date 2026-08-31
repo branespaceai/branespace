@@ -24,6 +24,12 @@ amendment admits bounded same-manifest record references as immutable
 version-to-stable-brane relations. It does not admit cross-type queries,
 plugin-owned shared storage, runtime writers, or synchronization.
 
+Amended by ADR-154 on 2026-08-31 to make this Core-owned canonical graph the
+unchanged default `core_local` authority while admitting one separately
+selected external-authoritative implementation of the same closed state
+machine. External mode creates no local record graph, document, lifecycle fact,
+current projection, semantic mirror, or synchronization path.
+
 Amends: ADR-004, ADR-064
 
 Builds on ADR-001, ADR-002, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013,

@@ -16,6 +16,12 @@ host-owned human CRUD form could expire while the user was still reviewing it.
 The amendment distinguishes short record requests from bounded interactive
 presentations without changing their authority or result contract.
 
+Amended by ADR-154 on 2026-08-31 to route the unchanged closed domain-record
+bridge through the host-selected current local or external record authority.
+The iframe still receives no provider, connection, secret, cursor interior,
+grant, direct mutation, or network authority, and its exact-view data-release
+consent remains separate from remote-record authority.
+
 Amends: ADR-006, ADR-064, ADR-126, ADR-149, ADR-152
 
 Builds on ADR-004, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013, ADR-016,

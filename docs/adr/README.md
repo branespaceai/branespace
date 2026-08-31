@@ -147,14 +147,14 @@ spine authority.
 ```text
 kernel truth, storage, and package boundaries
 ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005 -> ADR-143
-                              -> ADR-150
+                              -> ADR-150 -> ADR-154
 
 human-facing local surfaces
-ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153
+ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154
                                                                 -> ADR-133 -> ADR-134 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148 -> ADR-143
 
 plugin source, registry authority, lifecycle, runtime, and contracts
-ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR-152 -> ADR-153
+ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR-152 -> ADR-153 -> ADR-154
         -> ADR-117 -> ADR-118 -> ADR-133 -> ADR-140 -> ADR-151
                                         -> ADR-146
                               -> ADR-139
@@ -166,6 +166,7 @@ permission and capability execution
 ADR-010 -> ADR-023 -> ADR-028 -> ADR-034 -> ADR-079 -> ADR-138 -> ADR-148
                                        -> ADR-139
                                        -> ADR-141
+                    -> ADR-154
 ADR-040 -> ADR-149
 
 authorized candidate-information construction and release
@@ -177,7 +178,7 @@ artifact substrate, bounded local import, and Agent-authored output
 ADR-065 -> ADR-132 -> ADR-136 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
 
 connections and model inference
-ADR-003 -> ADR-074 -> ADR-071 -> ADR-079 -> ADR-081 -> ADR-131 -> ADR-136 -> ADR-138
+ADR-003 -> ADR-074 -> ADR-071 -> ADR-079 -> ADR-081 -> ADR-131 -> ADR-136 -> ADR-138 -> ADR-154
                                                                            -> ADR-139
                                                      -> ADR-148
 
@@ -201,7 +202,7 @@ plugin-owned computer execution
 ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147
 
 plugin-authored domain records, spatial semantics, and inert presentation
-ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153
+ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153 -> ADR-154
 ```
 
 ADR-148's terminal position in the conversation, native-tool, and artifact
@@ -308,6 +309,19 @@ same-realm and separate. Opened tabs, ports, grants, DOM, and layout remain
 disposable. The sandbox is authority reduction, not a confidentiality,
 process-isolation, or availability guarantee against malicious JavaScript.
 
+ADR-154 adds the inert `domain_record_authority` family and one provider-neutral
+external-authoritative implementation of ADR-150's closed state machine. Local
+Core custody remains the default and unchanged. One settings-selected mode
+governs the complete same-manifest record set; switching exposes a distinct
+dataset and performs no copy, merge, migration, local mirror, or sync. External
+operations require an exact high-risk contract provider, bound connection,
+scoped authority, remote durable action ledger, positive record and corpus
+revisions, and preserved `outcome_unknown` semantics. Mixed local and remote
+spatial candidates use bounded in-memory authority snapshots and a composite
+watermark rather than a fabricated global sequence. The ADR-153 bridge remains
+unchanged and receives no provider, connection, secret, direct mutation, or
+network authority.
+
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
 themselves grant trust, authority, routing, semantic conformance, or binding.
@@ -321,12 +335,14 @@ exact package and four independently reproduced digests without claiming
 provider authority. Its finalized Memory wording preserves engine-owned
 callback order and adds no pre-strategy Recall constraint.
 
-ADR-004 admits only six closed, versioned `branespace.plugin_api` leaves as
+ADR-004 admits only eleven closed, versioned `branespace.plugin_api` leaves as
 exact-object import aliases for external production plugin artifacts: its
-initial four, ADR-139's immutable provider-failure value, and ADR-136's exact
-contextual model-inference contract aliases and bounds. They create no broad
-SDK, reverse Core dependency, compatibility or conformance proof, artifact
-access, materialization, routing, policy, permission, or authority surface.
+initial model, embedding, and computer leaves; ADR-139's immutable
+provider-failure value; ADR-136's contextual model contract; ADR-148's image
+and Web-search contracts; and ADR-154's remote-domain-record contract and
+narrow provider context. They create no broad SDK, reverse Core dependency,
+compatibility or conformance proof, artifact access, materialization, generic
+connection, database, routing, policy, permission, or authority surface.
 
 ADR-122 admits critical trusted-host computer execution as an independently
 provided plugin contract with explicit executable/arguments/cwd semantics,
@@ -657,7 +673,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `154`.
+permanently reserved. The next eligible number is `155`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.
@@ -708,6 +724,14 @@ detail, and the Current Decision Spine already terminates each affected lane at
 ADR-147. Splitting the decision would duplicate authority and obscure the
 deliberate generic-versus-conversation contract separation. Review again at the
 next ordinary trigger above.
+
+A read-only spine and consolidation review was completed on 2026-08-31 because
+ADR-150 reached three semantic amendments. Consolidation is not justified:
+ADR-150 remains the coherent Core-local record state machine, while ADR-154
+separately owns the provider-neutral authority-selection and remote-custody
+decision. Folding either into the other would obscure the deliberate
+local-versus-remote canonical-owner boundary. No supersession, companion split,
+or identity retirement is needed.
 
 When accepting, amending, superseding, or consolidating a decision:
 

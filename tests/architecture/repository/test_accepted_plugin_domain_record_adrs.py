@@ -16,6 +16,7 @@ ADR_FILES = {
     "150": "ADR-150-plugin-authored-canonical-domain-record-brane-crud-boundary.md",
     "151": "ADR-151-bounded-plugin-domain-record-semantic-and-spatial-projection-boundary.md",
     "152": "ADR-152-inert-plugin-domain-record-presentation-boundary.md",
+    "154": "ADR-154-provider-neutral-remote-authoritative-domain-record-boundary.md",
 }
 
 
@@ -85,7 +86,9 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             "150": {"004", "064"},
             "151": {"140"},
             "152": {"064", "149"},
+            "154": {"004", "013", "064", "074", "150", "151", "153"},
         }
+        expected_dates = {"150": "2026-08-29", "151": "2026-08-29", "152": "2026-08-29", "154": "2026-08-31"}
         records = {number: contents for number, _, contents in adr_records()}
 
         for number, targets in expected_targets.items():
@@ -98,20 +101,20 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
                 with self.subTest(number=number, reciprocal_target=target):
                     target_status = markdown_section(records[target], "Status")
                     self.assertIn(
-                        f"Amended by ADR-{number} on 2026-08-29",
+                        f"Amended by ADR-{number} on {expected_dates[number]}",
                         target_status,
                     )
 
-    def test_register_names_each_boundary_and_reserves_154(self) -> None:
+    def test_register_names_each_boundary_and_reserves_155(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine_numbers = set(
             re.findall(r"\bADR-(\d{3})\b", markdown_section(register, "Current Decision Spine"))
         )
 
-        self.assertTrue({"150", "151", "152"} <= spine_numbers)
-        self.assertIn("The next eligible number is `154`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `154`", " ".join(legacy_map.split()))
+        self.assertTrue({"150", "151", "152", "154"} <= spine_numbers)
+        self.assertIn("The next eligible number is `155`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `155`", " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}
@@ -127,6 +130,14 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         self.assertIn(
             "one optional inert manifest family named `domain_record_presentations`",
             decisions["152"],
+        )
+        self.assertIn(
+            "one optional, provider-neutral **domain-record authority** declaration",
+            decisions["154"],
+        )
+        self.assertIn(
+            "The selected mode governs every `domain_record_types` declaration",
+            decisions["154"],
         )
         self.assertIn(
             "Schema validation is host execution of inert activated data, "
@@ -181,6 +192,11 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
                 "no model or Agent context",
                 "the declaration never receives a bearer, generic HTTP client, route string, "
                 "capability invoker, plugin runtime object, database handle",
+            ),
+            "154": (
+                "It does not persist a remote record document",
+                "no local/remote sync",
+                "it receives no provider, connection, secret, grant, cursor interior",
             ),
         }
 

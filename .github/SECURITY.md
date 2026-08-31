@@ -117,6 +117,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Secrets are references, not ordinary settings. They must remain in a
   supported external secret source and out of logs, prompts, URLs, telemetry,
   fixtures, snapshots, and release evidence.
+- A plugin-selected external domain-record authority is a high-risk remote
+  data-egress and mutation boundary, not ordinary local plugin storage. The
+  selected remote service is the sole canonical record store for that mode;
+  Core creates no local record mirror, dual-write, synchronization path, or
+  silent local fallback. Use requires an exact current plugin release, runtime,
+  declaration set, scoped grant, bound default connection, and operation-scoped
+  secret resolution. Ambiguous remote mutation outcomes remain
+  `outcome_unknown` and must never be automatically retried. Switching modes
+  exposes a distinct dataset and does not copy or delete either dataset.
 - A bundled provider manager may inspect only whether one exact declared
   required credential is configured and may submit a replacement through the
   trusted local command boundary. It receives no connection id, secret ref,

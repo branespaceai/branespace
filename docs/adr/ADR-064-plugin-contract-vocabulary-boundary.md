@@ -29,6 +29,13 @@ local assets and same-manifest domain-record read or host-presentation scopes;
 the declaration itself executes nothing and grants no browser or mutation
 authority.
 
+Amended by ADR-154 on 2026-08-31 to admit the closed inert
+`domain_record_authority` manifest family. It binds one settings-selected mode
+across the complete same-manifest domain-record set to either unchanged
+Core-local custody or one exact same-plugin external provider and connection
+type; the declaration grants no provider, connection, secret, egress, mutation,
+schema-provisioning, or synchronization authority.
+
 ## Context
 
 Plugins compose through the kernel-mediated membrane in ADR-004. Shared names
