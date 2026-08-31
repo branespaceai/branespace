@@ -188,6 +188,7 @@ describe("Shell application surface composition", () => {
     ).toEqual([
       "Registries",
       "Plugins Manager",
+      "Connections",
       "Provider Settings",
       "Profiles",
       "All settings",
@@ -458,6 +459,7 @@ describe("Shell application surface composition", () => {
     const routes = [
       ["Registries", "registries", "close"],
       ["Plugins Manager", "plugins", "cancel"],
+      ["Connections", "connections", "close"],
       ["Provider Settings", "settings", "backdrop"],
       ["Profiles", "profiles", "escape"],
       ["All settings", "overview", "close"],

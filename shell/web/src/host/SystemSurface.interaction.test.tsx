@@ -69,6 +69,7 @@ describe("SystemSurface Core projection boundary", () => {
       "Health",
       "Registries",
       "Plugins",
+      "Connections",
       "Profiles",
       "Settings",
     ]);
@@ -1342,6 +1343,8 @@ function readProjection(
           },
         },
       ],
+      connection_type_count: 0,
+      connection_types: [],
     };
   }
   if (path === "/api/v1/plugin-contracts") {

@@ -38,7 +38,9 @@ import type {
 import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
+import type { ConnectionOperations } from "../contracts/connections";
 import { RegistryManager } from "./RegistryManager";
+import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { SystemOverviewPanel } from "./SystemOverviewPanel";
 import { SystemPluginSettingsPanel } from "./SystemPluginSettingsPanel";
@@ -54,6 +56,7 @@ export type SystemSection =
   | "health"
   | "registries"
   | "plugins"
+  | "connections"
   | "settings"
   | "profiles";
 
@@ -76,6 +79,7 @@ const SYSTEM_SECTIONS: readonly {
   { id: "health", label: "Health" },
   { id: "registries", label: "Registries" },
   { id: "plugins", label: "Plugins" },
+  { id: "connections", label: "Connections" },
   { id: "profiles", label: "Profiles" },
   { id: "settings", label: "Settings" },
 ];
@@ -88,6 +92,7 @@ interface SystemSurfaceProps {
   compositionPresets?: OnboardingOperations;
   agenticHost?: AgenticHostOperations;
   pluginRegistries?: PluginRegistryOperations;
+  connections?: ConnectionOperations;
   sectionRequest?: SystemSectionRequest;
   coreConfigurationRevision?: number;
   onClose?: () => void;
@@ -594,6 +599,17 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="registries" active={section() === "registries"}>
         <RegistryManager operations={props.pluginRegistries} context="system" />
+      </SystemPanel>
+
+      <SystemPanel id="connections" active={section() === "connections"}>
+        <SystemConnectionsPanel
+          authorityAvailable={props.connections !== undefined}
+          operations={props.connections}
+          catalog={settingsCatalog()}
+          catalogError={settingsCatalogError()}
+          catalogLoading={systemLoading()}
+          refreshRevision={props.coreConfigurationRevision ?? 0}
+        />
       </SystemPanel>
 
       <SystemPanel id="settings" active={section() === "settings"}>

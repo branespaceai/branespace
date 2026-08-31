@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 
 class ConnectionCommandRejected(ValueError):
     """Raised when a connection command is rejected before mutation."""
+
+
+class ConnectionReaderUnavailable(RuntimeError):
+    """Raised when the bounded connection projection cannot be read safely."""
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,23 @@ class ConnectionRecordProjection:
     updated_at: str
     disabled_at: str | None
     deleted_at: str | None
+
+
+@dataclass(frozen=True)
+class ConnectionDefaultProjection:
+    connection_type_id: str
+    connection_id: str | None
+    available: bool
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class ConnectionListProjection:
+    schema_version: Literal[1]
+    returned_count: int
+    default_count: int
+    connections: tuple[ConnectionRecordProjection, ...]
+    defaults: tuple[ConnectionDefaultProjection, ...]
 
 
 @dataclass(frozen=True)
@@ -105,3 +126,7 @@ class ConnectionCommand(Protocol):
         connection_type_id: str,
         connection_id: str,
     ) -> ConnectionDefaultCommandProjection: ...
+
+
+class ConnectionReader(Protocol):
+    def list_connections(self) -> ConnectionListProjection: ...

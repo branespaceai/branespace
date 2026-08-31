@@ -25,7 +25,10 @@ from branespace.surfaces.http.features.capabilities.contracts import (
 from branespace.surfaces.http.features.computer_executions.contracts import (
     ComputerExecutionEndpoint,
 )
-from branespace.surfaces.http.features.connections.contracts import ConnectionCommand
+from branespace.surfaces.http.features.connections.contracts import (
+    ConnectionCommand,
+    ConnectionReader,
+)
 from branespace.surfaces.http.features.domain_records.contracts import DomainRecordEndpoint
 from branespace.surfaces.http.features.local_access.contracts import (
     LocalHttpCommandAuthorityVerifier,
@@ -123,6 +126,7 @@ class HttpServices:
     ) = None
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
     connection_command: ConnectionCommand | None = None
+    connection_reader: ConnectionReader | None = None
     computer_execution_endpoint: ComputerExecutionEndpoint | None = None
     domain_record_endpoint: DomainRecordEndpoint | None = None
     event_ledger_reader: EventLedgerReader | None = None

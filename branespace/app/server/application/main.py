@@ -42,7 +42,10 @@ from branespace.app.server.features.capabilities.composition import (
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
-from branespace.app.server.features.connections.composition import AppConnectionCommand
+from branespace.app.server.features.connections.composition import (
+    AppConnectionCommand,
+    AppConnectionReader,
+)
 from branespace.app.server.features.domain_records.composition import AppDomainRecordEndpoint
 from branespace.app.server.features.local_access.composition import (
     AppShellAuthorityHandoffCommand,
@@ -537,6 +540,10 @@ def create_server_app(
             app_home=app_home,
         ),
         connection_command=AppConnectionCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
+        connection_reader=AppConnectionReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),

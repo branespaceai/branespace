@@ -38,12 +38,33 @@ export interface ActivatedPluginSettingsSchema {
   readonly schema: JsonValue;
 }
 
+export interface ActivatedPluginConnectionSecretRequirement {
+  readonly name: string;
+  readonly kind: string;
+  readonly required: boolean;
+  readonly displayName: string;
+}
+
+export interface ActivatedPluginConnectionType {
+  readonly pluginId: string;
+  readonly connectionTypeId: string;
+  readonly displayName: string;
+  readonly aliases: readonly string[];
+  readonly settingsSchema: JsonValue;
+  readonly secretRequirements: readonly ActivatedPluginConnectionSecretRequirement[];
+  readonly advertisedRoles: readonly string[];
+  readonly defaultRecommended: boolean;
+  readonly digest: string;
+}
+
 export interface ActivatedSettingsCatalog {
   readonly activatedPluginCount: number;
   readonly settingsSchemaCount: number;
+  readonly connectionTypeCount: number;
   readonly lifecycleError: string | null;
   readonly activationError: string | null;
   readonly schemas: readonly ActivatedPluginSettingsSchema[];
+  readonly connectionTypes: readonly ActivatedPluginConnectionType[];
 }
 
 export interface ContractProfile {

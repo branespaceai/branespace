@@ -15,6 +15,7 @@ import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { PluginViewOperations } from "../contracts/pluginViews";
+import type { ConnectionOperations } from "../contracts/connections";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
@@ -44,6 +45,7 @@ interface SurfaceHostProps {
   onboarding: (OnboardingOperations & PluginLifecycleOperations) | undefined;
   pluginRegistries: PluginRegistryOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
+  connections?: ConnectionOperations | undefined;
   systemModules?: readonly BundledSystemModuleRegistration[];
 }
 
@@ -69,6 +71,7 @@ const SYSTEM_SETTINGS_SECTIONS: readonly {
 }[] = [
   { section: "registries", label: "Registries" },
   { section: "plugins", label: "Plugins Manager" },
+  { section: "connections", label: "Connections" },
   { section: "settings", label: "Provider Settings" },
   { section: "profiles", label: "Profiles" },
 ];
@@ -520,6 +523,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           pluginLifecycle={props.pluginLifecycle}
           pluginSettings={props.pluginSettings}
           pluginRegistries={props.pluginRegistries}
+          connections={props.connections}
           sectionRequest={systemSectionRequest()}
           onInventoryStateChange={setModuleInventoryState}
         />

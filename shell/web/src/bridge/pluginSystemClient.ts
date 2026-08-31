@@ -1,5 +1,7 @@
 import { fetchJson, type JsonRequestOptions } from "./apiClient";
 import type {
+  ActivatedPluginConnectionSecretRequirement,
+  ActivatedPluginConnectionType,
   ActivatedSettingsCatalog,
   ContractProfileCatalog,
   PluginInventory,
@@ -8,6 +10,7 @@ import type {
 import type { JsonValue } from "../contracts/pluginSettings";
 
 const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+const DECLARATION_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const MAX_COLLECTION = 2_048;
 const MAX_JSON_DEPTH = 16;
@@ -259,12 +262,24 @@ function parseActivatedSettingsCatalog(value: unknown): ActivatedSettingsCatalog
   if (schemas.length !== settingsSchemaCount) {
     throw new TypeError("Activated settings schema count is inconsistent.");
   }
+  const connectionTypes = requireArray(
+    record.connection_types,
+    "Activated connection types",
+  ).map(parseActivatedConnectionType);
+  const connectionTypeCount = requireCount(
+    record.connection_type_count,
+    "Activated connection type count",
+  );
+  if (connectionTypes.length !== connectionTypeCount) {
+    throw new TypeError("Activated connection type count is inconsistent.");
+  }
   return {
     activatedPluginCount: requireCount(
       record.activated_plugin_count,
       "Activated plugin count",
     ),
     settingsSchemaCount,
+    connectionTypeCount,
     lifecycleError: requireNullableString(
       record.lifecycle_error,
       1_024,
@@ -276,7 +291,90 @@ function parseActivatedSettingsCatalog(value: unknown): ActivatedSettingsCatalog
       "Activation error",
     ),
     schemas,
+    connectionTypes,
   };
+}
+
+function parseActivatedConnectionType(
+  value: unknown,
+): ActivatedPluginConnectionType {
+  const record = requireRecord(value, "Activated connection type");
+  requireKeys(record, [
+    "plugin_id",
+    "connection_type_id",
+    "display_name",
+    "aliases",
+    "settings_schema",
+    "secret_requirements",
+    "advertised_roles",
+    "default_recommended",
+    "digest",
+  ]);
+  const settingsSchema = validateJson(record.settings_schema);
+  if (
+    typeof settingsSchema !== "object" ||
+    settingsSchema === null ||
+    Array.isArray(settingsSchema)
+  ) {
+    throw new TypeError("Connection settings schema is invalid.");
+  }
+  return {
+    pluginId: requirePluginId(record.plugin_id),
+    connectionTypeId: requireDeclarationId(
+      record.connection_type_id,
+      "Connection type identity",
+    ),
+    displayName: requireString(
+      record.display_name,
+      1,
+      255,
+      "Connection type name",
+    ),
+    aliases: requireUniqueDeclarationIds(record.aliases, "Connection aliases"),
+    settingsSchema,
+    secretRequirements: parseSecretRequirements(record.secret_requirements),
+    advertisedRoles: requireUniqueDeclarationIds(
+      record.advertised_roles,
+      "Connection advertised roles",
+    ),
+    defaultRecommended: requireBoolean(
+      record.default_recommended,
+      "Connection default recommendation",
+    ),
+    digest: requireDigest(record.digest, "Connection type digest"),
+  };
+}
+
+function parseSecretRequirements(
+  value: unknown,
+): readonly ActivatedPluginConnectionSecretRequirement[] {
+  const record = requireRecord(value, "Connection secret requirements");
+  if (Object.keys(record).length > MAX_COLLECTION) {
+    throw new TypeError("Connection secret requirements are invalid.");
+  }
+  return Object.entries(record)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, requirement]) => {
+      const item = requireRecord(requirement, "Connection secret requirement");
+      requireKeys(item, ["kind", "required", "display_name"]);
+      return {
+        name: requireDeclarationId(name, "Connection secret requirement name"),
+        kind: requireDeclarationId(
+          item.kind,
+          "Connection secret requirement kind",
+        ),
+        required: requireBoolean(
+          item.required,
+          "Connection secret requirement state",
+        ),
+        displayName: requireString(
+          item.display_name,
+          1,
+          255,
+          "Connection secret requirement name",
+        ),
+      };
+    });
 }
 
 function parseContractProfiles(value: unknown): ContractProfileCatalog {
@@ -436,6 +534,27 @@ function requirePluginId(value: unknown): string {
     throw new TypeError("Plugin identity is invalid.");
   }
   return pluginId;
+}
+
+function requireDeclarationId(value: unknown, label: string): string {
+  const identifier = requireString(value, 1, 255, label);
+  if (!DECLARATION_ID.test(identifier)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return identifier;
+}
+
+function requireUniqueDeclarationIds(
+  value: unknown,
+  label: string,
+): readonly string[] {
+  const identifiers = requireArray(value, label).map((item) =>
+    requireDeclarationId(item, label),
+  );
+  if (new Set(identifiers).size !== identifiers.length) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return identifiers;
 }
 
 function requireDigest(value: unknown, label: string): string {

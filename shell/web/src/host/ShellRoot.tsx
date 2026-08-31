@@ -63,6 +63,7 @@ function ProductShell(props: ShellApplicationProps) {
           pluginLifecycle={props.commands}
           pluginSettings={props.commands}
           pluginRegistries={props.commands}
+          connections={props.commands}
           agenticHost={props.commands}
           domainRecords={props.commands}
           pluginViews={props.commands}

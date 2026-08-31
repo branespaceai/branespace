@@ -1,0 +1,284 @@
+.connections-manager {
+  display: grid;
+  gap: 14px;
+}
+
+.connections-manager__header,
+.connection-type-card__header,
+.connection-editor > header,
+.connection-editor > footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.connections-manager__header h3,
+.connection-type-card h4,
+.connection-editor h4 {
+  margin: 0;
+  color: var(--system-text);
+}
+
+.connections-manager__header h3 {
+  font-size: 1rem;
+}
+
+.connections-manager__header p {
+  max-width: 720px;
+  margin: 5px 0 0;
+  color: var(--system-muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.connections-manager__refresh {
+  flex: 0 0 auto;
+}
+
+.connections-manager__types {
+  display: grid;
+  gap: 12px;
+}
+
+.connection-type-card,
+.connection-editor {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--system-border);
+  border-radius: 12px;
+  background: var(--system-panel);
+}
+
+.connection-type-card__header > div,
+.connection-editor > header > div {
+  min-width: 0;
+}
+
+.connection-type-card h4,
+.connection-editor h4 {
+  font-size: 0.86rem;
+}
+
+.connection-type-card code,
+.connection-editor header code {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--system-muted);
+  font-size: 0.58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-type-card__empty {
+  margin: 13px 0 0;
+  color: var(--system-muted);
+  font-size: 0.7rem;
+}
+
+.connection-record-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.connection-record {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--system-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--system-bg) 72%, var(--system-panel-strong) 28%);
+}
+
+.connection-record__identity {
+  min-width: 0;
+}
+
+.connection-record__identity strong {
+  display: block;
+  overflow: hidden;
+  font-size: 0.73rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-record__badges,
+.connection-record__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.connection-record__badges {
+  margin-top: 4px;
+}
+
+.connection-record__badges span {
+  padding: 2px 6px;
+  border: 1px solid var(--system-border);
+  border-radius: 999px;
+  color: var(--system-muted);
+  font-size: 0.55rem;
+  text-transform: capitalize;
+}
+
+.connection-record__actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+.connection-record__actions button {
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+  color: var(--system-text);
+  background: color-mix(in srgb, var(--system-cyan) 8%, var(--system-panel));
+  cursor: pointer;
+  font-size: 0.62rem;
+  font-weight: 720;
+}
+
+.connection-record__actions button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--system-cyan) 48%, var(--system-border));
+}
+
+.connection-record__actions button:disabled {
+  color: var(--shell-disabled-text);
+  border-color: var(--shell-disabled-border);
+  background: var(--shell-disabled-bg);
+  cursor: not-allowed;
+}
+
+.connection-record__actions .connection-record__delete {
+  color: var(--system-red);
+}
+
+.connection-editor {
+  display: grid;
+  gap: 13px;
+  border-color: color-mix(in srgb, var(--system-cyan) 42%, var(--system-border));
+}
+
+.connection-editor > label,
+.connection-secret-requirement label {
+  display: grid;
+  gap: 5px;
+  color: var(--system-muted);
+  font-size: 0.65rem;
+  font-weight: 680;
+}
+
+.connection-editor input[type="text"],
+.connection-editor input[type="password"],
+.connection-editor textarea {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+  color: var(--system-text);
+  background: color-mix(in srgb, var(--system-bg) 82%, var(--system-panel-strong) 18%);
+  font: inherit;
+}
+
+.connection-editor textarea {
+  resize: vertical;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+
+.connection-editor input:focus-visible,
+.connection-editor textarea:focus-visible,
+.connection-record__actions button:focus-visible {
+  outline: 2px solid var(--system-cyan);
+  outline-offset: 2px;
+}
+
+.connection-editor__secrets {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--system-border);
+  border-radius: 9px;
+}
+
+.connection-editor__secrets legend {
+  padding: 0 4px;
+  color: var(--system-text);
+  font-size: 0.7rem;
+  font-weight: 760;
+}
+
+.connection-editor__secrets > p {
+  margin: 0;
+  color: var(--system-muted);
+  font-size: 0.62rem;
+  line-height: 1.45;
+}
+
+.connection-secret-requirement {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.7fr) repeat(2, minmax(150px, 1fr));
+  gap: 9px;
+  align-items: end;
+  padding-top: 9px;
+  border-top: 1px solid var(--system-border);
+}
+
+.connection-secret-requirement strong,
+.connection-secret-requirement small {
+  display: block;
+}
+
+.connection-secret-requirement strong {
+  font-size: 0.68rem;
+}
+
+.connection-secret-requirement small {
+  margin-top: 3px;
+  color: var(--system-muted);
+  font-size: 0.56rem;
+}
+
+.connection-editor__default {
+  display: flex !important;
+  align-items: center;
+  gap: 8px !important;
+}
+
+.connection-editor__default input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--system-cyan);
+}
+
+.connection-editor > footer {
+  justify-content: flex-end;
+}
+
+@media (max-width: 780px) {
+  .connection-record,
+  .connection-type-card__header,
+  .connections-manager__header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-record__actions {
+    justify-content: flex-start;
+  }
+
+  .connection-secret-requirement {
+    grid-template-columns: 1fr;
+  }
+}

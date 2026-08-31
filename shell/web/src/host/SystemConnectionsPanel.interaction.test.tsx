@@ -1,0 +1,283 @@
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import type {
+  ConnectionList,
+  ConnectionOperations,
+  ConnectionRecord,
+} from "../contracts/connections";
+import type { ActivatedSettingsCatalog } from "../contracts/pluginSystem";
+import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
+
+const TYPE_ID = "ai.branespace.example.connection.account";
+const OTHER_TYPE_ID = "ai.branespace.hidden.connection.account";
+const CONNECTION_ID = `conn_${"1".repeat(32)}`;
+const OTHER_CONNECTION_ID = `conn_${"2".repeat(32)}`;
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const disposers: Array<() => void> = [];
+
+describe("System Connections panel", () => {
+  afterEach(() => {
+    for (const dispose of disposers.splice(0)) dispose();
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  test("creates only an activated plugin-declared connection and clears transient secret input before completion", async () => {
+    const mutation = deferred<ConnectionRecord>();
+    const listConnections = vi
+      .fn<ConnectionOperations["listConnections"]>()
+      .mockResolvedValueOnce(connectionList([]))
+      .mockResolvedValueOnce(connectionList([connectionRecord()]));
+    const createConnection = vi
+      .fn<ConnectionOperations["createConnection"]>()
+      .mockReturnValue(mutation.promise);
+    const operations = connectionOperations({ listConnections, createConnection });
+    const host = mount(operations);
+
+    await waitFor(() => findButton(host, "Add connection"));
+    button(host, "Add connection").click();
+    const form = requiredElement<HTMLFormElement>(host, ".connection-editor");
+    const password = requiredElement<HTMLInputElement>(form, 'input[type="password"]');
+    const textarea = requiredElement<HTMLTextAreaElement>(form, "textarea");
+    password.value = "transient-test-value";
+    password.dispatchEvent(new Event("input", { bubbles: true }));
+    textarea.value = '{"endpoint":"https://example.invalid"}';
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    await waitFor(() => createConnection.mock.calls.length === 1);
+    expect(createConnection).toHaveBeenCalledWith({
+      connectionTypeId: TYPE_ID,
+      displayName: "Example account",
+      settings: { endpoint: "https://example.invalid" },
+      secretValues: { api_key: "transient-test-value" },
+      explicitSecretRefs: {},
+      setDefault: true,
+    });
+    expect(password.value).toBe("");
+    expect(host.textContent).not.toContain("transient-test-value");
+
+    mutation.resolve(connectionRecord());
+    await waitFor(() => host.textContent?.includes("Connection created"));
+    expect(host.querySelector(".connection-editor")).toBeNull();
+    expect(host.textContent).toContain("Configured account");
+  });
+
+  test("filters undeclared records and reuses update, default, disable, and confirmed-delete operations", async () => {
+    const declared = connectionRecord();
+    const undeclared = connectionRecord({
+      connectionId: OTHER_CONNECTION_ID,
+      connectionTypeId: OTHER_TYPE_ID,
+      displayName: "Must stay hidden",
+    });
+    const updateConnection = vi
+      .fn<ConnectionOperations["updateConnection"]>()
+      .mockResolvedValue(declared);
+    const setDefaultConnection = vi
+      .fn<ConnectionOperations["setDefaultConnection"]>()
+      .mockResolvedValue({
+        connectionTypeId: TYPE_ID,
+        connectionId: CONNECTION_ID,
+        setAt: "2026-08-31T10:00:00Z",
+      });
+    const disableConnection = vi
+      .fn<ConnectionOperations["disableConnection"]>()
+      .mockResolvedValue({ ...declared, status: "disabled" });
+    const deleteConnection = vi
+      .fn<ConnectionOperations["deleteConnection"]>()
+      .mockResolvedValue({ ...declared, status: "deleted" });
+    const listConnections = vi
+      .fn<ConnectionOperations["listConnections"]>()
+      .mockResolvedValue(connectionList([declared, undeclared]));
+    const operations = connectionOperations({
+      listConnections,
+      updateConnection,
+      setDefaultConnection,
+      disableConnection,
+      deleteConnection,
+    });
+    const host = mount(operations);
+
+    await waitFor(() => host.textContent?.includes("Configured account"));
+    expect(host.textContent).not.toContain("Must stay hidden");
+
+    button(host, "Edit").click();
+    const form = requiredElement<HTMLFormElement>(host, ".connection-editor");
+    expect(form.querySelector('input[type="password"]')).toBeNull();
+    const reference = requiredElement<HTMLInputElement>(
+      form,
+      '.connection-secret-requirement input[type="text"]',
+    );
+    reference.value = "connection:example_api_key_v2";
+    reference.dispatchEvent(new Event("input", { bubbles: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => updateConnection.mock.calls.length === 1);
+    expect(updateConnection).toHaveBeenCalledWith({
+      connectionId: CONNECTION_ID,
+      displayName: "Configured account",
+      settings: { endpoint: "https://example.invalid" },
+      secretRefs: { api_key: "connection:example_api_key_v2" },
+    });
+
+    await waitFor(() => findButton(host, "Set default"));
+    button(host, "Set default").click();
+    await waitFor(() => setDefaultConnection.mock.calls.length === 1);
+    expect(setDefaultConnection).toHaveBeenCalledWith({
+      connectionTypeId: TYPE_ID,
+      connectionId: CONNECTION_ID,
+    });
+
+    await waitFor(() => findButton(host, "Disable"));
+    button(host, "Disable").click();
+    await waitFor(() => disableConnection.mock.calls.length === 1);
+    expect(disableConnection).toHaveBeenCalledWith({ connectionId: CONNECTION_ID });
+
+    await waitFor(() => findButton(host, "Delete"));
+    button(host, "Delete").click();
+    expect(deleteConnection).not.toHaveBeenCalled();
+    button(host, "Delete permanently").click();
+    await waitFor(() => deleteConnection.mock.calls.length === 1);
+    expect(deleteConnection).toHaveBeenCalledWith({ connectionId: CONNECTION_ID });
+  });
+});
+
+function mount(operations: ConnectionOperations): HTMLElement {
+  const host = document.createElement("div");
+  document.body.append(host);
+  disposers.push(
+    render(
+      () => (
+        <SystemConnectionsPanel
+          authorityAvailable
+          operations={operations}
+          catalog={catalog()}
+          catalogError={undefined}
+          catalogLoading={false}
+          refreshRevision={0}
+        />
+      ),
+      host,
+    ),
+  );
+  return host;
+}
+
+function catalog(): ActivatedSettingsCatalog {
+  return {
+    activatedPluginCount: 1,
+    settingsSchemaCount: 0,
+    connectionTypeCount: 1,
+    lifecycleError: null,
+    activationError: null,
+    schemas: [],
+    connectionTypes: [
+      {
+        pluginId: "ai.branespace.example",
+        connectionTypeId: TYPE_ID,
+        displayName: "Example account",
+        aliases: ["example"],
+        settingsSchema: {
+          type: "object",
+          additionalProperties: false,
+          properties: { endpoint: { type: "string" } },
+        },
+        secretRequirements: [
+          {
+            name: "api_key",
+            kind: "api_key",
+            required: true,
+            displayName: "API key",
+          },
+        ],
+        advertisedRoles: ["example.role"],
+        defaultRecommended: true,
+        digest: DIGEST,
+      },
+    ],
+  };
+}
+
+function connectionList(connections: readonly ConnectionRecord[]): ConnectionList {
+  return {
+    schemaVersion: 1,
+    returnedCount: connections.length,
+    defaultCount: connections.some((item) => item.connectionTypeId === TYPE_ID) ? 1 : 0,
+    connections,
+    defaults: connections.some((item) => item.connectionTypeId === TYPE_ID)
+      ? [{ connectionTypeId: TYPE_ID, connectionId: null, available: false, reason: "no default connection" }]
+      : [],
+  };
+}
+
+function connectionRecord(
+  overrides: Partial<ConnectionRecord> = {},
+): ConnectionRecord {
+  return {
+    connectionId: CONNECTION_ID,
+    displayName: "Configured account",
+    connectionTypeId: TYPE_ID,
+    declaringPluginId: "ai.branespace.example",
+    connectionTypeDigest: DIGEST,
+    status: "active",
+    settings: { endpoint: "https://example.invalid" },
+    secretRefs: { api_key: "connection:example_api_key" },
+    createdAt: "2026-08-31T09:00:00Z",
+    updatedAt: "2026-08-31T09:00:00Z",
+    disabledAt: null,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function connectionOperations(
+  overrides: Partial<ConnectionOperations>,
+): ConnectionOperations {
+  return {
+    listConnections: vi.fn().mockResolvedValue(connectionList([])),
+    createConnection: vi.fn().mockResolvedValue(connectionRecord()),
+    updateConnection: vi.fn().mockResolvedValue(connectionRecord()),
+    setDefaultConnection: vi.fn().mockResolvedValue({
+      connectionTypeId: TYPE_ID,
+      connectionId: CONNECTION_ID,
+      setAt: "2026-08-31T10:00:00Z",
+    }),
+    disableConnection: vi.fn().mockResolvedValue(connectionRecord({ status: "disabled" })),
+    deleteConnection: vi.fn().mockResolvedValue(connectionRecord({ status: "deleted" })),
+    ...overrides,
+  };
+}
+
+function button(root: ParentNode, text: string): HTMLButtonElement {
+  const found = findButton(root, text);
+  if (found === undefined) throw new Error(`Missing button: ${text}`);
+  return found;
+}
+
+function findButton(root: ParentNode, text: string): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(
+    (item) => item.textContent?.trim() === text,
+  );
+}
+
+function requiredElement<T extends Element>(root: ParentNode, selector: string): T {
+  const found = root.querySelector<T>(selector);
+  if (found === null) throw new Error(`Missing element: ${selector}`);
+  return found;
+}
+
+async function waitFor(predicate: () => unknown, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error("Timed out waiting for UI state.");
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}

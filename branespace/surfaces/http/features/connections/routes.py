@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
@@ -13,12 +14,15 @@ from branespace.surfaces.http.features.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionCommandRejected,
     ConnectionDefaultCommandProjection,
+    ConnectionReader,
+    ConnectionReaderUnavailable,
 )
 from branespace.surfaces.http.features.connections.schemas import (
     ConnectionCommandResponse,
     ConnectionCreateRequest,
     ConnectionDefaultCommandResponse,
     ConnectionDefaultSetRequest,
+    ConnectionListResponse,
     ConnectionUpdateRequest,
 )
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
@@ -26,6 +30,42 @@ from branespace.surfaces.http.transport.request_validation import parse_bounded_
 
 router = APIRouter(prefix="/api/v1", tags=["connections"])
 MAX_CONNECTION_REQUEST_BYTES = 65_536
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+
+
+@router.get(
+    "/connections",
+    response_model=ConnectionListResponse,
+)
+async def get_connections(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    if request.query_params:
+        raise HTTPException(
+            status_code=422,
+            detail="Connection listing does not accept query parameters.",
+        )
+    if request.headers.getlist("idempotency-key"):
+        raise HTTPException(
+            status_code=422,
+            detail="Idempotency-Key is not accepted for connection listing.",
+        )
+    reader = require_connection_reader(services)
+    try:
+        projection = await run_in_threadpool(reader.list_connections)
+    except ConnectionReaderUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Connection records are temporarily unavailable.",
+        ) from None
+    response = ConnectionListResponse.from_projection(projection)
+    return JSONResponse(
+        content=response.model_dump(mode="json"),
+        headers=NO_STORE_HEADERS,
+    )
 
 
 @router.post(
@@ -193,6 +233,16 @@ def require_connection_command(services: HttpServices) -> ConnectionCommand:
             detail="Connection command service was not configured.",
         )
     return command
+
+
+def require_connection_reader(services: HttpServices) -> ConnectionReader:
+    reader = services.connection_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Connection reader was not configured.",
+        )
+    return reader
 
 
 def require_authority(

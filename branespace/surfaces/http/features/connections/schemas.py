@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -8,6 +8,8 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionDefaultCommandProjection,
+    ConnectionDefaultProjection,
+    ConnectionListProjection,
     ConnectionRecordProjection,
 )
 
@@ -68,6 +70,52 @@ class ConnectionRecordResponse(BaseModel):
             updated_at=projection.updated_at,
             disabled_at=projection.disabled_at,
             deleted_at=projection.deleted_at,
+        )
+
+
+class ConnectionDefaultResponse(BaseModel):
+    connection_type_id: str
+    connection_id: str | None
+    available: bool
+    reason: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: ConnectionDefaultProjection,
+    ) -> ConnectionDefaultResponse:
+        return cls(
+            connection_type_id=projection.connection_type_id,
+            connection_id=projection.connection_id,
+            available=projection.available,
+            reason=projection.reason,
+        )
+
+
+class ConnectionListResponse(BaseModel):
+    schema_version: Literal[1]
+    returned_count: int
+    default_count: int
+    connections: list[ConnectionRecordResponse]
+    defaults: list[ConnectionDefaultResponse]
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: ConnectionListProjection,
+    ) -> ConnectionListResponse:
+        return cls(
+            schema_version=projection.schema_version,
+            returned_count=projection.returned_count,
+            default_count=projection.default_count,
+            connections=[
+                ConnectionRecordResponse.from_projection(connection)
+                for connection in projection.connections
+            ],
+            defaults=[
+                ConnectionDefaultResponse.from_projection(default)
+                for default in projection.defaults
+            ],
         )
 
 

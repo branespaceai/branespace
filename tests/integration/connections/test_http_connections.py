@@ -4,11 +4,15 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.server.features.connections.composition import AppConnectionCommand
+from branespace.app.server.features.connections.composition import (
+    AppConnectionCommand,
+    AppConnectionReader,
+)
 from branespace.kernel.domain.substrate.connections import CONNECTION_CREATED_EVENT_TYPE
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
@@ -20,6 +24,9 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionDefaultCommandProjection,
+    ConnectionDefaultProjection,
+    ConnectionListProjection,
+    ConnectionReaderUnavailable,
     ConnectionRecordProjection,
 )
 from branespace.surfaces.http.features.connections.schemas import (
@@ -27,6 +34,7 @@ from branespace.surfaces.http.features.connections.schemas import (
     ConnectionCreateRequest,
     ConnectionDefaultCommandResponse,
     ConnectionDefaultSetRequest,
+    ConnectionListResponse,
     ConnectionUpdateRequest,
 )
 from tests.support.connections.fixtures import (
@@ -48,6 +56,28 @@ DEFAULT_VERIFIER = object()
 
 
 class HttpConnectionContractSchemaTests(unittest.TestCase):
+    def test_connection_list_response_schema_projects_bounded_shape(self) -> None:
+        response = ConnectionListResponse.from_projection(
+            ConnectionListProjection(
+                schema_version=1,
+                returned_count=1,
+                default_count=0,
+                connections=(
+                    connection_record_projection(
+                        settings={"base_url": "https://api.openai.com/v1"},
+                        secret_refs={"api_key": "env:OPENAI_API_KEY"},
+                    ),
+                ),
+                defaults=(),
+            )
+        )
+
+        self.assertEqual(response.schema_version, 1)
+        self.assertEqual(response.returned_count, 1)
+        self.assertEqual(response.default_count, 0)
+        self.assertEqual(response.connections[0].connection_type_id, OPENAI_CONNECTION_TYPE_ID)
+        self.assertNotIn("raw-secret-sentinel", response.model_dump_json())
+
     def test_connection_response_schema_projects_non_secret_connection_result(self) -> None:
         projection = ConnectionCommandProjection(
             command_name="kernel.connections.create",
@@ -178,6 +208,136 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
 
 
 class HttpConnectionRouteTests(unittest.TestCase):
+    def test_get_connections_smoke_lists_record_and_resolved_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            client = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                )
+            )
+            created = client.post(
+                "/api/v1/connections",
+                headers={**AUTHORIZATION, "Idempotency-Key": "connection-list-create"},
+                json=valid_connection_create_body(),
+            )
+            connection_id = created.json()["connection"]["connection_id"]
+            default = client.put(
+                "/api/v1/connection-defaults/global",
+                headers={**AUTHORIZATION, "Idempotency-Key": "connection-list-default"},
+                json={
+                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+                    "connection_id": connection_id,
+                },
+            )
+
+            response = client.get("/api/v1/connections", headers=AUTHORIZATION)
+
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(default.status_code, 200)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        body = response.json()
+        self.assertEqual(body["schema_version"], 1)
+        self.assertEqual(body["returned_count"], 1)
+        self.assertEqual(body["default_count"], 1)
+        self.assertEqual(body["connections"][0]["connection_id"], connection_id)
+        self.assertEqual(
+            body["defaults"],
+            [
+                {
+                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+                    "connection_id": connection_id,
+                    "available": True,
+                    "reason": None,
+                }
+            ],
+        )
+
+    def test_get_connections_requires_authority_before_reader(self) -> None:
+        reader = FakeConnectionReader()
+
+        response = TestClient(create_connection_route_app(command=None, reader=reader)).get(
+            "/api/v1/connections"
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(reader.calls, 0)
+
+    def test_get_connections_rejects_query_and_idempotency_headers(self) -> None:
+        reader = FakeConnectionReader()
+        client = TestClient(create_connection_route_app(command=None, reader=reader))
+
+        with_query = client.get("/api/v1/connections?limit=1", headers=AUTHORIZATION)
+        with_idempotency = client.get(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+        )
+
+        self.assertEqual(with_query.status_code, 422)
+        self.assertEqual(with_idempotency.status_code, 422)
+        self.assertEqual(reader.calls, 0)
+
+    def test_get_connections_maps_reader_unavailability_to_bounded_503(self) -> None:
+        reader = FakeConnectionReader(unavailable=True)
+
+        response = TestClient(create_connection_route_app(command=None, reader=reader)).get(
+            "/api/v1/connections", headers=AUTHORIZATION
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(
+            response.json(),
+            {"detail": "Connection records are temporarily unavailable."},
+        )
+
+    def test_app_connection_reader_rejects_unbounded_record_projection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            AppConnectionCommand(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            ).create(
+                authority_scope=f"app_home:{app_home}",
+                idempotency_key="bounded-reader-create",
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI",
+                settings={},
+                secret_refs={"api_key": "env:OPENAI_API_KEY"},
+            )
+            reader = AppConnectionReader(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            )
+            projection = reader.list_connections()
+
+            self.assertEqual(
+                projection.defaults,
+                (
+                    ConnectionDefaultProjection(
+                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                        connection_id=None,
+                        available=False,
+                        reason="no default connection",
+                    ),
+                ),
+            )
+
+            with (
+                patch(
+                    "branespace.app.server.features.connections.composition."
+                    "MAX_CONNECTION_PROJECTION_RECORDS",
+                    0,
+                ),
+                self.assertRaises(ConnectionReaderUnavailable),
+            ):
+                reader.list_connections()
+
     def test_post_connection_smoke_uses_real_server_app_service(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -541,6 +701,7 @@ def connection_default_command_projection(
 def create_connection_route_app(
     *,
     command: object | None,
+    reader: object | None = None,
     verifier: object | None = DEFAULT_VERIFIER,
 ) -> object:
     status = KernelStatus(
@@ -553,8 +714,27 @@ def create_connection_route_app(
                 FakeAuthorityVerifier() if verifier is DEFAULT_VERIFIER else verifier
             ),
             connection_command=command,
+            connection_reader=reader,
         )
     )
+
+
+class FakeConnectionReader:
+    def __init__(self, *, unavailable: bool = False) -> None:
+        self.calls = 0
+        self.unavailable = unavailable
+
+    def list_connections(self) -> ConnectionListProjection:
+        self.calls += 1
+        if self.unavailable:
+            raise ConnectionReaderUnavailable("connection records unavailable")
+        return ConnectionListProjection(
+            schema_version=1,
+            returned_count=0,
+            default_count=0,
+            connections=(),
+            defaults=(),
+        )
 
 
 class FakeConnectionCommand:

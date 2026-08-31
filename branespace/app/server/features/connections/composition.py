@@ -9,7 +9,10 @@ from branespace.app.services.connections import (
     ConnectionCommandError,
     ConnectionCommandResult,
     ConnectionDefaultResult,
+    ConnectionQueryError,
     ConnectionRecordResult,
+    list_connections,
+    resolve_global_default_connection,
 )
 from branespace.app.services.local_access.http_connections import (
     LocalHttpConnectionCommandResult,
@@ -23,8 +26,72 @@ from branespace.surfaces.http.features.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionCommandRejected,
     ConnectionDefaultCommandProjection,
+    ConnectionDefaultProjection,
+    ConnectionListProjection,
+    ConnectionReaderUnavailable,
     ConnectionRecordProjection,
 )
+
+MAX_CONNECTION_PROJECTION_RECORDS = 500
+
+
+class AppConnectionReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path | None,
+        plugin_source_roots: Iterable[Path],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def list_connections(self) -> ConnectionListProjection:
+        try:
+            result = list_connections(home=self._app_home)
+        except ConnectionQueryError:
+            raise ConnectionReaderUnavailable("connection records are unavailable.") from None
+
+        if len(result.connections) > MAX_CONNECTION_PROJECTION_RECORDS:
+            raise ConnectionReaderUnavailable(
+                "connection record count exceeds the bounded HTTP projection."
+            )
+
+        records = tuple(
+            connection_record_projection_from_result(record) for record in result.connections
+        )
+        connection_type_ids = tuple(sorted({record.connection_type_id for record in records}))
+        defaults = tuple(
+            self._default_projection(connection_type_id)
+            for connection_type_id in connection_type_ids
+        )
+        return ConnectionListProjection(
+            schema_version=1,
+            returned_count=len(records),
+            default_count=len(defaults),
+            connections=records,
+            defaults=defaults,
+        )
+
+    def _default_projection(self, connection_type_id: str) -> ConnectionDefaultProjection:
+        try:
+            result = resolve_global_default_connection(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                connection_type_id=connection_type_id,
+            )
+        except ConnectionQueryError:
+            return ConnectionDefaultProjection(
+                connection_type_id=connection_type_id,
+                connection_id=None,
+                available=False,
+                reason="default connection state is unavailable",
+            )
+        return ConnectionDefaultProjection(
+            connection_type_id=result.connection_type_id,
+            connection_id=result.default_connection_id,
+            available=result.available,
+            reason=result.reason,
+        )
 
 
 class AppConnectionCommand:
