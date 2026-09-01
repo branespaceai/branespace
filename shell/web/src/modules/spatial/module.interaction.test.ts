@@ -2307,6 +2307,72 @@ describe("Spatial semantic surface interaction", () => {
     expect(root.classList.contains("spatial-enhancement--full")).toBe(false);
   });
 
+  test("returns focus to the spatial control when a primary card is removed", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    let frame = 0;
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn((callback: FrameRequestCallback) => {
+        const id = ++frame;
+        queueMicrotask(() => callback(performance.now()));
+        return id;
+      }),
+    );
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const projectedElement = document.createElement("article");
+    let includePrimary = true;
+    const getItems: AgenticSpatialSurfaceV2["getItems"] = () =>
+      includePrimary
+        ? [{
+            id: "message-current",
+            braneId: "brane-current",
+            type: "agent.session.message",
+            role: "user",
+            title: "Current question",
+            summary: "Tell me about John von Neumann.",
+            element: projectedElement,
+          }]
+        : [];
+    const { container, setFreshness } = await mountNeighborhoodSurface(
+      focusOnlyNeighborhood(),
+      "brane-current",
+      undefined,
+      async () => [],
+      false,
+      true,
+      false,
+      false,
+      undefined,
+      getItems,
+    );
+    await flushMicrotasks();
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    if (mode === null) throw new Error("Spatial mode control was not mounted.");
+    mode.click();
+    const card = await vi.waitFor(() => {
+      const candidate = container.querySelector<HTMLButtonElement>(
+        ".spatial-card:not(.spatial-source-card)",
+      );
+      if (candidate === null) throw new Error("Primary spatial card is pending.");
+      return candidate;
+    });
+    card.focus();
+    expect(document.activeElement).toBe(card);
+
+    includePrimary = false;
+    setFreshness("current");
+    await flushMicrotasks();
+
+    expect(card.isConnected).toBe(false);
+    expect(document.activeElement).toBe(mode);
+  });
+
   test("shows message details only while the full spatial scene is active", async () => {
     vi.stubGlobal("WebGLRenderingContext", class {});
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));

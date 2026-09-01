@@ -123,7 +123,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/ShellCompositionWorkspace.tsx"
-ceiling = 3012
+ceiling = 3060
 owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153"
 reason = "Keep durable views and sessions, archived-conversation actions, Memory and installed-module surfaces, record presentations, exact-message semantic navigation, spatial handoff, and safe-mode command projection in the single workspace owner pending a lifecycle-preserving extraction."
 review_by = 2026-10-31
@@ -323,7 +323,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/ShellCompositionWorkspace.interaction.test.tsx"
-ceiling = 3143
+ceiling = 3429
 owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153"
 reason = "Keep remount, multi-tab and installed-module behavior, archive and Memory surfaces, catalog-fenced record presentation, exact-message semantic navigation and restoration, safe mode, and spatial fallback and disposal in one workspace interaction matrix pending fixture extraction."
 review_by = 2026-10-31
@@ -331,7 +331,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/SystemSurface.interaction.test.tsx"
-ceiling = 1746
+ceiling = 1766
 owner = "ADR-129/ADR-135/ADR-149/ADR-153/ADR-154"
 reason = "Keep lifecycle and settings, registry updates, Memory and installed-module surfaces, domain-record authority ceremony, model, embedding, sequential preset and Run-profile mutation, revision conflict, and uncertain outcomes together pending controller-fixture extraction."
 review_by = 2026-10-31
@@ -347,49 +347,65 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.interaction.test.ts"
-ceiling = 3040
+ceiling = 3106
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
-reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, generic source provenance, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
+reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, generic source provenance, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, focused-card removal recovery, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.ts"
-ceiling = 3820
+ceiling = 3829
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
-reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, generic source provenance, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, focus, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
+reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, generic source provenance, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, stable focus recovery, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.test.ts"
-ceiling = 1386
+ceiling = 1418
 owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep bounded particle layout, media and record presentation, collision, freshness, picking, reduced-motion, and disposal conformance beside its renderer component pending fixture extraction."
+reason = "Keep bounded particle layout, locale-stable opaque identity ordering, live-position access, media and record presentation, collision, freshness, picking, reduced-motion, and disposal conformance beside its renderer component pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.ts"
-ceiling = 1814
+ceiling = 1823
 owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep bounded satellites, media and record previews, source-provenance projection, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
+reason = "Keep bounded satellites, locale-stable opaque identity ordering, live-position access, media and record previews, source-provenance projection, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatialConversation.ts"
-ceiling = 1393
+ceiling = 1417
 owner = "ADR-140"
-reason = "Keep card lifecycle, collision-safe internal record identity, generic source-to-brane helix and sphere layout, measured footprints, spring camera and zoom motion, controls, focus, and cleanup in one disposable conversation renderer pending motion-preserving extraction."
+reason = "Keep card lifecycle, pointer containment, focused-card removal recovery, collision-safe internal record identity, generic source-to-brane helix and sphere layout, measured footprints and live positions, spring camera and zoom motion, controls, and cleanup in one disposable conversation renderer pending motion-preserving extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/modules/spatial/spatialConversation.test.ts"
+ceiling = 1019
+owner = "ADR-140"
+reason = "Keep critical settling, card lifecycle and focused-card removal recovery, layout fitting, keyboard and pointer containment, generic source topology, motion, and bounded cleanup regressions beside the disposable conversation renderer pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/threeRenderer.ts"
-ceiling = 1062
+ceiling = 1128
 owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep the shared CSS3D and GPU renderer composition, generic source topology, disjoint source identity, hover and keyboard focus coordination, camera framing, and bounded teardown together pending a render-pipeline extraction that preserves interaction semantics."
+reason = "Keep the shared CSS3D and GPU renderer composition, generic source topology, disjoint source identity, persistent source selection, live connector geometry, hover and keyboard focus coordination, focused-card removal recovery, camera framing, and bounded teardown together pending a render-pipeline extraction that preserves interaction semantics."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/modules/spatial/threeRenderer.test.ts"
+ceiling = 1188
+owner = "ADR-140/ADR-151/ADR-152"
+reason = "Keep shared CSS3D and GPU composition, generic source topology, source selection and pointer interaction, focused-source removal recovery, live connector geometry, camera framing, acceleration fallback, and teardown regressions beside the renderer pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]

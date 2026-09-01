@@ -1006,6 +1006,183 @@ describe("Shell contribution workspace", () => {
     });
   });
 
+  test("reconciles a popstate view created while the catalog is restoring without duplicate tabs", async () => {
+    const first = spatialAgentSession();
+    const requested = secondaryAgentSession();
+    const catalogGate = deferred<void>();
+    sessionWorkspace.listAgentSessions = vi.fn(async () => {
+      await catalogGate.promise;
+      return { sessions: [first.summary, requested.summary] };
+    });
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([first, requested]);
+    bindAgenticView.mockImplementation(() => operations);
+
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(
+      () => vi.mocked(sessionWorkspace.listAgentSessions).mock.calls.length > 0,
+    );
+    window.history.pushState(
+      {},
+      "",
+      `/?session=${requested.summary.sessionId}`,
+    );
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+
+    catalogGate.resolve(undefined);
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    await waitFor(
+      () => host.querySelectorAll(".agentic-workspace").length === 2,
+    );
+    const tabLabels = Array.from(
+      host.querySelectorAll<HTMLElement>("[role='tab']"),
+      (tab) => tab.textContent ?? "",
+    );
+    expect(
+      tabLabels.filter((label) => label.includes(first.summary.title)),
+    ).toHaveLength(1);
+    expect(
+      tabLabels.filter((label) => label.includes(requested.summary.title)),
+    ).toHaveLength(1);
+    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+    expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      requested.summary.sessionId,
+    );
+    expect(
+      host.querySelector("[role='tab'][aria-selected='true']")?.textContent,
+    ).toContain(requested.summary.title);
+  });
+
+  test("removes a popstate view once restoration proves its session is archived", async () => {
+    const active = spatialAgentSession();
+    const archivedBase = secondaryAgentSession();
+    const archived: AgentSessionView = {
+      ...archivedBase,
+      summary: { ...archivedBase.summary, archived: true },
+    };
+    const catalogGate = deferred<void>();
+    const archivedReadGate = deferred<void>();
+    sessionWorkspace.listAgentSessions = vi.fn(async () => {
+      await catalogGate.promise;
+      return { sessions: [active.summary, archived.summary] };
+    });
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([active, archived]);
+    const getAgentSession = operations.getAgentSession!;
+    operations.getAgentSession = vi.fn(async (request) => {
+      if (request.sessionId === archived.summary.sessionId) {
+        await archivedReadGate.promise;
+      }
+      return getAgentSession(request);
+    });
+    bindAgenticView.mockImplementation(() => operations);
+
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(
+      () => vi.mocked(sessionWorkspace.listAgentSessions).mock.calls.length > 0,
+    );
+    window.history.pushState(
+      {},
+      "",
+      `/?session=${archived.summary.sessionId}`,
+    );
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+
+    const transientArchivedTab = host.querySelector<HTMLButtonElement>(
+      "[role='tab']",
+    );
+    expect(transientArchivedTab).not.toBeNull();
+    transientArchivedTab!.focus();
+    expect(document.activeElement).toBe(transientArchivedTab);
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    replaceState.mockClear();
+
+    catalogGate.resolve(undefined);
+    try {
+      await waitFor(() =>
+        Array.from(host.querySelectorAll<HTMLElement>("[role='tab']")).some(
+          (tab) => tab.textContent?.includes(active.summary.title),
+        ),
+      );
+      expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
+      expect(
+        Array.from(host.querySelectorAll<HTMLElement>("[role='tab']")).some(
+          (tab) => tab.textContent?.includes(archived.summary.title),
+        ),
+      ).toBe(false);
+      expect(new URL(window.location.href).searchParams.get("session")).toBe(
+        active.summary.sessionId,
+      );
+      expect(transientArchivedTab!.isConnected).toBe(false);
+      expect(document.activeElement).not.toBe(transientArchivedTab);
+      expect(replaceState).toHaveBeenCalledTimes(1);
+      expect(replaceState.mock.calls[0]?.[2]).toBe(
+        `/?session=${active.summary.sessionId}`,
+      );
+      expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
+    } finally {
+      archivedReadGate.resolve(undefined);
+      replaceState.mockRestore();
+    }
+  });
+
+  test("keeps an exact URL when the same pending target is replayed", async () => {
+    const session = secondaryAgentSession();
+    const turn = session.turns[0]!;
+    const conversationGate = deferred<void>();
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [session.summary],
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([session]);
+    operations.getAgentSession = vi.fn(async ({ sessionId }) => {
+      if (sessionId !== session.summary.sessionId) {
+        throw new Error("Unknown durable test session.");
+      }
+      await conversationGate.promise;
+      return session;
+    });
+    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
+      if (
+        sessionId !== session.summary.sessionId ||
+        turnId !== turn.turnId
+      ) {
+        throw new Error("Unknown durable test turn.");
+      }
+      return turn;
+    });
+    bindAgenticView.mockImplementation(() => operations);
+    const exactUrl =
+      `/?session=${session.summary.sessionId}&turn=${turn.turnId}` +
+      `&message=${turn.outputMessageId!}`;
+    window.history.replaceState({}, "", exactUrl);
+
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(
+      () => vi.mocked(operations.getAgentSessionTurn!).mock.calls.length > 0,
+    );
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    await waitFor(
+      () => vi.mocked(operations.getAgentSessionTurn!).mock.calls.length > 1,
+    );
+
+    conversationGate.resolve(undefined);
+    const message = await waitForElement<HTMLElement>(
+      host,
+      `[data-spatial-id="${turn.outputMessageId}"]`,
+    );
+    await waitFor(() => document.activeElement === message);
+    expect(new URL(window.location.href).searchParams.get("turn")).toBe(
+      turn.turnId,
+    );
+    expect(new URL(window.location.href).searchParams.get("message")).toBe(
+      turn.outputMessageId,
+    );
+  });
+
   test("does not let a delayed exact-message target steal focus from an installed view", async () => {
     const session = secondaryAgentSession();
     const turn = session.turns[0]!;
@@ -1277,6 +1454,60 @@ describe("Shell contribution workspace", () => {
     expect(activeTab?.textContent).toContain(first.summary.title);
     expect(document.activeElement).toBe(activeTab);
   });
+
+  test.each([
+    ["plain", false],
+    ["exact-message", true],
+  ])(
+    "keeps the visible session canonical when browser history requests an archived %s target",
+    async (_kind, exactMessage) => {
+      const visible = spatialAgentSession();
+      const archivedBase = secondaryAgentSession();
+      const archived: AgentSessionView = {
+        ...archivedBase,
+        summary: { ...archivedBase.summary, archived: true },
+      };
+      const archivedTurn = archived.turns[0]!;
+      sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+        sessions: [visible.summary, archived.summary],
+      }));
+      sessionWorkspace.createAgentSession = vi.fn();
+      const operations = agenticViewOperationsForSessions([visible, archived]);
+      operations.getAgentSessionTurn = vi.fn();
+      bindAgenticView.mockImplementation(() => operations);
+      window.history.replaceState(
+        {},
+        "",
+        `/?session=${visible.summary.sessionId}`,
+      );
+
+      const { host } = renderWorkspace(agenticHost());
+      await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+      const archivedLocation = exactMessage
+        ? `/?session=${archived.summary.sessionId}&turn=${archivedTurn.turnId}` +
+          `&message=${archivedTurn.outputMessageId!}`
+        : `/?session=${archived.summary.sessionId}`;
+      window.history.pushState({}, "", archivedLocation);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      await flushMicrotasks();
+
+      expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
+      expect(
+        host.querySelector("[role='tab'][aria-selected='true']")?.textContent,
+      ).toContain(visible.summary.title);
+      expect(new URL(window.location.href).searchParams.get("session")).toBe(
+        visible.summary.sessionId,
+      );
+      expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+      expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+      expect(
+        vi.mocked(operations.getAgentSession!).mock.calls.some(
+          ([request]) => request.sessionId === archived.summary.sessionId,
+        ),
+      ).toBe(false);
+      expect(operations.getAgentSessionTurn).not.toHaveBeenCalled();
+    },
+  );
 
   test.each([
     ["partial", (turnId: string) => `&turn=${turnId}`],
@@ -2187,6 +2418,61 @@ describe("Shell contribution workspace", () => {
       turnId: exactTargetTurn.turnId,
       signal: expect.any(AbortSignal),
     });
+  });
+
+  test("fails closed when a semantic particle targets a known archived session", async () => {
+    const focusSession = spatialAgentSession();
+    const targetBase = secondaryAgentSession();
+    const archivedTarget: AgentSessionView = {
+      ...targetBase,
+      summary: { ...targetBase.summary, archived: true },
+    };
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [focusSession.summary, archivedTarget.summary],
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([
+      focusSession,
+      archivedTarget,
+    ]);
+    operations.getAgentSessionTurn = vi.fn();
+    operations.querySpatialSemanticNeighborhood = vi.fn(async (request) =>
+      semanticNeighborhoodForSessions(
+        focusSession,
+        archivedTarget,
+        request.focusSessionId,
+        request.focusTurnId,
+      ),
+    );
+    bindAgenticView.mockImplementation(() => operations);
+
+    const { host } = renderWorkspace(agenticHost(), {
+      spatialEnabledByDefault: true,
+    });
+    const related = await waitForElement<HTMLButtonElement>(
+      host,
+      'button[aria-label="Open related session: Related answer"]',
+    );
+    related.click();
+    await waitFor(() =>
+      Array.from(host.querySelectorAll<HTMLElement>(".spatial-live")).some(
+        (candidate) =>
+          candidate.textContent ===
+            "Could not open the exact related message: Related answer.",
+      ),
+    );
+
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      focusSession.summary.sessionId,
+    );
+    expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+    expect(
+      vi.mocked(operations.getAgentSession!).mock.calls.some(
+        ([request]) => request.sessionId === archivedTarget.summary.sessionId,
+      ),
+    ).toBe(false);
   });
 
   test("does not acknowledge semantic navigation when the exact canonical target is absent", async () => {

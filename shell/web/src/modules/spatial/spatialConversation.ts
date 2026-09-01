@@ -37,6 +37,7 @@ export interface SpatialConversationInteraction {
 
 export interface SpatialConversationCallbacks {
   readonly onInvalidate: () => void;
+  readonly onFocusedCardRemoved?: () => void;
   readonly onPrimaryHover?: (
     primaryId: string | undefined,
     internalKey?: symbol,
@@ -237,6 +238,13 @@ export class SpatialConversation {
 
     for (const [key, record] of this.#records) {
       if (desiredKeys.has(key)) continue;
+      const activeElement = record.item.cardElement.ownerDocument.activeElement;
+      if (
+        activeElement !== null &&
+        record.item.cardElement.contains(activeElement)
+      ) {
+        this.callbacks.onFocusedCardRemoved?.();
+      }
       record.abort.abort();
       record.object.removeFromParent();
       record.item.cardElement.remove();
@@ -279,6 +287,11 @@ export class SpatialConversation {
       record.opacity = seedStart.visible ? 1 : 0;
       card.style.opacity = String(record.opacity);
       card.hidden = this.#mode === "reader";
+      card.addEventListener(
+        "pointerdown",
+        (event) => event.stopPropagation(),
+        { signal: abort.signal },
+      );
       card.addEventListener(
         "pointerenter",
         () => {
@@ -841,6 +854,17 @@ export class SpatialConversation {
       });
     }
     return surfaces;
+  }
+
+  /** Copies the current spring position without exposing renderer-owned state. */
+  copyLivePosition(
+    itemId: string | symbol,
+    target: THREE.Vector3,
+  ): boolean {
+    const record = this.#records.get(itemId);
+    if (record === undefined) return false;
+    target.copy(record.object.position);
+    return true;
   }
 
   hasPrimary(primaryId: string): boolean {

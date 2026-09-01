@@ -193,6 +193,22 @@ describe("spatial source topology", () => {
     ]);
   });
 
+  test("orders opaque source and member identities by stable code units", () => {
+    const plan = buildSpatialClusterLayout([
+      item("member:\u00e4", "id:\u00e4", "source:a", "A", "satellite"),
+      item("member:z", "id:z", "source:a", "A", "satellite"),
+      item("member:a", "id:a", "source:\u00e4", "A umlaut", "satellite"),
+      item("member:b", "id:b", "source:z", "Z", "satellite"),
+    ], "sphere");
+
+    expect(plan.sources.map(({ sourceId }) => sourceId)).toEqual([
+      "source:a",
+      "source:z",
+      "source:\u00e4",
+    ]);
+    expect(plan.sources[0]?.memberKeys).toEqual(["member:z", "member:\u00e4"]);
+  });
+
   test("orders children by contract lane, lane-local rank, then stable identity", () => {
     const objects: SpatialClusterObject[] = [
       {

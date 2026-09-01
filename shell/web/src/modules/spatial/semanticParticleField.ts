@@ -9,6 +9,7 @@ import {
   DARK_SPATIAL_PALETTE,
   type ResolvedSpatialPalette,
 } from "./spatialPalette";
+import { compareOpaqueSpatialIds } from "./spatialIdentityOrder";
 
 export type SemanticFieldMode = "reader" | "helix" | "sphere";
 
@@ -980,6 +981,14 @@ export class SemanticParticleField {
     return this.#records.get(satelliteId)?.targetPosition.clone();
   }
 
+  /** Copies the current spring position without exposing renderer-owned state. */
+  copyLivePosition(satelliteId: string, target: THREE.Vector3): boolean {
+    const record = this.#records.get(satelliteId);
+    if (record === undefined) return false;
+    target.copy(record.mesh.position);
+    return true;
+  }
+
   hasSatellite(satelliteId: string): boolean {
     return this.#records.has(satelliteId);
   }
@@ -1023,7 +1032,7 @@ export class SemanticParticleField {
           (leftStream === rightStream
             ? (right?.similarity ?? 0) - (left?.similarity ?? 0)
             : 0) ||
-          leftId.localeCompare(rightId);
+          compareOpaqueSpatialIds(leftId, rightId);
       });
     }
 
@@ -1750,8 +1759,8 @@ function compareReaderRelations<T extends ReaderSemanticRelationCandidate>(
       (right.rank ?? Number.MAX_SAFE_INTEGER) ||
     leftStream - rightStream ||
     (leftStream === rightStream ? right.similarity - left.similarity : 0) ||
-    left.satelliteId.localeCompare(right.satelliteId) ||
-    left.anchorId.localeCompare(right.anchorId);
+    compareOpaqueSpatialIds(left.satelliteId, right.satelliteId) ||
+    compareOpaqueSpatialIds(left.anchorId, right.anchorId);
 }
 
 function uniqueFiniteNumbers(values: readonly number[]): number[] {
@@ -1794,7 +1803,7 @@ function anchorSignature(
   anchors: ReadonlyMap<string, SpatialMessageAnchor>,
 ): string {
   return [...anchors.values()]
-    .sort((left, right) => left.id.localeCompare(right.id))
+    .sort((left, right) => compareOpaqueSpatialIds(left.id, right.id))
     .map((anchor) =>
       [
         anchor.id,

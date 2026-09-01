@@ -7,6 +7,10 @@ const CSS = readFileSync(
   resolve(process.cwd(), "src/modules/spatial/spatial.css"),
   "utf8",
 );
+const THEME_CSS = readFileSync(
+  resolve(process.cwd(), "src/styles/themes.css"),
+  "utf8",
+);
 
 describe("spatial reader CSS contract", () => {
   test("inherits readable reader, status, and control roles from the Shell theme", () => {
@@ -104,6 +108,37 @@ describe("spatial reader CSS contract", () => {
     expect(
       ruleBody(".spatial-enhancement--full .spatial-source-card"),
     ).toContain("padding: 0");
+  });
+
+  test("keeps source metadata above small-text AA contrast in every theme", () => {
+    const windowsPalette = ruleBody(
+      '.product-shell[data-theme="windows98"] .spatial-enhancement',
+    );
+    const sourceFaceRule = ruleBody(".spatial-source-card__face");
+    const surfaceWeight = Number(
+      sourceFaceRule.match(
+        /var\(--spatial-card-surface\)\s+([0-9.]+)%/,
+      )?.[1],
+    ) / 100;
+    expect(surfaceWeight).toBeGreaterThan(0);
+    expect(windowsPalette).toContain(
+      "--spatial-card-muted: var(--shell-muted)",
+    );
+
+    for (const theme of ["dark", "light", "windows98"] as const) {
+      const themeTokens = ruleBody(`[data-theme="${theme}"]`, THEME_CSS);
+      const muted = cssHexProperty(themeTokens, "--shell-muted");
+      const sourceFace = mixSrgb(
+        cssHexProperty(themeTokens, "--shell-panel"),
+        cssHexProperty(themeTokens, "--shell-link"),
+        1 - surfaceWeight,
+      );
+
+      expect(
+        contrastRatio(muted, sourceFace),
+        `${theme} source metadata contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   test("gives reader semantic-card clusters bounded depth and accessible interaction", () => {
@@ -283,14 +318,14 @@ describe("spatial reader CSS contract", () => {
   });
 });
 
-function ruleBody(selector: string): string {
-  const start = CSS.indexOf(`${selector} {`);
+function ruleBody(selector: string, css = CSS): string {
+  const start = css.indexOf(`${selector} {`);
   if (start < 0) {
     throw new Error(`Missing CSS selector: ${selector}`);
   }
-  const bodyStart = CSS.indexOf("{", start) + 1;
-  const bodyEnd = CSS.indexOf("}", bodyStart);
-  return CSS.slice(bodyStart, bodyEnd);
+  const bodyStart = css.indexOf("{", start) + 1;
+  const bodyEnd = css.indexOf("}", bodyStart);
+  return css.slice(bodyStart, bodyEnd);
 }
 
 function mediaBody(query: string): string {
@@ -300,4 +335,56 @@ function mediaBody(query: string): string {
   }
   const nextMedia = CSS.indexOf("\n@media ", start + query.length);
   return CSS.slice(start, nextMedia < 0 ? CSS.length : nextMedia);
+}
+
+function cssHexProperty(body: string, name: string): string {
+  const value = body.match(
+    new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"),
+  )?.[1];
+  if (value === undefined) throw new Error(`Missing hex CSS property: ${name}`);
+  return value;
+}
+
+function mixSrgb(
+  background: string,
+  foreground: string,
+  foregroundWeight: number,
+): string {
+  const a = hexRgb(background);
+  const b = hexRgb(foreground);
+  return `#${a.map((channel, index) =>
+    Math.round(channel * (1 - foregroundWeight) + b[index]! * foregroundWeight)
+      .toString(16)
+      .padStart(2, "0")
+  ).join("")}`;
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const a = luminance(hexRgb(foreground));
+  const b = luminance(hexRgb(background));
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function hexRgb(value: string): [number, number, number] {
+  const channels = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value);
+  if (channels === null) {
+    throw new Error(`Expected a six-digit hex color: ${value}`);
+  }
+  return [
+    Number.parseInt(channels[1]!, 16),
+    Number.parseInt(channels[2]!, 16),
+    Number.parseInt(channels[3]!, 16),
+  ];
+}
+
+function luminance(rgb: readonly [number, number, number]): number {
+  const channels = rgb.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045
+      ? value / 12.92
+      : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0]! * 0.2126 +
+    channels[1]! * 0.7152 +
+    channels[2]! * 0.0722;
 }

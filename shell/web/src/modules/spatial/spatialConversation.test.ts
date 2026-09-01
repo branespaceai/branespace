@@ -6,6 +6,7 @@ import {
   SpatialConversation,
   stepCriticalScalar,
   stepCriticalVector,
+  type SpatialConversationCallbacks,
 } from "./spatialConversation";
 
 describe("critical spatial settling", () => {
@@ -89,6 +90,66 @@ describe("critical spatial settling", () => {
     ).toBeLessThan(distanceBeforeZoom);
     expect(drainConversation(conversation)).toBeLessThan(120);
 
+    conversation.dispose();
+  });
+
+  test("keeps DOM-card pointer activation out of OrbitControls", () => {
+    const onPrimarySelect = vi.fn();
+    const { controlsElement, conversation, items } = mountConversation(
+      1,
+      960,
+      640,
+      { onPrimarySelect },
+    );
+    const card = items[0]!.cardElement;
+    controlsElement.append(card);
+    const onControlsPointerDown = vi.fn();
+    controlsElement.addEventListener("pointerdown", onControlsPointerDown);
+
+    card.dispatchEvent(pointerEvent("pointerdown", 0, [480, 320]));
+    expect(onControlsPointerDown).not.toHaveBeenCalled();
+    card.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    }));
+    card.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 0,
+    }));
+    expect(onPrimarySelect).toHaveBeenNthCalledWith(1, items[0]!.id, undefined);
+    expect(onPrimarySelect).toHaveBeenNthCalledWith(2, items[0]!.id, undefined);
+
+    dragPointer(controlsElement, 0, [480, 320], [520, 340]);
+    expect(onControlsPointerDown).toHaveBeenCalledOnce();
+
+    conversation.sync([], []);
+    controlsElement.append(card);
+    dragPointer(card, 0, [480, 320], [520, 340]);
+    expect(onControlsPointerDown).toHaveBeenCalledTimes(2);
+
+    conversation.dispose();
+  });
+
+  test("returns focus to the host when a focused card leaves the projection", () => {
+    const fallback = document.createElement("h3");
+    fallback.tabIndex = -1;
+    document.body.append(fallback);
+    const onFocusedCardRemoved = vi.fn(() => fallback.focus());
+    const { conversation, items } = mountConversation(1, 960, 640, {
+      onFocusedCardRemoved,
+    });
+    const card = items[0]!.cardElement;
+    document.body.append(card);
+    card.tabIndex = 0;
+    card.focus();
+    expect(document.activeElement).toBe(card);
+
+    conversation.sync([], []);
+
+    expect(onFocusedCardRemoved).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(fallback);
     conversation.dispose();
   });
 
@@ -750,6 +811,7 @@ function mountConversation(
   count: number,
   width: number,
   height: number,
+  callbacks: Omit<SpatialConversationCallbacks, "onInvalidate"> = {},
 ): MountedConversation {
   const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 120);
   camera.position.set(0, 0, 4);
@@ -776,7 +838,7 @@ function mountConversation(
     camera,
     controlsElement,
     coordinates,
-    { onInvalidate() {} },
+    { onInvalidate() {}, ...callbacks },
   );
   const items = Array.from({ length: count }, (_, index) => {
     const id = `message-${index}`;

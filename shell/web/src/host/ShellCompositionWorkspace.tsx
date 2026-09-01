@@ -266,6 +266,7 @@ export function ShellCompositionWorkspace(
   let previousCoreConfigurationRevision = props.coreConfigurationRevision ?? 0;
   let workspaceRoot: HTMLElement | undefined;
   let semanticNavigationController: AbortController | undefined;
+  let semanticNavigationSequence = 0;
   let semanticNavigationViewId: string | undefined;
   let semanticNavigationHighlight: HTMLElement | undefined;
   let semanticNavigationHighlightTimeout: number | undefined;
@@ -1025,7 +1026,10 @@ export function ShellCompositionWorkspace(
       safeMode() ||
       !CANONICAL_SESSION_ID.test(target.sessionId) ||
       !CANONICAL_SESSION_ID.test(target.messageBraneId) ||
-      !CANONICAL_SESSION_ID.test(target.turnId)
+      !CANONICAL_SESSION_ID.test(target.turnId) ||
+      archivedSessionSummaries().some(
+        (summary) => summary.sessionId === target.sessionId,
+      )
     ) {
       return false;
     }
@@ -1053,6 +1057,7 @@ export function ShellCompositionWorkspace(
       setActivePluginViewId(undefined);
       revealTab(viewId, true);
     }
+    const navigationSequence = semanticNavigationSequence;
     if (historyMode === "push") {
       setSelectedSessionUrl(target.sessionId, target, "push");
     }
@@ -1060,6 +1065,8 @@ export function ShellCompositionWorkspace(
     const focused = await focusSemanticMessageAfterRender(viewId, target);
     if (
       !focused &&
+      !destroyed &&
+      navigationSequence === semanticNavigationSequence &&
       sameSemanticNavigationTarget(
         requestedSemanticNavigationTargetFromUrl(),
         target,
@@ -1077,24 +1084,25 @@ export function ShellCompositionWorkspace(
     if (destroyed || safeMode()) return;
     clearSemanticNavigationTarget();
     const target = requestedSemanticNavigationTargetFromUrl();
-    if (target !== undefined) {
-      void navigateToAgenticSemanticTarget(target, "preserve");
-      return;
-    }
-    const sessionId = requestedSessionIdFromUrl();
+    const sessionId = target?.sessionId ?? requestedSessionIdFromUrl();
     if (sessionId === undefined) return;
-    const existing = [...viewSnapshots().values()].find(
-      (snapshot) => sessionIdForView(snapshot) === sessionId,
-    );
-    if (existing !== undefined) {
-      activateAndFocus(existing.instance.id);
-      return;
-    }
     if (
       archivedSessionSummaries().some(
         (summary) => summary.sessionId === sessionId,
       )
     ) {
+      setVisibleWorkspaceSessionUrl();
+      return;
+    }
+    if (target !== undefined) {
+      void navigateToAgenticSemanticTarget(target, "preserve");
+      return;
+    }
+    const existing = [...viewSnapshots().values()].find(
+      (snapshot) => sessionIdForView(snapshot) === sessionId,
+    );
+    if (existing !== undefined) {
+      activateAndFocus(existing.instance.id);
       return;
     }
     const summary = sessionSummaries().get(sessionId);
@@ -1109,11 +1117,19 @@ export function ShellCompositionWorkspace(
     }
   }
 
+  function setVisibleWorkspaceSessionUrl(): void {
+    const activeViewId = views.activeViewId;
+    setSelectedSessionUrl(
+      activePluginViewId() !== undefined || activeViewId === undefined
+        ? undefined
+        : sessionIdForView(viewSnapshots().get(activeViewId)),
+    );
+  }
+
   function focusSemanticMessageAfterRender(
     viewId: string,
     target: SpatialSemanticNavigationTarget,
   ): Promise<boolean> {
-    clearSemanticNavigationTarget();
     const root = workspaceRoot;
     if (root === undefined) return Promise.resolve(false);
     const controller = new AbortController();
@@ -1194,6 +1210,7 @@ export function ShellCompositionWorkspace(
   }
 
   function clearSemanticNavigationTarget(): void {
+    semanticNavigationSequence += 1;
     semanticNavigationController?.abort();
     semanticNavigationController = undefined;
     semanticNavigationViewId = undefined;
@@ -1387,7 +1404,24 @@ export function ShellCompositionWorkspace(
           ? requestedSessionId
           : undefined;
       const viewBySession = new Map<string, string>();
+      for (const snapshot of viewSnapshots().values()) {
+        const sessionId = sessionIdForView(snapshot);
+        if (sessionId === undefined) continue;
+        if (archivedSessionIds.has(sessionId)) {
+          await discardViewDuringRestoration(snapshot.instance.id);
+          continue;
+        }
+        if (!viewBySession.has(sessionId)) {
+          viewBySession.set(sessionId, snapshot.instance.id);
+        }
+      }
+      if (destroyed || controller.signal.aborted) return;
       for (const session of [...sessions].reverse()) {
+        const existingViewId = viewBySession.get(session.sessionId);
+        if (existingViewId !== undefined) {
+          views.setViewTitle(existingViewId, session.title);
+          continue;
+        }
         const viewId = createBoundAgenticView(
           session.sessionId,
           session.title,
@@ -1483,6 +1517,20 @@ export function ShellCompositionWorkspace(
       showToast("The bundled spatial presentation could not be loaded.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function discardViewDuringRestoration(viewId: string): Promise<void> {
+    try {
+      const closeOperation = views.closeView(viewId);
+      if (semanticNavigationViewId === viewId) {
+        clearSemanticNavigationTarget();
+      }
+      await closeOperation;
+    } catch {
+      // FrontendViewManager removes the disposable projection synchronously.
+      // Continue restoration so its final active view and URL stay canonical
+      // even when bounded teardown reports a late cleanup failure.
     }
   }
 

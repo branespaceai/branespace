@@ -769,7 +769,7 @@ describe("ThreeSpatialRenderer", () => {
     renderer?.dispose();
   });
 
-  test("does not resurrect a removed source hover when its identity returns", async () => {
+  test("returns focus and does not resurrect a removed source when its identity returns", async () => {
     const container = document.createElement("div");
     mockRect(container, rect(0, 0, 1_000, 640));
     const reader = document.createElement("main");
@@ -784,9 +784,22 @@ describe("ThreeSpatialRenderer", () => {
     mockRect(messageB, rect(420, 260, 300, 90));
     mockRect(cardA, rect(420, 140, 220, 100));
     mockRect(cardB, rect(420, 260, 220, 100));
-    container.append(reader, composer, messageA, messageB, cardA, cardB);
+    const focusFallback = document.createElement("h3");
+    focusFallback.tabIndex = -1;
+    const onFocusedCardRemoved = vi.fn(() => focusFallback.focus());
+    container.append(
+      reader,
+      composer,
+      messageA,
+      messageB,
+      cardA,
+      cardB,
+      focusFallback,
+    );
     document.body.append(container);
-    const renderer = await mountThreeSpatialRenderer(container);
+    const renderer = await mountThreeSpatialRenderer(container, {
+      onFocusedCardRemoved,
+    });
     const primary = [
       {
         id: "message-a",
@@ -825,16 +838,21 @@ describe("ThreeSpatialRenderer", () => {
         (object as THREE.Object3D).name ===
           "spatial-primary:spatial-source:conversation:a",
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    container.append(firstSourceA.element);
     const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
     const connector = scene.getObjectByName(
       "spatial-source-connector",
     ) as THREE.Line;
-    firstSourceA.element.dispatchEvent(new FocusEvent("focus"));
+    firstSourceA.element.focus();
     drainFrames(frameCallbacks);
+    expect(document.activeElement).toBe(firstSourceA.element);
     expect(connector.visible).toBe(true);
 
     sync(primary.slice(1));
     drainFrames(frameCallbacks);
+    expect(onFocusedCardRemoved).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(focusFallback);
+    expect(firstSourceA.element.isConnected).toBe(false);
     expect(connector.visible).toBe(false);
     sync(primary);
     drainFrames(frameCallbacks);
@@ -845,6 +863,181 @@ describe("ThreeSpatialRenderer", () => {
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
     expect(restoredSourceA.element.getAttribute("aria-pressed")).toBe("false");
     expect(connector.visible).toBe(false);
+
+    renderer?.dispose();
+  });
+
+  test("restores home camera framing when keyboard focus leaves an unselected source", async () => {
+    const container = document.createElement("div");
+    mockRect(container, rect(0, 0, 1_000, 640));
+    const reader = document.createElement("main");
+    const composer = document.createElement("form");
+    mockRect(reader, rect(0, 0, 1_000, 640));
+    mockRect(composer, rect(260, 520, 480, 100));
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    mockRect(message, rect(420, 220, 280, 90));
+    mockRect(card, rect(420, 220, 220, 100));
+    container.append(reader, composer, message, card);
+    document.body.append(container);
+    const renderer = await mountThreeSpatialRenderer(container);
+
+    renderer?.syncProjection({
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: [{
+        id: "message-a",
+        role: "assistant",
+        title: "A",
+        summary: "Source A",
+        sourceId: "conversation:a",
+        sourceTitle: "Conversation A",
+        sourceKind: "conversation",
+        element: message,
+        cardElement: card,
+      }],
+    });
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
+    const homePosition = camera.position.clone();
+    const source = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:a",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+
+    source.element.dispatchEvent(new FocusEvent("focus"));
+    drainFrames(frameCallbacks);
+    expect(camera.position.distanceTo(homePosition)).toBeGreaterThan(0.1);
+
+    source.element.dispatchEvent(new FocusEvent("blur"));
+    drainFrames(frameCallbacks);
+    expect(source.element.getAttribute("aria-pressed")).toBe("false");
+    expect(camera.position.distanceTo(homePosition)).toBeLessThan(0.001);
+
+    renderer?.dispose();
+  });
+
+  test("retains a clicked source across refresh without requiring DOM focus", async () => {
+    const container = document.createElement("div");
+    mockRect(container, rect(0, 0, 1_000, 640));
+    const reader = document.createElement("main");
+    const composer = document.createElement("form");
+    mockRect(reader, rect(0, 0, 1_000, 640));
+    mockRect(composer, rect(260, 520, 480, 100));
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    const earlierMessage = document.createElement("article");
+    const earlierCard = document.createElement("button");
+    mockRect(message, rect(420, 220, 280, 90));
+    mockRect(card, rect(420, 220, 220, 100));
+    mockRect(earlierMessage, rect(420, 100, 280, 90));
+    mockRect(earlierCard, rect(420, 100, 220, 100));
+    container.append(
+      reader,
+      composer,
+      earlierMessage,
+      earlierCard,
+      message,
+      card,
+    );
+    document.body.append(container);
+    const renderer = await mountThreeSpatialRenderer(container);
+    const projection = {
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: [{
+        id: "message-a",
+        role: "assistant" as const,
+        title: "A",
+        summary: "Source A",
+        sourceId: "conversation:a",
+        sourceTitle: "Conversation A",
+        sourceKind: "conversation" as const,
+        element: message,
+        cardElement: card,
+      }],
+    };
+
+    renderer?.syncProjection(projection);
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+    const source = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:a",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    container.append(source.element);
+    const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    const connector = scene.getObjectByName(
+      "spatial-source-connector",
+    ) as THREE.Line;
+
+    const onContainerPointerDown = vi.fn();
+    container.addEventListener("pointerdown", onContainerPointerDown);
+    source.element.dispatchEvent(new Event("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+    }));
+    expect(onContainerPointerDown).not.toHaveBeenCalled();
+
+    source.element.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    }));
+    drainFrames(frameCallbacks);
+    expect(document.activeElement).not.toBe(source.element);
+    expect(source.element.getAttribute("aria-pressed")).toBe("true");
+    expect(connector.visible).toBe(true);
+
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
+    expect(source.element.getAttribute("aria-pressed")).toBe("true");
+    expect(connector.visible).toBe(true);
+
+    renderer?.syncProjection({
+      ...projection,
+      primary: [{
+        id: "message-0",
+        role: "assistant" as const,
+        title: "Earlier",
+        summary: "An earlier opaque source changes the topology targets.",
+        sourceId: "conversation:0",
+        sourceTitle: "Conversation 0",
+        sourceKind: "conversation" as const,
+        element: earlierMessage,
+        cardElement: earlierCard,
+      }, ...projection.primary],
+    });
+    const primary = rendererState.cssObjects.find(
+      (object) => (object as THREE.Object3D).name === "spatial-primary:message-a",
+    ) as THREE.Object3D;
+    const connectorPosition = connector.geometry.getAttribute("position");
+    expect(
+      new THREE.Vector3().fromBufferAttribute(connectorPosition, 0)
+        .distanceTo(source.position),
+    ).toBeLessThan(1e-5);
+    expect(
+      new THREE.Vector3().fromBufferAttribute(connectorPosition, 1)
+        .distanceTo(primary.position),
+    ).toBeLessThan(1e-5);
+    expect(source.element.getAttribute("aria-pressed")).toBe("true");
+    expect(connector.visible).toBe(true);
+    drainFrames(frameCallbacks);
+
+    renderer?.syncProjection({ ...projection, primary: [] });
+    drainFrames(frameCallbacks);
+    expect(connector.visible).toBe(false);
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
+    const restored = [...rendererState.cssObjects].reverse().find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:a",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    expect(restored.element.getAttribute("aria-pressed")).toBe("false");
 
     renderer?.dispose();
   });

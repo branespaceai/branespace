@@ -54,6 +54,7 @@ import {
   type ReaderArtifactLayout,
   type SemanticScreenRect,
 } from "./semanticParticleField";
+import { compareOpaqueSpatialIds } from "./spatialIdentityOrder";
 
 const MAX_SPATIAL_ITEMS = 64;
 const MAX_IDENTITY_LENGTH = 255;
@@ -384,6 +385,9 @@ class SpatialFallbackController implements Disposable {
       onSatelliteHover: (satelliteId) => this.previewSatellite(satelliteId),
       onSatelliteSelect: ({ satelliteId }) =>
         this.selectSatellite(satelliteId),
+      onFocusedCardRemoved: () => {
+        if (!this.#disposed) this.#mode.focus({ preventScroll: true });
+      },
       onAccelerationLost: () => this.handleAccelerationLoss(),
       onSemanticProjectionStatus: ({ omittedSatelliteIds }) => {
         if (this.#disposed) return;
@@ -1103,7 +1107,12 @@ class SpatialFallbackController implements Disposable {
     const retainedIds = new Set(this.#items.map((item) => item.id));
     for (const [itemId, card] of this.#cardById) {
       if (!retainedIds.has(itemId)) {
-        card.remove();
+        if (this.#threeRenderer === undefined) {
+          if (card.contains(card.ownerDocument.activeElement)) {
+            this.#mode.focus({ preventScroll: true });
+          }
+          card.remove();
+        }
         this.#cardById.delete(itemId);
       }
     }
@@ -3360,7 +3369,7 @@ function semanticLineageSourceBraneIds(
     (left, right) =>
       left.rank - right.rank ||
       left.streamOrder - right.streamOrder ||
-      left.sourceBraneId.localeCompare(right.sourceBraneId),
+      compareOpaqueSpatialIds(left.sourceBraneId, right.sourceBraneId),
   );
   const sourceBraneIds = new Set<string>();
   for (const candidate of candidates) {

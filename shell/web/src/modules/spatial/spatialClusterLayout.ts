@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { compareOpaqueSpatialIds } from "./spatialIdentityOrder";
 
 export type SpatialClusterMode = "helix" | "sphere";
 export type SpatialTopologyMemberKind = "primary" | "satellite";
@@ -93,7 +94,9 @@ export function buildSpatialClusterLayout(
       sourceId,
       members: [...members].sort(compareObjects),
     }))
-    .sort((left, right) => left.sourceId.localeCompare(right.sourceId));
+    .sort((left, right) =>
+      compareOpaqueSpatialIds(left.sourceId, right.sourceId)
+    );
   const minimumSourceDistance = sourceMinimumDistance(options);
   const sourceGeometry = mode === "sphere"
     ? sphereSourceGeometry(orderedSources.length, minimumSourceDistance)
@@ -425,8 +428,8 @@ function compareObjects(
       (right.streamOrder ?? Number.MAX_SAFE_INTEGER) ||
     (left.rank ?? Number.MAX_SAFE_INTEGER) -
       (right.rank ?? Number.MAX_SAFE_INTEGER) ||
-    left.key.localeCompare(right.key) ||
-    left.id.localeCompare(right.id);
+    compareOpaqueSpatialIds(left.key, right.key) ||
+    compareOpaqueSpatialIds(left.id, right.id);
 }
 
 function normalizedSourceTitle(value: string): string {

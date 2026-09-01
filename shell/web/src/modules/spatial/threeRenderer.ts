@@ -78,6 +78,8 @@ export interface SpatialRendererCallbacks {
   readonly onPrimarySelect?: (primaryId: string) => void;
   readonly onSatelliteHover?: (satelliteId: string | undefined) => void;
   readonly onSatelliteSelect?: (pick: SpatialRendererPick) => void;
+  /** Returns keyboard focus to a stable, visible Shell control after card removal. */
+  readonly onFocusedCardRemoved?: () => void;
   /** Called once when the mounted WebGL context is irrecoverably lost. */
   readonly onAccelerationLost?: () => void;
   /** Reports semantic labels withheld from GPU projection. */
@@ -198,6 +200,11 @@ export async function mountThreeSpatialRenderer(
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const abort = new AbortController();
   const sourceConnectorGeometry = new THREE.BufferGeometry();
+  const sourceConnectorPositions = new THREE.Float32BufferAttribute(
+    [0, 0, 0, 0, 0, 0],
+    3,
+  );
+  sourceConnectorGeometry.setAttribute("position", sourceConnectorPositions);
   const sourceConnectorMaterial = new THREE.LineBasicMaterial({
     color: 0xffffff,
     depthTest: true,
@@ -211,8 +218,14 @@ export async function mountThreeSpatialRenderer(
   );
   sourceConnector.name = "spatial-source-connector";
   sourceConnector.renderOrder = 60;
+  sourceConnector.frustumCulled = false;
   sourceConnector.visible = false;
   scene.add(sourceConnector);
+  const sourceConnectorStart = new THREE.Vector3();
+  const sourceConnectorEnd = new THREE.Vector3();
+  const sourceConnectorMember = new THREE.Vector3();
+  const sourceConnectorMemberDelta = new THREE.Vector3();
+  const sourceConnectorClusterDelta = new THREE.Vector3();
 
   const invalidate = (): void => {
     if (disposed) return;
@@ -244,6 +257,7 @@ export async function mountThreeSpatialRenderer(
       onPrimaryFocus: handleConversationFocus,
       onPrimaryBlur: handleConversationBlur,
       onPrimarySelect: handleConversationSelect,
+      onFocusedCardRemoved: callbacks.onFocusedCardRemoved,
     },
   );
   const particles = new SemanticParticleField(
@@ -362,11 +376,20 @@ export async function mountThreeSpatialRenderer(
     focusedSourceId = undefined;
     updateSourcePresentation();
     applyInteraction();
-    invalidate();
+    const selectedSource = topologyPlan.sources.find(
+      (candidate) => candidate.sourceId === selectedSourceId,
+    );
+    if (selectedSource === undefined) {
+      conversation.clearFocus();
+    } else {
+      conversation.focusPoints(
+        selectedSource.focusPoints,
+        selectedSource.normal,
+      );
+    }
   }
 
   function updateSourcePresentation(): void {
-    const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
     for (const [sourceId, card] of sourceCardById) {
       card.classList.toggle(
         "spatial-source-card--selected",
@@ -377,6 +400,11 @@ export async function mountThreeSpatialRenderer(
         String(sourceId === selectedSourceId),
       );
     }
+    updateSourceConnector();
+  }
+
+  function updateSourceConnector(): void {
+    const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
     const source = topologyPlan.sources.find(
       (candidate) => candidate.sourceId === activeSourceId,
     );
@@ -384,11 +412,50 @@ export async function mountThreeSpatialRenderer(
       sourceConnector.visible = false;
       return;
     }
-    sourceConnectorGeometry.setFromPoints([
-      source.position,
-      source.clusterCenter,
-    ]);
-    sourceConnectorGeometry.computeBoundingSphere();
+    sourceConnectorStart.copy(source.position);
+    const sourceInternalKey = sourceInternalKeyById.get(source.sourceId);
+    if (sourceInternalKey !== undefined) {
+      conversation.copyLivePosition(sourceInternalKey, sourceConnectorStart);
+    }
+    sourceConnectorClusterDelta.set(0, 0, 0);
+    let liveMemberCount = 0;
+    for (const memberKey of source.memberKeys) {
+      const target = topologyPlan.positions.get(memberKey);
+      if (target === undefined) continue;
+      const copied = memberKey.startsWith("primary:")
+        ? conversation.copyLivePosition(
+          memberKey.slice("primary:".length),
+          sourceConnectorMember,
+        )
+        : memberKey.startsWith("satellite:") && particles.copyLivePosition(
+          memberKey.slice("satellite:".length),
+          sourceConnectorMember,
+        );
+      if (!copied) continue;
+      sourceConnectorMemberDelta.copy(sourceConnectorMember).sub(target);
+      sourceConnectorClusterDelta.add(sourceConnectorMemberDelta);
+      liveMemberCount += 1;
+    }
+    sourceConnectorEnd.copy(source.clusterCenter);
+    if (liveMemberCount > 0) {
+      sourceConnectorEnd.addScaledVector(
+        sourceConnectorClusterDelta,
+        1 / liveMemberCount,
+      );
+    }
+    sourceConnectorPositions.setXYZ(
+      0,
+      sourceConnectorStart.x,
+      sourceConnectorStart.y,
+      sourceConnectorStart.z,
+    );
+    sourceConnectorPositions.setXYZ(
+      1,
+      sourceConnectorEnd.x,
+      sourceConnectorEnd.y,
+      sourceConnectorEnd.z,
+    );
+    sourceConnectorPositions.needsUpdate = true;
     sourceConnectorMaterial.opacity = hoveredSourceId === source.sourceId
       ? 1
       : focusedSourceId === source.sourceId
@@ -527,9 +594,8 @@ export async function mountThreeSpatialRenderer(
     sources: readonly SpatialSourcePlacement[],
   ): readonly SpatialConversationItem[] {
     const retainedSourceIds = new Set(sources.map((source) => source.sourceId));
-    for (const [sourceId, card] of sourceCardById) {
+    for (const sourceId of sourceCardById.keys()) {
       if (retainedSourceIds.has(sourceId)) continue;
-      card.remove();
       sourceCardById.delete(sourceId);
       sourceInternalKeyById.delete(sourceId);
     }
@@ -677,6 +743,7 @@ export async function mountThreeSpatialRenderer(
     particles.setAnchors(currentAnchors(), currentReaderExclusions());
     anchorsDirty = false;
     const particlesMoving = particles.update(dt, immediate);
+    updateSourceConnector();
     renderer.render(scene, camera);
     drawing = false;
 
@@ -691,7 +758,6 @@ export async function mountThreeSpatialRenderer(
     if (disposed) return;
     const hadSourceCameraFocus =
       focusedSourceId !== undefined || selectedSourceId !== undefined;
-    selectedSourceId = undefined;
     projection = normalizeProjection(next);
     const semanticStatus = particles.sync(
       projection.satellites ?? [],
@@ -714,7 +780,7 @@ export async function mountThreeSpatialRenderer(
     applySpatialLayout(plan);
     applyInteraction();
     const focusedSource = plan.sources.find(
-      ({ sourceId }) => sourceId === focusedSourceId,
+      ({ sourceId }) => sourceId === (focusedSourceId ?? selectedSourceId),
     );
     if (focusedSource !== undefined) {
       conversation.focusPoints(focusedSource.focusPoints, focusedSource.normal);

@@ -166,6 +166,34 @@ describe("SemanticParticleField", () => {
     );
   });
 
+  test("uses locale-independent code-unit tie breaks for opaque relation ids", () => {
+    const relations = [
+      {
+        anchorId: "anchor:\u00e4",
+        satelliteId: "satellite:\u00e4",
+        similarity: 0.5,
+        rank: 1,
+        streamOrder: 0,
+      },
+      {
+        anchorId: "anchor:z",
+        satelliteId: "satellite:z",
+        similarity: 0.5,
+        rank: 1,
+        streamOrder: 0,
+      },
+    ];
+
+    expect(
+      rankReaderSemanticRelations(relations).map(({ satelliteId }) =>
+        satelliteId
+      ),
+    ).toEqual(["satellite:z", "satellite:\u00e4"]);
+    expect(rankReaderSemanticRelations([...relations].reverse())).toEqual(
+      rankReaderSemanticRelations(relations),
+    );
+  });
+
   test("converts variable measured card heights to non-overlapping masonry rows", () => {
     expect(readerMasonryRowSpan(160, 4, 16)).toBe(9);
     expect(readerMasonryRowSpan(220, 4, 16)).toBe(12);
@@ -700,6 +728,10 @@ describe("SemanticParticleField", () => {
     const custom = scene.getObjectByName("semantic-satellite:custom") as THREE.Mesh;
     const fallback = scene.getObjectByName("semantic-satellite:fallback") as THREE.Mesh;
     expect(custom.position.toArray()).toEqual([7, 3, -12]);
+    const livePosition = new THREE.Vector3();
+    expect(field.copyLivePosition("custom", livePosition)).toBe(true);
+    expect(livePosition.toArray()).toEqual([7, 3, -12]);
+    expect(field.copyLivePosition("missing", livePosition)).toBe(false);
     expect(fallback.position.distanceTo(anchor.centerWorld)).toBeGreaterThan(1.3);
     const fallbackPosition = fallback.position.clone();
 
