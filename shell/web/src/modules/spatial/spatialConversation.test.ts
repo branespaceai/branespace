@@ -1083,6 +1083,16 @@ describe("critical spatial settling", () => {
     expect(items[3]!.cardElement.style.opacity).toBe("1");
     expect(items[1]!.cardElement.classList.contains("spatial-card--preview")).toBe(true);
 
+    conversation.setInteraction({
+      hoveredPrimaryId: items[1]!.id,
+      selectedPrimaryId: items[3]!.id,
+      focusActive: true,
+      emphasizedPrimaryIds: new Set([items[1]!.id, items[3]!.id]),
+    });
+    conversation.update(1 / 60, true);
+    expect(items[1]!.cardElement.classList.contains("spatial-card--preview")).toBe(true);
+    expect(items[3]!.cardElement.classList.contains("spatial-card--selected")).toBe(true);
+
     conversation.setInteraction({});
     conversation.update(1 / 60, true);
     expect(items.every((item) => item.cardElement.style.opacity === "1")).toBe(true);

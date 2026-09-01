@@ -2618,6 +2618,79 @@ describe("Spatial semantic surface interaction", () => {
     });
   });
 
+  test("previews and clears a hovered current-conversation brane in full spatial mode", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const firstMessage = document.createElement("article");
+    const secondMessage = document.createElement("article");
+    const { container } = await mountNeighborhoodSurface(
+      focusOnlyNeighborhood(),
+      "brane-current",
+      undefined,
+      async () => ({ files: [], media: [] }),
+      false,
+      true,
+      false,
+      false,
+      undefined,
+      () => [
+        {
+          id: "message-current",
+          braneId: "brane-current",
+          type: "agent.session.message",
+          role: "user",
+          title: "Current question",
+          summary: "Tell me about John von Neumann.",
+          element: firstMessage,
+        },
+        {
+          id: "message-earlier",
+          braneId: "brane-earlier",
+          type: "agent.session.message",
+          role: "assistant",
+          title: "Earlier answer",
+          summary: "A prior answer about John von Neumann.",
+          element: secondMessage,
+        },
+      ],
+    );
+    await flushMicrotasks();
+
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    if (mode === null) throw new Error("Spatial mode control was not mounted.");
+    mode.click();
+    const callbacks = rendererTransitionState.callbacks.at(-1);
+    const inspector = container.querySelector<HTMLElement>(
+      ".spatial-inspector",
+    );
+    expect(callbacks?.onPrimaryHover).toBeTypeOf("function");
+
+    callbacks?.onPrimarySelect?.("message-current");
+    expect(inspector?.hidden).toBe(false);
+    expect(inspector?.textContent).toContain("Locked selection");
+    expect(inspector?.textContent).toContain("Current question");
+
+    callbacks?.onPrimaryHover?.("message-earlier");
+    expect(inspector?.hidden).toBe(false);
+    expect(inspector?.textContent).toContain("Preview");
+    expect(inspector?.textContent).toContain("Earlier answer");
+
+    callbacks?.onPrimaryHover?.(undefined);
+    expect(inspector?.hidden).toBe(false);
+    expect(inspector?.textContent).toContain("Locked selection");
+    expect(inspector?.textContent).toContain("Current question");
+  });
+
   test("opens a target-bearing current-conversation brane in the exact reader location", async () => {
     vi.stubGlobal("WebGLRenderingContext", class {});
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));

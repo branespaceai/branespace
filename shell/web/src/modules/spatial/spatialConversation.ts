@@ -511,9 +511,7 @@ export class SpatialConversation {
   setInteraction(interaction: SpatialConversationInteraction): void {
     this.#interaction = interaction;
     const selectedId = interaction.selectedPrimaryId;
-    const hoveredId = selectedId === undefined
-      ? interaction.hoveredPrimaryId
-      : undefined;
+    const hoveredId = interaction.hoveredPrimaryId;
     for (const record of this.#records.values()) {
       const primaryId = record.item.id;
       const isPrimary = record.item.semanticAnchor !== false;

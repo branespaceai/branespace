@@ -416,6 +416,14 @@ class SpatialFallbackController implements Disposable {
     });
     this.ensureDomainRecordCatalog();
     void mountThreeSpatialRenderer(this.#field, {
+      onPrimaryHover: (primaryId) => {
+        if (primaryId === undefined) {
+          const hoveredId = this.#hoveredId;
+          if (hoveredId !== undefined) this.clearPreview(hoveredId);
+          return;
+        }
+        this.preview(primaryId);
+      },
       onPrimarySelect: (primaryId) => this.selectPrimary(primaryId),
       onSatelliteHover: (satelliteId) => this.previewSatellite(satelliteId),
       onSatelliteSelect: ({ satelliteId }) =>
@@ -2147,9 +2155,14 @@ class SpatialFallbackController implements Disposable {
       this.updateCardStates();
       return;
     }
-    const primaryId = this.#selectedId ?? this.#hoveredId;
-    const satelliteId =
-      this.#selectedSatelliteId ?? this.#hoveredSatelliteId;
+    const hoverActive =
+      this.#hoveredId !== undefined || this.#hoveredSatelliteId !== undefined;
+    const primaryId = this.#hoveredId ?? (
+      hoverActive ? undefined : this.#selectedId
+    );
+    const satelliteId = this.#hoveredSatelliteId ?? (
+      hoverActive ? undefined : this.#selectedSatelliteId
+    );
     const item = this.#itemById.get(primaryId ?? "");
     const satellite = this.#satelliteById.get(satelliteId ?? "");
     const recordTarget = this.#domainRecordTargetById.get(satelliteId ?? "");
