@@ -2494,9 +2494,22 @@ describe("Spatial semantic surface interaction", () => {
       ".spatial-alternative__item",
     );
     const live = container.querySelector<HTMLElement>(".spatial-live");
-    if (summary === null || related === null || live === null) {
+    const root = container.querySelector<HTMLElement>(".spatial-enhancement");
+    const status = container.querySelector<HTMLElement>(".spatial-status");
+    const loading = container.querySelector<HTMLElement>(
+      ".spatial-semantic-loading",
+    );
+    if (
+      summary === null ||
+      related === null ||
+      live === null ||
+      root === null ||
+      status === null ||
+      loading === null
+    ) {
       throw new Error("Related accessibility controls were not mounted.");
     }
+    expect(loading.hidden).toBe(true);
     related.focus();
     expect(document.activeElement).toBe(related);
 
@@ -2505,6 +2518,14 @@ describe("Spatial semantic surface interaction", () => {
     expect(related.isConnected).toBe(true);
     expect(document.activeElement).toBe(summary);
     expect(related.disabled).toBe(true);
+    expect(loading.hidden).toBe(false);
+    expect(loading.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(loading.getAttribute("role")).toBe("status");
+    expect(loading.textContent).toBe("Updating related objects…");
+    expect(root.getAttribute("aria-busy")).toBe("true");
+    expect(status.hidden).toBe(true);
     expect(live.textContent).toContain("Related semantic conversations updating");
     expect(live.textContent).toContain("navigation paused");
 
@@ -2512,6 +2533,13 @@ describe("Spatial semantic surface interaction", () => {
     await flushMicrotasks();
     expect(related.isConnected).toBe(true);
     expect(document.activeElement).toBe(summary);
+    expect(loading.hidden).toBe(true);
+    expect(root.hasAttribute("aria-busy")).toBe(false);
+    expect(status.hidden).toBe(false);
+    expect(status.dataset.semanticState).toBe("degraded");
+    expect(status.getAttribute("data-ui-tooltip")).toContain(
+      "Settings → Health checks",
+    );
     expect(live.textContent).toContain("Related semantic conversations stale");
     expect(live.textContent).toContain("navigation paused");
   });

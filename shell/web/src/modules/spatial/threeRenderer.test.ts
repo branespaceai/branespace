@@ -8,6 +8,10 @@ const rendererState = vi.hoisted(() => ({
   cssObjects: [] as unknown[],
   gpuSizes: [] as Array<readonly [number, number]>,
   cssSizes: [] as Array<readonly [number, number]>,
+  orbitControls: [] as Array<{
+    autoRotate: boolean;
+    autoRotateSpeed: number;
+  }>,
   disposeCalls: 0,
 }));
 
@@ -73,11 +77,17 @@ vi.mock("three/addons/controls/OrbitControls.js", async () => {
     screenSpacePanning = false;
     enableRotate = false;
     enableZoom = false;
+    autoRotate = false;
+    autoRotateSpeed = 0;
     minDistance = 0;
     maxDistance = Number.POSITIVE_INFINITY;
     minPolarAngle = 0;
     maxPolarAngle = Math.PI;
     readonly target = new THREE.Vector3();
+    constructor() {
+      super();
+      rendererState.orbitControls.push(this);
+    }
     update(): boolean {
       return false;
     }
@@ -101,6 +111,7 @@ describe("ThreeSpatialRenderer", () => {
     rendererState.cssObjects.length = 0;
     rendererState.gpuSizes.length = 0;
     rendererState.cssSizes.length = 0;
+    rendererState.orbitControls.length = 0;
     rendererState.disposeCalls = 0;
     frameCallbacks = new Map();
     nextFrame = 0;
@@ -781,9 +792,13 @@ describe("ThreeSpatialRenderer", () => {
       .sub(new THREE.Vector3(0, 0, -9.5))
       .normalize();
     expect(radial.dot(outward)).toBeGreaterThan(0.99);
+    container.dispatchEvent(new MouseEvent("pointerleave", { bubbles: true }));
     const rayPick = vi.spyOn(THREE.Raycaster.prototype, "intersectObjects")
       .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
         THREE.Intersection[]).mockReturnValueOnce([]);
+    const orbitControls = rendererState.orbitControls.at(-1);
+    if (orbitControls === undefined) throw new Error("Missing OrbitControls.");
+    orbitControls.autoRotate = true;
     sourceCard.dispatchEvent(new MouseEvent("click", {
       bubbles: true, cancelable: true, detail: 0, clientX: 0, clientY: 0,
     }));
@@ -794,11 +809,14 @@ describe("ThreeSpatialRenderer", () => {
     expect(sourceCard.getAttribute("aria-pressed")).toBe("true");
     expect(connector.visible).toBe(false);
     expect(onPrimarySelect).not.toHaveBeenCalled();
+    expect(orbitControls.autoRotate).toBe(false);
     const sourceFocusedScale = neighborA.scale.x;
-    rayPick.mockReset()
-      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
-        THREE.Intersection[])
-      .mockReturnValueOnce([]);
+    let satellitePickEnabled = true;
+    rayPick.mockReset().mockImplementation((objects: THREE.Object3D[]) =>
+      satellitePickEnabled && objects.includes(neighborA)
+        ? [{ object: neighborA, distance: 1 }] as unknown as THREE.Intersection[]
+        : []
+    );
     container.dispatchEvent(new MouseEvent("pointermove", {
       bubbles: true,
       clientX: 720,
@@ -809,12 +827,38 @@ describe("ThreeSpatialRenderer", () => {
     expect(neighborA.scale.x).toBeGreaterThan(sourceFocusedScale);
     expect(container.dataset.spatialPointerTarget).toBe("satellite");
 
+    const hoverCalls = onSatelliteHover.mock.calls.filter(
+      ([satelliteId]) => satelliteId === "neighbor-a",
+    ).length;
+    renderer?.setInteraction({ hoveredSatelliteId: undefined });
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true,
+      clientX: 720,
+      clientY: 320,
+    }));
+    expect(onSatelliteHover.mock.calls.filter(
+      ([satelliteId]) => satelliteId === "neighbor-a",
+    )).toHaveLength(hoverCalls + 1);
+
+    container.dispatchEvent(new MouseEvent("pointerleave", { bubbles: true }));
+    satellitePickEnabled = false;
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true,
+      clientX: 720,
+      clientY: 320,
+    }));
+    const postMoveHoverCalls = onSatelliteHover.mock.calls.filter(
+      ([satelliteId]) => satelliteId === "neighbor-a",
+    ).length;
+    satellitePickEnabled = true;
+    renderer?.setTransform(8, 1);
+    drainFrames(frameCallbacks);
+    expect(onSatelliteHover.mock.calls.filter(
+      ([satelliteId]) => satelliteId === "neighbor-a",
+    )).toHaveLength(postMoveHoverCalls + 1);
+
     const onParticlePointerDown = vi.fn();
     container.addEventListener("pointerdown", onParticlePointerDown);
-    rayPick.mockReset()
-      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
-        THREE.Intersection[])
-      .mockReturnValueOnce([]);
     const particlePointerDown = new MouseEvent("pointerdown", {
       bubbles: true,
       cancelable: true,
@@ -825,10 +869,6 @@ describe("ThreeSpatialRenderer", () => {
     expect(particlePointerDown.defaultPrevented).toBe(true);
     expect(onParticlePointerDown).not.toHaveBeenCalled();
 
-    rayPick.mockReset()
-      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
-        THREE.Intersection[])
-      .mockReturnValueOnce([]);
     const particleClick = new MouseEvent("click", {
       bubbles: true,
       cancelable: true,

@@ -236,6 +236,8 @@ export async function mountThreeSpatialRenderer(
   let hoveredSourceId: string | undefined;
   let focusedSourceId: string | undefined;
   let selectedSourceId: string | undefined;
+  let pointerProbe:
+    { readonly clientX: number; readonly clientY: number } | undefined;
   let sourceShellPointerDown:
     { readonly clientX: number; readonly clientY: number } | undefined;
   let topologyPlan: SpatialClusterLayoutPlan = {
@@ -437,11 +439,11 @@ export async function mountThreeSpatialRenderer(
 
   function updatePointerConversationPick(
     next: SpatialPrimaryDepthPick | undefined,
-  ): void {
+  ): boolean {
     if (
       next?.itemId === hoveredConversationPick?.itemId &&
       next?.internalKey === hoveredConversationPick?.internalKey
-    ) return;
+    ) return false;
     if (hoveredConversationPick !== undefined) {
       handleConversationHover(
         undefined,
@@ -452,6 +454,7 @@ export async function mountThreeSpatialRenderer(
     if (next !== undefined) {
       handleConversationHover(next.itemId, next.internalKey);
     }
+    return true;
   }
 
   function clearPointerHover(): void {
@@ -532,6 +535,9 @@ export async function mountThreeSpatialRenderer(
   }
 
   function updateSourcePresentation(): void {
+    conversation.setIdleOrbitSuppressed(
+      focusedSourceId !== undefined || selectedSourceId !== undefined,
+    );
     for (const [sourceId, card] of sourceCardById) {
       card.classList.toggle(
         "spatial-source-card--selected",
@@ -944,9 +950,15 @@ export async function mountThreeSpatialRenderer(
     const particlesMoving = particles.update(dt, immediate);
     updateSourceConnector();
     renderer.render(scene, camera);
+    const hoverChanged = pointerProbe === undefined
+      ? false
+      : reconcilePointerHover(pointerProbe.clientX, pointerProbe.clientY);
     drawing = false;
 
-    if (!immediate && (conversationMoving || particlesMoving || anchorsDirty)) {
+    if (
+      hoverChanged ||
+      (!immediate && (conversationMoving || particlesMoving || anchorsDirty))
+    ) {
       invalidate();
     } else if (!conversationMoving && !particlesMoving) {
       lastFrameTime = undefined;
@@ -1016,6 +1028,7 @@ export async function mountThreeSpatialRenderer(
   function setMode(nextMode: SpatialRendererMode): void {
     if (disposed || mode === nextMode) return;
     preserveReaderEntryFrame = mode === "reader" && nextMode !== "reader";
+    pointerProbe = undefined;
     clearPointerHover();
     clearSourceFocus();
     mode = nextMode;
@@ -1103,6 +1116,31 @@ export async function mountThreeSpatialRenderer(
     return sourceShellRaycaster.ray.intersectsSphere(sourceShellSphere);
   }
 
+  function reconcilePointerHover(clientX: number, clientY: number): boolean {
+    const nextSatellite = pick(clientX, clientY);
+    if (nextSatellite !== undefined) {
+      const conversationChanged = updatePointerConversationPick(undefined);
+      container.dataset.spatialPointerTarget = "satellite";
+      if (
+        nextSatellite.satelliteId === hoveredSatelliteId &&
+        nextSatellite.satelliteId === interaction.hoveredSatelliteId
+      ) return conversationChanged;
+      hoveredSatelliteId = nextSatellite.satelliteId;
+      callbacks.onSatelliteHover?.(nextSatellite.satelliteId);
+      return true;
+    }
+    delete container.dataset.spatialPointerTarget;
+    let changed = false;
+    if (hoveredSatelliteId !== undefined) {
+      hoveredSatelliteId = undefined;
+      callbacks.onSatelliteHover?.(undefined);
+      changed = true;
+    }
+    return updatePointerConversationPick(
+      pickConversation(clientX, clientY),
+    ) || changed;
+  }
+
   function movedPastSourceShellClickSlop(
     origin: { readonly clientX: number; readonly clientY: number },
     clientX: number,
@@ -1128,6 +1166,7 @@ export async function mountThreeSpatialRenderer(
   function disposeRenderer(): void {
     if (disposed) return;
     disposed = true;
+    pointerProbe = undefined;
     abort.abort();
     if (backend === "webgl") {
       canvas.removeEventListener("webglcontextlost", onWebGLContextLost);
@@ -1228,26 +1267,15 @@ export async function mountThreeSpatialRenderer(
         ".spatial-toolbar, .spatial-alternative",
       );
       if (overlay !== null && overlay !== undefined) {
+        pointerProbe = undefined;
         clearPointerHover();
         return;
       }
-      const nextSatellite = pick(event.clientX, event.clientY);
-      if (nextSatellite !== undefined) {
-        updatePointerConversationPick(undefined);
-        container.dataset.spatialPointerTarget = "satellite";
-        if (nextSatellite.satelliteId === hoveredSatelliteId) return;
-        hoveredSatelliteId = nextSatellite.satelliteId;
-        callbacks.onSatelliteHover?.(nextSatellite.satelliteId);
-        return;
-      }
-      delete container.dataset.spatialPointerTarget;
-      if (hoveredSatelliteId !== undefined) {
-        hoveredSatelliteId = undefined;
-        callbacks.onSatelliteHover?.(undefined);
-      }
-      updatePointerConversationPick(
-        pickConversation(event.clientX, event.clientY),
-      );
+      pointerProbe = {
+        clientX: event.clientX,
+        clientY: event.clientY,
+      };
+      reconcilePointerHover(event.clientX, event.clientY);
     },
     { signal: abort.signal },
   );
@@ -1255,6 +1283,7 @@ export async function mountThreeSpatialRenderer(
     "pointerleave",
     () => {
       sourceShellPointerDown = undefined;
+      pointerProbe = undefined;
       clearPointerHover();
     },
     { signal: abort.signal },
@@ -1263,6 +1292,8 @@ export async function mountThreeSpatialRenderer(
     "pointercancel",
     () => {
       sourceShellPointerDown = undefined;
+      pointerProbe = undefined;
+      clearPointerHover();
     },
     { signal: abort.signal },
   );

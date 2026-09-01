@@ -93,6 +93,49 @@ describe("critical spatial settling", () => {
     conversation.dispose();
   });
 
+  test("starts a gentle idle orbit after ten seconds and pauses it for activity or source focus", () => {
+    vi.useFakeTimers();
+    try {
+      const { controlsElement, conversation } = mountConversation(4, 960, 640);
+
+      expect(conversation.controls.autoRotate).toBe(false);
+      expect(conversation.controls.autoRotateSpeed).toBe(0.5);
+      vi.advanceTimersByTime(9_999);
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(conversation.controls.autoRotate).toBe(true);
+
+      controlsElement.dispatchEvent(pointerEvent(
+        "pointermove",
+        0,
+        [520, 330],
+      ));
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(9_999);
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(conversation.controls.autoRotate).toBe(true);
+
+      conversation.setIdleOrbitSuppressed(true);
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+      conversation.setIdleOrbitSuppressed(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(true);
+
+      conversation.setMode("reader");
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+      conversation.dispose();
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("keeps DOM-card pointer activation out of OrbitControls", () => {
     const onPrimarySelect = vi.fn();
     const { controlsElement, conversation, items } = mountConversation(
@@ -701,6 +744,7 @@ describe("critical spatial settling", () => {
   );
 
   test("removes camera inertia when reduced motion is requested", () => {
+    vi.useFakeTimers();
     const listeners = new Set<(event: MediaQueryListEvent) => void>();
     const media = {
       matches: true,
@@ -715,16 +759,22 @@ describe("critical spatial settling", () => {
     } as unknown as MediaQueryList;
     vi.stubGlobal("matchMedia", vi.fn(() => media));
 
-    const mounted = mountConversation(6, 900, 600);
-    const { controlsElement, conversation } = mounted;
-    expect(conversation.controls.enableDamping).toBe(false);
+    try {
+      const mounted = mountConversation(6, 900, 600);
+      const { controlsElement, conversation } = mounted;
+      expect(conversation.controls.enableDamping).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
 
-    dragPointer(controlsElement, 0, [450, 300], [560, 340]);
-    expect(conversation.update(1 / 60, true)).toBe(false);
-    expect(conversation.update(1 / 60, true)).toBe(false);
+      dragPointer(controlsElement, 0, [450, 300], [560, 340]);
+      expect(conversation.update(1 / 60, true)).toBe(false);
+      expect(conversation.update(1 / 60, true)).toBe(false);
 
-    conversation.dispose();
-    expect(listeners.size).toBe(0);
+      conversation.dispose();
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("snaps all vector axes for reduced motion", () => {

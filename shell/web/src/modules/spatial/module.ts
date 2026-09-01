@@ -206,6 +206,11 @@ class SpatialFallbackController implements Disposable {
     "Checking 3D spatial mode availability…",
     "spatial-renderer-loading",
   );
+  readonly #semanticLoading = loadingIndicator(
+    "Updating related objects…",
+    "spatial-semantic-loading",
+    "linear",
+  );
   readonly #layout = button("Layout: sphere", "spatial-control");
   readonly #rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
   readonly #rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
@@ -378,6 +383,9 @@ class SpatialFallbackController implements Disposable {
     this.#readerSemanticFooter.hidden = true;
     this.#readerSemanticLayer.append(this.#readerSemanticFooter);
     this.#field.append(this.#readerSemanticLayer);
+    this.#semanticLoading.hidden = true;
+    this.#status.setAttribute("role", "status");
+    this.#status.setAttribute("aria-live", "polite");
     this.#inspector.hidden = true;
     this.#inspector.setAttribute("aria-live", "polite");
     this.#alternative.className = "spatial-alternative";
@@ -392,6 +400,7 @@ class SpatialFallbackController implements Disposable {
     this.#live.setAttribute("aria-atomic", "true");
     this.#root.append(
       this.#atmosphere,
+      this.#semanticLoading,
       this.#toolbar,
       this.#field,
       this.#inspector,
@@ -1084,6 +1093,7 @@ class SpatialFallbackController implements Disposable {
     this.#domainRecordQueryKey = queryKey;
     this.#domainRecordFreshness = "refreshing";
     this.#root.dataset.domainRecordProjectionState = "refreshing";
+    this.updateStatus();
     const sequence = ++this.#domainRecordQuerySequence;
     this.#domainRecordRequest?.abort();
     const request = new AbortController();
@@ -2246,31 +2256,55 @@ class SpatialFallbackController implements Disposable {
       this.#items.length +
       this.#satelliteById.size +
       this.#domainRecordTargetById.size;
+    const projectionsAvailable =
+      this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable;
+    const combinedFreshness = this.combinedSemanticFreshness();
+    const semanticUpdating =
+      projectionsAvailable && combinedFreshness === "refreshing";
+    this.#semanticLoading.hidden = !semanticUpdating;
+    if (semanticUpdating) {
+      this.#root.setAttribute("aria-busy", "true");
+    } else {
+      this.#root.removeAttribute("aria-busy");
+    }
     // An empty conversation has no semantic focus yet. That expected state is
     // not a user-actionable spatial failure, so keep the technical status out
     // of the otherwise blank reader until projection content exists.
+    const expectedEmpty = projectionsAvailable && objectCount === 0;
+    const semanticAlert =
+      !projectionsAvailable ||
+      combinedFreshness === "degraded" ||
+      combinedFreshness === "unavailable";
+    const rendererAlert =
+      rendererState === "reader-only" || this.#gpuOmittedSemanticIds.size > 0;
     this.#status.hidden =
-      this.#itemProjectionAvailable &&
-      this.#neighborhoodProjectionAvailable &&
-      objectCount === 0;
+      semanticUpdating || expectedEmpty || (!semanticAlert && !rendererAlert);
     const semanticState =
       !this.#itemProjectionAvailable
         ? "semantic projection unavailable"
         : !this.#neighborhoodProjectionAvailable
           ? "semantic neighborhood projection unavailable"
-          : this.#neighborhoodFreshness === "current"
+          : combinedFreshness === "current"
             ? "semantic neighborhood current"
-            : this.#neighborhoodFreshness === "refreshing"
+            : combinedFreshness === "refreshing"
               ? "semantic neighborhood updating · previous relations stale"
-              : this.#neighborhoodFreshness === "degraded"
+              : combinedFreshness === "degraded"
                 ? "semantic neighborhood stale · navigation paused"
                 : "semantic neighborhood unavailable";
     this.#status.dataset.semanticState =
-      this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable
-        ? this.#neighborhoodFreshness
+      projectionsAvailable
+        ? combinedFreshness
         : "unavailable";
     this.#status.dataset.rendererState = rendererState;
     this.#status.textContent = `${semanticState} · ${mode} · ${objectCount} object${objectCount === 1 ? "" : "s"} · ${renderer}`;
+    setUiTooltip(
+      this.#status,
+      semanticAlert
+        ? "Refresh the view. If this continues, open Settings → Health checks."
+        : rendererAlert
+          ? "The semantic reader remains available. Check browser graphics acceleration to use the 3D perspective."
+          : "",
+    );
   }
 
   private handleReducedMotionChange(): void {
@@ -4042,10 +4076,14 @@ function button(label: string, className: string): HTMLButtonElement {
   return value;
 }
 
-function loadingIndicator(label: string, className: string): HTMLDivElement {
+function loadingIndicator(
+  label: string,
+  className: string,
+  variant: "circular" | "linear" = "circular",
+): HTMLDivElement {
   const value = element(
     "div",
-    `ui-loading-indicator ui-loading-indicator--circular ${className}`,
+    `ui-loading-indicator ui-loading-indicator--${variant} ${className}`,
   );
   value.setAttribute("role", "status");
   value.setAttribute("aria-live", "polite");

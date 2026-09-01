@@ -92,6 +92,8 @@ const CONTROL_MAX_POLAR_ANGLE = Math.PI - CONTROL_MIN_POLAR_ANGLE;
 const CONTROL_SETTLE_QUIET_FRAMES = 4;
 const CONTROL_MIN_TARGET_RADIUS = 12;
 const CONTROL_MAX_TARGET_RADIUS = 320;
+const IDLE_ORBIT_DELAY_MS = 10_000;
+const IDLE_ORBIT_SPEED = 0.5;
 const SCENE_FIT_MARGIN = 1.16;
 const SCENE_MIN_HALF_EXTENT = 2.6;
 const FOCUS_MIN_DISTANCE = 5.5;
@@ -138,6 +140,7 @@ export class SpatialConversation {
   readonly #scratchToCamera = new THREE.Vector3();
   readonly #scratchFacingNormal = new THREE.Vector3();
   readonly #reducedMotion: MediaQueryList | undefined;
+  readonly #lifecycle = new AbortController();
   #externalSpatialLayout = new Map<string | symbol, THREE.Vector3>();
   #externalOutwardNormals = new Map<string | symbol, THREE.Vector3>();
   #externalFitPoints: readonly THREE.Vector3[] = [];
@@ -150,6 +153,9 @@ export class SpatialConversation {
   #controlsSettling = false;
   #readerEntryTransition = false;
   #controlsQuietFrames = 0;
+  #idleOrbitTimer: number | undefined;
+  #idleOrbitSuppressed = false;
+  #disposed = false;
   #viewportWidth = 1;
   #viewportHeight = 1;
 
@@ -180,6 +186,7 @@ export class SpatialConversation {
     this.controls.enableRotate = true;
     this.controls.enableZoom = true;
     this.controls.autoRotate = false;
+    this.controls.autoRotateSpeed = IDLE_ORBIT_SPEED;
     this.controls.rotateSpeed = 0.72;
     this.controls.panSpeed = 0.84;
     this.controls.zoomSpeed = 0.9;
@@ -227,6 +234,23 @@ export class SpatialConversation {
     this.controls.addEventListener("start", this.#onControlsStart);
     this.controls.addEventListener("end", this.#onControlsEnd);
     this.#reducedMotion?.addEventListener?.("change", this.#onMotionPreferenceChange);
+    for (const type of [
+      "pointerdown",
+      "pointermove",
+      "pointerup",
+      "pointercancel",
+      "wheel",
+    ] as const) {
+      this.controlsElement.addEventListener(type, this.#onUserActivity, {
+        capture: true,
+        passive: true,
+        signal: this.#lifecycle.signal,
+      });
+    }
+    this.controlsElement.addEventListener("keydown", this.#onUserActivity, {
+      capture: true,
+      signal: this.#lifecycle.signal,
+    });
   }
 
   get mode(): SpatialConversationMode {
@@ -460,7 +484,15 @@ export class SpatialConversation {
       this.#cameraIntent = "home";
       this.#fitScene(false);
     }
+    this.#restartIdleOrbit();
     this.callbacks.onInvalidate();
+  }
+
+  /** Prevents ambient orbit while a selected source and its outer cluster are framed. */
+  setIdleOrbitSuppressed(suppressed: boolean): void {
+    if (this.#idleOrbitSuppressed === suppressed) return;
+    this.#idleOrbitSuppressed = suppressed;
+    this.#restartIdleOrbit();
   }
 
   #setPointerEvents(value: "none" | "auto"): void {
@@ -552,6 +584,7 @@ export class SpatialConversation {
       "focus",
       false,
     );
+    this.#restartIdleOrbit();
     this.callbacks.onInvalidate();
     return true;
   }
@@ -577,6 +610,7 @@ export class SpatialConversation {
       "focus",
       false,
     );
+    this.#restartIdleOrbit();
     this.callbacks.onInvalidate();
     return true;
   }
@@ -689,6 +723,7 @@ export class SpatialConversation {
       false,
       zoom,
     );
+    this.#restartIdleOrbit();
     this.callbacks.onInvalidate();
     return true;
   }
@@ -698,6 +733,7 @@ export class SpatialConversation {
     this.#clearFocusedPoints();
     this.#settleControlMomentum();
     this.#fitScene(false);
+    this.#restartIdleOrbit();
     this.callbacks.onInvalidate();
   }
 
@@ -717,6 +753,7 @@ export class SpatialConversation {
       "manual",
       false,
     );
+    this.#restartIdleOrbit();
     this.callbacks.onInvalidate();
   }
 
@@ -768,7 +805,7 @@ export class SpatialConversation {
       if (!moving) this.#focusTransition = false;
     }
 
-    const controlsChanged = this.#updateControls(immediate);
+    const controlsChanged = this.#updateControls(immediate, dt);
     if (immediate) {
       this.#controlsSettling = false;
       this.#controlsQuietFrames = 0;
@@ -962,6 +999,9 @@ export class SpatialConversation {
   }
 
   dispose(): void {
+    this.#disposed = true;
+    this.#lifecycle.abort();
+    this.#clearIdleOrbit();
     this.controls.removeEventListener("change", this.callbacks.onInvalidate);
     this.controls.removeEventListener("start", this.#onControlsStart);
     this.controls.removeEventListener("end", this.#onControlsEnd);
@@ -981,6 +1021,7 @@ export class SpatialConversation {
   }
 
   #onControlsStart = (): void => {
+    this.#restartIdleOrbit();
     this.#clearFocusedPoints();
     this.#cameraIntent = "manual";
     this.#focusTransition = false;
@@ -996,10 +1037,16 @@ export class SpatialConversation {
     this.#controlsSettling = this.controls.enableDamping;
     this.#controlsQuietFrames = 0;
     if (this.#controlsSettling) this.callbacks.onInvalidate();
+    this.#restartIdleOrbit();
+  };
+
+  #onUserActivity = (): void => {
+    this.#restartIdleOrbit();
   };
 
   #onMotionPreferenceChange = (): void => {
     this.#applyMotionPreference();
+    this.#restartIdleOrbit();
     if (!this.controls.enableDamping) this.controls.update();
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
@@ -1136,6 +1183,40 @@ export class SpatialConversation {
 
   #applyMotionPreference(): void {
     this.controls.enableDamping = this.#reducedMotion?.matches !== true;
+  }
+
+  #clearIdleOrbit(): void {
+    if (this.#idleOrbitTimer !== undefined) {
+      window.clearTimeout(this.#idleOrbitTimer);
+      this.#idleOrbitTimer = undefined;
+    }
+    this.controls.autoRotate = false;
+  }
+
+  #restartIdleOrbit(): void {
+    const wasRotating = this.controls.autoRotate;
+    this.#clearIdleOrbit();
+    if (
+      this.#disposed ||
+      this.#mode === "reader" ||
+      this.#idleOrbitSuppressed ||
+      this.#reducedMotion?.matches === true
+    ) {
+      if (wasRotating) this.callbacks.onInvalidate();
+      return;
+    }
+    this.#idleOrbitTimer = window.setTimeout(() => {
+      this.#idleOrbitTimer = undefined;
+      if (
+        this.#disposed ||
+        this.#mode === "reader" ||
+        this.#idleOrbitSuppressed ||
+        this.#reducedMotion?.matches === true
+      ) return;
+      this.controls.autoRotate = true;
+      this.callbacks.onInvalidate();
+    }, IDLE_ORBIT_DELAY_MS);
+    if (wasRotating) this.callbacks.onInvalidate();
   }
 
   #beginCameraTransition(
@@ -1328,13 +1409,13 @@ export class SpatialConversation {
     };
   }
 
-  #updateControls(immediate: boolean): boolean {
+  #updateControls(immediate: boolean, dt = 0): boolean {
     if (!immediate || !this.controls.enableDamping) {
-      return this.controls.update();
+      return this.controls.update(immediate ? 0 : dt);
     }
     this.controls.enableDamping = false;
     try {
-      return this.controls.update();
+      return this.controls.update(0);
     } finally {
       this.#applyMotionPreference();
     }

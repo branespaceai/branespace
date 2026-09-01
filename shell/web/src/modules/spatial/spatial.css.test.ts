@@ -68,8 +68,31 @@ describe("spatial reader CSS contract", () => {
       '.spatial-alternative[data-projection-state="degraded"] .spatial-alternative__summary',
     );
     expect(CSS).toContain(
+      '.spatial-status[data-semantic-state="degraded"]',
+    );
+    expect(CSS).toContain(
+      '.spatial-status[data-semantic-state="unavailable"]',
+    );
+    expect(CSS).not.toContain(
       '.spatial-status:not([data-semantic-state="current"])',
     );
+  });
+
+  test("uses the shared linear primitive as a thin top-edge semantic loader", () => {
+    const loading = ruleBody(".spatial-semantic-loading");
+    const graphic = ruleBody(
+      ".spatial-semantic-loading.ui-loading-indicator--linear .ui-loading-indicator__graphic",
+    );
+    const label = ruleBody(
+      ".spatial-semantic-loading .ui-loading-indicator__label",
+    );
+
+    expect(loading).toContain("position: absolute");
+    expect(loading).toContain("top: 0");
+    expect(loading).toContain("width: 100%");
+    expect(loading).toContain("pointer-events: none");
+    expect(graphic).toContain("height: 2px");
+    expect(label).toContain("clip-path: inset(50%)");
   });
 
   test("keeps expected empty-conversation status out of the reader", () => {
@@ -85,6 +108,9 @@ describe("spatial reader CSS contract", () => {
     expect(ruleBody(".spatial-field")).toContain("pointer-events: none");
     expect(fullField).toContain("inset: 0");
     expect(fullField).toContain("pointer-events: auto");
+    expect(fullField).toContain("-webkit-user-select: none");
+    expect(fullField).toContain("user-select: none");
+    expect(ruleBody(".spatial-inspector")).toContain("pointer-events: none");
     expect(mediaBody("@media (max-width: 900px)")).not.toContain(
       ".spatial-enhancement--full .spatial-field",
     );
