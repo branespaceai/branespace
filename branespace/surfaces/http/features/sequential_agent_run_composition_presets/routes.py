@@ -38,6 +38,7 @@ from .schemas import (
     SequentialAgentRunCompositionPresetResponse,
     SequentialAgentRunCompositionPresetResponseV2,
     SequentialAgentRunCompositionPresetResponseV3,
+    SequentialAgentRunCompositionPresetResponseV4,
 )
 
 router = APIRouter(
@@ -170,6 +171,7 @@ async def post_sequential_agent_run_composition_preset(
         SequentialAgentRunCompositionPresetResponse
         | SequentialAgentRunCompositionPresetResponseV2
         | SequentialAgentRunCompositionPresetResponseV3
+        | SequentialAgentRunCompositionPresetResponseV4
     ),
 )
 async def get_sequential_agent_run_composition_preset(

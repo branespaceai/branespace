@@ -106,7 +106,7 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(
                     SequentialAgentRunCompositionPresetRevisionConflict,
-                    "only v2 to v3",
+                    "requires an exact successor",
                 ):
                     service.replace_family(
                         preset_id=PRESET_ID,

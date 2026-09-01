@@ -82,6 +82,14 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             created_body = created.json()
             preset = created_body["preset"]
             self.assertTrue(created_body["changed"])
+            self.assertEqual(
+                preset["family"],
+                "agent.run.composition_preset.sequential_trusted_host.v4",
+            )
+            self.assertEqual(
+                preset["execution_profile"],
+                "agent.run.sequential.conversation_tools_trusted_host.v4",
+            )
             self.assertEqual(preset["memory_mode"], "bound")
             self.assertEqual(preset["availability"], "indeterminate")
 
@@ -116,6 +124,10 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             self.assertEqual(replaced.status_code, 200, replaced.text)
             replaced_preset = replaced.json()["preset"]
+            self.assertEqual(
+                replaced_preset["family"],
+                "agent.run.composition_preset.sequential_trusted_host.v4",
+            )
             self.assertEqual(replaced_preset["memory_mode"], "disabled")
             self.assertNotEqual(replaced_preset["revision"], preset["revision"])
 
@@ -173,6 +185,50 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             empty,
         ):
             self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_real_endpoint_creates_current_ollama_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            mounted_runtime = mount_plugin_runtime(
+                home=app_home,
+                loading_result=PluginRuntimeLoadingResult.empty(),
+                source_roots=(),
+            )
+            client = TestClient(
+                route_app(
+                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
+                        app_home=app_home,
+                        plugin_source_roots=(),
+                        mounted_runtime=mounted_runtime,
+                    )
+                )
+            )
+
+            response = client.post(
+                PATH,
+                headers=AUTHORIZATION,
+                json={
+                    **document_body(model_id="qwen3.8:27b-mxfp8"),
+                    "display_name": "Ollama qwen3.8 27b mxfp8",
+                    "model_provider_id": "ai.branespace.provider.ollama.local",
+                    "model_provider_plugin_id": "ai.branespace.provider.ollama",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        preset = response.json()["preset"]
+        self.assertEqual(
+            preset["family"],
+            "agent.run.composition_preset.sequential_trusted_host.v4",
+        )
+        self.assertEqual(
+            preset["execution_profile"],
+            "agent.run.sequential.conversation_tools_trusted_host.v4",
+        )
+        self.assertEqual(preset["model_provider_id"], "ai.branespace.provider.ollama.local")
+        self.assertEqual(preset["model_id"], "qwen3.8:27b-mxfp8")
+        self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_authority_precedes_invalid_path_body_query_and_endpoint_work(self) -> None:
         endpoint = _RecordingEndpoint()

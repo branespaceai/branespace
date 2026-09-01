@@ -5,6 +5,7 @@ import {
   OnboardingCommandRejectedError,
   SequentialPresetCompatibilityError,
 } from "./onboardingClient";
+import { ApiClientError } from "./apiClient";
 import type {
   TrustedRouteClient,
   TrustedRoutePostOptions,
@@ -462,6 +463,64 @@ describe("onboarding trusted route client", () => {
     await expect(
       createOnboardingOperations(client).listSequentialCompositionPresets(),
     ).rejects.toBeInstanceOf(SequentialPresetCompatibilityError);
+  });
+
+  test("preserves a bounded sequential profile conflict for the owning dialog", async () => {
+    const post = vi.fn(
+      async (_path: string, _options: TrustedRoutePostOptions): Promise<unknown> => ({
+        detail: "Sequential composition preset identity conflict.",
+      }),
+    );
+    const client: TrustedRouteClient = {
+      get: vi.fn(),
+      post,
+      postBinary: vi.fn(),
+      put: vi.fn(),
+      delete: vi.fn(),
+      postWithoutBody: vi.fn(),
+    };
+    const input = {
+      displayName: "Ollama qwen3.8 27b mxfp8",
+      agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      agentProviderPluginId: "ai.branespace.core.agentic_engine",
+      modelProviderId: "ai.branespace.provider.ollama.local",
+      modelProviderPluginId: "ai.branespace.provider.ollama",
+      modelId: "qwen3.8:27b-mxfp8",
+      memoryMode: "disabled",
+      memoryPluginId: null,
+      memoryRecallProviderId: null,
+      memoryObserveProviderId: null,
+      memoryScopeId: null,
+      computerResourceReference: "00000000-0000-4000-8000-000000000002",
+    } as const;
+    const operations = createOnboardingOperations(client);
+    const operation = operations.createSequentialCompositionPreset(input);
+
+    await expect(operation).rejects.toBeInstanceOf(ApiClientError);
+    await expect(operation).rejects.toMatchObject({
+      message: "Sequential composition preset identity conflict.",
+      kind: "http",
+      status: 409,
+    });
+    expect(post.mock.calls[0]?.[1]).toMatchObject({ acceptedStatuses: [409] });
+
+    post.mockResolvedValueOnce({ detail: "x".repeat(257) });
+    await expect(
+      operations.createSequentialCompositionPreset(input),
+    ).rejects.toThrow("Local profile conflict response is invalid.");
+
+    post.mockResolvedValueOnce({ detail: "conflict\nprivate diagnostic" });
+    await expect(
+      operations.createSequentialCompositionPreset(input),
+    ).rejects.toThrow("Local profile conflict response is invalid.");
+
+    post.mockResolvedValueOnce({
+      detail: "Sequential composition preset identity conflict.",
+      diagnostic: "private diagnostic",
+    });
+    await expect(
+      operations.createSequentialCompositionPreset(input),
+    ).rejects.toThrow("Local response is invalid.");
   });
 });
 

@@ -20,6 +20,7 @@ import type {
   SequentialCompositionPresetList,
 } from "../contracts/onboarding";
 import type { JsonValue } from "../contracts/pluginSettings";
+import { ApiClientError } from "./apiClient";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 65_536;
@@ -261,11 +262,14 @@ export function createOnboardingOperations(
       input: SequentialCompositionPresetCreateInput,
     ) {
       const response = record(
-        await client.post("/api/v1/agent-run-sequential-composition-presets", {
-          signal: input.signal,
-          body: sequentialPresetBody(input),
-          maxResponseBytes: MAX_RESPONSE_BYTES,
-        }),
+        rejectPresetConflict(
+          await client.post("/api/v1/agent-run-sequential-composition-presets", {
+            signal: input.signal,
+            acceptedStatuses: [409],
+            body: sequentialPresetBody(input),
+            maxResponseBytes: MAX_RESPONSE_BYTES,
+          }),
+        ),
       );
       return parseSequentialPreset(response.preset);
     },
@@ -1048,6 +1052,22 @@ function parseEmbeddingPreset(value: unknown): EmbeddingTargetPreset {
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError("Local response is invalid.");
   return value as Record<string, unknown>;
+}
+
+function rejectPresetConflict(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  if (Object.keys(source).length !== 1 || !("detail" in source)) return value;
+  const detail = string(source.detail);
+  if (
+    new TextEncoder().encode(detail).byteLength > 256 ||
+    /[\u0000-\u001f\u007f]/u.test(detail)
+  ) {
+    throw new TypeError("Local profile conflict response is invalid.");
+  }
+  throw new ApiClientError(detail, "http", 409);
 }
 function exactRecord(
   value: unknown,

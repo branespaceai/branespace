@@ -293,6 +293,7 @@ class SequentialAgentRunCompositionPresetListResponse(BaseModel):
         SequentialAgentRunCompositionPresetResponse
         | SequentialAgentRunCompositionPresetResponseV2
         | SequentialAgentRunCompositionPresetResponseV3
+        | SequentialAgentRunCompositionPresetResponseV4
     ]
 
     @classmethod

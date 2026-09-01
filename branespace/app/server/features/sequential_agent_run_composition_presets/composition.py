@@ -15,12 +15,12 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetQueryNotFound,
     SequentialAgentRunCompositionPresetResult,
     clear_default_sequential_agent_run_composition_preset,
-    create_sequential_agent_run_composition_preset_v3,
+    create_sequential_agent_run_composition_preset_v4,
     delete_sequential_agent_run_composition_preset,
     get_sequential_agent_run_composition_preset,
     inspect_sequential_agent_run_composition_preset_availability,
     list_sequential_agent_run_composition_presets,
-    replace_sequential_agent_run_composition_preset_v3,
+    replace_sequential_agent_run_composition_preset_v4,
     set_default_sequential_agent_run_composition_preset,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
@@ -100,7 +100,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
 
     def create_preset(self, **document: object):
         return self._mutation(
-            lambda: create_sequential_agent_run_composition_preset_v3(
+            lambda: create_sequential_agent_run_composition_preset_v4(
                 home=self._app_home,
                 **document,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -116,7 +116,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         **document: object,
     ):
         return self._mutation(
-            lambda: replace_sequential_agent_run_composition_preset_v3(
+            lambda: replace_sequential_agent_run_composition_preset_v4(
                 home=self._app_home,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
