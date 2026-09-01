@@ -62,13 +62,30 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(route_app(endpoint=endpoint))
 
-            created = client.post(PATH, headers=AUTHORIZATION, json=document_body())
+            created = client.post(
+                PATH,
+                headers=AUTHORIZATION,
+                json={
+                    **document_body(
+                        display_name="Ollama qwen3.8 27b mxfp8",
+                        model_id="qwen3.8:27b-mxfp8",
+                    ),
+                    "agent_provider_id": "ai.branespace.core.agentic_engine.agent_run",
+                    "agent_provider_plugin_id": "ai.branespace.core.agentic_engine",
+                    "model_provider_id": "ai.branespace.provider.ollama.local",
+                },
+            )
             self.assertEqual(created.status_code, 200, created.text)
             created_body = created.json()
             preset = created_body["preset"]
             self.assertTrue(created_body["changed"])
             self.assertEqual(preset["availability"], "unavailable")
             self.assertEqual(preset["status"], "active")
+            self.assertEqual(
+                preset["model_provider_id"],
+                "ai.branespace.provider.ollama.local",
+            )
+            self.assertEqual(preset["model_id"], "qwen3.8:27b-mxfp8")
 
             defaulted = client.put(
                 f"{PATH}/default",
