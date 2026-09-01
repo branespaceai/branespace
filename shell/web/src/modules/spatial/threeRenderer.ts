@@ -132,6 +132,7 @@ const PRIMARY_BRANE_SCALE = 0.58;
 const SOURCE_CARD_SCALE = 0.9;
 const SOURCE_CARD_WIDTH_PX = 156;
 const SOURCE_CARD_HEIGHT_PX = 96;
+const SOURCE_SHELL_CLICK_SLOP_PX = 5;
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 
@@ -198,6 +199,8 @@ export async function mountThreeSpatialRenderer(
   let hoveredSourceId: string | undefined;
   let focusedSourceId: string | undefined;
   let selectedSourceId: string | undefined;
+  let sourceShellPointerDown:
+    { readonly clientX: number; readonly clientY: number } | undefined;
   let topologyPlan: SpatialClusterLayoutPlan = {
     positions: new Map(),
     fitPoints: [],
@@ -208,6 +211,9 @@ export async function mountThreeSpatialRenderer(
   const sourceCardById = new Map<string, HTMLButtonElement>();
   const sourceInternalKeyById = new Map<string, symbol>();
   const sourceIdByInternalKey = new Map<symbol, string>();
+  const sourceShellRaycaster = new THREE.Raycaster();
+  const sourceShellPointer = new THREE.Vector2();
+  const sourceShellSphere = new THREE.Sphere();
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const abort = new AbortController();
   const sourceConnectorGeometry = new THREE.BufferGeometry();
@@ -619,6 +625,14 @@ export async function mountThreeSpatialRenderer(
     return true;
   }
 
+  function returnToSourceOverview(): boolean {
+    clearPointerHover();
+    const clearedSourceFocus = clearSourceFocus();
+    conversation.clearFocus();
+    invalidate();
+    return clearedSourceFocus;
+  }
+
   function currentAnchors() {
     return mode === "reader"
       ? coordinates.createAnchors(projection.primary, projection.readerRoot)
@@ -1026,6 +1040,36 @@ export async function mountThreeSpatialRenderer(
     return primaryDepth.pick(clientX, clientY, camera, canvas);
   }
 
+  function pickSourceShell(clientX: number, clientY: number): boolean {
+    if (
+      mode !== "sphere" ||
+      selectedSourceId === undefined ||
+      topologyPlan.sourceShell.radius <= 0
+    ) return false;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    sourceShellPointer.set(
+      (clientX - rect.left) / rect.width * 2 - 1,
+      -((clientY - rect.top) / rect.height * 2 - 1),
+    );
+    camera.updateWorldMatrix(true, false);
+    sourceShellRaycaster.setFromCamera(sourceShellPointer, camera);
+    sourceShellSphere.center.copy(topologyPlan.sourceShell.center);
+    sourceShellSphere.radius = topologyPlan.sourceShell.radius;
+    return sourceShellRaycaster.ray.intersectsSphere(sourceShellSphere);
+  }
+
+  function movedPastSourceShellClickSlop(
+    origin: { readonly clientX: number; readonly clientY: number },
+    clientX: number,
+    clientY: number,
+  ): boolean {
+    return Math.hypot(
+      clientX - origin.clientX,
+      clientY - origin.clientY,
+    ) > SOURCE_SHELL_CLICK_SLOP_PX;
+  }
+
   const onWebGLContextLost = (event: Event): void => {
     if (disposed || accelerationLost) return;
     event.preventDefault();
@@ -1085,6 +1129,7 @@ export async function mountThreeSpatialRenderer(
   container.addEventListener(
     "pointerdown",
     (event) => {
+      sourceShellPointerDown = undefined;
       if (mode === "reader") return;
       const eventTarget = event.target instanceof Element ? event.target : undefined;
       const overlay = eventTarget?.closest(
@@ -1098,7 +1143,18 @@ export async function mountThreeSpatialRenderer(
       if (nativeCard !== null && nativeCard !== undefined) return;
       const interactiveTarget = eventTarget?.closest(READER_INTERACTIVE_SELECTOR);
       if (interactiveTarget !== null && interactiveTarget !== undefined) return;
-      if (pickConversation(event.clientX, event.clientY) === undefined) return;
+      if (pickConversation(event.clientX, event.clientY) === undefined) {
+        if (pickSourceShell(event.clientX, event.clientY)) {
+          // Do not suppress this press: OrbitControls must still be able to
+          // turn the sphere. The matching click is accepted only if the
+          // pointer stays within the bounded movement threshold.
+          sourceShellPointerDown = {
+            clientX: event.clientX,
+            clientY: event.clientY,
+          };
+        }
+        return;
+      }
       // CSS3D card hit testing is renderer-owned; prevent OrbitControls from
       // treating a press on the projected card as the start of a scene drag.
       event.preventDefault();
@@ -1109,6 +1165,14 @@ export async function mountThreeSpatialRenderer(
   container.addEventListener(
     "pointermove",
     (event) => {
+      if (
+        sourceShellPointerDown !== undefined &&
+        movedPastSourceShellClickSlop(
+          sourceShellPointerDown,
+          event.clientX,
+          event.clientY,
+        )
+      ) sourceShellPointerDown = undefined;
       const eventTarget = event.target instanceof Element ? event.target : undefined;
       const overlay = eventTarget?.closest(
         ".spatial-toolbar, .spatial-alternative",
@@ -1138,13 +1202,23 @@ export async function mountThreeSpatialRenderer(
   container.addEventListener(
     "pointerleave",
     () => {
+      sourceShellPointerDown = undefined;
       clearPointerHover();
+    },
+    { signal: abort.signal },
+  );
+  container.addEventListener(
+    "pointercancel",
+    () => {
+      sourceShellPointerDown = undefined;
     },
     { signal: abort.signal },
   );
   container.addEventListener(
     "click",
     (event) => {
+      const sourceShellPress = sourceShellPointerDown;
+      sourceShellPointerDown = undefined;
       if (event.detail === 0) return;
       const eventTarget = event.target instanceof Element ? event.target : undefined;
       const overlay = eventTarget?.closest(
@@ -1171,13 +1245,27 @@ export async function mountThreeSpatialRenderer(
         event.clientX,
         event.clientY,
       );
-      if (selectedConversation === undefined) return;
+      if (selectedConversation !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleConversationSelect(
+          selectedConversation.itemId,
+          selectedConversation.internalKey,
+        );
+        return;
+      }
+      if (
+        sourceShellPress === undefined ||
+        movedPastSourceShellClickSlop(
+          sourceShellPress,
+          event.clientX,
+          event.clientY,
+        ) ||
+        !pickSourceShell(event.clientX, event.clientY)
+      ) return;
       event.preventDefault();
       event.stopPropagation();
-      handleConversationSelect(
-        selectedConversation.itemId,
-        selectedConversation.internalKey,
-      );
+      returnToSourceOverview();
     },
     { capture: true, signal: abort.signal },
   );
@@ -1202,10 +1290,7 @@ export async function mountThreeSpatialRenderer(
       return focus === undefined ? false : conversation.focusPoint(focus);
     },
     clearFocus() {
-      clearPointerHover();
-      const clearedSourceFocus = clearSourceFocus();
-      conversation.clearFocus();
-      return clearedSourceFocus;
+      return returnToSourceOverview();
     },
     pick,
     refreshAnchors() {
@@ -1295,6 +1380,7 @@ function createSourceCard(): HTMLButtonElement {
   card.type = "button";
   card.className = "spatial-card spatial-source-card";
   card.setAttribute("aria-pressed", "false");
+  card.dataset.spatialFace = "front";
   card.append(sourceCardFace("front"), sourceCardFace("back"));
   return card;
 }

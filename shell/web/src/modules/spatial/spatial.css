@@ -476,6 +476,17 @@
   transform: rotateY(180deg);
 }
 
+/* Browser back-face compositing is not consistent once CSS3D applies its
+   camera matrix. The live camera-facing sign chooses exactly one readable
+   face, preventing a mirrored rear layer from covering the correct front. */
+.spatial-source-card[data-spatial-face="front"] .spatial-source-card__face--back {
+  display: none;
+}
+
+.spatial-source-card[data-spatial-face="back"] .spatial-source-card__face--front {
+  display: none;
+}
+
 .spatial-source-card::before {
   display: none;
 }

@@ -276,11 +276,34 @@ describe("critical spatial settling", () => {
         ])),
       );
 
+      // Reader entry begins with camera-facing billboards and springs toward
+      // the real tangent frames. The chosen DOM face must follow the live
+      // quaternion throughout that transition, not jump to the destination
+      // hemisphere before the card itself gets there.
+      for (let frame = 0; frame < 12; frame += 1) {
+        conversation.update(1 / 60);
+        for (const item of sourceItems) {
+          const object = conversation.scene.getObjectByName(
+            `spatial-primary:${item.id}`,
+          )!;
+          const renderedNormal = new THREE.Vector3(0, 0, 1)
+            .applyQuaternion(object.quaternion);
+          expect(item.cardElement.dataset.spatialFace).toBe(
+            renderedNormal.dot(camera.position.clone().sub(object.position)) >= 0
+              ? "front"
+              : "back",
+          );
+        }
+      }
+
       expect(drainConversation(conversation)).toBeLessThan(120);
       const viewport = rect(0, 0, width, height);
-      for (const item of sourceItems) {
+      for (const [index, item] of sourceItems.entries()) {
         const object = conversation.scene.getObjectByName(
           `spatial-primary:${item.id}`,
+        )!;
+        const source = sourceById.get(
+          `conversation:${String(index).padStart(2, "0")}`,
         )!;
         const bounds = projectedCardBounds(
           object,
@@ -293,6 +316,58 @@ describe("critical spatial settling", () => {
           Math.min(bounds.width, bounds.height),
           `${item.id} projected to only ${bounds.width} by ${bounds.height}`,
         ).toBeGreaterThan(28);
+        const projectedCenter = object.position.clone().project(camera);
+        const projectedTop = object.position.clone().add(
+          new THREE.Vector3(0, 1, 0).applyQuaternion(object.quaternion),
+        ).project(camera);
+        expect(
+          projectedTop.y,
+          `${item.id} local top projected below its center`,
+        ).toBeGreaterThan(projectedCenter.y);
+        expect(
+          new THREE.Vector3(0, 0, 1).applyQuaternion(object.quaternion)
+            .normalize().dot(source.normal),
+        ).toBeGreaterThan(0.999999);
+        expect(item.cardElement.dataset.spatialFace).toBe(
+          new THREE.Vector3(0, 0, 1).applyQuaternion(object.quaternion)
+              .dot(camera.position.clone().sub(object.position)) >= 0
+            ? "front"
+            : "back",
+        );
+      }
+
+      for (const viewOffset of [
+        new THREE.Vector3(0, 9, 11),
+        new THREE.Vector3(0, -9, 11),
+        new THREE.Vector3(11, 0, 9),
+        new THREE.Vector3(-11, 0, 9),
+        new THREE.Vector3(0, 0, -14),
+      ]) {
+        conversation.controls.target.copy(plan.sourceShell.center);
+        camera.position.copy(plan.sourceShell.center).add(viewOffset);
+        camera.lookAt(plan.sourceShell.center);
+        camera.updateMatrixWorld();
+        conversation.update(1 / 60, true);
+        for (const item of sourceItems) {
+          const object = conversation.scene.getObjectByName(
+            `spatial-primary:${item.id}`,
+          )!;
+          const projectedCenter = object.position.clone().project(camera);
+          const projectedTop = object.position.clone().add(
+            new THREE.Vector3(0, 1, 0).applyQuaternion(object.quaternion),
+          ).project(camera);
+          expect(
+            projectedTop.y,
+            `${item.id} local top projected below its center from ` +
+              `${viewOffset.toArray().join(",")}`,
+          ).toBeGreaterThan(projectedCenter.y);
+          expect(item.cardElement.dataset.spatialFace).toBe(
+            new THREE.Vector3(0, 0, 1).applyQuaternion(object.quaternion)
+                .dot(camera.position.clone().sub(object.position)) >= 0
+              ? "front"
+              : "back",
+          );
+        }
       }
 
       conversation.dispose();

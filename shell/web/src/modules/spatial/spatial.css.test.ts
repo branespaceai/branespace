@@ -104,6 +104,18 @@ describe("spatial reader CSS contract", () => {
     expect(ruleBody(".spatial-source-card__face--back")).toContain(
       "transform: rotateY(180deg)",
     );
+    expect(
+      ruleBody(
+        '.spatial-source-card[data-spatial-face="front"] ' +
+          ".spatial-source-card__face--back",
+      ),
+    ).toContain("display: none");
+    expect(
+      ruleBody(
+        '.spatial-source-card[data-spatial-face="back"] ' +
+          ".spatial-source-card__face--front",
+      ),
+    ).toContain("display: none");
     expect(ruleBody(".spatial-source-card::before")).toContain("display: none");
     expect(
       ruleBody(".spatial-enhancement--full .spatial-source-card"),

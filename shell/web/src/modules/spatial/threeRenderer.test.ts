@@ -698,6 +698,7 @@ describe("ThreeSpatialRenderer", () => {
       clientY: 20,
     }));
     expect(connector.visible).toBe(false);
+
     expect(renderer?.clearFocus()).toBe(true);
     expect(sourceCard.querySelectorAll(".spatial-source-card__face")).toHaveLength(2);
     const depth = scene.getObjectByName("spatial-primary-depth-field")!;
@@ -1032,6 +1033,152 @@ describe("ThreeSpatialRenderer", () => {
     expect(source.element.getAttribute("aria-pressed")).toBe("false");
     expect(camera.position.distanceTo(homePosition)).toBeLessThan(0.001);
     keyboardFocus.mockRestore();
+
+    renderer?.dispose();
+  });
+
+  test("returns from a selected source cluster by clicking, but not dragging, the source shell", async () => {
+    const viewport = rect(0, 0, 1_000, 640);
+    const container = document.createElement("div");
+    mockRect(container, viewport);
+    const reader = document.createElement("main");
+    const composer = document.createElement("form");
+    mockRect(reader, viewport);
+    mockRect(composer, rect(260, 520, 480, 100));
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    mockRect(message, rect(420, 220, 280, 90));
+    mockRect(card, rect(420, 220, 220, 100));
+    container.append(reader, composer, message, card);
+    document.body.append(container);
+    const onPrimarySelect = vi.fn();
+    const onSatelliteSelect = vi.fn();
+    const renderer = await mountThreeSpatialRenderer(container, {
+      onPrimarySelect,
+      onSatelliteSelect,
+    });
+    const projection = {
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: [{
+        id: "message-a",
+        role: "assistant" as const,
+        title: "A",
+        summary: "Source A",
+        sourceId: "conversation:a",
+        sourceTitle: "Conversation A",
+        sourceKind: "conversation" as const,
+        element: message,
+        cardElement: card,
+      }],
+    };
+
+    renderer?.syncProjection(projection);
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
+    const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    const source = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:a",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    container.append(source.element);
+    Object.defineProperties(source.element, {
+      offsetWidth: { configurable: true, value: 156 },
+      offsetHeight: { configurable: true, value: 96 },
+    });
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
+    const homePosition = camera.position.clone();
+
+    source.element.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    }));
+    drainFrames(frameCallbacks);
+    expect(source.element.getAttribute("aria-pressed")).toBe("true");
+    expect(camera.position.distanceTo(homePosition)).toBeGreaterThan(0.1);
+
+    const globe = scene.getObjectByName("spatial-source-globe-surface") as
+      THREE.Mesh;
+    const shellPoint = (): { readonly x: number; readonly y: number } => {
+      const center = globe.position.clone();
+      const radius = globe.scale.x;
+      const towardCamera = camera.position.clone().sub(center).normalize();
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(
+        camera.quaternion,
+      ).normalize();
+      const lateral = radius * 0.55;
+      return screenPoint(
+        center.addScaledVector(right, lateral).addScaledVector(
+          towardCamera,
+          Math.sqrt(radius * radius - lateral * lateral),
+        ),
+        camera,
+        viewport,
+      );
+    };
+    let point = shellPoint();
+    let emptyDepth = vi.spyOn(THREE.Raycaster.prototype, "intersectObjects")
+      .mockReturnValue([]);
+    container.dispatchEvent(new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: point.x,
+      clientY: point.y,
+    }));
+    const homeClickAccepted = container.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: point.x,
+      clientY: point.y,
+    }));
+    emptyDepth.mockRestore();
+    drainFrames(frameCallbacks);
+    expect(homeClickAccepted).toBe(false);
+    expect(source.element.getAttribute("aria-pressed")).toBe("false");
+    expect(camera.position.distanceTo(homePosition)).toBeLessThan(0.001);
+    expect(onPrimarySelect).not.toHaveBeenCalled();
+    expect(onSatelliteSelect).not.toHaveBeenCalled();
+
+    source.element.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    }));
+    drainFrames(frameCallbacks);
+    expect(source.element.getAttribute("aria-pressed")).toBe("true");
+    point = shellPoint();
+    emptyDepth = vi.spyOn(THREE.Raycaster.prototype, "intersectObjects")
+      .mockReturnValue([]);
+    container.dispatchEvent(new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: point.x,
+      clientY: point.y,
+    }));
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true,
+      buttons: 1,
+      clientX: point.x + 12,
+      clientY: point.y,
+    }));
+    const dragClickAccepted = container.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: point.x,
+      clientY: point.y,
+    }));
+    emptyDepth.mockRestore();
+    drainFrames(frameCallbacks);
+    expect(dragClickAccepted).toBe(true);
+    expect(source.element.getAttribute("aria-pressed")).toBe("true");
+    expect(camera.position.distanceTo(homePosition)).toBeGreaterThan(0.1);
+    expect(renderer?.clearFocus()).toBe(true);
 
     renderer?.dispose();
   });

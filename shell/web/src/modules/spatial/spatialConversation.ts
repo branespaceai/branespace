@@ -134,6 +134,9 @@ export class SpatialConversation {
   #cameraZoomVelocity = 0;
   readonly #scratchNdc = new THREE.Vector3();
   readonly #scratchRight = new THREE.Vector3();
+  readonly #scratchCameraPosition = new THREE.Vector3();
+  readonly #scratchToCamera = new THREE.Vector3();
+  readonly #scratchFacingNormal = new THREE.Vector3();
   readonly #reducedMotion: MediaQueryList | undefined;
   #externalSpatialLayout = new Map<string | symbol, THREE.Vector3>();
   #externalOutwardNormals = new Map<string | symbol, THREE.Vector3>();
@@ -784,6 +787,10 @@ export class SpatialConversation {
     } else {
       moving = controlsChanged || moving;
     }
+    // OrbitControls mutates the camera before card orientation is resolved.
+    // Keep the world/view matrices current once for the whole record pass so
+    // tangent cards can derive a stable, screen-readable local up direction.
+    this.camera.updateWorldMatrix(true, false);
     for (const record of this.#records.values()) {
       moving = stepCriticalVector(
         record.object.position,
@@ -826,6 +833,7 @@ export class SpatialConversation {
         dt,
         immediate,
       ) || moving;
+      this.#updateTangentFace(record, record.object.position);
     }
     if (this.#readerEntryTransition && (immediate || !moving)) {
       this.#readerEntryTransition = false;
@@ -999,6 +1007,7 @@ export class SpatialConversation {
   };
 
   #applyLayout(): void {
+    this.camera.updateWorldMatrix(true, false);
     const records = [...this.#records.values()];
     const count = Math.max(1, records.length);
     const cardScale = this.#baseCardScale();
@@ -1056,7 +1065,31 @@ export class SpatialConversation {
       // the camera position independently introduces toe-in/roll across a
       // wide cluster and can rotate measured rectangles into one another.
       ? this.camera.getWorldQuaternion(new THREE.Quaternion())
-      : outwardFacingQuaternion(position, outwardNormal);
+      : outwardFacingQuaternion(position, outwardNormal, this.camera);
+  }
+
+  #updateTangentFace(
+    record: SpatialConversationRecord,
+    position: THREE.Vector3,
+  ): void {
+    const outwardNormal = this.#externalOutwardNormals.get(record.key);
+    if (outwardNormal === undefined) {
+      if (record.item.cardElement.dataset.spatialFace !== undefined) {
+        delete record.item.cardElement.dataset.spatialFace;
+      }
+      return;
+    }
+    this.#scratchCameraPosition.setFromMatrixPosition(this.camera.matrixWorld);
+    this.#scratchToCamera.copy(this.#scratchCameraPosition).sub(position);
+    this.#scratchFacingNormal.set(0, 0, 1).applyQuaternion(
+      record.object.quaternion,
+    );
+    const face = this.#scratchFacingNormal.dot(this.#scratchToCamera) >= 0
+      ? "front"
+      : "back";
+    if (record.item.cardElement.dataset.spatialFace !== face) {
+      record.item.cardElement.dataset.spatialFace = face;
+    }
   }
 
   #seedStart(
@@ -1410,17 +1443,57 @@ function sphereTarget(
 export function outwardFacingQuaternion(
   position: THREE.Vector3,
   outwardNormal: THREE.Vector3,
+  camera: THREE.PerspectiveCamera,
 ): THREE.Quaternion {
   const normal = outwardNormal.clone().normalize();
-  const object = new THREE.Object3D();
-  object.position.copy(position);
-  object.up.copy(
-    Math.abs(normal.y) > 0.9
-      ? new THREE.Vector3(0, 0, 1)
-      : new THREE.Vector3(0, 1, 0),
+  const cameraPosition = new THREE.Vector3().setFromMatrixPosition(
+    camera.matrixWorld,
   );
-  object.lookAt(position.clone().add(normal));
-  return object.quaternion.clone();
+  const cameraQuaternion = new THREE.Quaternion().setFromRotationMatrix(
+    camera.matrixWorld,
+  );
+  const cameraUp = new THREE.Vector3(0, 1, 0).applyQuaternion(
+    cameraQuaternion,
+  );
+  const ray = position.clone().sub(cameraPosition);
+  const verticalPlaneNormal = ray.clone().cross(cameraUp);
+  let up = normal.clone().cross(verticalPlaneNormal);
+
+  // Looking exactly along the camera's vertical axis, or along the tangent
+  // normal, makes the two-plane intersection degenerate. Project screen-up
+  // onto the tangent plane first, then fall back to camera-right if needed.
+  if (up.lengthSq() < 1e-12) {
+    up = cameraUp.clone().addScaledVector(
+      normal,
+      -cameraUp.dot(normal),
+    );
+  }
+  if (up.lengthSq() < 1e-12) {
+    const cameraRight = new THREE.Vector3(1, 0, 0).applyQuaternion(
+      cameraQuaternion,
+    );
+    up = normal.clone().cross(cameraRight);
+  }
+  up.normalize();
+
+  // The tangent plane admits two opposite local-up directions. Resolve that
+  // ambiguity in screen space so DOM top remains above DOM bottom at every
+  // orbit angle, including the lower pole and the rear hemisphere.
+  const projectedPositive = position.clone().add(up).project(camera);
+  const projectedNegative = position.clone().sub(up).project(camera);
+  if (
+    Number.isFinite(projectedPositive.y) &&
+    Number.isFinite(projectedNegative.y) &&
+    projectedPositive.y < projectedNegative.y
+  ) {
+    up.negate();
+  }
+
+  const right = up.clone().cross(normal).normalize();
+  up.copy(normal).cross(right).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(right, up, normal),
+  );
 }
 
 function stepDampedQuaternion(
