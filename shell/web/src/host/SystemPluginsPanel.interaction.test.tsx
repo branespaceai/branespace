@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -32,8 +33,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
           busyPluginId={undefined}
           lifecycleError={undefined}
           lifecycleStatus={undefined}
+          lifecycleFeedbackPluginId={undefined}
           activationConfirmation={undefined}
           onAction={vi.fn()}
+          onDismissLifecycleFeedback={vi.fn()}
         />
       ),
       host,
@@ -439,6 +442,103 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(dialog.querySelector(".plugin-detail-dialog")).toBeNull();
   });
 
+  test("keeps lifecycle action feedback inside the open plugin details dialog", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const [lifecycleError, setLifecycleError] = createSignal<string>();
+    const [lifecycleStatus, setLifecycleStatus] = createSignal<string>();
+    const [lifecycleFeedbackPluginId, setLifecycleFeedbackPluginId] =
+      createSignal<string>();
+    const dismissLifecycleFeedback = vi.fn((pluginId: string) => {
+      if (lifecycleFeedbackPluginId() !== pluginId) return;
+      setLifecycleFeedbackPluginId(undefined);
+      setLifecycleError(undefined);
+      setLifecycleStatus(undefined);
+    });
+    const onAction = vi.fn((plugin: PluginLifecycleProjection) => {
+      setLifecycleFeedbackPluginId(plugin.pluginId);
+      setLifecycleError("Core rejected this exact plugin release.");
+    });
+    const dispose = render(
+      () => (
+        <SystemPluginsPanel
+          authorityAvailable
+          inventory={inventory([
+            plugin(0, { installed: true }),
+            plugin(1, { installed: true }),
+          ])}
+          error={undefined}
+          loading={false}
+          busyPluginId={undefined}
+          lifecycleError={lifecycleError()}
+          lifecycleStatus={lifecycleStatus()}
+          lifecycleFeedbackPluginId={lifecycleFeedbackPluginId()}
+          activationConfirmation={undefined}
+          onAction={onAction}
+          onDismissLifecycleFeedback={dismissLifecycleFeedback}
+        />
+      ),
+      host,
+    );
+    disposers.push(dispose);
+
+    buttonByAriaLabel(host, "Open details for Plugin 0").click();
+    await Promise.resolve();
+    const details = host.querySelector<HTMLDialogElement>(
+      ".plugin-detail-dialog",
+    );
+    expect(details).not.toBeNull();
+    expect(dismissLifecycleFeedback).toHaveBeenCalledTimes(1);
+
+    button(details!, "Enable").click();
+    await Promise.resolve();
+    const errorMessage = "Core rejected this exact plugin release.";
+    const matchingErrors = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+    ).filter((alert) => alert.textContent?.trim() === errorMessage);
+    expect(matchingErrors).toHaveLength(1);
+    expect(details?.contains(matchingErrors[0]!)).toBe(true);
+
+    setLifecycleError(undefined);
+    setLifecycleStatus("Plugin enabled.");
+    await Promise.resolve();
+    const matchingStatuses = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="status"]'),
+    ).filter((status) => status.textContent?.trim() === "Plugin enabled.");
+    expect(matchingStatuses).toHaveLength(1);
+    expect(details?.contains(matchingStatuses[0]!)).toBe(true);
+
+    button(details!, "Close").click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dismissLifecycleFeedback).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("Plugin enabled.");
+
+    buttonByAriaLabel(host, "Open details for Plugin 1").click();
+    await Promise.resolve();
+    const otherDetails = host.querySelector<HTMLDialogElement>(
+      ".plugin-detail-dialog",
+    );
+    expect(otherDetails).not.toBeNull();
+    setLifecycleFeedbackPluginId("ai.branespace.example.0");
+    setLifecycleError("Plugin 0 failed while Plugin 1 was open.");
+    await Promise.resolve();
+    const otherPluginError = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+    ).find(
+      (alert) => alert.textContent?.trim() ===
+        "Plugin 0 failed while Plugin 1 was open.",
+    );
+    expect(otherPluginError).not.toBeUndefined();
+    expect(otherDetails?.contains(otherPluginError!)).toBe(false);
+
+    button(otherDetails!, "Close").click();
+    await Promise.resolve();
+    expect(host.textContent).toContain(
+      "Plugin 0 failed while Plugin 1 was open.",
+    );
+  });
+
   test("enriches details through Core's registry projection without rendering HTML", async () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -599,8 +699,10 @@ function renderPanel(
         busyPluginId={undefined}
         lifecycleError={undefined}
         lifecycleStatus={undefined}
+        lifecycleFeedbackPluginId={undefined}
         activationConfirmation={undefined}
         onAction={onAction}
+        onDismissLifecycleFeedback={vi.fn()}
       />
     ),
     host,

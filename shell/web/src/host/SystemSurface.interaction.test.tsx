@@ -428,7 +428,7 @@ describe("SystemSurface Core projection boundary", () => {
   test("shows profile catalog progress until all initial profile data settles", async () => {
     const runtimeGate = deferred<void>();
     fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/v1/plugins/runtime") {
+      if (String(input).includes("/api/v1/plugins/runtime")) {
         await runtimeGate.promise;
       }
       return jsonResponse(readProjection(String(input)));
@@ -556,6 +556,49 @@ describe("SystemSurface Core projection boundary", () => {
         'select[aria-label="Inference model ID"]',
       )?.value,
     ).toBe("gpt-5.6");
+  });
+
+  test("keeps provider-catalog failures visible in profile workflows", async () => {
+    const providerMessage = "Unable to reach the local branespace node.";
+    const operations = onboardingOperations({
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Refresh profiles").disabled);
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input) === "/api/v1/plugins/runtime") {
+        throw new Error(providerMessage);
+      }
+      return jsonResponse(readProjection(String(input)));
+    });
+    buttonByLabel(host, "Refresh profiles").click();
+    await waitFor(() => host.textContent?.includes(providerMessage));
+
+    clickButton(host, "Create profile");
+    const runEditor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    const runAlert = await waitForElement<HTMLElement>(runEditor, '[role="alert"]');
+    expect(runAlert.textContent).toBe(providerMessage);
+    expect(
+      Array.from(host.querySelectorAll('[role="alert"]')).filter(
+        (candidate) => candidate.textContent === providerMessage,
+      ),
+    ).toEqual([runAlert]);
+    clickButton(runEditor, "Cancel");
+
+    selectProfileCategory(host, "embedding");
+    const embeddingCreate = buttonByLabel(host, "Create embedding target");
+    expect(embeddingCreate.disabled).toBe(true);
+    const embeddingAlert = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+    ).find((candidate) => candidate.textContent === providerMessage);
+    expect(embeddingAlert).not.toBeUndefined();
+    expect(embeddingAlert?.textContent).toBe(providerMessage);
+    expect(embeddingAlert?.closest('[role="dialog"]')).toBeNull();
   });
 
   test("opens the exact section requested by the product System menu", async () => {
@@ -874,10 +917,170 @@ describe("SystemSurface Core projection boundary", () => {
     expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
   });
 
-  test("creates an Agentic composition preset and makes it the explicit default", async () => {
+  test("keeps embedding mutation feedback in its owning dialog and clears stale feedback", async () => {
+    const panelMessage = "The embedding default could not be changed.";
+    const createMessage = "That embedding target name is already in use.";
+    const editMessage = "That embedding target revision is no longer current.";
+    const deleteMessage = "That embedding target cannot be deleted.";
+    const refreshMessage =
+      "Core could not refresh embedding targets after creation.";
+    const listEmbeddingTargetPresets = vi
+      .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+      .mockResolvedValue(embeddingPresetList());
+    const setDefaultEmbeddingTargetPreset = vi
+      .fn<OnboardingOperations["setDefaultEmbeddingTargetPreset"]>()
+      .mockRejectedValueOnce(new ApiClientError(panelMessage, "http", 422));
+    const createEmbeddingTargetPreset = vi
+      .fn<OnboardingOperations["createEmbeddingTargetPreset"]>()
+      .mockRejectedValueOnce(new ApiClientError(createMessage, "http", 422));
+    const replaceEmbeddingTargetPreset = vi
+      .fn<OnboardingOperations["replaceEmbeddingTargetPreset"]>()
+      .mockRejectedValueOnce(new ApiClientError(editMessage, "http", 409));
+    const deleteEmbeddingTargetPreset = vi
+      .fn<OnboardingOperations["deleteEmbeddingTargetPreset"]>()
+      .mockRejectedValueOnce(new ApiClientError(deleteMessage, "http", 422));
+    const operations = onboardingOperations({
+      listEmbeddingTargetPresets,
+      setDefaultEmbeddingTargetPreset,
+      createEmbeddingTargetPreset,
+      replaceEmbeddingTargetPreset,
+      deleteEmbeddingTargetPreset,
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    const alertsWithMessage = (message: string) =>
+      Array.from(host.querySelectorAll<HTMLElement>('[role="alert"]')).filter(
+        (candidate) => candidate.textContent === message,
+      );
+
+    async function expectOwnedDialogAlert(
+      dialog: HTMLElement,
+      message: string,
+    ): Promise<void> {
+      const alert = await waitForElement<HTMLElement>(dialog, '[role="alert"]');
+      expect(alert.textContent).toBe(message);
+      expect(alert.closest('[role="dialog"]')).toBe(dialog);
+      expect(alertsWithMessage(message)).toEqual([alert]);
+    }
+
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    selectProfileCategory(host, "embedding");
+    await waitFor(() => host.textContent?.includes("Organization embeddings"));
+    await waitFor(() => !buttonByLabel(host, "Create embedding target").disabled);
+
+    clickButton(host, "Set default");
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 2);
+    await waitFor(() => alertsWithMessage(panelMessage).length === 1);
+    const panelAlert = alertsWithMessage(panelMessage)[0];
+    expect(panelAlert.textContent).toBe(panelMessage);
+    expect(panelAlert.closest('[role="dialog"]')).toBeNull();
+
+    clickButton(host, "Create embedding target");
+    const createDialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    await waitFor(() => !host.textContent?.includes(panelMessage));
+    expect(createDialog.querySelector('[role="alert"]')).toBeNull();
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        createDialog,
+        'input[aria-label="Embedding model ID"]',
+      ),
+      "org-embed-v2",
+    );
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        createDialog,
+        'input[aria-label="Embedding preset name"]',
+      ),
+      "Duplicate embeddings",
+    );
+    clickButton(createDialog, "Create and set default");
+
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 3);
+    await expectOwnedDialogAlert(createDialog, createMessage);
+    clickButton(createDialog, "Cancel");
+    await waitFor(
+      () =>
+        host.querySelector('[role="dialog"]') === null &&
+        !host.textContent?.includes(createMessage),
+    );
+
+    await waitFor(
+      () => !buttonByLabel(host, "Edit Organization embeddings").disabled,
+    );
+    clickButton(host, "Edit Organization embeddings");
+    const editDialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    expect(editDialog.querySelector('[role="alert"]')).toBeNull();
+    clickButton(editDialog, "Save changes");
+
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 4);
+    await expectOwnedDialogAlert(editDialog, editMessage);
+    clickButton(editDialog, "Cancel");
+    await waitFor(
+      () =>
+        host.querySelector('[role="dialog"]') === null &&
+        !host.textContent?.includes(editMessage),
+    );
+
+    clickButton(host, "Delete Organization embeddings");
+    const deleteDialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    expect(deleteDialog.querySelector('[role="alert"]')).toBeNull();
+    clickButton(deleteDialog, "Delete target");
+
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 5);
+    await expectOwnedDialogAlert(deleteDialog, deleteMessage);
+    clickButton(deleteDialog, "Cancel");
+    await waitFor(
+      () =>
+        host.querySelector('[role="dialog"]') === null &&
+        alertsWithMessage(deleteMessage).length === 0,
+    );
+
+    listEmbeddingTargetPresets.mockRejectedValueOnce(new Error(refreshMessage));
+    createEmbeddingTargetPreset.mockResolvedValueOnce(
+      embeddingPresetList().presets[0]!,
+    );
+    clickButton(host, "Create embedding target");
+    const successfulCreateDialog = await waitForElement<HTMLElement>(
+      host,
+      '[role="dialog"]',
+    );
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        successfulCreateDialog,
+        'input[aria-label="Embedding model ID"]',
+      ),
+      "org-embed-v2",
+    );
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        successfulCreateDialog,
+        'input[aria-label="Embedding preset name"]',
+      ),
+      "New embeddings",
+    );
+    clickButton(successfulCreateDialog, "Create and set default");
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 6);
+    await waitFor(
+      () =>
+        host.querySelector('[role="dialog"]') === null &&
+        alertsWithMessage(refreshMessage).length === 1,
+    );
+    expect(
+      alertsWithMessage(refreshMessage)[0]?.closest('[role="dialog"]'),
+    ).toBeNull();
+    expect(createEmbeddingTargetPreset).toHaveBeenCalledTimes(2);
+    expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledTimes(2);
+    expect(replaceEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
+    expect(deleteEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
+  });
+
+  test("creates an Agentic profile and preserves a failed post-create refresh", async () => {
+    const refreshMessage = "Core could not refresh run profiles after creation.";
     const listCompositionPresets = vi
       .fn<OnboardingOperations["listCompositionPresets"]>()
-      .mockResolvedValue({ defaultPresetId: null, presets: [] });
+      .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
+      .mockRejectedValueOnce(new Error(refreshMessage));
     const createCompositionPreset = vi
       .fn<OnboardingOperations["createCompositionPreset"]>()
       .mockResolvedValue(compositionPreset());
@@ -925,6 +1128,13 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => setDefaultCompositionPreset.mock.calls.length === 1);
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    await waitFor(() => host.textContent?.includes(refreshMessage));
+    const refreshAlerts = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+    ).filter((candidate) => candidate.textContent === refreshMessage);
+    expect(refreshAlerts).toHaveLength(1);
+    expect(refreshAlerts[0]?.closest('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(createCompositionPreset).toHaveBeenCalledWith({
       displayName: "Research preset",
       agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
@@ -942,6 +1152,59 @@ describe("SystemSurface Core projection boundary", () => {
     expect(createCompositionPreset).toHaveBeenCalledTimes(1);
     expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
     expect(nameInput.value).toBe("");
+  });
+
+  test("keeps a run-profile validation failure inside its open editor dialog", async () => {
+    const validationMessage = "That profile name is already in use.";
+    const listCompositionPresets = vi
+      .fn<OnboardingOperations["listCompositionPresets"]>()
+      .mockResolvedValue({ defaultPresetId: null, presets: [] });
+    const createCompositionPreset = vi
+      .fn<OnboardingOperations["createCompositionPreset"]>()
+      .mockRejectedValueOnce(
+        new ApiClientError(validationMessage, "http", 422),
+      );
+    const operations = onboardingOperations({
+      listCompositionPresets,
+      createCompositionPreset,
+      listEmbeddingTargetPresets: vi
+        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    clickButton(host, "Create profile");
+    await waitForRunProviderSelection(host);
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        host,
+        'input[aria-label="Inference model ID"]',
+      ),
+      "gpt-5.5",
+    );
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        host,
+        'input[aria-label="Profile name"]',
+      ),
+      "Duplicate profile",
+    );
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    clickButton(editor, "Create profile");
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    const alert = await waitForElement<HTMLElement>(editor, '[role="alert"]');
+    expect(alert.textContent).toBe(validationMessage);
+    expect(alert.closest('[role="dialog"]')).toBe(editor);
+    expect(
+      Array.from(host.querySelectorAll('[role="alert"]')).filter(
+        (candidate) => candidate.textContent === validationMessage,
+      ),
+    ).toEqual([alert]);
+    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
   });
 
   test("reconciles an ambiguous Agentic default write without replaying creation", async () => {

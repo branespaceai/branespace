@@ -6,6 +6,7 @@ import type {
   ConnectionOperations,
   ConnectionRecord,
 } from "../contracts/connections";
+import { ConnectionMutationError } from "../contracts/connections";
 import type { ActivatedSettingsCatalog } from "../contracts/pluginSystem";
 import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
 
@@ -68,6 +69,73 @@ describe("System Connections panel", () => {
     await waitFor(() => host.textContent?.includes("Connection created"));
     expect(host.querySelector(".connection-editor")).toBeNull();
     expect(host.textContent).toContain("Configured account");
+  });
+
+  test("keeps validation and uncertain connection failures with their dialog", async () => {
+    const apiMessage =
+      "The connection outcome is unknown. Inspect current state before retrying.";
+    const createConnection = vi
+      .fn<ConnectionOperations["createConnection"]>()
+      .mockRejectedValueOnce(
+        new ConnectionMutationError("outcome_unknown", apiMessage),
+      );
+    const host = mount(connectionOperations({ createConnection }));
+
+    await waitFor(() => findButton(host, "Add connection")?.disabled === false);
+    button(host, "Add connection").click();
+    const dialog = requiredElement<HTMLDialogElement>(
+      host,
+      "dialog.system-agenda-dialog-layer[open]",
+    );
+    const form = requiredElement<HTMLFormElement>(dialog, ".connection-editor");
+
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    const validationMessage = "API key is required.";
+    await waitFor(() => dialog.textContent?.includes(validationMessage));
+    const validationAlert = requiredElement<HTMLElement>(dialog, '[role="alert"]');
+    expect(validationAlert.textContent).toBe(validationMessage);
+    expect(validationAlert.closest("dialog")).toBe(dialog);
+    expect(
+      Array.from(host.querySelectorAll('[role="alert"]')).filter(
+        (candidate) => candidate.textContent === validationMessage,
+      ),
+    ).toEqual([validationAlert]);
+    expect(createConnection).not.toHaveBeenCalled();
+
+    const password = requiredElement<HTMLInputElement>(
+      form,
+      'input[type="password"]',
+    );
+    password.value = "transient-test-value";
+    password.dispatchEvent(new Event("input", { bubbles: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+    await waitFor(() => createConnection.mock.calls.length === 1);
+    await waitFor(() => dialog.textContent?.includes(apiMessage));
+    const apiAlert = requiredElement<HTMLElement>(dialog, '[role="alert"]');
+    expect(apiAlert.textContent).toBe(apiMessage);
+    expect(apiAlert.closest("dialog")).toBe(dialog);
+    expect(
+      Array.from(host.querySelectorAll('[role="alert"]')).filter(
+        (candidate) => candidate.textContent === apiMessage,
+      ),
+    ).toEqual([apiAlert]);
+    expect(host.querySelector(".connection-editor")).not.toBeNull();
+
+    requiredElement<HTMLButtonElement>(
+      dialog,
+      '[aria-label="Close connection editor"]',
+    ).click();
+    await waitFor(
+      () => host.querySelector("dialog.system-agenda-dialog-layer[open]") === null,
+    );
+    const pageAlert = Array.from(
+      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+    ).find((candidate) => candidate.textContent === apiMessage);
+    expect(pageAlert).not.toBeUndefined();
+    expect(pageAlert?.closest("dialog")).toBeNull();
+    expect(createConnection).toHaveBeenCalledTimes(1);
   });
 
   test("filters undeclared records and reuses update, default, disable, and confirmed-delete operations", async () => {

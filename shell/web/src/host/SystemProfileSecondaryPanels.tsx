@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { Portal } from "solid-js/web";
 
 import type { EmbeddingTargetPreset } from "../contracts/onboarding";
@@ -24,16 +24,18 @@ interface SystemProfileSecondaryPanelsProps
   readonly toolbarActionMount: () => HTMLDivElement | undefined;
 }
 
+type EmbeddingDialog =
+  | { readonly kind: "create" }
+  | {
+      readonly kind: "edit" | "details" | "delete";
+      readonly preset: EmbeddingTargetPreset;
+    };
+
 export function SystemProfileSecondaryPanels(
   props: SystemProfileSecondaryPanelsProps,
 ) {
-  const [embeddingDialog, setEmbeddingDialog] = createSignal<
-    | { readonly kind: "create" }
-    | {
-        readonly kind: "edit" | "details" | "delete";
-        readonly preset: EmbeddingTargetPreset;
-      }
-  >();
+  const [embeddingDialog, setEmbeddingDialog] =
+    createSignal<EmbeddingDialog>();
   const [makeEmbeddingDefault, setMakeEmbeddingDefault] = createSignal(true);
   const [contractDetails, setContractDetails] =
     createSignal<ContractProfile>();
@@ -51,13 +53,57 @@ export function SystemProfileSecondaryPanels(
     embeddingPresetError,
     embeddingPresets,
     embeddingProviderId,
+    providerError,
     replaceEmbeddingPreset,
     setDefaultEmbeddingPreset,
     setEmbeddingDisplayName,
     setEmbeddingModelId,
     setEmbeddingOptions,
+    setEmbeddingPresetError,
     setEmbeddingProviderId,
   } = props.controller;
+
+  function openEmbeddingDialog(dialog: EmbeddingDialog): void {
+    setEmbeddingPresetError(undefined);
+    setEmbeddingDialog(dialog);
+  }
+
+  function closeEmbeddingDialog(): void {
+    setEmbeddingDialog(undefined);
+  }
+
+  function dismissEmbeddingDialog(): void {
+    closeEmbeddingDialog();
+    setEmbeddingPresetError(undefined);
+  }
+
+  function embeddingEditorOpen(): boolean {
+    const dialog = embeddingDialog();
+    return dialog?.kind === "create" || dialog?.kind === "edit";
+  }
+
+  const embeddingPanelErrors = createMemo<readonly string[]>(() =>
+    Array.from(
+      new Set(
+        [
+          embeddingEditorOpen() ? undefined : providerError(),
+          embeddingDialog() === undefined
+            ? embeddingPresetError()
+            : undefined,
+        ].filter((message): message is string => message !== undefined),
+      ),
+    ),
+  );
+
+  const embeddingEditorErrors = createMemo<readonly string[]>(() =>
+    Array.from(
+      new Set(
+        [providerError(), embeddingPresetError()].filter(
+          (message): message is string => message !== undefined,
+        ),
+      ),
+    ),
+  );
 
   return (
     <>
@@ -81,7 +127,7 @@ export function SystemProfileSecondaryPanels(
                   onClick={() => {
                     setMakeEmbeddingDefault(true);
                     setEmbeddingDisplayName("");
-                    setEmbeddingDialog({ kind: "create" });
+                    openEmbeddingDialog({ kind: "create" });
                   }}
                 >
                   Create embedding target
@@ -94,9 +140,9 @@ export function SystemProfileSecondaryPanels(
             class="profile-inventory"
             aria-label="Embedding target presets"
           >
-          <Show when={embeddingPresetError()}>
-            {(message) => <ProfileError message={message()} />}
-          </Show>
+          <For each={embeddingPanelErrors()}>
+            {(message) => <ProfileError message={message} />}
+          </For>
           <Show
             when={(embeddingPresets()?.presets.length ?? 0) > 0}
             fallback={
@@ -172,7 +218,7 @@ export function SystemProfileSecondaryPanels(
                                   type="button"
                                   aria-label={`View details for ${preset.displayName}`}
                                   onClick={() =>
-                                    setEmbeddingDialog({
+                                    openEmbeddingDialog({
                                       kind: "details",
                                       preset,
                                     })
@@ -200,7 +246,10 @@ export function SystemProfileSecondaryPanels(
                                     setEmbeddingModelId(preset.embeddingModelId);
                                     setEmbeddingOptions([]);
                                     setEmbeddingDisplayName(preset.displayName);
-                                    setEmbeddingDialog({ kind: "edit", preset });
+                                    openEmbeddingDialog({
+                                      kind: "edit",
+                                      preset,
+                                    });
                                   }}
                                 >
                                   Edit
@@ -233,7 +282,7 @@ export function SystemProfileSecondaryPanels(
                                     busyPresetId() !== undefined
                                   }
                                   onClick={() =>
-                                    setEmbeddingDialog({
+                                    openEmbeddingDialog({
                                       kind: "delete",
                                       preset,
                                     })
@@ -259,7 +308,7 @@ export function SystemProfileSecondaryPanels(
                 role="presentation"
                 onClick={(event) => {
                   if (event.target === event.currentTarget) {
-                    setEmbeddingDialog(undefined);
+                    dismissEmbeddingDialog();
                   }
                 }}
               >
@@ -271,7 +320,7 @@ export function SystemProfileSecondaryPanels(
                   aria-labelledby={`embedding-${dialog().kind}-title`}
                   tabIndex={-1}
                   onKeyDown={(event) => {
-                    if (event.key === "Escape") setEmbeddingDialog(undefined);
+                    if (event.key === "Escape") dismissEmbeddingDialog();
                   }}
                 >
                   <header class="profile-subdialog__header">
@@ -291,7 +340,7 @@ export function SystemProfileSecondaryPanels(
                       class="profile-subdialog__close"
                       type="button"
                       aria-label="Close embedding target dialog"
-                      onClick={() => setEmbeddingDialog(undefined)}
+                      onClick={dismissEmbeddingDialog}
                     >
                       ×
                     </button>
@@ -303,9 +352,9 @@ export function SystemProfileSecondaryPanels(
                     }
                   >
                     <div class="profile-subdialog__content">
-                      <Show when={embeddingPresetError()}>
-                        {(message) => <ProfileError message={message()} />}
-                      </Show>
+                      <For each={embeddingEditorErrors()}>
+                        {(message) => <ProfileError message={message} />}
+                      </For>
                       <Show when={busyPresetId() === "embedding-options"}>
                         <UiLoadingIndicator
                           class="system-empty"
@@ -436,7 +485,7 @@ export function SystemProfileSecondaryPanels(
                           class="system-action system-action--quiet"
                           type="button"
                           disabled={busyPresetId() !== undefined}
-                          onClick={() => setEmbeddingDialog(undefined)}
+                          onClick={dismissEmbeddingDialog}
                         >
                           Cancel
                         </button>
@@ -461,7 +510,7 @@ export function SystemProfileSecondaryPanels(
                                     makeEmbeddingDefault(),
                                   );
                             if (succeeded) {
-                              setEmbeddingDialog(undefined);
+                              closeEmbeddingDialog();
                             }
                           }}
                         >
@@ -485,6 +534,9 @@ export function SystemProfileSecondaryPanels(
                   >
                     {(preset) => (
                       <div class="profile-subdialog__details">
+                        <Show when={embeddingPresetError()}>
+                          {(message) => <ProfileError message={message()} />}
+                        </Show>
                         <dl>
                           <div>
                             <dt>Name</dt>
@@ -567,7 +619,7 @@ export function SystemProfileSecondaryPanels(
                               class="system-action system-action--quiet"
                               type="button"
                               disabled={busyPresetId() !== undefined}
-                              onClick={() => setEmbeddingDialog(undefined)}
+                              onClick={dismissEmbeddingDialog}
                             >
                               Cancel
                             </button>
@@ -585,7 +637,7 @@ export function SystemProfileSecondaryPanels(
                                     preset().revision,
                                   );
                                 if (succeeded) {
-                                  setEmbeddingDialog(undefined);
+                                  closeEmbeddingDialog();
                                 }
                               }}
                             >
@@ -598,7 +650,7 @@ export function SystemProfileSecondaryPanels(
                             <button
                               class="system-action"
                               type="button"
-                              onClick={() => setEmbeddingDialog(undefined)}
+                              onClick={dismissEmbeddingDialog}
                             >
                               Done
                             </button>

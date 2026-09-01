@@ -9,6 +9,7 @@ import {
 import { SystemDomainRecordAuthoritiesPanel } from "./SystemDomainRecordAuthoritiesPanel";
 
 const PLUGIN_ID = "ai.branespace.example.records";
+const OTHER_PLUGIN_ID = "ai.branespace.other.records";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const disposers: Array<() => void> = [];
 
@@ -148,12 +149,19 @@ describe("System data-authority panel", () => {
     );
   });
 
-  test("refreshes a conflicting revision without resubmitting the command", async () => {
+  test("keeps an uncertain outcome visible through dialog close and reopen", async () => {
+    const outcomeMessage =
+      "The data-authority selection outcome is unknown. Refresh before deciding whether to try again.";
     const listDomainRecordAuthorities = vi
       .fn<DomainRecordAuthorityOperations["listDomainRecordAuthorities"]>()
-      .mockResolvedValueOnce({ authorities: [authority()] })
       .mockResolvedValueOnce({
-        authorities: [authority({ selected: "remote", revision: "revision-2" })],
+        authorities: [authority(), authority({ pluginId: OTHER_PLUGIN_ID })],
+      })
+      .mockResolvedValueOnce({
+        authorities: [
+          authority({ selected: "remote", revision: "revision-2" }),
+          authority({ pluginId: OTHER_PLUGIN_ID }),
+        ],
       });
     const selectExternalDomainRecordAuthority = vi
       .fn<
@@ -161,8 +169,8 @@ describe("System data-authority panel", () => {
       >()
       .mockRejectedValue(
         new DomainRecordAuthorityMutationError(
-          "conflict",
-          "Core has a newer data-authority revision. Refresh before choosing again.",
+          "outcome_unknown",
+          outcomeMessage,
         ),
       );
     const host = mount(
@@ -174,18 +182,66 @@ describe("System data-authority panel", () => {
 
     await waitFor(() => host.textContent?.includes(PLUGIN_ID));
     openDetails(host);
-    requiredElement<HTMLInputElement>(
+    const dialog = requiredElement<HTMLDialogElement>(
       host,
+      "dialog.system-agenda-dialog-layer",
+    );
+    requiredElement<HTMLInputElement>(
+      dialog,
       '.domain-authority-consent input[type="checkbox"]',
     ).click();
-    button(host, "Use remote records").click();
+    button(dialog, "Use remote records").click();
 
     await waitFor(() => listDomainRecordAuthorities.mock.calls.length === 2);
     expect(selectExternalDomainRecordAuthority).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain(
-      "Core has a newer data-authority revision",
+    await waitFor(() => dialog.textContent?.includes(outcomeMessage));
+    const alert = requiredElement<HTMLElement>(dialog, '[role="alert"]');
+    expect(alert.textContent).toContain(outcomeMessage);
+    expect(alert.closest("dialog")).toBe(dialog);
+    expect(
+      Array.from(host.querySelectorAll('[role="alert"]')).filter((candidate) =>
+        candidate.textContent?.includes(outcomeMessage),
+      ),
+    ).toEqual([alert]);
+    expect(dialog.textContent).toContain("Remote records");
+
+    requiredElement<HTMLButtonElement>(
+      dialog,
+      '[aria-label="Close data location details"]',
+    ).click();
+    await waitFor(
+      () => host.querySelector("dialog.system-agenda-dialog-layer") === null,
     );
-    expect(host.textContent).toContain("Remote records");
+    const pageAlert = requiredElement<HTMLElement>(host, '[role="alert"]');
+    expect(pageAlert.textContent).toContain(outcomeMessage);
+    expect(pageAlert.closest("dialog")).toBeNull();
+    openDetails(host);
+    const reopenedDialog = requiredElement<HTMLDialogElement>(
+      host,
+      "dialog.system-agenda-dialog-layer",
+    );
+    expect(reopenedDialog.textContent).toContain(outcomeMessage);
+    expect(selectExternalDomainRecordAuthority).toHaveBeenCalledTimes(1);
+
+    requiredElement<HTMLButtonElement>(
+      reopenedDialog,
+      '[aria-label="Close data location details"]',
+    ).click();
+    const otherRow = requiredElement<HTMLTableRowElement>(
+      host,
+      `tr[data-authority-plugin-id="${OTHER_PLUGIN_ID}"]`,
+    );
+    button(otherRow, "Manage location").click();
+    const otherDialog = requiredElement<HTMLDialogElement>(
+      host,
+      "dialog.system-agenda-dialog-layer",
+    );
+    expect(otherDialog.textContent).not.toContain(outcomeMessage);
+    expect(
+      Array.from(host.querySelectorAll('[role="alert"]')).filter((candidate) =>
+        candidate.textContent?.includes(outcomeMessage),
+      ),
+    ).toHaveLength(1);
   });
 
   test.each([
@@ -282,6 +338,7 @@ function operations(
 }
 
 function authority(options: {
+  pluginId?: string;
   selected?: "local" | "remote";
   revision?: string;
   remoteReady?: boolean;
@@ -292,7 +349,7 @@ function authority(options: {
   const remoteReady = options.remoteReady ?? true;
   const remoteBlockers = options.remoteBlockers ?? [];
   return {
-    pluginId: PLUGIN_ID,
+    pluginId: options.pluginId ?? PLUGIN_ID,
     pluginVersion: "1.0.0",
     manifestDigest: DIGEST,
     settingsRevision: options.revision ?? "revision-1",

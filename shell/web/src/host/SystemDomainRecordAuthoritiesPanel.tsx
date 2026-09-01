@@ -71,6 +71,7 @@ export function SystemDomainRecordAuthoritiesPanel(
   const [busyKey, setBusyKey] = createSignal<string>();
   const [error, setError] = createSignal<string>();
   const [status, setStatus] = createSignal<string>();
+  const [feedbackPluginId, setFeedbackPluginId] = createSignal<string>();
   const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
   const [consents, setConsents] = createSignal<Readonly<Record<string, boolean>>>(
     {},
@@ -85,6 +86,11 @@ export function SystemDomainRecordAuthoritiesPanel(
       ? undefined
       : authorities().find((authority) => authority.pluginId === pluginId);
   });
+  const selectedAuthorityOwnsFeedback = createMemo(
+    () =>
+      feedbackPluginId() !== undefined &&
+      selectedAuthority()?.pluginId === feedbackPluginId(),
+  );
 
   createEffect(() => {
     props.refreshRevision;
@@ -98,6 +104,7 @@ export function SystemDomainRecordAuthoritiesPanel(
       setAuthorities([]);
       setLoading(false);
       setBusyKey(undefined);
+      setFeedbackPluginId(undefined);
       setConsents({});
       setSelectedPluginId(undefined);
       return;
@@ -137,6 +144,7 @@ export function SystemDomainRecordAuthoritiesPanel(
     );
     setLoading(true);
     if (!preserveFeedback) {
+      setFeedbackPluginId(undefined);
       setError(undefined);
       setStatus(undefined);
     }
@@ -178,6 +186,7 @@ export function SystemDomainRecordAuthoritiesPanel(
     }
     await mutate(
       key,
+      authority.pluginId,
       () =>
         operations.selectExternalDomainRecordAuthority({
           pluginId: authority.pluginId,
@@ -195,6 +204,7 @@ export function SystemDomainRecordAuthoritiesPanel(
     if (operations === undefined || busyKey() !== undefined) return;
     await mutate(
       authorityModeKey(authority.pluginId, "core_local"),
+      authority.pluginId,
       () =>
         operations.selectLocalDomainRecordAuthority({
           pluginId: authority.pluginId,
@@ -207,6 +217,7 @@ export function SystemDomainRecordAuthoritiesPanel(
 
   async function mutate(
     key: string,
+    pluginId: string,
     command: () => Promise<DomainRecordAuthority>,
     completedMessage: string,
   ): Promise<void> {
@@ -220,6 +231,7 @@ export function SystemDomainRecordAuthoritiesPanel(
       MUTATION_DEADLINE_MS,
     );
     setBusyKey(key);
+    setFeedbackPluginId(undefined);
     setError(undefined);
     setStatus(undefined);
     try {
@@ -230,6 +242,7 @@ export function SystemDomainRecordAuthoritiesPanel(
         ),
       );
       setConsents({});
+      setFeedbackPluginId(pluginId);
       setStatus(completedMessage);
     } catch (caught) {
       const mutationError =
@@ -239,6 +252,7 @@ export function SystemDomainRecordAuthoritiesPanel(
               "outcome_unknown",
               "The data-authority selection outcome is unknown. Refresh before deciding whether to try again.",
             );
+      setFeedbackPluginId(pluginId);
       setError(mutationError.message);
       if (
         mutationError.outcome === "conflict" ||
@@ -251,6 +265,15 @@ export function SystemDomainRecordAuthoritiesPanel(
       if (mutationController === controller) mutationController = undefined;
       setBusyKey(undefined);
     }
+  }
+
+  function openAuthorityDialog(pluginId: string): void {
+    setSelectedPluginId(pluginId);
+  }
+
+  function closeAuthorityDialog(): void {
+    setConsents({});
+    setSelectedPluginId(undefined);
   }
 
   return (
@@ -303,14 +326,18 @@ export function SystemDomainRecordAuthoritiesPanel(
           authority.
         </UiAlert>
       </Show>
-      <Show when={error()}>
+      <Show
+        when={selectedAuthorityOwnsFeedback() ? undefined : error()}
+      >
         {(message) => (
           <UiAlert severity="error" title="Data authority unavailable">
             {message()}
           </UiAlert>
         )}
       </Show>
-      <Show when={status()}>
+      <Show
+        when={selectedAuthorityOwnsFeedback() ? undefined : status()}
+      >
         {(message) => (
           <UiAlert severity="success" role="status">
             {message()}
@@ -406,7 +433,7 @@ export function SystemDomainRecordAuthoritiesPanel(
                         <button
                           class="system-action system-action--quiet"
                           type="button"
-                          onClick={() => setSelectedPluginId(authority.pluginId)}
+                          onClick={() => openAuthorityDialog(authority.pluginId)}
                         >
                           Manage location
                         </button>
@@ -437,8 +464,34 @@ export function SystemDomainRecordAuthoritiesPanel(
               description={`${authority().pluginId} · release ${authority().pluginVersion}`}
               closeLabel="Close data location details"
               closeDisabled={busyKey() !== undefined}
-              onClose={() => setSelectedPluginId(undefined)}
+              onClose={closeAuthorityDialog}
             >
+              <Show
+                when={
+                  feedbackPluginId() === authority().pluginId
+                    ? error()
+                    : undefined
+                }
+              >
+                {(message) => (
+                  <UiAlert severity="error" title="Data authority unavailable">
+                    {message()}
+                  </UiAlert>
+                )}
+              </Show>
+              <Show
+                when={
+                  feedbackPluginId() === authority().pluginId
+                    ? status()
+                    : undefined
+                }
+              >
+                {(message) => (
+                  <UiAlert severity="success" role="status">
+                    {message()}
+                  </UiAlert>
+                )}
+              </Show>
               <AuthorityDetails
                 authority={authority()}
                 busy={busyKey() !== undefined}
@@ -455,12 +508,12 @@ export function SystemDomainRecordAuthoritiesPanel(
                 }
                 onSelectLocal={() => void selectLocal(authority())}
                 onOpenConnections={() => {
-                  setSelectedPluginId(undefined);
+                  closeAuthorityDialog();
                   props.onOpenConnections();
                 }}
                 onOpenModuleSettings={() => {
                   const pluginId = authority().pluginId;
-                  setSelectedPluginId(undefined);
+                  closeAuthorityDialog();
                   props.onOpenModuleSettings(pluginId);
                 }}
               />

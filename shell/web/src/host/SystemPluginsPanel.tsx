@@ -52,12 +52,14 @@ interface SystemPluginsPanelProps {
   busyPluginId: string | undefined;
   lifecycleError: string | undefined;
   lifecycleStatus: string | undefined;
+  lifecycleFeedbackPluginId: string | undefined;
   activationConfirmation: string | undefined;
   registryOperations?: PluginRegistryOperations;
   onAction(
     plugin: PluginLifecycleProjection,
     operation: PluginLifecycleOperation,
   ): void;
+  onDismissLifecycleFeedback(pluginId: string): void;
 }
 
 interface PluginCatalogDetail {
@@ -81,6 +83,11 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const entries = createMemo(() => props.inventory?.entries ?? []);
   const selectedPlugin = createMemo(() =>
     entries().find((plugin) => plugin.pluginId === selectedPluginId()),
+  );
+  const selectedPluginOwnsLifecycleFeedback = createMemo(
+    () =>
+      props.lifecycleFeedbackPluginId !== undefined &&
+      selectedPlugin()?.pluginId === props.lifecycleFeedbackPluginId,
   );
   const installedCount = createMemo(
     () => entries().filter((plugin) => plugin.installed === true).length,
@@ -178,12 +185,14 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     plugin: PluginLifecycleProjection,
     focusOrigin: HTMLElement,
   ): void {
+    props.onDismissLifecycleFeedback(plugin.pluginId);
     detailFocusOrigin = focusOrigin;
     setSelectedPluginId(plugin.pluginId);
     void loadCatalogDetail(plugin.pluginId);
   }
 
   function closePluginDetails(): void {
+    const pluginId = selectedPluginId();
     detailController?.abort();
     detailController = undefined;
     detailSequence += 1;
@@ -191,6 +200,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     setCatalogDetail(undefined);
     setCatalogDetailLoading(false);
     setCatalogDetailError(undefined);
+    if (pluginId !== undefined) {
+      props.onDismissLifecycleFeedback(pluginId);
+    }
     const focusOrigin = detailFocusOrigin;
     detailFocusOrigin = undefined;
     queueMicrotask(() => {
@@ -315,10 +327,22 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       <Show when={!props.authorityAvailable}>
         <SystemError message="Command authority is unavailable. Plugin lifecycle controls remain disabled until the Shell is launched from Core." />
       </Show>
-      <Show when={props.lifecycleError}>
+      <Show
+        when={
+          selectedPluginOwnsLifecycleFeedback()
+            ? undefined
+            : props.lifecycleError
+        }
+      >
         {(message) => <SystemError message={message()} />}
       </Show>
-      <Show when={props.lifecycleStatus}>
+      <Show
+        when={
+          selectedPluginOwnsLifecycleFeedback()
+            ? undefined
+            : props.lifecycleStatus
+        }
+      >
         {(message) => (
           <UiAlert severity="success" role="status">
             {message()}
@@ -626,7 +650,10 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                     </p>
                   </div>
                   <Show
-                    when={props.activationConfirmation === plugin.pluginId}
+                    when={
+                      props.activationConfirmation === plugin.pluginId &&
+                      selectedPluginId() !== plugin.pluginId
+                    }
                   >
                     <UiAlert severity="warning" role="status">
                       Activation may stage artifacts and run plugin migrations.
@@ -669,6 +696,16 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             authorityAvailable={props.authorityAvailable}
             loading={props.loading}
             busyPluginId={props.busyPluginId}
+            lifecycleError={
+              props.lifecycleFeedbackPluginId === plugin().pluginId
+                ? props.lifecycleError
+                : undefined
+            }
+            lifecycleStatus={
+              props.lifecycleFeedbackPluginId === plugin().pluginId
+                ? props.lifecycleStatus
+                : undefined
+            }
             activationConfirmation={props.activationConfirmation}
             onAction={props.onAction}
             onClose={closePluginDetails}
@@ -733,6 +770,8 @@ interface PluginDetailsDialogProps {
   readonly authorityAvailable: boolean;
   readonly loading: boolean;
   readonly busyPluginId?: string;
+  readonly lifecycleError?: string;
+  readonly lifecycleStatus?: string;
   readonly activationConfirmation?: string;
   readonly onAction: (
     plugin: PluginLifecycleProjection,
@@ -814,6 +853,27 @@ function PluginDetailsDialog(props: PluginDetailsDialogProps) {
             </svg>
           </button>
         </header>
+
+        <div class="plugin-detail-dialog__feedback">
+          <Show when={props.lifecycleError}>
+            {(message) => <SystemError message={message()} />}
+          </Show>
+          <Show when={props.lifecycleStatus}>
+            {(message) => (
+              <UiAlert severity="success" role="status">
+                {message()}
+              </UiAlert>
+            )}
+          </Show>
+          <Show
+            when={props.activationConfirmation === props.plugin.pluginId}
+          >
+            <UiAlert severity="warning" role="status">
+              Activation may stage artifacts and run plugin migrations. Select
+              Confirm activation to proceed; disconnecting is not rollback.
+            </UiAlert>
+          </Show>
+        </div>
 
         <div class="plugin-detail-dialog__body">
           <div class="plugin-detail-dialog__content">

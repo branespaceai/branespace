@@ -123,6 +123,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
     createSignal<string>();
   const [lifecycleError, setLifecycleError] = createSignal<string>();
   const [lifecycleStatus, setLifecycleStatus] = createSignal<string>();
+  const [lifecycleFeedbackPluginId, setLifecycleFeedbackPluginId] =
+    createSignal<string>();
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
   const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
@@ -445,6 +447,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       activationConfirmation() !== plugin.pluginId
     ) {
       setActivationConfirmation(plugin.pluginId);
+      setLifecycleFeedbackPluginId(undefined);
       setLifecycleError(undefined);
       setLifecycleStatus(undefined);
       return;
@@ -461,6 +464,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     );
     setLifecycleBusyPluginId(plugin.pluginId);
     setActivationConfirmation(undefined);
+    setLifecycleFeedbackPluginId(undefined);
     setLifecycleError(undefined);
     setLifecycleStatus(undefined);
 
@@ -477,6 +481,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       }
       await refreshSystem();
       if (result.failureCode !== null || result.activated === false) {
+        setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleError(
           result.failureDetail ??
             `Core rejected activation (${result.failureCode ?? "unknown failure"}).`,
@@ -485,6 +490,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         const restart = result.runtimeRestartRequired
           ? " Restart Core to reconcile the process-local runtime."
           : "";
+        setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleStatus(
           `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.${restart}`,
         );
@@ -493,6 +499,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       if (sequence !== lifecycleSequence) {
         return;
       }
+      setLifecycleFeedbackPluginId(plugin.pluginId);
       if (error instanceof ApiClientError && error.status === 409) {
         await refreshSystem();
         setLifecycleError(
@@ -595,10 +602,17 @@ export function SystemSurface(props: SystemSurfaceProps) {
           busyPluginId={lifecycleBusyPluginId()}
           lifecycleError={lifecycleError()}
           lifecycleStatus={lifecycleStatus()}
+          lifecycleFeedbackPluginId={lifecycleFeedbackPluginId()}
           activationConfirmation={activationConfirmation()}
           onAction={(plugin, operation) =>
             void runPluginLifecycle(plugin, operation)
           }
+          onDismissLifecycleFeedback={(pluginId) => {
+            if (lifecycleFeedbackPluginId() !== pluginId) return;
+            setLifecycleFeedbackPluginId(undefined);
+            setLifecycleError(undefined);
+            setLifecycleStatus(undefined);
+          }}
         />
       </SystemPanel>
 

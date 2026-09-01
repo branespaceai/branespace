@@ -5,7 +5,7 @@ import {
   type SystemProfilesControllerProps,
 } from "./systemProfilesController";
 import { SystemProfileSecondaryPanels } from "./SystemProfileSecondaryPanels";
-import { ProfileError, ProfileHelpTip } from "./SystemProfilePresentation";
+import { ProfileHelpTip } from "./SystemProfilePresentation";
 import { SystemRunProfilesPanel } from "./SystemRunProfilesPanel";
 import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
@@ -18,7 +18,6 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
     busyPresetId,
     compositionPresets,
     embeddingPresets,
-    providerError,
     providersLoading,
     refreshPresets,
     refreshProviders,
@@ -115,10 +114,6 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
             variant="linear"
           />
         )}
-      </Show>
-
-      <Show when={providerError()}>
-        {(message) => <ProfileError message={message()} />}
       </Show>
 
       <Show when={agenda() === "run"}>

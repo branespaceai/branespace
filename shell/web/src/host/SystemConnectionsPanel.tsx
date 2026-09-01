@@ -417,7 +417,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       <Show when={props.catalogError}>
         {(message) => <ConnectionAlert message={message()} />}
       </Show>
-      <Show when={error()}>
+      <Show when={editor() === undefined ? error() : undefined}>
         {(message) => <ConnectionAlert message={message()} />}
       </Show>
       <Show when={status()}>
@@ -665,6 +665,9 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
           onClose={clearEditor}
         >
         <form class="connection-editor" onSubmit={saveConnection}>
+          <Show when={error()}>
+            {(message) => <ConnectionAlert message={message()} />}
+          </Show>
           <label>
             <span>Display name</span>
             <input

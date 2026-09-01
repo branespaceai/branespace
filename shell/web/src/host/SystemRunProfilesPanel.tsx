@@ -72,6 +72,12 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     });
   });
 
+  const actionDialogFamily = createMemo<RunFamily | undefined>(() => {
+    const state = editor();
+    if (state !== undefined) return editorFamily(state);
+    return deleteProfile()?.family;
+  });
+
   function rememberOrigin(event?: MouseEvent) {
     dialogOrigin = event?.currentTarget as HTMLElement | undefined;
   }
@@ -86,6 +92,53 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     controller.setCompositionPresetError(undefined);
     controller.setSequentialPresetError(undefined);
   }
+
+  function actionDialogError(
+    family: RunFamily,
+    includeProviderError = false,
+  ): string | undefined {
+    if (props.operations === undefined) return PROFILE_AUTHORITY_ERROR;
+    if (includeProviderError && controller.providerError() !== undefined) {
+      return controller.providerError();
+    }
+    return family === "model-only"
+      ? controller.compositionPresetError()
+      : controller.sequentialPresetError();
+  }
+
+  const actionDialogMessage = createMemo(() => {
+    const state = editor();
+    if (state !== undefined) {
+      return actionDialogError(editorFamily(state), true);
+    }
+    const pendingDelete = deleteProfile();
+    return pendingDelete === undefined
+      ? undefined
+      : actionDialogError(pendingDelete.family);
+  });
+
+  const panelErrors = createMemo<readonly string[]>(() => {
+    const ownedMessage = actionDialogMessage();
+    return Array.from(
+      new Set(
+        [
+          props.operations === undefined && actionDialogFamily() === undefined
+            ? PROFILE_AUTHORITY_ERROR
+            : undefined,
+          editor() === undefined ? controller.providerError() : undefined,
+          actionDialogFamily() === "model-only"
+            ? undefined
+            : controller.compositionPresetError(),
+          actionDialogFamily() === "sequential"
+            ? undefined
+            : controller.sequentialPresetError(),
+        ].filter(
+          (message): message is string =>
+            message !== undefined && message !== ownedMessage,
+        ),
+      ),
+    );
+  });
 
   function resetEditor() {
     controller.setCompositionDisplayName("");
@@ -175,6 +228,21 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     restoreOrigin();
   }
 
+  function dismissEditor() {
+    clearErrors();
+    closeEditor();
+  }
+
+  function closeDelete() {
+    setDeleteProfile(undefined);
+    restoreOrigin();
+  }
+
+  function dismissDelete() {
+    clearErrors();
+    closeDelete();
+  }
+
   async function submitEditor() {
     const state = editor();
     if (state === undefined) return;
@@ -233,8 +301,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             profile.preset.revision,
           );
     if (succeeded) {
-      setDeleteProfile(undefined);
-      restoreOrigin();
+      closeDelete();
     }
   }
 
@@ -273,15 +340,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
         aria-label="Run profiles"
       >
 
-      <Show when={props.operations === undefined}>
-        <ProfileError message="Trusted command authority is required to create or change profiles. Saved profiles remain readable." />
-      </Show>
-      <Show when={controller.compositionPresetError()}>
-        {(message) => <ProfileError message={message()} />}
-      </Show>
-      <Show when={controller.sequentialPresetError()}>
-        {(message) => <ProfileError message={message()} />}
-      </Show>
+      <For each={panelErrors()}>
+        {(message) => <ProfileError message={message} />}
+      </For>
 
       <Show
         when={profiles().length > 0}
@@ -324,12 +385,14 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                     mutable={props.operations !== undefined}
                     onDetails={(event) => {
                       rememberOrigin(event);
+                      clearErrors();
                       setDetailsProfile(profile);
                     }}
                     onEdit={(event) => openEdit(profile, event)}
                     onDefault={() => void changeDefault(profile)}
                     onDelete={(event) => {
                       rememberOrigin(event);
+                      clearErrors();
                       setDeleteProfile(profile);
                     }}
                   />
@@ -351,8 +414,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             description={
               editorDescription(state())
             }
+            alertMessage={actionDialogError(editorFamily(state()), true)}
             closeLabel="Cancel profile changes"
-            onClose={closeEditor}
+            onClose={dismissEditor}
           >
             <SystemRunProfileEditor
               family={editorFamily(state())}
@@ -363,7 +427,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               controller={controller}
               onFamilyChange={selectCreateFamily}
               onMakeDefaultChange={setMakeDefault}
-              onCancel={closeEditor}
+              onCancel={dismissEditor}
               onSubmit={() => void submitEditor()}
             />
           </ProfileDialog>
@@ -404,11 +468,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             danger
             title={`Delete ${profile().preset.displayName}?`}
             description="This removes the profile from active selection. Durable history is preserved."
+            alertMessage={actionDialogError(profile().family)}
             closeLabel="Cancel profile deletion"
-            onClose={() => {
-              setDeleteProfile(undefined);
-              restoreOrigin();
-            }}
+            onClose={dismissDelete}
           >
             <div class="profile-delete-summary">
               <strong>{profile().preset.displayName}</strong>
@@ -427,10 +489,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 class="system-action system-action--quiet"
                 type="button"
                 disabled={controller.busyPresetId() !== undefined}
-                onClick={() => {
-                  setDeleteProfile(undefined);
-                  restoreOrigin();
-                }}
+                onClick={dismissDelete}
               >
                 Cancel
               </button>
@@ -630,6 +689,7 @@ function nativeToolBindingsAreManaged(profile: RunProfile): boolean {
 function ProfileDialog(props: {
   readonly title: string;
   readonly description: string;
+  readonly alertMessage?: string;
   readonly closeLabel: string;
   readonly danger?: boolean;
   readonly onClose: () => void;
@@ -669,11 +729,19 @@ function ProfileDialog(props: {
             ×
           </button>
         </header>
-        <div class="profile-subdialog__details">{props.children}</div>
+        <div class="profile-subdialog__details">
+          <Show when={props.alertMessage}>
+            {(message) => <ProfileError message={message()} />}
+          </Show>
+          {props.children}
+        </div>
       </section>
     </div>
   );
 }
+
+const PROFILE_AUTHORITY_ERROR =
+  "Trusted command authority is required to create or change profiles. Saved profiles remain readable.";
 
 function editorFamily(state: EditorState): RunFamily {
   return state.mode === "create" ? state.family : state.profile.family;
