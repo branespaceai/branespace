@@ -382,7 +382,7 @@ describe("SemanticParticleField", () => {
     field.dispose();
   });
 
-  test("draws a decoded thumbnail with a centered cover crop and narrower readable text", () => {
+  test("draws decoded thumbnails at their complete aspect ratio and keeps text readable", () => {
     const context = fakeCanvasContext();
     const drawImage = vi.fn();
     context.drawImage = drawImage as unknown as CanvasRenderingContext2D["drawImage"];
@@ -416,11 +416,11 @@ describe("SemanticParticleField", () => {
     expect(drawImage).toHaveBeenCalledOnce();
     const imageCall = drawImage.mock.calls[0]!;
     expect(imageCall[0]).toBe(thumbnail);
-    expect(imageCall.slice(5)).toEqual([420, 28, 184, 194]);
-    expect(imageCall[1]).toBeGreaterThan(0);
-    expect(imageCall[2]).toBe(0);
-    expect(imageCall[3]).toBeLessThan(1600);
-    expect(imageCall[4]).toBe(900);
+    expect(imageCall.slice(1, 5)).toEqual([0, 0, 1600, 900]);
+    expect(imageCall[5]).toBeCloseTo(420, 6);
+    expect(imageCall[6]).toBeCloseTo(73.25, 6);
+    expect(imageCall[7]).toBeCloseTo(184, 6);
+    expect(imageCall[8]).toBeCloseTo(103.5, 6);
     expect(context.clip).toHaveBeenCalledOnce();
     expect(context.fillText).toHaveBeenCalledWith(
       "A message with a locally",
@@ -434,6 +434,28 @@ describe("SemanticParticleField", () => {
       192,
       350,
     );
+
+    drawImage.mockClear();
+    const portrait = decodedImage(900, 1600);
+    field.sync(
+      [{
+        id: "image-response",
+        type: "Related response",
+        title: "Portrait illustration",
+        summary: "The complete portrait remains visible",
+        thumbnail: portrait,
+        thumbnailIdentity: "content-version:3",
+      }],
+      [{ anchorId: "message", satelliteId: "image-response", similarity: 0.92 }],
+    );
+    expect(drawImage).toHaveBeenCalledOnce();
+    const portraitCall = drawImage.mock.calls[0]!;
+    expect(portraitCall[0]).toBe(portrait);
+    expect(portraitCall.slice(1, 5)).toEqual([0, 0, 900, 1600]);
+    expect(portraitCall[5]).toBeCloseTo(457.4375, 6);
+    expect(portraitCall[6]).toBeCloseTo(28, 6);
+    expect(portraitCall[7]).toBeCloseTo(109.125, 6);
+    expect(portraitCall[8]).toBeCloseTo(194, 6);
     field.dispose();
   });
 

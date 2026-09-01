@@ -1419,16 +1419,11 @@ function drawCardThumbnail(
   const y = 28;
   const width = 184;
   const height = 194;
-  const targetAspect = width / height;
-  const sourceAspect = sourceWidth / sourceHeight;
-  const cropWidth = sourceAspect > targetAspect
-    ? sourceHeight * targetAspect
-    : sourceWidth;
-  const cropHeight = sourceAspect > targetAspect
-    ? sourceHeight
-    : sourceWidth / targetAspect;
-  const cropX = (sourceWidth - cropWidth) * 0.5;
-  const cropY = (sourceHeight - cropHeight) * 0.5;
+  const scale = Math.min(width / sourceWidth, height / sourceHeight);
+  const drawWidth = sourceWidth * scale;
+  const drawHeight = sourceHeight * scale;
+  const drawX = x + (width - drawWidth) * 0.5;
+  const drawY = y + (height - drawHeight) * 0.5;
 
   try {
     context.save();
@@ -1436,14 +1431,14 @@ function drawCardThumbnail(
     context.clip();
     context.drawImage(
       thumbnail,
-      cropX,
-      cropY,
-      cropWidth,
-      cropHeight,
-      x,
-      y,
-      width,
-      height,
+      0,
+      0,
+      sourceWidth,
+      sourceHeight,
+      drawX,
+      drawY,
+      drawWidth,
+      drawHeight,
     );
     context.restore();
   } catch {

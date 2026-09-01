@@ -202,7 +202,7 @@ describe("spatial reader CSS contract", () => {
     );
   });
 
-  test("preserves wall thumbnail proportions without changing full-spatial crops", () => {
+  test("preserves complete thumbnail proportions in wall and full-spatial cards", () => {
     const media = ruleBody(
       ".spatial-reader-semantic-card__media,\n.spatial-card__media",
     );
@@ -219,7 +219,11 @@ describe("spatial reader CSS contract", () => {
     expect(media).toContain("overflow: hidden");
     expect(thumbnail).toContain("object-fit: cover");
     expect(thumbnail).toContain("height: 38px");
-    expect(fullThumbnail).toContain("height: 64px");
+    expect(fullThumbnail).toContain("width: 100%");
+    expect(fullThumbnail).toContain("max-width: 100%");
+    expect(fullThumbnail).toContain("height: auto");
+    expect(fullThumbnail).toContain("object-fit: contain");
+    expect(fullThumbnail).not.toContain("object-fit: cover");
     expect(wallThumbnail).toContain("width: 100%");
     expect(wallThumbnail).toContain("max-width: 100%");
     expect(wallThumbnail).toContain("height: auto");

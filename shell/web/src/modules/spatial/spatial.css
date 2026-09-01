@@ -828,7 +828,11 @@
 }
 
 .spatial-enhancement--full .spatial-card__thumbnail {
-  height: 64px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
   border-radius: 9px;
 }
 
