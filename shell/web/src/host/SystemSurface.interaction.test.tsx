@@ -1481,13 +1481,15 @@ describe("SystemSurface Core projection boundary", () => {
 
   test("creates a durable autonomous profile from Core-compatible capability options", async () => {
     const created = sequentialCompositionPreset();
+    const refreshPending = deferred<
+      Awaited<
+        ReturnType<OnboardingOperations["listSequentialCompositionPresets"]>
+      >
+    >();
     const listSequentialCompositionPresets = vi
       .fn<OnboardingOperations["listSequentialCompositionPresets"]>()
       .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
-      .mockResolvedValue({
-        defaultPresetId: created.presetId,
-        presets: [created],
-      });
+      .mockImplementationOnce(() => refreshPending.promise);
     const listSequentialCompositionOptions = vi
       .fn<OnboardingOperations["listSequentialCompositionOptions"]>()
       .mockResolvedValue({
@@ -1563,6 +1565,21 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(editor, "Create profile");
 
     await waitFor(() => setDefaultSequentialCompositionPreset.mock.calls.length === 1);
+    await waitFor(() => listSequentialCompositionPresets.mock.calls.length === 2);
+    const indicator = editor.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(indicator?.textContent).toBe(
+      "Creating autonomous workspace profile…",
+    );
+    expect(editor.querySelector(".profile-editor-form")?.getAttribute(
+      "aria-busy",
+    )).toBe("true");
+    expect(
+      host.querySelector(
+        '#system-panel-profiles:not([hidden]) .profiles-agenda > .ui-loading-indicator',
+      ),
+    ).toBeNull();
     expect(createSequentialCompositionPreset).toHaveBeenCalledWith({
       displayName: "Research workstation",
       agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
@@ -1578,6 +1595,11 @@ describe("SystemSurface Core projection boundary", () => {
       computerResourceReference: "00000000-0000-4000-8000-000000000002",
       signal: expect.any(AbortSignal),
     });
+    refreshPending.resolve({
+      defaultPresetId: created.presetId,
+      presets: [created],
+    });
+    await waitFor(() => host.querySelector('[role="dialog"]') === null);
     expect(host.textContent).toContain("Research workstation");
   });
 
