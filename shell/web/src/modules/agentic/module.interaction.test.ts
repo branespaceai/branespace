@@ -6,7 +6,7 @@ import type {
   FrontendViewContext,
 } from "../../composition/contracts";
 import type {
-  AgenticSpatialSurfaceV2,
+  AgenticSpatialSurfaceV3,
   SpatialSemanticNavigationTarget,
   SpatialSemanticNeighborhood,
   SpatialSemanticNeighborhoodV2,
@@ -2135,6 +2135,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     expect(surface.getSemanticFocus?.()).toEqual({
       sessionId: SESSION_ID,
+      sourceTitle: first.submittedTextBlocks[0],
       conversationRevision: first.latestEventSequence,
     });
 
@@ -2144,6 +2145,7 @@ describe("Agentic workspace interaction boundary", () => {
     ));
     expect(surface.getSemanticFocus?.()).toEqual({
       sessionId: SESSION_ID,
+      sourceTitle: first.submittedTextBlocks[0],
       conversationRevision: first.latestEventSequence,
     });
 
@@ -2154,11 +2156,12 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(surface.getSemanticFocus?.()).toEqual({
       sessionId: SESSION_ID,
+      sourceTitle: first.submittedTextBlocks[0],
       conversationRevision: secondCompleted.latestEventSequence,
     });
   });
 
-  test("resolves bounded safe raster media for exact current user and image-only assistant messages", async () => {
+  test("resolves bounded message presentations for exact current user and image-only assistant messages", async () => {
     vi.stubGlobal(
       "IntersectionObserver",
       class {
@@ -2247,40 +2250,56 @@ describe("Agentic workspace interaction boundary", () => {
       (item) => item.braneId === turn.outputMessageId,
     );
 
-    expect(surface.apiVersion).toBe(2);
+    expect(surface.apiVersion).toBe(3);
     expect(user?.target).toBeDefined();
     expect(assistant?.target).toBeDefined();
-    const userMedia = await surface.resolveMessageMedia({
+    const userPresentation = await surface.resolveMessagePresentation({
       target: user!.target!,
       sourceRevision: user!.sourceRevision,
       maxContentBytes: 12 * 1024 * 1024,
     });
-    const assistantMedia = await surface.resolveMessageMedia({
+    const assistantPresentation = await surface.resolveMessagePresentation({
       target: assistant!.target!,
       sourceRevision: assistant!.sourceRevision,
       maxContentBytes: 12 * 1024 * 1024,
       maxItems: 1,
     });
 
-    expect(userMedia).toEqual([
-      {
-        versionId: userImage.versionId,
-        displayName: userImage.displayName,
-        mediaType: userImage.mediaType,
-        contentSizeBytes: userImage.contentSizeBytes,
-        content: userContent,
-      },
-    ]);
-    expect(assistantMedia).toEqual([
-      {
-        versionId: assistantImage.versionId,
-        displayName: assistantImage.displayName,
-        mediaType: assistantImage.mediaType,
-        contentSizeBytes: assistantImage.contentSizeBytes,
-        content: assistantContent,
-      },
-    ]);
-    expect(userMedia[0]).not.toHaveProperty("contentObjectId");
+    expect(userPresentation).toEqual({
+      files: [userImage, unsafeImage, parameterizedImage].map((artifact) => ({
+        versionId: artifact.versionId,
+        displayName: artifact.displayName,
+        mediaType: artifact.mediaType,
+      })),
+      media: [
+        {
+          versionId: userImage.versionId,
+          displayName: userImage.displayName,
+          mediaType: userImage.mediaType,
+          contentSizeBytes: userImage.contentSizeBytes,
+          content: userContent,
+        },
+      ],
+    });
+    expect(assistantPresentation).toEqual({
+      files: [
+        {
+          versionId: assistantImage.versionId,
+          displayName: assistantImage.displayName,
+          mediaType: assistantImage.mediaType,
+        },
+      ],
+      media: [
+        {
+          versionId: assistantImage.versionId,
+          displayName: assistantImage.displayName,
+          mediaType: assistantImage.mediaType,
+          contentSizeBytes: assistantImage.contentSizeBytes,
+          content: assistantContent,
+        },
+      ],
+    });
+    expect(userPresentation.media[0]).not.toHaveProperty("contentObjectId");
     expect(getTurn).toHaveBeenCalledTimes(2);
     expect(getContent).toHaveBeenNthCalledWith(1, {
       sessionId: SESSION_ID,
@@ -2294,6 +2313,121 @@ describe("Agentic workspace interaction boundary", () => {
       artifact: assistantImage,
       signal: expect.any(AbortSignal),
     });
+  });
+
+  test("re-reads exact current descriptor-only assistant output without reading file bytes", async () => {
+    const base = completedSessionTurn(["Create a report."], completedSubmission());
+    const report = {
+      position: 1,
+      artifactId: `brane_${"d".repeat(32)}`,
+      versionId: `brane_${"e".repeat(32)}`,
+      contentObjectId: "7".repeat(64),
+      contentSizeBytes: 2_048,
+      displayName: "report.pdf",
+      mediaType: "application/pdf",
+      sessionId: SESSION_ID,
+      turnId: base.turnId,
+    };
+    const turn: AgentSessionTurn = {
+      ...base,
+      outputTextBlocks: [],
+      outputArtifacts: [report],
+    };
+    const getTurn = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
+    >(async () => turn);
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >();
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn),
+      getAgentSessionTurn: getTurn,
+      getAgentSessionArtifactContent: getContent,
+    });
+    const surface = getSpatialSurface();
+    const assistant = surface.getItems().find(
+      (item) => item.braneId === turn.outputMessageId,
+    );
+
+    await expect(surface.resolveMessagePresentation({
+      target: assistant!.target!,
+      sourceRevision: assistant!.sourceRevision,
+      maxContentBytes: 0,
+      maxItems: 0,
+    })).resolves.toEqual({
+      files: [{
+        versionId: report.versionId,
+        displayName: report.displayName,
+        mediaType: report.mediaType,
+      }],
+      media: [],
+    });
+    expect(getTurn).toHaveBeenCalledOnce();
+    expect(getContent).not.toHaveBeenCalled();
+  });
+
+  test("excludes inherited current-user attachments before an exact turn read", async () => {
+    const base = completedSessionTurn(["First message."], completedSubmission());
+    const attachment: ImportedLocalArtifact & { readonly position: number } = {
+      position: 1,
+      artifactId: `brane_${"f".repeat(32)}`,
+      versionId: `brane_${"1".repeat(32)}`,
+      contentObjectId: "8".repeat(64),
+      contentSizeBytes: 512,
+      displayName: "context.pdf",
+      mediaType: "application/pdf",
+    };
+    const first: AgentSessionTurn = {
+      ...base,
+      attachments: [attachment],
+    };
+    const second: AgentSessionTurn = {
+      ...base,
+      turnId: "7aaaaaaa-0000-4000-8000-000000000007",
+      submittedMessageId: "8aaaaaaa-0000-4000-8000-000000000008",
+      outputMessageId: "9aaaaaaa-0000-4000-8000-000000000009",
+      submittedTextBlocks: ["Follow-up message."],
+      attachments: [attachment],
+      acceptedEventSequence: first.acceptedEventSequence + 10,
+      latestEventSequence: first.latestEventSequence + 10,
+      createdAt: "2026-08-22T10:02:00.000Z",
+      updatedAt: "2026-08-22T10:02:02.000Z",
+      startedAt: "2026-08-22T10:02:01.000Z",
+      terminalAt: "2026-08-22T10:02:02.000Z",
+    };
+    const empty = emptySession();
+    const view: AgentSessionView = {
+      summary: {
+        ...empty.summary,
+        title: "First message.",
+        updatedAt: second.updatedAt,
+        turnCount: 2,
+        latestTurnId: second.turnId,
+        latestTurnState: second.state,
+      },
+      turns: [first, second],
+      hasMore: false,
+      nextCursor: null,
+    };
+    const getTurn = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
+    >(async () => second);
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: view,
+      getAgentSessionTurn: getTurn,
+    });
+    const surface = getSpatialSurface();
+    const laterUser = surface.getItems().find(
+      (item) => item.braneId === second.submittedMessageId,
+    );
+
+    await expect(surface.resolveMessagePresentation({
+      target: laterUser!.target!,
+      sourceRevision: laterUser!.sourceRevision,
+      maxContentBytes: 0,
+      maxItems: 0,
+    })).resolves.toEqual({ files: [], media: [] });
+    expect(getTurn).not.toHaveBeenCalled();
   });
 
   test("fences current message media by the exact turn revision as output arrives", async () => {
@@ -2346,12 +2480,12 @@ describe("Agentic workspace interaction boundary", () => {
 
     expect(initialItem.sourceRevision).toBe(initialTurn.revision);
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target: initialItem.target!,
         sourceRevision: initialItem.sourceRevision,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({ files: [], media: [] });
     expect(getContent).not.toHaveBeenCalled();
 
     exactTurn = revisedTurn;
@@ -2367,33 +2501,42 @@ describe("Agentic workspace interaction boundary", () => {
       .getItems()
       .find((item) => item.braneId === revisedTurn.outputMessageId)!;
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target: revisedItem.target!,
         sourceRevision: revisedItem.sourceRevision,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([
-      {
-        versionId: image.versionId,
-        displayName: image.displayName,
-        mediaType: image.mediaType,
-        contentSizeBytes: image.contentSizeBytes,
-        content,
-      },
-    ]);
+    ).resolves.toEqual({
+      files: [
+        {
+          versionId: image.versionId,
+          displayName: image.displayName,
+          mediaType: image.mediaType,
+        },
+      ],
+      media: [
+        {
+          versionId: image.versionId,
+          displayName: image.displayName,
+          mediaType: image.mediaType,
+          contentSizeBytes: image.contentSizeBytes,
+          content,
+        },
+      ],
+    });
     const contentReadsAtCurrentRevision = getContent.mock.calls.length;
     expect(contentReadsAtCurrentRevision).toBeGreaterThanOrEqual(1);
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target: revisedItem.target!,
         sourceRevision: initialTurn.revision,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({ files: [], media: [] });
     expect(getContent).toHaveBeenCalledTimes(contentReadsAtCurrentRevision);
   });
 
-  test("resolves cross-session media only through the current exact neighborhood target and watermark", async () => {
+  test("resolves bounded related assistant presentations only through the current exact neighborhood target and watermark", async () => {
     const focusTurn = completedSessionTurn(
       ["Find the earlier diagram."],
       completedSubmission(),
@@ -2407,7 +2550,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
     const content = new Blob(["related"], { type: "image/jpeg" });
     const image = {
-      position: 1,
+      position: 7,
       artifactId: `brane_${"7".repeat(32)}`,
       versionId: `brane_${"8".repeat(32)}`,
       contentObjectId: "4".repeat(64),
@@ -2417,9 +2560,24 @@ describe("Agentic workspace interaction boundary", () => {
       sessionId: relatedSessionId,
       turnId: relatedTurn.turnId,
     };
+    const descriptorOnlyOutputs = Array.from({ length: 6 }, (_, index) => ({
+      position: index + 1,
+      artifactId: `brane_${String(index + 10).padStart(32, "0")}`,
+      versionId: `brane_${String(index + 20).padStart(32, "0")}`,
+      contentObjectId: String(index + 1).repeat(64),
+      contentSizeBytes: 1,
+      displayName: `related-${index + 1}.pdf`,
+      mediaType: "application/pdf",
+      sessionId: relatedSessionId,
+      turnId: relatedTurn.turnId,
+    }));
     const exactTurn: AgentSessionTurn = {
       ...relatedTurn,
-      outputArtifacts: [image],
+      outputArtifacts: [
+        ...descriptorOnlyOutputs,
+        image,
+        { ...image, position: 8 },
+      ],
     };
     const sourceWatermark = 41;
     const projection: SpatialSemanticNeighborhood = {
@@ -2461,36 +2619,54 @@ describe("Agentic workspace interaction boundary", () => {
       turnId: exactTurn.turnId,
       messageBraneId: exactTurn.outputMessageId!,
     };
+    const expectedFiles = [image, ...descriptorOnlyOutputs.slice(0, 5)].map(
+      (artifact) => ({
+        versionId: artifact.versionId,
+        displayName: artifact.displayName,
+        mediaType: artifact.mediaType,
+      }),
+    );
 
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target,
         sourceWatermark: sourceWatermark - 1,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({ files: [], media: [] });
     expect(getTurn).not.toHaveBeenCalled();
 
-    await expect(
-      surface.resolveMessageMedia({
-        target,
-        sourceWatermark,
-        maxContentBytes: 12 * 1024 * 1024,
-      }),
-    ).resolves.toEqual([
-      {
-        versionId: image.versionId,
-        displayName: image.displayName,
-        mediaType: image.mediaType,
-        contentSizeBytes: image.contentSizeBytes,
-        content,
-      },
-    ]);
+    const presentation = await surface.resolveMessagePresentation({
+      target,
+      sourceWatermark,
+      maxContentBytes: 12 * 1024 * 1024,
+    });
+    expect(presentation).toEqual({
+      files: expectedFiles,
+      media: [
+        {
+          versionId: image.versionId,
+          displayName: image.displayName,
+          mediaType: image.mediaType,
+          contentSizeBytes: image.contentSizeBytes,
+          content,
+        },
+      ],
+    });
+    expect(presentation.files).toHaveLength(6);
+    for (const file of presentation.files) {
+      expect(file).not.toHaveProperty("artifactId");
+      expect(file).not.toHaveProperty("contentObjectId");
+      expect(file).not.toHaveProperty("contentSizeBytes");
+      expect(file).not.toHaveProperty("content");
+    }
+    expect(getTurn).toHaveBeenCalledTimes(1);
     expect(getTurn).toHaveBeenCalledWith({
       sessionId: relatedSessionId,
       turnId: exactTurn.turnId,
       signal: expect.any(AbortSignal),
     });
+    expect(getContent).toHaveBeenCalledTimes(1);
     expect(getContent).toHaveBeenCalledWith({
       sessionId: relatedSessionId,
       turnId: exactTurn.turnId,
@@ -2499,7 +2675,7 @@ describe("Agentic workspace interaction boundary", () => {
     });
   });
 
-  test("does not attribute inherited cross-session input media to a later user message", async () => {
+  test("excludes inherited cross-session user attachments from message presentations", async () => {
     const focusTurn = completedSessionTurn(
       ["Find the earlier image."],
       completedSubmission(),
@@ -2564,7 +2740,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
 
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target: {
           sessionId: relatedSessionId,
           turnId: exactTurn.turnId,
@@ -2573,20 +2749,35 @@ describe("Agentic workspace interaction boundary", () => {
         sourceWatermark,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({ files: [], media: [] });
     expect(getTurn).not.toHaveBeenCalled();
     expect(getContent).not.toHaveBeenCalled();
   });
 
-  test("discards cross-session media when its projection becomes stale", async () => {
+  test("discards cross-session presentation descriptors when their projection becomes stale", async () => {
     const focusTurn = completedSessionTurn(["Find media."], completedSubmission());
     const relatedSessionId = "3ccccccc-0000-4000-8000-000000000003";
-    const exactTurn = completedTurnForSession(
+    const relatedTurn = completedTurnForSession(
       relatedSessionId,
       "4ccccccc-0000-4000-8000-000000000004",
       "5ccccccc-0000-4000-8000-000000000005",
       "6ccccccc-0000-4000-8000-000000000006",
     );
+    const file = {
+      position: 1,
+      artifactId: `brane_${"1".repeat(32)}`,
+      versionId: `brane_${"2".repeat(32)}`,
+      contentObjectId: "1".repeat(64),
+      contentSizeBytes: 4,
+      displayName: "related.txt",
+      mediaType: "text/plain",
+      sessionId: relatedSessionId,
+      turnId: relatedTurn.turnId,
+    };
+    const exactTurn: AgentSessionTurn = {
+      ...relatedTurn,
+      outputArtifacts: [file],
+    };
     const sourceWatermark = 51;
     const projection: SpatialSemanticNeighborhood = {
       ...semanticNeighborhood(SESSION_ID, sourceWatermark),
@@ -2636,12 +2827,22 @@ describe("Agentic workspace interaction boundary", () => {
     };
 
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target,
         sourceWatermark,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({
+      files: [
+        {
+          versionId: file.versionId,
+          displayName: file.displayName,
+          mediaType: file.mediaType,
+        },
+      ],
+      media: [],
+    });
+    expect(getTurn).toHaveBeenCalledTimes(1);
     expect(getContent).not.toHaveBeenCalled();
 
     getTurn.mockImplementationOnce(async () => {
@@ -2649,13 +2850,14 @@ describe("Agentic workspace interaction boundary", () => {
       return exactTurn;
     });
     await expect(
-      surface.resolveMessageMedia({
+      surface.resolveMessagePresentation({
         target,
         sourceWatermark,
         maxContentBytes: 12 * 1024 * 1024,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({ files: [], media: [] });
     expect(surface.getSemanticNeighborhoodFreshness()).toBe("degraded");
+    expect(getTurn).toHaveBeenCalledTimes(2);
     expect(getContent).not.toHaveBeenCalled();
   });
 
@@ -3086,14 +3288,14 @@ describe("Agentic workspace interaction boundary", () => {
       { schemaVersion: 1, sessionId: sessionBId },
       viewBId,
     );
-    let spatialSurfaceA: AgenticSpatialSurfaceV2 | undefined;
-    let spatialSurfaceB: AgenticSpatialSurfaceV2 | undefined;
+    let spatialSurfaceA: AgenticSpatialSurfaceV3 | undefined;
+    let spatialSurfaceB: AgenticSpatialSurfaceV3 | undefined;
     contextA.extensions.createOutlet = (descriptor) => {
-      spatialSurfaceA = descriptor.getSnapshot() as AgenticSpatialSurfaceV2;
+      spatialSurfaceA = descriptor.getSnapshot() as AgenticSpatialSurfaceV3;
       return { dispose() {} };
     };
     contextB.extensions.createOutlet = (descriptor) => {
-      spatialSurfaceB = descriptor.getSnapshot() as AgenticSpatialSurfaceV2;
+      spatialSurfaceB = descriptor.getSnapshot() as AgenticSpatialSurfaceV3;
       return { dispose() {} };
     };
     const controllerA = await moduleRuntime.createView(
@@ -6426,10 +6628,10 @@ async function renderAgentic(options: RenderOptions = {}) {
   });
   const moduleRuntime = await module.activate(moduleContext());
   disposers.push(moduleRuntime);
-  let spatialSurface: AgenticSpatialSurfaceV2 | undefined;
+  let spatialSurface: AgenticSpatialSurfaceV3 | undefined;
   const context = viewContext();
   context.extensions.createOutlet = (descriptor) => {
-    spatialSurface = descriptor.getSnapshot() as AgenticSpatialSurfaceV2;
+    spatialSurface = descriptor.getSnapshot() as AgenticSpatialSurfaceV3;
     return { dispose() {} };
   };
   const controller = await moduleRuntime.createView(

@@ -1,8 +1,9 @@
 import type { Disposable } from "../composition/contracts";
 
 export const AGENTIC_SPATIAL_EXTENSION_TARGET =
-  "ai.branespace.agentic.spatial-surface.v2";
+  "ai.branespace.agentic.spatial-surface.v3";
 
+export const MAX_SPATIAL_MESSAGE_FILE_ITEMS = 6;
 export const MAX_SPATIAL_MESSAGE_MEDIA_ITEMS = 2;
 export const MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES = 8 * 1024 * 1024;
 export const MAX_SPATIAL_MESSAGE_MEDIA_BYTES = 12 * 1024 * 1024;
@@ -57,6 +58,12 @@ export interface SpatialSemanticItem {
   readonly element: HTMLElement;
 }
 
+export interface SpatialSemanticFilePreview {
+  readonly versionId: string;
+  readonly displayName: string;
+  readonly mediaType: string;
+}
+
 export interface SpatialSemanticNeighborhoodNode {
   readonly braneId: string;
   readonly sessionId: string;
@@ -102,15 +109,25 @@ export interface SpatialSemanticMedia {
   readonly content: Blob;
 }
 
+/**
+ * One exact message's bounded, disposable presentation projection. File
+ * descriptors never carry byte selectors; the separately bounded media lane
+ * contains only safe-raster bytes admitted for local thumbnail rendering.
+ */
+export interface SpatialSemanticMessagePresentation {
+  readonly files: readonly SpatialSemanticFilePreview[];
+  readonly media: readonly SpatialSemanticMedia[];
+}
+
 export interface SpatialSemanticMediaQuery {
   readonly target: SpatialSemanticNavigationTarget;
   /** Required for current-session targets derived from a rendered exact turn. */
   readonly sourceRevision?: number;
   /** Required for non-focus targets from a validated semantic projection. */
   readonly sourceWatermark?: number;
-  /** Caller-owned live-projection budget, additionally capped by this seam. */
+  /** Caller-owned live-projection byte budget; zero requests descriptors only. */
   readonly maxContentBytes: number;
-  /** Defaults to the seam's two-item per-message maximum. */
+  /** Defaults to two media items; zero requests descriptors only. */
   readonly maxItems?: number;
   readonly signal?: AbortSignal;
 }
@@ -261,6 +278,8 @@ export type SpatialSemanticRecordPagedQueryOptions =
 
 export interface SpatialSemanticFocus {
   readonly sessionId: string;
+  /** Bounded display title for the disposable source projection. */
+  readonly sourceTitle?: string;
   readonly turnId?: string;
   /** Shell-local completed-conversation fence; never provider input. */
   readonly conversationRevision?: number;
@@ -284,8 +303,8 @@ export type SpatialSemanticNeighborhoodFreshness =
  * approval operation. DOM references and spatial state are intentionally
  * ephemeral and die with the owning view.
  */
-export interface AgenticSpatialSurfaceV2 {
-  readonly apiVersion: 2;
+export interface AgenticSpatialSurfaceV3 {
+  readonly apiVersion: 3;
   readonly viewId: string;
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
@@ -302,9 +321,9 @@ export interface AgenticSpatialSurfaceV2 {
   getSemanticFocus?(): SpatialSemanticFocus | undefined;
   /** Loads one exact continuation page, when the current v2 projection has one. */
   loadMoreSemanticNeighborhood?(): Promise<boolean>;
-  resolveMessageMedia(
+  resolveMessagePresentation(
     query: SpatialSemanticMediaQuery,
-  ): Promise<readonly SpatialSemanticMedia[]>;
+  ): Promise<SpatialSemanticMessagePresentation>;
   /** Resolves true only after the exact canonical message is rendered and focused. */
   navigateToTarget(target: SpatialSemanticNavigationTarget): Promise<boolean>;
   subscribe(listener: () => void): Disposable;

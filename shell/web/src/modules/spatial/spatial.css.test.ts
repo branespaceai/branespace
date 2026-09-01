@@ -117,6 +117,21 @@ describe("spatial reader CSS contract", () => {
       ),
     ).toContain("display: none");
     expect(ruleBody(".spatial-source-card::before")).toContain("display: none");
+    expect(ruleBody(".spatial-source-card__summary")).toContain(
+      "-webkit-line-clamp",
+    );
+    expect(ruleBody(".spatial-source-card__media:empty")).toContain(
+      "display: none",
+    );
+    expect(ruleBody(".spatial-source-card__media")).toContain(
+      "grid-template-columns: repeat(3",
+    );
+    expect(ruleBody(".spatial-source-card__thumbnail")).toContain(
+      "object-fit: contain",
+    );
+    expect(ruleBody(".spatial-source-card__file")).toContain(
+      "align-items: center",
+    );
     expect(
       ruleBody(".spatial-enhancement--full .spatial-source-card"),
     ).toContain("padding: 0");

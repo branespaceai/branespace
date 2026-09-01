@@ -135,8 +135,9 @@ import {
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
-  type AgenticSpatialSurfaceV2,
+  type AgenticSpatialSurfaceV3,
   type SpatialSemanticMedia,
+  type SpatialSemanticMessagePresentation,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
 } from "../../contracts/spatial";
@@ -215,6 +216,33 @@ const malformedNeighborhoods: readonly (readonly [
     }),
   ],
 ];
+const validPresentationFile = {
+  versionId: "version-file",
+  displayName: "README.TXT",
+  mediaType: "text/plain",
+} as const;
+const malformedPresentationFiles: readonly (readonly [string, unknown])[] = [
+  ["a non-array file collection", { ...validPresentationFile }],
+  [
+    "more than six file descriptors",
+    Array.from({ length: 7 }, (_, index) => ({
+      ...validPresentationFile,
+      versionId: `version-file-${index}`,
+    })),
+  ],
+  [
+    "duplicate file version identities",
+    [validPresentationFile, { ...validPresentationFile }],
+  ],
+  [
+    "an unbounded file display name",
+    [{ ...validPresentationFile, displayName: "x".repeat(256) }],
+  ],
+  [
+    "a padded file media type",
+    [{ ...validPresentationFile, mediaType: " text/plain" }],
+  ],
+];
 
 describe("Spatial semantic surface interaction", () => {
   afterEach(async () => {
@@ -243,14 +271,14 @@ describe("Spatial semantic surface interaction", () => {
       "matchMedia",
       vi.fn((query: string) => mediaQuery(query, true)),
     );
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV3>;
           return { dispose() {} };
         },
       },
@@ -269,8 +297,8 @@ describe("Spatial semantic surface interaction", () => {
     let neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness =
       "current";
     let notifySpatialChange: (() => void) | undefined;
-    const surface: AgenticSpatialSurfaceV2 = {
-      apiVersion: 2,
+    const surface: AgenticSpatialSurfaceV3 = {
+      apiVersion: 3,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -330,7 +358,7 @@ describe("Spatial semantic surface interaction", () => {
         ],
       }),
       getSemanticNeighborhoodFreshness: () => neighborhoodFreshness,
-      resolveMessageMedia: async () => [],
+      resolveMessagePresentation: async () => ({ files: [], media: [] }),
       navigateToTarget,
       subscribe(listener) {
         notifySpatialChange = listener;
@@ -420,14 +448,14 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("withholds an unlinked target when the exact focus is absent", async () => {
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV3>;
           return { dispose() {} };
         },
       },
@@ -440,8 +468,8 @@ describe("Spatial semantic surface interaction", () => {
     const composerRoot = document.createElement("form");
     document.body.append(readerRoot, composerRoot);
     const navigateToTarget = vi.fn(async () => false);
-    const surface: AgenticSpatialSurfaceV2 = {
-      apiVersion: 2,
+    const surface: AgenticSpatialSurfaceV3 = {
+      apiVersion: 3,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -472,7 +500,7 @@ describe("Spatial semantic surface interaction", () => {
         edges: [],
       }),
       getSemanticNeighborhoodFreshness: () => "current",
-      resolveMessageMedia: async () => [],
+      resolveMessagePresentation: async () => ({ files: [], media: [] }),
       navigateToTarget,
       subscribe: () => ({ dispose() {} }),
     };
@@ -510,6 +538,12 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("shows bounded related-message media in the reader particle and releases it when stale", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => null,
+    );
     vi.stubGlobal(
       "matchMedia",
       vi.fn((query: string) => mediaQuery(query, true)),
@@ -542,29 +576,37 @@ describe("Spatial semantic surface interaction", () => {
         .mockImplementationOnce(() => pendingSourceDecode)
         .mockResolvedValue(undefined),
     });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
       (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
     );
     try {
       const content = new Blob(["png"], { type: "image/png" });
-      const resolveMessageMedia = vi.fn(async (
-        _query: Parameters<AgenticSpatialSurfaceV2["resolveMessageMedia"]>[0],
-      ) => [{
+      const resolveMessagePresentation = vi.fn(async (
+        _query: Parameters<AgenticSpatialSurfaceV3["resolveMessagePresentation"]>[0],
+      ) => ({ files: [{
+        versionId: "version-image",
+        displayName: "generated-map.png",
+        mediaType: "image/png",
+      }, {
+        versionId: "version-report",
+        displayName: "generated-report.pdf",
+        mediaType: "application/pdf",
+      }], media: [{
         versionId: "version-image",
         displayName: "generated-map.png",
         mediaType: "image/png",
         contentSizeBytes: content.size,
         content,
-      }]);
+      }] }));
       const { container, navigateToTarget, setFreshness } =
         await mountNeighborhoodSurface(
           validNeighborhood(),
           "brane-current",
           undefined,
-          resolveMessageMedia,
+          resolveMessagePresentation,
         );
       await vi.waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(1));
       // A same-evidence surface refresh during decode must neither stale the
@@ -590,7 +632,7 @@ describe("Spatial semantic surface interaction", () => {
       expect(card?.getAttribute("aria-label")).toContain(
         "Includes image: generated-map.png",
       );
-      expect(resolveMessageMedia).toHaveBeenCalledWith(
+      expect(resolveMessagePresentation).toHaveBeenCalledWith(
         expect.objectContaining({
           target: {
             sessionId: "session-related",
@@ -602,6 +644,22 @@ describe("Spatial semantic surface interaction", () => {
           maxItems: 2,
         }),
       );
+      expect(rendererTransitionState.projections.at(-1)?.satellites)
+        .toContainEqual(expect.objectContaining({
+          id: "brane-related",
+          files: [
+            {
+              identity: "version-image",
+              displayName: "generated-map.png",
+              mediaType: "image/png",
+            },
+            {
+              identity: "version-report",
+              displayName: "generated-report.pdf",
+              mediaType: "application/pdf",
+            },
+          ],
+        }));
       card?.click();
       await flushMicrotasks();
       expect(navigateToTarget).toHaveBeenCalledOnce();
@@ -617,6 +675,9 @@ describe("Spatial semantic surface interaction", () => {
         "blob:spatial-related-source",
       );
       expect(createObjectUrl).toHaveBeenCalledTimes(2);
+      expect(rendererTransitionState.projections.at(-1)?.satellites).toEqual(
+        [],
+      );
     } finally {
       naturalWidth.mockRestore();
       naturalHeight.mockRestore();
@@ -633,6 +694,9 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("projects current-message media into the CSS3D conversation particle", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
     vi.stubGlobal(
       "matchMedia",
       vi.fn((query: string) => mediaQuery(query, true)),
@@ -655,28 +719,36 @@ describe("Spatial semantic surface interaction", () => {
       configurable: true,
       value: vi.fn(async () => {}),
     });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
       (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
     );
     try {
       const content = new Blob(["jpeg"], { type: "image/jpeg" });
-      const resolveMessageMedia = vi.fn(async (
-        _query: Parameters<AgenticSpatialSurfaceV2["resolveMessageMedia"]>[0],
-      ) => [{
+      const resolveMessagePresentation = vi.fn(async (
+        _query: Parameters<AgenticSpatialSurfaceV3["resolveMessagePresentation"]>[0],
+      ) => ({ files: [{
+        versionId: "version-current-image",
+        displayName: "assistant-image.jpg",
+        mediaType: "image/jpeg",
+      }, {
+        versionId: "version-current-readme",
+        displayName: "README.TXT",
+        mediaType: "text/plain",
+      }], media: [{
         versionId: "version-current-image",
         displayName: "assistant-image.jpg",
         mediaType: "image/jpeg",
         contentSizeBytes: content.size,
         content,
-      }]);
+      }] }));
       const { container } = await mountNeighborhoodSurface(
         emptyNeighborhood(),
         "brane-current",
         undefined,
-        resolveMessageMedia,
+        resolveMessagePresentation,
         true,
       );
       await vi.waitFor(() => {
@@ -694,7 +766,28 @@ describe("Spatial semantic surface interaction", () => {
       expect(card?.getAttribute("aria-label")).toContain(
         "Includes image: assistant-image.jpg",
       );
-      expect(resolveMessageMedia).toHaveBeenCalledWith(
+      expect(rendererTransitionState.projections.at(-1)?.primary)
+        .toContainEqual(expect.objectContaining({
+          id: "message-current",
+          media: [{
+            identity: "version-current-image",
+            displayName: "assistant-image.jpg",
+            url: "blob:spatial-current-image",
+          }],
+          files: [
+            {
+              identity: "version-current-image",
+              displayName: "assistant-image.jpg",
+              mediaType: "image/jpeg",
+            },
+            {
+              identity: "version-current-readme",
+              displayName: "README.TXT",
+              mediaType: "text/plain",
+            },
+          ],
+        }));
+      expect(resolveMessagePresentation).toHaveBeenCalledWith(
         expect.objectContaining({
           target: {
             sessionId: "session-current",
@@ -704,7 +797,7 @@ describe("Spatial semantic surface interaction", () => {
           sourceRevision: 1,
         }),
       );
-      expect(resolveMessageMedia.mock.calls[0]?.[0]).not.toHaveProperty(
+      expect(resolveMessagePresentation.mock.calls[0]?.[0]).not.toHaveProperty(
         "sourceWatermark",
       );
     } finally {
@@ -729,28 +822,110 @@ describe("Spatial semantic surface interaction", () => {
     );
     const createObjectUrl = vi.spyOn(URL, "createObjectURL");
     const content = new Blob(["png"], { type: "image/png" });
-    const resolveMessageMedia = vi.fn(async () =>
-      [1, 2, 3].map((position) => ({
+    const resolveMessagePresentation = vi.fn(async () => ({
+      files: [1, 2, 3].map((position) => ({
+        versionId: `version-image-${position}`,
+        displayName: `image-${position}.png`,
+        mediaType: "image/png",
+      })),
+      media: [1, 2, 3].map((position) => ({
         versionId: `version-image-${position}`,
         displayName: `image-${position}.png`,
         mediaType: "image/png",
         contentSizeBytes: content.size,
         content,
       })),
-    );
+    }));
     const { container } = await mountNeighborhoodSurface(
       validNeighborhood(),
       "brane-current",
       undefined,
-      resolveMessageMedia,
+      resolveMessagePresentation,
     );
 
-    await vi.waitFor(() => expect(resolveMessageMedia).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(resolveMessagePresentation).toHaveBeenCalledOnce()
+    );
     await flushMicrotasks();
     expect(
       container.querySelector(".spatial-reader-semantic-card__thumbnail"),
     ).toBeNull();
     expect(createObjectUrl).not.toHaveBeenCalled();
+  });
+
+  test.each(malformedPresentationFiles)(
+    "rejects a message presentation with %s",
+    async (_label, files) => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => mediaQuery(query, true)),
+      );
+      const createObjectUrl = vi.spyOn(URL, "createObjectURL");
+      const resolveMessagePresentation = vi.fn(async () => ({
+        files,
+        media: [],
+      }) as unknown as SpatialSemanticMessagePresentation);
+
+      await mountNeighborhoodSurface(
+        validNeighborhood(),
+        "brane-current",
+        undefined,
+        resolveMessagePresentation,
+      );
+
+      await vi.waitFor(() =>
+        expect(resolveMessagePresentation).toHaveBeenCalledOnce()
+      );
+      await flushMicrotasks();
+      const related = rendererTransitionState.projections.at(-1)?.satellites
+        ?.find((item) => item.id === "brane-related");
+      expect(related?.files ?? []).toEqual([]);
+      expect(createObjectUrl).not.toHaveBeenCalled();
+    },
+  );
+
+  test("retains only sanitized file descriptor fields from a valid presentation", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => null,
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const resolveMessagePresentation = vi.fn(async () => ({
+      files: [{
+        ...validPresentationFile,
+        artifactId: "private-artifact-selector",
+        contentObjectId: "private-content-selector",
+        path: "/private/source/path",
+        content: new Blob(["private"]),
+      }],
+      media: [],
+    }) as unknown as SpatialSemanticMessagePresentation);
+
+    await mountNeighborhoodSurface(
+      validNeighborhood(),
+      "brane-current",
+      undefined,
+      resolveMessagePresentation,
+    );
+
+    await vi.waitFor(() => {
+      const related = rendererTransitionState.projections.at(-1)?.satellites
+        ?.find((item) => item.id === "brane-related");
+      expect(related?.files).toEqual([{
+        identity: validPresentationFile.versionId,
+        displayName: validPresentationFile.displayName,
+        mediaType: validPresentationFile.mediaType,
+      }]);
+      expect(related?.files?.[0]).not.toHaveProperty("artifactId");
+      expect(related?.files?.[0]).not.toHaveProperty("contentObjectId");
+      expect(related?.files?.[0]).not.toHaveProperty("path");
+      expect(related?.files?.[0]).not.toHaveProperty("content");
+    });
   });
 
   test("keeps higher-priority thumbnails when a lower-priority target reaches the live bound", async () => {
@@ -779,9 +954,9 @@ describe("Spatial semantic surface interaction", () => {
       configurable: true,
       value: vi.fn(async () => {}),
     });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
       (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
     );
@@ -806,29 +981,35 @@ describe("Spatial semantic surface interaction", () => {
         })),
       };
       const content = new Blob(["png"], { type: "image/png" });
-      const resolveMessageMedia = vi.fn(
+      const resolveMessagePresentation = vi.fn(
         async (
           query: Parameters<
-            AgenticSpatialSurfaceV2["resolveMessageMedia"]
+            AgenticSpatialSurfaceV3["resolveMessagePresentation"]
           >[0],
-        ) =>
-          [1, 2].map((position) => ({
+        ) => ({
+          files: [1, 2].map((position) => ({
+            versionId: `${query.target.messageBraneId}-version-${position}`,
+            displayName: `image-${position}.png`,
+            mediaType: "image/png",
+          })),
+          media: query.maxItems === 0 ? [] : [1, 2].map((position) => ({
             versionId: `${query.target.messageBraneId}-version-${position}`,
             displayName: `image-${position}.png`,
             mediaType: "image/png",
             contentSizeBytes: content.size,
             content,
           })),
+        }),
       );
       const { container } = await mountNeighborhoodSurface(
         neighborhood,
         "brane-current",
         undefined,
-        resolveMessageMedia,
+        resolveMessagePresentation,
       );
 
       await vi.waitFor(() =>
-        expect(resolveMessageMedia).toHaveBeenCalledTimes(12),
+        expect(resolveMessagePresentation).toHaveBeenCalledTimes(13),
       );
       await flushMicrotasks();
       expect(
@@ -872,7 +1053,10 @@ describe("Spatial semantic surface interaction", () => {
       validNeighborhood(),
       "brane-current",
       undefined,
-      async () => [media],
+      async () => ({
+        files: [spatialFileDescriptor(media)],
+        media: [media],
+      }),
     );
 
     await vi.waitFor(() =>
@@ -901,7 +1085,10 @@ describe("Spatial semantic surface interaction", () => {
       validNeighborhood(),
       "brane-current",
       undefined,
-      async () => [media],
+      async () => ({
+        files: [spatialFileDescriptor(media)],
+        media: [media],
+      }),
     );
 
     await vi.waitFor(() =>
@@ -942,7 +1129,10 @@ describe("Spatial semantic surface interaction", () => {
         validNeighborhood(),
         "brane-current",
         undefined,
-        async () => [sizedRasterMedia("timeout-version")],
+        async () => {
+          const media = sizedRasterMedia("timeout-version");
+          return { files: [spatialFileDescriptor(media)], media: [media] };
+        },
       );
       await flushMicrotasks();
       expect(createObjectUrl).toHaveBeenCalledOnce();
@@ -990,7 +1180,11 @@ describe("Spatial semantic surface interaction", () => {
         undefined,
         async (query) => {
           requestSignal = query.signal;
-          return [sizedRasterMedia("abort-version")];
+          const media = sizedRasterMedia("abort-version");
+          return {
+            files: [spatialFileDescriptor(media)],
+            media: [media],
+          };
         },
       );
       await flushMicrotasks();
@@ -1028,30 +1222,41 @@ describe("Spatial semantic surface interaction", () => {
       { length: 7 },
       (_, index) => `bounded-${index + 1}`,
     );
-    const resolveMessageMedia = vi.fn(
+    const resolveMessagePresentation = vi.fn(
       async (
-        query: Parameters<AgenticSpatialSurfaceV2["resolveMessageMedia"]>[0],
-      ) => [
-        sizedRasterMedia(
+        query: Parameters<
+          AgenticSpatialSurfaceV3["resolveMessagePresentation"]
+        >[0],
+      ) => {
+        const media = sizedRasterMedia(
           `version-${query.target.messageBraneId}`,
           8 * 1024 * 1024,
-        ),
-      ],
+        );
+        return {
+          files: [spatialFileDescriptor(media)],
+          media: query.maxItems === 0 ? [] : [media],
+        };
+      },
     );
     const mounted = await mountNeighborhoodSurface(
       neighborhoodWithRelatedTargets(initialTargets),
       "brane-current",
       undefined,
-      resolveMessageMedia,
+      resolveMessagePresentation,
     );
 
     await vi.waitFor(() =>
-      expect(resolveMessageMedia).toHaveBeenCalledTimes(6),
+      expect(resolveMessagePresentation).toHaveBeenCalledTimes(7),
     );
     await flushMicrotasks();
-    expect(resolveMessageMedia).toHaveBeenCalledTimes(6);
-    expect(resolveMessageMedia.mock.calls[5]?.[0].maxContentBytes).toBe(
+    expect(resolveMessagePresentation).toHaveBeenCalledTimes(7);
+    expect(
+      resolveMessagePresentation.mock.calls[5]?.[0].maxContentBytes,
+    ).toBe(
       8 * 1024 * 1024,
+    );
+    expect(resolveMessagePresentation.mock.calls[6]?.[0]).toEqual(
+      expect.objectContaining({ maxContentBytes: 0, maxItems: 0 }),
     );
     const admittedThumbnailUrls = raster.createdUrls.filter((url) =>
       url.includes("-thumbnail-"),
@@ -1068,9 +1273,11 @@ describe("Spatial semantic surface interaction", () => {
     );
 
     await vi.waitFor(() =>
-      expect(resolveMessageMedia).toHaveBeenCalledTimes(7),
+      expect(resolveMessagePresentation).toHaveBeenCalledTimes(8),
     );
-    expect(resolveMessageMedia.mock.calls[6]?.[0].target.messageBraneId).toBe(
+    expect(
+      resolveMessagePresentation.mock.calls[7]?.[0].target.messageBraneId,
+    ).toBe(
       "brane-new-priority",
     );
     expect(
@@ -1090,14 +1297,15 @@ describe("Spatial semantic surface interaction", () => {
       { width: 64, height: 64 },
       { width: 64, height: 64 },
     );
-    const resolveMessageMedia = vi.fn(async () => [
-      sizedRasterMedia("lifecycle-version"),
-    ]);
+    const resolveMessagePresentation = vi.fn(async () => {
+      const media = sizedRasterMedia("lifecycle-version");
+      return { files: [spatialFileDescriptor(media)], media: [media] };
+    });
     const mounted = await mountNeighborhoodSurface(
       validNeighborhood(),
       "brane-current",
       undefined,
-      resolveMessageMedia,
+      resolveMessagePresentation,
     );
     await vi.waitFor(() =>
       expect(
@@ -1495,7 +1703,7 @@ describe("Spatial semantic surface interaction", () => {
         wholeConversationNeighborhoodWithOldSource(),
         "brane-recent-acknowledgement",
         undefined,
-        async () => [],
+        async () => ({ files: [], media: [] }),
         false,
         true,
         false,
@@ -1852,7 +2060,7 @@ describe("Spatial semantic surface interaction", () => {
       expect.objectContaining({
         id: "brane-related",
         sourceId: "conversation:session-related",
-        sourceTitle: "Conversation session-…",
+        sourceTitle: "Related answer",
         sourceKind: "conversation",
       }),
     );
@@ -2143,14 +2351,14 @@ describe("Spatial semantic surface interaction", () => {
   );
 
   test("does not render semantic targets attributed to another provider plugin", async () => {
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV3>;
           return { dispose() {} };
         },
       },
@@ -2163,8 +2371,8 @@ describe("Spatial semantic surface interaction", () => {
     const composerRoot = document.createElement("form");
     document.body.append(readerRoot, composerRoot);
     const navigateToTarget = vi.fn(async () => true);
-    const surface: AgenticSpatialSurfaceV2 = {
-      apiVersion: 2,
+    const surface: AgenticSpatialSurfaceV3 = {
+      apiVersion: 3,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -2195,7 +2403,7 @@ describe("Spatial semantic surface interaction", () => {
         edges: [],
       }),
       getSemanticNeighborhoodFreshness: () => "current",
-      resolveMessageMedia: async () => [],
+      resolveMessagePresentation: async () => ({ files: [], media: [] }),
       navigateToTarget,
       subscribe: () => ({ dispose() {} }),
     };
@@ -2325,7 +2533,7 @@ describe("Spatial semantic surface interaction", () => {
     );
     const projectedElement = document.createElement("article");
     let includePrimary = true;
-    const getItems: AgenticSpatialSurfaceV2["getItems"] = () =>
+    const getItems: AgenticSpatialSurfaceV3["getItems"] = () =>
       includePrimary
         ? [{
             id: "message-current",
@@ -2341,7 +2549,7 @@ describe("Spatial semantic surface interaction", () => {
       focusOnlyNeighborhood(),
       "brane-current",
       undefined,
-      async () => [],
+      async () => ({ files: [], media: [] }),
       false,
       true,
       false,
@@ -2742,14 +2950,14 @@ async function mountNeighborhoodSurface(
     composerRoot: HTMLFormElement;
     message: HTMLElement;
   }) => void,
-  resolveMessageMedia: AgenticSpatialSurfaceV2["resolveMessageMedia"] =
-    async () => [],
+  resolveMessagePresentation: AgenticSpatialSurfaceV3["resolveMessagePresentation"] =
+    async () => ({ files: [], media: [] }),
   includeCurrentTarget = false,
   includePrimaryItem = true,
   failItemProjection = false,
   failNeighborhoodProjection = false,
-  loadMoreSemanticNeighborhood?: AgenticSpatialSurfaceV2["loadMoreSemanticNeighborhood"],
-  getItemsOverride?: AgenticSpatialSurfaceV2["getItems"],
+  loadMoreSemanticNeighborhood?: AgenticSpatialSurfaceV3["loadMoreSemanticNeighborhood"],
+  getItemsOverride?: AgenticSpatialSurfaceV3["getItems"],
 ): Promise<{
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
@@ -2760,14 +2968,14 @@ async function mountNeighborhoodSurface(
   setNeighborhood(value: SpatialSemanticNeighborhood): void;
   disposeSpatial(): Promise<void>;
 }> {
-  let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
+  let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
   const module = createSpatialModule();
   const runtime = await module.activate({
     moduleId: "ai.branespace.shell.spatial",
     abortSignal: new AbortController().signal,
     extensions: {
       contribute(candidate) {
-        contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
+        contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV3>;
         return { dispose() {} };
       },
     },
@@ -2786,8 +2994,8 @@ async function mountNeighborhoodSurface(
   let freshness: SpatialSemanticNeighborhoodFreshness =
     neighborhood === null ? "unavailable" : "current";
   let notifyChange: (() => void) | undefined;
-  const surface: AgenticSpatialSurfaceV2 = {
-    apiVersion: 2,
+  const surface: AgenticSpatialSurfaceV3 = {
+    apiVersion: 3,
     viewId: "view-current",
     readerRoot,
     composerRoot,
@@ -2834,7 +3042,7 @@ async function mountNeighborhoodSurface(
     ...(loadMoreSemanticNeighborhood === undefined
       ? {}
       : { loadMoreSemanticNeighborhood }),
-    resolveMessageMedia,
+    resolveMessagePresentation,
     navigateToTarget,
     subscribe(listener) {
       notifyChange = listener;
@@ -2891,6 +3099,39 @@ function sizedRasterMedia(
     mediaType: content.type,
     contentSizeBytes,
     content,
+  };
+}
+
+function spatialFileDescriptor(media: SpatialSemanticMedia): {
+  readonly versionId: string;
+  readonly displayName: string;
+  readonly mediaType: string;
+} {
+  return {
+    versionId: media.versionId,
+    displayName: media.displayName,
+    mediaType: media.mediaType,
+  };
+}
+
+function fakeCanvasContext(): Partial<CanvasRenderingContext2D> {
+  return {
+    beginPath: vi.fn(),
+    clip: vi.fn(),
+    clearRect: vi.fn(),
+    closePath: vi.fn(),
+    drawImage: vi.fn(),
+    fill: vi.fn(),
+    fillText: vi.fn(),
+    lineTo: vi.fn(),
+    measureText: vi.fn((value: string) =>
+      ({ width: value.length * 12 }) as TextMetrics
+    ),
+    moveTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    restore: vi.fn(),
+    save: vi.fn(),
+    stroke: vi.fn(),
   };
 }
 

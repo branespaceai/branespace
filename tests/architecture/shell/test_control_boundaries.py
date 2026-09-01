@@ -81,7 +81,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         target_files = shell_web_files_containing(
             sources,
-            "ai.branespace.agentic.spatial-surface.v1",
+            "ai.branespace.agentic.spatial-surface.v3",
         )
 
         self.assertEqual(

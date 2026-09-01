@@ -449,7 +449,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_declared_amendment_targets(adr), {"088", "133", "134"})
         self.assertNotIn("Normative companion:", status)
-        self.assertLessEqual(len(adr.splitlines()), 370)
+        self.assertLessEqual(len(adr.splitlines()), 400)
         for required in (
             "ai.branespace.core.spatial_semantics",
             "ai.branespace.spatial.local_lexical",
@@ -483,6 +483,9 @@ class ProjectMetadataTests(unittest.TestCase):
             "no other spatial provider or generic runtime operation inherits eligibility",
             "an `assistant` node may select only that generated message's ordered output artifacts",
             "a cross-session `user` node receives no thumbnail",
+            "at most six content-free artifact descriptors",
+            "contains no bytes, artifact id, content-object id",
+            "deduplicate by immutable version identity",
             "complete session projection proves that immutable version's first turn appearance",
             "image-only candidate discovery are not eligible",
             "provider response, ranking input, validated semantic projection, and public node schema "

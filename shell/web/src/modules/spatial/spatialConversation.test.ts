@@ -233,8 +233,8 @@ describe("critical spatial settling", () => {
       );
       for (const item of items) {
         Object.defineProperties(item.cardElement, {
-          offsetWidth: { configurable: true, value: 156 },
-          offsetHeight: { configurable: true, value: 96 },
+          offsetWidth: { configurable: true, value: 220 },
+          offsetHeight: { configurable: true, value: 192 },
         });
       }
       const sourceItems = items.map((item) => ({
@@ -243,8 +243,8 @@ describe("critical spatial settling", () => {
       }));
       conversation.sync(sourceItems, []);
       const sourceFootprint = conversation.measureSpatialPixelFootprint(
-        156,
-        96,
+        220,
+        192,
         0.9,
       );
       const objects = sourceItems.map((item, index) => ({
@@ -307,8 +307,8 @@ describe("critical spatial settling", () => {
         )!;
         const bounds = projectedCardBounds(
           object,
-          156,
-          96,
+          220,
+          192,
           camera,
           viewport,
         );
@@ -665,8 +665,8 @@ describe("critical spatial settling", () => {
         };
       });
       const sourceFootprint = conversation.measureSpatialPixelFootprint(
-        156,
-        96,
+        220,
+        192,
         0.9,
       );
       const plan = buildSpatialClusterLayout([

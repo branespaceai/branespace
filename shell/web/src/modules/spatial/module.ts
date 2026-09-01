@@ -7,6 +7,7 @@ import type {
 import { setUiTooltip } from "../../host/tooltipOverlay";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
+  MAX_SPATIAL_MESSAGE_FILE_ITEMS,
   MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
@@ -18,8 +19,10 @@ import {
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
-  type AgenticSpatialSurfaceV2,
+  type AgenticSpatialSurfaceV3,
+  type SpatialSemanticFilePreview,
   type SpatialSemanticMedia,
+  type SpatialSemanticMessagePresentation,
   type SpatialSemanticItem,
   type SpatialSemanticNavigationTarget,
   type SpatialSemanticNeighborhood,
@@ -36,6 +39,8 @@ import "./domain-records.css";
 import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 import {
   mountThreeSpatialRenderer,
+  type SpatialRendererFile,
+  type SpatialRendererMedia,
   type SpatialRendererInteraction,
   type SpatialRendererPrimary,
   type SpatialRendererProjection,
@@ -58,6 +63,8 @@ import { compareOpaqueSpatialIds } from "./spatialIdentityOrder";
 
 const MAX_SPATIAL_ITEMS = 64;
 const MAX_IDENTITY_LENGTH = 255;
+const MAX_FILE_DISPLAY_NAME_LENGTH = 255;
+const MAX_MEDIA_TYPE_LENGTH = 127;
 const MAX_TITLE_LENGTH = 160;
 const MAX_NEIGHBOR_TITLE_LENGTH = 256;
 const MAX_SUMMARY_LENGTH = 280;
@@ -132,7 +139,7 @@ export function createSpatialModule(
   return {
     apiVersion: 1,
     activate(context): FrontendModuleRuntime {
-      context.extensions.contribute<AgenticSpatialSurfaceV2>({
+      context.extensions.contribute<AgenticSpatialSurfaceV3>({
         id: "ai.branespace.shell.spatial.agentic-surface",
         target: AGENTIC_SPATIAL_EXTENSION_TARGET,
         priority: 100,
@@ -241,6 +248,10 @@ class SpatialFallbackController implements Disposable {
   readonly #satelliteById = new Map<string, SpatialSemanticNeighborhoodNode>();
   readonly #domainRecordTargetById = new Map<string, DomainRecordSpatialTarget>();
   readonly #mediaDesiredByKey = new Map<string, SpatialMediaTarget>();
+  readonly #filesByKey = new Map<
+    string,
+    readonly SpatialSemanticFilePreview[]
+  >();
   readonly #mediaByKey = new Map<string, readonly SpatialMediaPreview[]>();
   readonly #mediaAdmissionByKey = new Map<
     string,
@@ -294,8 +305,8 @@ class SpatialFallbackController implements Disposable {
 
   constructor(
     readonly container: HTMLElement,
-    readonly surface: AgenticSpatialSurfaceV2,
-    readonly context: ExtensionMountContext<AgenticSpatialSurfaceV2>,
+    readonly surface: AgenticSpatialSurfaceV3,
+    readonly context: ExtensionMountContext<AgenticSpatialSurfaceV3>,
     readonly options: SpatialModuleOptions,
   ) {
     this.#reducedMotion = typeof window === "undefined"
@@ -754,10 +765,7 @@ class SpatialFallbackController implements Disposable {
     );
     let remainingItems = MAX_SPATIAL_MEDIA_ITEMS - admittedItemCount;
     let remainingBytes = MAX_SPATIAL_MEDIA_BYTES - admittedBytes;
-    if (
-      remainingItems <= 0 ||
-      remainingBytes <= 0
-    ) {
+    if (remainingItems <= 0 || remainingBytes <= 0) {
       const desiredPriority = [...this.#mediaDesiredByKey.keys()];
       const nextPriority = desiredPriority.indexOf(nextQueuedKey);
       const evictedKey = [...desiredPriority].reverse().find(
@@ -771,36 +779,32 @@ class SpatialFallbackController implements Disposable {
         },
       );
       if (evictedKey === undefined) {
-        // The queued target ranks below every admitted target. Mark this exact
-        // projection resolved-without-media rather than evicting a higher
-        // priority thumbnail or repeatedly requeueing the same target.
-        this.#mediaQueue.shift();
-        this.#mediaQueuedKeys.delete(nextQueuedKey);
-        this.#mediaResolvedKeys.add(nextQueuedKey);
-        this.pumpMessageMedia();
-        return;
+        // The queued target ranks below every admitted thumbnail. Still read
+        // its bounded content-free descriptors; a full media budget must not
+        // hide ordinary file metadata from a source card.
+        remainingItems = 0;
+        remainingBytes = 0;
+      } else {
+        const evicted = this.#mediaAdmissionByKey.get(evictedKey)!;
+        // Preserve the evicted target's resolved descriptor projection while
+        // freeing only its lower-priority thumbnail custody.
+        this.releaseMessageMediaContent(evictedKey);
+        admittedItemCount -= evicted.items;
+        admittedBytes -= evicted.bytes;
+        remainingItems = MAX_SPATIAL_MEDIA_ITEMS - admittedItemCount;
+        remainingBytes = MAX_SPATIAL_MEDIA_BYTES - admittedBytes;
+        this.rebuildCards();
+        this.syncRendererProjection();
+        this.scheduleLayout();
       }
-      const evicted = this.#mediaAdmissionByKey.get(evictedKey)!;
-      // Preserve the evicted target's resolved marker so it cannot immediately
-      // queue itself again and starve the higher-priority target.
-      this.releaseMessageMedia(evictedKey);
-      admittedItemCount -= evicted.items;
-      admittedBytes -= evicted.bytes;
-      remainingItems = MAX_SPATIAL_MEDIA_ITEMS - admittedItemCount;
-      remainingBytes = MAX_SPATIAL_MEDIA_BYTES - admittedBytes;
-      this.rebuildCards();
-      this.syncRendererProjection();
-      this.scheduleLayout();
     }
-    if (remainingItems <= 0 || remainingBytes <= 0) return;
-    const requestItemLimit = Math.min(
-      remainingItems,
-      MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
-    );
-    const requestByteLimit = Math.min(
-      remainingBytes,
-      MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
-    );
+    const mediaCapacityAvailable = remainingItems > 0 && remainingBytes > 0;
+    const requestItemLimit = mediaCapacityAvailable
+      ? Math.min(remainingItems, MAX_SPATIAL_MESSAGE_MEDIA_ITEMS)
+      : 0;
+    const requestByteLimit = mediaCapacityAvailable
+      ? Math.min(remainingBytes, MAX_SPATIAL_MESSAGE_MEDIA_BYTES)
+      : 0;
 
     let key: string | undefined;
     let mediaTarget: SpatialMediaTarget | undefined;
@@ -819,7 +823,7 @@ class SpatialFallbackController implements Disposable {
 
     const controller = new AbortController();
     this.#mediaRequest = { key, controller };
-    void this.surface.resolveMessageMedia({
+    void this.surface.resolveMessagePresentation({
       target: mediaTarget.target,
       ...(mediaTarget.sourceRevision === undefined
         ? {}
@@ -830,7 +834,7 @@ class SpatialFallbackController implements Disposable {
       maxContentBytes: requestByteLimit,
       maxItems: requestItemLimit,
       signal: controller.signal,
-    }).then(async (media) => {
+    }).then(async (presentation) => {
       const current = this.#mediaDesiredByKey.get(key);
       if (
         this.#disposed ||
@@ -840,19 +844,25 @@ class SpatialFallbackController implements Disposable {
       ) {
         return;
       }
-      const exact = validateResolvedSpatialMedia(
-        media,
+      const exact = validateResolvedSpatialMessagePresentation(
+        presentation,
         requestItemLimit,
         requestByteLimit,
       );
       this.releaseMessageMedia(key);
+      this.#filesByKey.set(key, exact.files);
       this.#mediaAdmissionByKey.set(key, {
-        items: exact.length,
-        bytes: exact.reduce((total, item) => total + item.contentSizeBytes, 0),
+        items: exact.media.length,
+        bytes: exact.media.reduce(
+          (total, item) => total + item.contentSizeBytes,
+          0,
+        ),
       });
       const previews = (
         await Promise.all(
-          exact.map((item) => createSpatialMediaPreview(item, controller.signal)),
+          exact.media.map((item) =>
+            createSpatialMediaPreview(item, controller.signal)
+          ),
         )
       ).filter((item): item is SpatialMediaPreview => item !== undefined);
       if (
@@ -873,6 +883,7 @@ class SpatialFallbackController implements Disposable {
       if (!controller.signal.aborted && this.#mediaDesiredByKey.has(key)) {
         // One bounded attempt per exact live projection. A failed thumbnail is
         // a presentation fallback, never a reason to retry content reads.
+        if (!this.#filesByKey.has(key)) this.#filesByKey.set(key, []);
         if (!this.#mediaByKey.has(key)) this.#mediaByKey.set(key, []);
         this.#mediaResolvedKeys.add(key);
       } else {
@@ -887,6 +898,18 @@ class SpatialFallbackController implements Disposable {
   private mediaForItem(item: SpatialSemanticItem): readonly SpatialMediaPreview[] {
     if (item.target === undefined) return [];
     return this.#mediaByKey.get(
+      spatialMediaTargetKey({
+        target: item.target,
+        sourceRevision: item.sourceRevision,
+      }),
+    ) ?? [];
+  }
+
+  private filesForItem(
+    item: SpatialSemanticItem,
+  ): readonly SpatialSemanticFilePreview[] {
+    if (item.target === undefined) return [];
+    return this.#filesByKey.get(
       spatialMediaTargetKey({
         target: item.target,
         sourceRevision: item.sourceRevision,
@@ -915,7 +938,33 @@ class SpatialFallbackController implements Disposable {
     ) ?? [];
   }
 
+  private filesForSatellite(
+    node: SpatialSemanticNeighborhoodNode,
+  ): readonly SpatialSemanticFilePreview[] {
+    if (
+      this.#neighborhood === null ||
+      this.#neighborhoodFreshness !== "current"
+    ) {
+      return [];
+    }
+    return this.#filesByKey.get(
+      spatialMediaTargetKey({
+        target: {
+          sessionId: node.sessionId,
+          turnId: node.turnId,
+          messageBraneId: node.braneId,
+        },
+        sourceWatermark: this.#neighborhood.sourceWatermark,
+      }),
+    ) ?? [];
+  }
+
   private releaseMessageMedia(key: string): void {
+    this.#filesByKey.delete(key);
+    this.releaseMessageMediaContent(key);
+  }
+
+  private releaseMessageMediaContent(key: string): void {
     const previews = this.#mediaByKey.get(key);
     this.#mediaAdmissionByKey.delete(key);
     if (previews === undefined) return;
@@ -925,6 +974,7 @@ class SpatialFallbackController implements Disposable {
 
   private releaseAllMessageMedia(): void {
     for (const key of new Set([
+      ...this.#filesByKey.keys(),
       ...this.#mediaByKey.keys(),
       ...this.#mediaAdmissionByKey.keys(),
     ])) {
@@ -1548,7 +1598,8 @@ class SpatialFallbackController implements Disposable {
       this.#neighborhood?.focusSessionId ??
       this.#domainRecordNeighborhood?.focusSessionId ??
       `view:${this.surface.viewId}`;
-    const currentSourceTitle = "Current conversation";
+    const currentSourceTitle = semanticFocus?.sourceTitle ??
+      "Current conversation";
     for (const item of this.#items) {
       const card = this.#cardById.get(item.id);
       if (card === undefined) {
@@ -1564,6 +1615,8 @@ class SpatialFallbackController implements Disposable {
         sourceId: `conversation:${item.target?.sessionId ?? currentSessionId}`,
         sourceTitle: currentSourceTitle,
         sourceKind: "conversation",
+        media: spatialRendererMedia(this.mediaForItem(item)),
+        files: spatialRendererFiles(this.filesForItem(item)),
         element: item.element,
         cardElement: card,
       });
@@ -1587,9 +1640,10 @@ class SpatialFallbackController implements Disposable {
             accent: accentForRole(node.role),
             sessionId: node.sessionId,
             sourceId: `conversation:${node.sessionId}`,
-            sourceTitle:
-              `Conversation ${compactSemanticIdentity(node.sessionId)}`,
+            sourceTitle: node.title,
             sourceKind: "conversation" as const,
+            media: spatialRendererMedia(this.mediaForSatellite(node)),
+            files: spatialRendererFiles(this.filesForSatellite(node)),
             readerElement: this.#readerSemanticCardById.get(node.braneId),
           })));
     }
@@ -2946,28 +3000,28 @@ class SpatialFallbackController implements Disposable {
   }
 }
 
-function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV2 {
+function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV3 {
   if (
     value === null ||
     typeof value !== "object" ||
-    (value as Partial<AgenticSpatialSurfaceV2>).apiVersion !== 2 ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>).viewId !== "string" ||
-    !((value as Partial<AgenticSpatialSurfaceV2>).readerRoot instanceof HTMLElement) ||
-    !((value as Partial<AgenticSpatialSurfaceV2>).composerRoot instanceof HTMLElement) ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>).getItems !== "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>).getSemanticNeighborhood !==
+    (value as Partial<AgenticSpatialSurfaceV3>).apiVersion !== 3 ||
+    typeof (value as Partial<AgenticSpatialSurfaceV3>).viewId !== "string" ||
+    !((value as Partial<AgenticSpatialSurfaceV3>).readerRoot instanceof HTMLElement) ||
+    !((value as Partial<AgenticSpatialSurfaceV3>).composerRoot instanceof HTMLElement) ||
+    typeof (value as Partial<AgenticSpatialSurfaceV3>).getItems !== "function" ||
+    typeof (value as Partial<AgenticSpatialSurfaceV3>).getSemanticNeighborhood !==
       "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>)
+    typeof (value as Partial<AgenticSpatialSurfaceV3>)
       .getSemanticNeighborhoodFreshness !== "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>).resolveMessageMedia !==
+    typeof (value as Partial<AgenticSpatialSurfaceV3>)
+      .resolveMessagePresentation !== "function" ||
+    typeof (value as Partial<AgenticSpatialSurfaceV3>).navigateToTarget !==
       "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>).navigateToTarget !==
-      "function" ||
-    typeof (value as Partial<AgenticSpatialSurfaceV2>).subscribe !== "function"
+    typeof (value as Partial<AgenticSpatialSurfaceV3>).subscribe !== "function"
   ) {
     throw new TypeError("Agentic spatial surface contract is invalid.");
   }
-  return value as AgenticSpatialSurfaceV2;
+  return value as AgenticSpatialSurfaceV3;
 }
 
 function spatialMediaTargetKey(value: SpatialMediaTarget): string {
@@ -3016,6 +3070,51 @@ function validateResolvedSpatialMedia(
     versionIds.add(item.versionId);
   }
   return value;
+}
+
+function validateResolvedSpatialMessagePresentation(
+  value: SpatialSemanticMessagePresentation,
+  maximumMediaItems: number,
+  maximumBytes: number,
+): SpatialSemanticMessagePresentation {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    !Array.isArray(value.files) ||
+    !validSpatialFilePreviews(value.files)
+  ) {
+    throw new TypeError("Spatial message presentation is invalid.");
+  }
+  const media = validateResolvedSpatialMedia(
+    value.media,
+    maximumMediaItems,
+    maximumBytes,
+  ).map((item) => ({
+    versionId: item.versionId,
+    displayName: item.displayName,
+    mediaType: item.mediaType,
+    contentSizeBytes: item.contentSizeBytes,
+    content: item.content,
+  }));
+  const files = value.files.map((file) => ({
+    versionId: file.versionId,
+    displayName: file.displayName,
+    mediaType: file.mediaType,
+  }));
+  const filesByVersionId = new Map(
+    files.map((file) => [file.versionId, file]),
+  );
+  for (const item of media) {
+    const file = filesByVersionId.get(item.versionId);
+    if (
+      file === undefined ||
+      file.displayName !== item.displayName ||
+      file.mediaType !== item.mediaType
+    ) {
+      throw new TypeError("Spatial message media descriptor is invalid.");
+    }
+  }
+  return { files, media };
 }
 
 function safeSpatialRasterMediaType(value: unknown): value is string {
@@ -3253,6 +3352,26 @@ function spatialSatelliteMedia(
       };
 }
 
+function spatialRendererMedia(
+  media: readonly SpatialMediaPreview[],
+): readonly SpatialRendererMedia[] {
+  return media.map((preview) => ({
+    identity: preview.versionId,
+    displayName: preview.displayName,
+    url: preview.url,
+  }));
+}
+
+function spatialRendererFiles(
+  files: readonly SpatialSemanticFilePreview[],
+): readonly SpatialRendererFile[] {
+  return files.map((file) => ({
+    identity: file.versionId,
+    displayName: file.displayName,
+    mediaType: file.mediaType,
+  }));
+}
+
 function revokeSpatialMediaUrl(url: string): void {
   try {
     URL.revokeObjectURL(url);
@@ -3412,6 +3531,34 @@ function validateItems(value: readonly SpatialSemanticItem[]): readonly SpatialS
     ids.add(item.id);
     return item;
   });
+}
+
+function validSpatialFilePreviews(
+  value: readonly SpatialSemanticFilePreview[] | undefined,
+): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  if (!Array.isArray(value) || value.length > MAX_SPATIAL_MESSAGE_FILE_ITEMS) {
+    return false;
+  }
+  const versionIds = new Set<string>();
+  for (const file of value) {
+    if (
+      file === null ||
+      typeof file !== "object" ||
+      !boundedString(file.versionId, 1, MAX_IDENTITY_LENGTH) ||
+      versionIds.has(file.versionId) ||
+      !boundedString(file.displayName, 1, MAX_FILE_DISPLAY_NAME_LENGTH) ||
+      file.displayName !== file.displayName.trim() ||
+      !boundedString(file.mediaType, 1, MAX_MEDIA_TYPE_LENGTH) ||
+      file.mediaType !== file.mediaType.trim()
+    ) {
+      return false;
+    }
+    versionIds.add(file.versionId);
+  }
+  return true;
 }
 
 function validSpatialNavigationTarget(

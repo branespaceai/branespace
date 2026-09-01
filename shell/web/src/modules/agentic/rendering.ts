@@ -980,13 +980,11 @@ function renderSessionMessage(
   const hasDurableAssistantContent = blocks.some(
     (block) => block.trim().length > 0,
   );
-  const hasDurableAssistantImage = turn.outputArtifacts.some((artifact) =>
-    supportsSafeRasterPreview(artifact.mediaType),
-  );
+  const hasDurableAssistantArtifact = turn.outputArtifacts.length > 0;
   const durableMessageId = isUser
     ? turn.submittedMessageId
     : turn.outputMessageId !== null &&
-        (hasDurableAssistantContent || hasDurableAssistantImage)
+        (hasDurableAssistantContent || hasDurableAssistantArtifact)
       ? turn.outputMessageId
       : undefined;
   if (durableMessageId !== undefined) {
@@ -1762,6 +1760,12 @@ function spatialMessageSummary(
     const names = images.map((artifact) => artifact.displayName).join(", ");
     return boundedSpatialText(
       `${verb} ${images.length === 1 ? "image" : `${images.length} images`}: ${names}`,
+    );
+  }
+  if (artifacts.length > 0) {
+    const names = artifacts.map((artifact) => artifact.displayName).join(", ");
+    return boundedSpatialText(
+      `${verb} ${artifacts.length === 1 ? "file" : `${artifacts.length} files`}: ${names}`,
     );
   }
   return boundedSpatialText(fallback);

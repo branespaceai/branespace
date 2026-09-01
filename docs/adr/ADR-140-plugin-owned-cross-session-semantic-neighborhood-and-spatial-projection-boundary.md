@@ -44,6 +44,16 @@ validated message node with bounded safe-raster thumbnails after an exact canoni
 re-read. Candidate selection, provider request and response, ranking, public
 semantic-node identity, and image-only semantic discovery remain unchanged.
 
+Amended in place on 2026-09-01. The same exact post-ranking, role-specific turn
+re-read may now release to the trusted Shell at most six content-free artifact
+descriptors per currently validated message: immutable artifact-version identity,
+display name, and media type only. Cross-session `user` attachments remain excluded
+because the turn projection cannot prove first appearance; exact `assistant` output
+artifacts remain eligible. A source card may aggregate and deduplicate at most six
+such descriptors from its eligible message nodes. No artifact bytes, private
+artifact or content-object selector, provider input or output, ranking rule, public
+semantic-node field, content authority, or durable fact changes.
+
 Amended by ADR-155 on 2026-08-31. The immutable v1 one-shot contract and bounded
 recent focus remain live, while additive v2 admits one query-scoped in-memory
 provider snapshot over every eligible completed focus message and one
@@ -244,11 +254,12 @@ session/message reads; it does not copy that message into the current session.
 The linear conversation remains the accessible primary view, and a keyboard
 and reduced-motion compatible list exposes the same neighbor identities.
 
-### Bounded Safe-Raster Thumbnail Enrichment
+### Bounded Message Artifact Presentation Enrichment
 
-Only after a semantic projection is `current` may the trusted Shell resolve media
-for one of its exact message nodes. It must re-read the exact canonical session,
-turn, and message through the existing authority-verified bounded turn operation.
+Only after a semantic projection is `current` may the trusted Shell resolve artifact
+presentation metadata or media for one of its exact message nodes. It must re-read
+the exact canonical session, turn, and message through the existing
+authority-verified bounded turn operation.
 The returned message identity and role must still match the node: a `user` node
 may select only that submitted message's ordered input attachments, and an
 `assistant` node may select only that generated message's ordered output artifacts.
@@ -256,11 +267,26 @@ Prior-turn context, inherited artifacts, ambient conversation files, filesystem
 scans, and image-only candidate discovery are not eligible.
 
 Because accepted turn projections retain inherited input selectors without a separate
-first-appearance marker, a cross-session `user` node receives no thumbnail.
+first-appearance marker, a cross-session `user` node receives no thumbnail and no
+artifact descriptor.
 A current-session `user` node is eligible only when the Shell's complete session
 projection proves that immutable version's first turn appearance. Cross-session
 `assistant` output remains eligible because the exact turn's output-artifact relation
 proves that message-specific origin.
+
+From that same successfully revalidated turn read, the Shell may retain at most six
+unique eligible artifact descriptors for the exact message. Identities whose raster
+content is separately admitted under the existing thumbnail budget are retained
+first, followed by remaining descriptors in canonical artifact order, so descriptor
+capacity cannot silently invalidate an otherwise admissible thumbnail. A descriptor
+contains only immutable artifact-version identity, display name, and media type. It
+contains no bytes, artifact id, content-object id, filesystem path, provider payload,
+bearer material, or private diagnostic. Descriptor identity does not grant
+content-read authority. For one data-source card, the Shell may aggregate eligible
+message descriptors, retain admitted raster previews first, deduplicate by immutable
+version identity, and retain only the first at most six. Generic file tiles remain
+disposable presentation; only the separately admitted safe-raster subset may proceed
+to an authorized content read and thumbnail decode.
 
 The provider request, provider response, ranking input, validated semantic
 projection, and public node schema remain text-and-identity only. The Shell
@@ -283,8 +309,8 @@ Every asynchronous read and decode is fenced by the exact Shell projection
 generation, its `source_watermark`, current freshness, and the node's exact
 session/turn/message tuple before work begins and again before presentation.
 Any mismatch suppresses the result. Invalidation removes media actions and
-revokes their browser object URLs before a stale text card may remain under
-the existing degraded-state rule. Stale cards are noninteractive.
+artifact descriptors and revokes media browser object URLs before a stale text card
+may remain under the existing degraded-state rule. Stale cards are noninteractive.
 
 Thumbnail bytes and decoded bitmaps are disposable local presentation state.
 Browser object URLs are ephemeral, never persisted or disclosed, and are
@@ -360,8 +386,9 @@ projection loss leave conversation truth unchanged.
 
 The cost is one inert contract steward, one separately versioned provider, one
 bounded content-bearing application operation, exact result validation, and a
-clear degraded state when the provider is unavailable. Optional thumbnails add
-bounded local artifact re-reads, bitmap budgeting, and browser-URL lifecycle,
-but no provider or canonical semantic schema. Generic semantic search,
+clear degraded state when the provider is unavailable. Optional file descriptors
+and thumbnails add bounded local artifact re-reads, descriptor aggregation, bitmap
+budgeting, and browser-URL lifecycle, but no provider or canonical semantic schema.
+Generic semantic search,
 arbitrary brane corpora, durable user-authored semantic links, background remote embedding,
 clustering, cross-device synchronization, and persisted spatial layouts remain separate decisions.

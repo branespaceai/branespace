@@ -44,7 +44,7 @@ import type {
 } from "../../composition/contracts";
 import type { DomainRecordOperations } from "../../contracts/domainRecords";
 import type {
-  AgenticSpatialSurfaceV2,
+  AgenticSpatialSurfaceV3,
   SpatialSemanticRecordOperations,
 } from "../../contracts/spatial";
 import { createSpatialModule } from "./module";
@@ -85,7 +85,7 @@ describe("generic record spatial projection", () => {
 
     const domainRecords = domainRecordOperations();
     const semanticRecords = semanticRecordOperations("message-brane-old");
-    let contribution: ExtensionContribution<AgenticSpatialSurfaceV2> | undefined;
+    let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule({
       domainRecords: () => domainRecords,
       semanticRecords: () => semanticRecords,
@@ -96,7 +96,7 @@ describe("generic record spatial projection", () => {
       abortSignal: new AbortController().signal,
       extensions: {
         contribute(candidate) {
-          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV2>;
+          contribution = candidate as ExtensionContribution<AgenticSpatialSurfaceV3>;
           return { dispose() {} };
         },
       },
@@ -120,8 +120,8 @@ describe("generic record spatial projection", () => {
     const loadMoreMessages = vi.fn(async () => {
       throw new Error("Message continuation expired.");
     });
-    const surface: AgenticSpatialSurfaceV2 = {
-      apiVersion: 2,
+    const surface: AgenticSpatialSurfaceV3 = {
+      apiVersion: 3,
       viewId: "view-1",
       readerRoot,
       composerRoot,
@@ -205,7 +205,7 @@ describe("generic record spatial projection", () => {
         turnId,
       }),
       loadMoreSemanticNeighborhood: loadMoreMessages,
-      resolveMessageMedia: async () => [],
+      resolveMessagePresentation: async () => ({ files: [], media: [] }),
       navigateToTarget: async () => false,
       subscribe: (listener) => {
         notifySpatialChange = listener;

@@ -29,13 +29,16 @@ import type {
 } from "../../contracts/onboarding";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
+  MAX_SPATIAL_MESSAGE_FILE_ITEMS,
   MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
-  type AgenticSpatialSurfaceV2,
+  type AgenticSpatialSurfaceV3,
+  type SpatialSemanticFilePreview,
   type SpatialSemanticMedia,
   type SpatialSemanticMediaQuery,
+  type SpatialSemanticMessagePresentation,
   type SpatialSemanticNavigationTarget,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodV2,
@@ -536,7 +539,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
     this.#tooltipBinding = bindUiTooltips(elements.root);
-    this.context.extensions.createOutlet<AgenticSpatialSurfaceV2>({
+    this.context.extensions.createOutlet<AgenticSpatialSurfaceV3>({
       target: AGENTIC_SPATIAL_EXTENSION_TARGET,
       instanceId: "agentic-spatial-surface",
       container: elements.spatialOutlet,
@@ -3819,9 +3822,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     );
   }
 
-  private async resolveMessageMedia(
+  private async resolveMessagePresentation(
     query: SpatialSemanticMediaQuery,
-  ): Promise<readonly SpatialSemanticMedia[]> {
+  ): Promise<SpatialSemanticMessagePresentation> {
     const byteBudget = boundedSpatialMediaByteBudget(query.maxContentBytes);
     const itemBudget = boundedSpatialMediaItemBudget(query.maxItems);
     validateSpatialMediaTarget(query.target);
@@ -3853,29 +3856,31 @@ class AgenticWorkspaceController implements FrontendViewController {
     let relatedProjection: SpatialSemanticNeighborhood | undefined;
     let relatedNode: SpatialSemanticNeighborhoodNode | undefined;
     if (currentTarget) {
-      if (query.sourceRevision === undefined) return [];
+      if (query.sourceRevision === undefined) {
+        return emptySpatialMessagePresentation();
+      }
       const projectedTurn = this.currentMediaTurn(target, query.sourceRevision);
-      if (projectedTurn === undefined) return [];
+      if (projectedTurn === undefined) return emptySpatialMessagePresentation();
       if (
         projectedTurn.submittedMessageId === target.messageBraneId &&
         !this.sessionProjectionProvesFirstAppearance(projectedTurn)
       ) {
-        return [];
+        return emptySpatialMessagePresentation();
       }
       const projectedArtifacts = messageArtifactsForTarget(
         projectedTurn,
         target,
         undefined,
       );
-      if (
-        projectedArtifacts === undefined ||
-        boundedSpatialMediaCandidates(
-          this.firstAppearanceArtifacts(projectedTurn, projectedArtifacts),
-          byteBudget,
-          itemBudget,
-        ).length === 0
-      ) {
-        return [];
+      if (projectedArtifacts === undefined) {
+        return emptySpatialMessagePresentation();
+      }
+      const firstAppearance = this.firstAppearanceArtifacts(
+        projectedTurn,
+        projectedArtifacts,
+      );
+      if (firstAppearance.length === 0) {
+        return emptySpatialMessagePresentation();
       }
       const readTurn = this.#operations?.getAgentSessionTurn;
       if (typeof readTurn !== "function") {
@@ -3895,21 +3900,21 @@ class AgenticWorkspaceController implements FrontendViewController {
         turn.revision !== query.sourceRevision ||
         !this.currentMediaEvidenceIsCurrent(target, query.sourceRevision)
       ) {
-        return [];
+        return emptySpatialMessagePresentation();
       }
     } else {
       const evidence = this.relatedMediaEvidence(
         target,
         query.sourceWatermark,
       );
-      if (evidence === undefined) return [];
+      if (evidence === undefined) return emptySpatialMessagePresentation();
       relatedProjection = evidence.projection;
       relatedNode = evidence.node;
       if (relatedNode.role === "user") {
         // Exact cross-session turn reads retain inherited context selectors
         // but do not prove which earlier message introduced them. Never
         // decorate a later related user message with uncertain-origin media.
-        return [];
+        return emptySpatialMessagePresentation();
       }
       const readTurn = this.#operations?.getAgentSessionTurn;
       if (typeof readTurn !== "function") {
@@ -3934,7 +3939,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         ) ||
         turn.state !== "completed"
       ) {
-        return [];
+        return emptySpatialMessagePresentation();
       }
     }
 
@@ -3943,11 +3948,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       turn.sessionId !== target.sessionId ||
       turn.turnId !== target.turnId
     ) {
-      return [];
+      return emptySpatialMessagePresentation();
     }
     const role = relatedNode?.role;
     let artifacts = messageArtifactsForTarget(turn, target, role);
-    if (artifacts === undefined) return [];
+    if (artifacts === undefined) return emptySpatialMessagePresentation();
     if (currentTarget) {
       artifacts = this.firstAppearanceArtifacts(turn, artifacts);
     }
@@ -3956,7 +3961,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       byteBudget,
       itemBudget,
     );
-    if (candidates.length === 0) return [];
+    const files = boundedSpatialFilePreviews(artifacts, candidates);
+    if (candidates.length === 0) return { files, media: [] };
 
     const media: SpatialSemanticMedia[] = [];
     for (const artifact of candidates) {
@@ -3972,7 +3978,7 @@ class AgenticWorkspaceController implements FrontendViewController {
             relatedNode,
           ))
       ) {
-        return [];
+        return emptySpatialMessagePresentation();
       }
       const content = await this.readExactSpatialMediaContent(
         target.sessionId,
@@ -3999,7 +4005,7 @@ class AgenticWorkspaceController implements FrontendViewController {
             relatedNode,
           ))
       ) {
-        return [];
+        return emptySpatialMessagePresentation();
       }
       media.push({
         versionId: artifact.versionId,
@@ -4009,7 +4015,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         content,
       });
     }
-    return media;
+    return { files, media };
   }
 
   private currentMediaTurn(
@@ -4162,9 +4168,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
   }
 
-  private spatialSurface(elements: WorkspaceElements): AgenticSpatialSurfaceV2 {
+  private spatialSurface(elements: WorkspaceElements): AgenticSpatialSurfaceV3 {
     return {
-      apiVersion: 2,
+      apiVersion: 3,
       viewId: this.context.view.id,
       readerRoot: elements.reader,
       composerRoot: elements.composer,
@@ -4185,6 +4191,7 @@ class AgenticWorkspaceController implements FrontendViewController {
           .find((candidate) => candidate.state === "completed");
         return {
           sessionId: selected.summary.sessionId,
+          sourceTitle: selected.summary.title,
           ...(latestCompletedTurn === undefined
             ? {}
             : {
@@ -4195,7 +4202,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       },
       loadMoreSemanticNeighborhood: () =>
         this.loadMoreSpatialNeighborhood(),
-      resolveMessageMedia: (query) => this.resolveMessageMedia(query),
+      resolveMessagePresentation: (query) =>
+        this.resolveMessagePresentation(query),
       navigateToTarget: (target) =>
         this.#onNavigateSemanticTarget?.(target) ?? Promise.resolve(false),
       subscribe: (listener) => {
@@ -4309,7 +4317,7 @@ function sameSpatialNode(
 }
 
 function boundedSpatialMediaByteBudget(requested: number): number {
-  if (!Number.isSafeInteger(requested) || requested <= 0) {
+  if (!Number.isSafeInteger(requested) || requested < 0) {
     throw new TypeError("Spatial media byte budget is invalid.");
   }
   return Math.min(requested, MAX_SPATIAL_MESSAGE_MEDIA_BYTES);
@@ -4317,10 +4325,37 @@ function boundedSpatialMediaByteBudget(requested: number): number {
 
 function boundedSpatialMediaItemBudget(requested: number | undefined): number {
   if (requested === undefined) return MAX_SPATIAL_MESSAGE_MEDIA_ITEMS;
-  if (!Number.isSafeInteger(requested) || requested <= 0) {
+  if (!Number.isSafeInteger(requested) || requested < 0) {
     throw new TypeError("Spatial media item budget is invalid.");
   }
   return Math.min(requested, MAX_SPATIAL_MESSAGE_MEDIA_ITEMS);
+}
+
+function emptySpatialMessagePresentation(): SpatialSemanticMessagePresentation {
+  return { files: [], media: [] };
+}
+
+function boundedSpatialFilePreviews(
+  artifacts: readonly ImportedLocalArtifact[],
+  prioritized: readonly ImportedLocalArtifact[] = [],
+): readonly SpatialSemanticFilePreview[] {
+  const seenVersionIds = new Set<string>();
+  const files: SpatialSemanticFilePreview[] = [];
+  // Preserve every already-admitted raster identity before filling the
+  // descriptor cap in canonical artifact order. Otherwise a valid seventh
+  // image behind six ordinary files would invalidate the combined response or
+  // regress the thumbnail that the prior media-only seam could display.
+  for (const artifact of [...prioritized, ...artifacts]) {
+    if (seenVersionIds.has(artifact.versionId)) continue;
+    seenVersionIds.add(artifact.versionId);
+    files.push({
+      versionId: artifact.versionId,
+      displayName: artifact.displayName,
+      mediaType: artifact.mediaType,
+    });
+    if (files.length === MAX_SPATIAL_MESSAGE_FILE_ITEMS) break;
+  }
+  return files;
 }
 
 function validateSpatialMediaTarget(

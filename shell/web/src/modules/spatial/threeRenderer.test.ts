@@ -655,8 +655,8 @@ describe("ThreeSpatialRenderer", () => {
     const sourceCard = sourceObject.element;
     container.append(sourceCard);
     Object.defineProperties(sourceCard, {
-      offsetWidth: { configurable: true, value: 156 },
-      offsetHeight: { configurable: true, value: 96 },
+      offsetWidth: { configurable: true, value: 220 },
+      offsetHeight: { configurable: true, value: 192 },
     });
     renderer?.syncProjection(projection);
     drainFrames(frameCallbacks);
@@ -799,6 +799,132 @@ describe("ThreeSpatialRenderer", () => {
     expect(firstCard.parentNode).toBe(container);
   });
 
+  test("fills a conversation source with descriptive text and six admitted media previews", async () => {
+    const container = document.createElement("div");
+    mockRect(container, rect(0, 0, 1_000, 640));
+    const reader = document.createElement("main");
+    const composer = document.createElement("form");
+    mockRect(reader, rect(0, 0, 1_000, 640));
+    mockRect(composer, rect(260, 520, 480, 100));
+    container.append(reader, composer);
+    document.body.append(container);
+    const renderer = await mountThreeSpatialRenderer(container);
+    const summaries = [
+      "Thanks.",
+      "Create and print a concise illustrated brief about John von Neumann's mathematical and computing work.",
+      "The finished one-page document explains stored-program computers, game theory, and scientific computing.",
+      "The generated PDF was verified before it was sent to the network printer.",
+    ];
+    const mediaIdentities = [
+      ["image-1", "image-2"],
+      ["image-1", "image-3"],
+      ["image-4", "image-5"],
+      ["image-6", "image-7"],
+    ] as const;
+    const primary = summaries.map((summary, index) => {
+      const message = document.createElement("article");
+      const card = document.createElement("button");
+      mockRect(message, rect(420, 80 + index * 105, 280, 90));
+      mockRect(card, rect(420, 80 + index * 105, 220, 100));
+      container.append(message, card);
+      return {
+        id: `message-${index + 1}`,
+        role: index % 2 === 0 ? "user" as const : "assistant" as const,
+        title: index % 2 === 0 ? "User" : "Assistant",
+        summary,
+        sourceId: "conversation:von-neumann",
+        sourceTitle: "John von Neumann printable brief",
+        sourceKind: "conversation" as const,
+        media: mediaIdentities[index]!.map((identity, mediaIndex) => ({
+          identity,
+          displayName: `${identity.replace("image", "figure")}.png`,
+          url: index === 1 && mediaIndex === 0
+            ? "blob:figure-1-duplicate"
+            : `blob:${identity.replace("image", "figure")}`,
+        })),
+        files: [
+          ...mediaIdentities[index]!.map((identity) => ({
+            identity,
+            displayName: `${identity.replace("image", "figure")}.png`,
+            mediaType: "image/png",
+          })),
+          ...(index === 0
+            ? [{
+                identity: "file-guide",
+                displayName: "print-guide.pdf",
+                mediaType: "application/pdf",
+              }]
+            : []),
+        ],
+        element: message,
+        cardElement: card,
+      };
+    });
+    const sync = (items: typeof primary): void => renderer?.syncProjection({
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: items,
+    });
+
+    sync(primary);
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+
+    const sourceObject = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:von-neumann",
+    ) as THREE.Object3D & { readonly element: HTMLButtonElement };
+    const sourceCard = sourceObject.element;
+    const front = sourceCard.querySelector<HTMLElement>(
+      ".spatial-source-card__face--front",
+    )!;
+    expect(front.querySelector(".spatial-source-card__kind")?.textContent)
+      .toBe("Conversation");
+    expect(front.querySelector(".spatial-source-card__title")?.textContent)
+      .toBe("John von Neumann printable brief");
+    expect(front.querySelector(".spatial-source-card__summary")?.textContent)
+      .toContain("stored-program computers, game theory");
+    expect(front.textContent).not.toContain("4 branes");
+    const images = [...front.querySelectorAll<HTMLImageElement>(
+      ".spatial-source-card__thumbnail",
+    )];
+    expect(images).toHaveLength(6);
+    expect(images.map((image) => image.src)).toEqual([
+      "blob:figure-1",
+      "blob:figure-2",
+      "blob:figure-3",
+      "blob:figure-4",
+      "blob:figure-5",
+      "blob:figure-6",
+    ]);
+    expect(images.every((image) =>
+      image.alt === "" && image.getAttribute("aria-hidden") === "true"
+    )).toBe(true);
+    expect(sourceCard.getAttribute("aria-label")).toContain(
+      "4 branes and 6 file previews",
+    );
+
+    sync(primary.map((item) => ({ ...item, media: [] })));
+    drainFrames(frameCallbacks);
+    expect(
+      sourceCard.querySelector(".spatial-source-card__thumbnail"),
+    ).toBeNull();
+    const files = [...front.querySelectorAll<HTMLElement>(
+      ".spatial-source-card__file",
+    )];
+    expect(files).toHaveLength(6);
+    expect(files.map((file) => file.textContent)).toContain("PDF");
+    expect(files.every((file) =>
+      file.getAttribute("aria-hidden") === "true"
+    )).toBe(true);
+    expect(sourceCard.getAttribute("aria-label")).toContain(
+      "6 file previews",
+    );
+
+    renderer?.dispose();
+  });
+
   test("counts and frames only the satellites admitted by the bounded GPU field", async () => {
     const container = document.createElement("div");
     mockRect(container, rect(0, 0, 1_000, 640));
@@ -854,7 +980,10 @@ describe("ThreeSpatialRenderer", () => {
         (object as THREE.Object3D).name ===
           "spatial-primary:spatial-source:module:example.records",
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
-    expect(sourceObject.element.textContent).toContain("64 branes");
+    expect(sourceObject.element.textContent).not.toContain("64 branes");
+    expect(sourceObject.element.getAttribute("aria-label")).toContain(
+      "64 branes",
+    );
     expect(
       rendererState.cssObjects.some(
         (object) =>
@@ -1085,8 +1214,8 @@ describe("ThreeSpatialRenderer", () => {
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
     container.append(source.element);
     Object.defineProperties(source.element, {
-      offsetWidth: { configurable: true, value: 156 },
-      offsetHeight: { configurable: true, value: 96 },
+      offsetWidth: { configurable: true, value: 220 },
+      offsetHeight: { configurable: true, value: 192 },
     });
     renderer?.syncProjection(projection);
     drainFrames(frameCallbacks);

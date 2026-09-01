@@ -83,12 +83,26 @@ describe("agentic spatial primary projection", () => {
       sessionId: SESSION_ID,
       turnId: base.turnId,
     };
+    const userFile = {
+      ...userImage,
+      artifactId: durableId("c", 1),
+      versionId: durableId("d", 1),
+      displayName: "notes.txt",
+      mediaType: "text/plain",
+    };
+    const outputFile = {
+      ...outputImage,
+      artifactId: durableId("e", 1),
+      versionId: durableId("f", 1),
+      displayName: "brief.pdf",
+      mediaType: "application/pdf",
+    };
     const turn: AgentSessionTurn = {
       ...base,
       submittedTextBlocks: [],
-      attachments: [userImage],
+      attachments: [userImage, userFile],
       outputTextBlocks: [],
-      outputArtifacts: [outputImage],
+      outputArtifacts: [outputImage, outputFile],
     };
     const elements = buildWorkspace("image-only-spatial-message");
     document.body.append(elements.root);
@@ -115,9 +129,11 @@ describe("agentic spatial primary projection", () => {
         messageBraneId: turn.outputMessageId,
       },
     });
+    expect(items[0]).not.toHaveProperty("files");
+    expect(items[1]).not.toHaveProperty("files");
   });
 
-  test("does not fabricate an image-only message target for an unsafe raster type", () => {
+  test("keeps a non-raster file metadata-only without treating it as raster media", () => {
     const base = completedTurn(2);
     const turn: AgentSessionTurn = {
       ...base,
@@ -142,9 +158,12 @@ describe("agentic spatial primary projection", () => {
     renderAgentSession(elements, sessionView([turn]));
     const items = collectSpatialItems(elements, SESSION_ID);
 
-    expect(items.map((item) => item.braneId)).toEqual([
-      turn.submittedMessageId,
-    ]);
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({
+      braneId: turn.outputMessageId,
+      summary: "Created file: vector.svg",
+    });
+    expect(items[1]).not.toHaveProperty("files");
   });
 });
 

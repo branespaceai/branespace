@@ -522,10 +522,15 @@ never merge sessions, enter model context, create graph truth, reuse private
 Memory state, expose raw vectors, or fabricate semantic particles. That exact
 local, stateless provider is the only ADR-140 addition to ADR-133's closed
 onboarding runtime set; alternate spatial providers inherit no eligibility.
-Its 2026-08-31 in-place amendment permits only bounded, safe-raster thumbnails
-for already-ranked current message nodes after an exact role-specific turn and
-artifact re-read. Media never enters selection or ranking, and stale or
-watermark-mismatched thumbnail work is suppressed and revoked.
+Its 2026-08-31 and 2026-09-01 in-place amendments permit only bounded
+post-ranking presentation enrichment for already-ranked current message nodes
+after the same exact role-specific turn re-read: at most six content-free
+artifact descriptors per message, plus safe-raster thumbnails under their
+separate byte and decode budgets. Cross-session `user` attachments remain
+excluded; exact `assistant` outputs are eligible; and a source card may
+aggregate and deduplicate at most six descriptors. Descriptors and media never
+enter provider input, public semantic-node identity, selection, or ranking, and
+stale or watermark-mismatched presentation work is suppressed and revoked.
 
 ADR-151 adds a separate bounded semantic neighborhood from canonical
 conversation focus to active ADR-150 domain records. Core derives ranking text
