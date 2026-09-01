@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as plans
 from branespace.app.services.memory.provider_databases import pin_reads, queries
@@ -18,6 +19,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_active_generation_pin_database,
     _prepare_memory_profile_active_generation_pin_database,
 )
+from branespace.data_layer.sqlite.plugins import provider_database
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
 )
@@ -211,6 +213,66 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
                     revalidate=lambda: None,
                 )
             self.assertFalse(callback_called)
+
+    def test_profile_pin_uses_three_explicit_full_currentness_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("profile_bounded_currentness")
+            mounted = fixture.mount()
+            route = _exact_route(mounted, provider)
+            prepared = _prepare_profile(fixture, mounted, provider, route)
+            clock = 0.0
+            revalidation_calls = 0
+
+            def monotonic() -> float:
+                return clock
+
+            def revalidate() -> None:
+                nonlocal clock, revalidation_calls
+                revalidation_calls += 1
+                clock += 0.6
+
+            with patch.object(provider_database.time, "monotonic", new=monotonic):
+                result = _read_prepared_memory_profile_active_generation_pin_database(
+                    prepared=prepared,
+                    work=lambda database: database.fetch_all("SELECT item_key FROM memory_items"),
+                    revalidate=revalidate,
+                )
+
+            self.assertEqual(result, ())
+            self.assertEqual(revalidation_calls, 3)
+
+    def test_profile_pin_suppresses_result_when_currentness_drifts_after_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("profile_post_read_drift")
+            mounted = fixture.mount()
+            route = _exact_route(mounted, provider)
+            prepared = _prepare_profile(fixture, mounted, provider, route)
+            revalidation_calls = 0
+            callback_calls = 0
+
+            def revalidate() -> None:
+                nonlocal revalidation_calls
+                revalidation_calls += 1
+                if revalidation_calls == 3:
+                    raise RuntimeError("caller drift after the one-shot read")
+
+            def read(database: Any) -> str:
+                nonlocal callback_calls
+                callback_calls += 1
+                database.fetch_all("SELECT item_key FROM memory_items")
+                return "must not escape"
+
+            with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
+                _read_prepared_memory_profile_active_generation_pin_database(
+                    prepared=prepared,
+                    work=read,
+                    revalidate=revalidate,
+                )
+
+            self.assertEqual(callback_calls, 1)
+            self.assertEqual(revalidation_calls, 3)
 
     def test_existing_generic_helpers_remain_byte_exact(self) -> None:
         expected = {

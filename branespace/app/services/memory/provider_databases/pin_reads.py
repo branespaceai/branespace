@@ -155,10 +155,11 @@ def _read_prepared_memory_profile_active_generation_pin_database(
             binding=prepared.binding,
         )
 
+        # Full host currentness is explicit around this one-shot read. The
+        # controller still owns the database deadline and scope cancellation.
         controller = SQLiteMemoryProviderDatabaseController(
             binding=sqlite_binding,
             cancelled=lambda: not scope.active,
-            revalidate=revalidate_all,
         )
         if controller.mode is not MemoryProviderDatabaseMode.READ:
             raise ValueError
@@ -176,6 +177,8 @@ def _read_prepared_memory_profile_active_generation_pin_database(
             return callback_result
 
         result = controller.with_transaction(synchronous_work)
+        # Never release a result that crossed a host-currentness change.
+        revalidate_all()
         snapshot = controller.freeze_and_revoke()
         scope.revoke()
         if scope.active:
