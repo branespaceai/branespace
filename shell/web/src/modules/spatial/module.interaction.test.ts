@@ -641,7 +641,7 @@ describe("Spatial semantic surface interaction", () => {
           },
           sourceWatermark: 42,
           maxContentBytes: 12 * 1024 * 1024,
-          maxItems: 2,
+          maxItems: 6,
         }),
       );
       expect(rendererTransitionState.projections.at(-1)?.satellites)
@@ -690,6 +690,221 @@ describe("Spatial semantic surface interaction", () => {
           previousDecode,
         );
       }
+    }
+  });
+
+  test("bounds six-preview decoding to two pipelines and revokes every URL when stale", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const createdUrls: string[] = [];
+    let sourceSequence = 0;
+    let thumbnailSequence = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation((content) => {
+      const url = content instanceof Blob && content.type === "image/webp"
+        ? `blob:six-thumbnail-${++thumbnailSequence}`
+        : `blob:six-source-${++sourceSequence}`;
+      createdUrls.push(url);
+      return url;
+    });
+    const revokeObjectUrl = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    vi.spyOn(
+      HTMLImageElement.prototype,
+      "naturalWidth",
+      "get",
+    ).mockReturnValue(96);
+    vi.spyOn(
+      HTMLImageElement.prototype,
+      "naturalHeight",
+      "get",
+    ).mockReturnValue(64);
+    const pendingDecodes: Array<() => void> = [];
+    let activeDecodes = 0;
+    let peakActiveDecodes = 0;
+    const previousDecodeDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: vi.fn(() => {
+        activeDecodes += 1;
+        peakActiveDecodes = Math.max(peakActiveDecodes, activeDecodes);
+        return new Promise<void>((resolve) => {
+          pendingDecodes.push(() => {
+            activeDecodes -= 1;
+            resolve();
+          });
+        });
+      }),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
+    );
+    try {
+      const media = Array.from({ length: 6 }, (_, index) =>
+        sizedRasterMedia(`six-version-${index + 1}`)
+      );
+      const resolveMessagePresentation = vi.fn(async () => ({
+        files: media.map(spatialFileDescriptor),
+        media,
+      }));
+      const mounted = await mountNeighborhoodSurface(
+        validNeighborhood(),
+        "brane-current",
+        undefined,
+        resolveMessagePresentation,
+      );
+
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+      expect(peakActiveDecodes).toBe(2);
+      const heldFirstDecode = pendingDecodes.shift();
+      if (heldFirstDecode === undefined) {
+        throw new Error("The first controlled image decode was not started.");
+      }
+      // Let items 2–6 finish before item 1. The bounded worker pool must still
+      // publish previews in canonical artifact order, not completion order.
+      for (let completed = 0; completed < 10; completed += 1) {
+        await vi.waitFor(() =>
+          expect(pendingDecodes.length).toBeGreaterThan(0)
+        );
+        pendingDecodes.shift()?.();
+        await flushMicrotasks();
+        expect(activeDecodes).toBeLessThanOrEqual(2);
+      }
+      expect(activeDecodes).toBe(1);
+      heldFirstDecode();
+      await flushMicrotasks();
+      await vi.waitFor(() =>
+        expect(pendingDecodes.length).toBeGreaterThan(0)
+      );
+      pendingDecodes.shift()?.();
+      await flushMicrotasks();
+      await vi.waitFor(() =>
+        expect(
+          mounted.container.querySelectorAll(
+            ".spatial-reader-semantic-card__thumbnail",
+          ),
+        ).toHaveLength(6)
+      );
+      expect(activeDecodes).toBe(0);
+      expect(peakActiveDecodes).toBe(2);
+      expect(createdUrls).toHaveLength(12);
+      const relatedCard = mounted.container.querySelector<HTMLElement>(
+        "[data-spatial-brane-id='brane-related']",
+      );
+      expect(relatedCard?.getAttribute("aria-label")).toContain(
+        "Includes 6 images: six-version-1.png, six-version-2.png, " +
+          "six-version-3.png, six-version-4.png, six-version-5.png, " +
+          "six-version-6.png.",
+      );
+      expect(resolveMessagePresentation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: {
+            sessionId: "session-related",
+            turnId: "turn-related",
+            messageBraneId: "brane-related",
+          },
+          sourceWatermark: 42,
+          maxItems: 6,
+        }),
+      );
+
+      mounted.setFreshness("degraded");
+      await flushMicrotasks();
+      for (const url of createdUrls) {
+        expect(
+          revokeObjectUrl.mock.calls.filter(([candidate]) => candidate === url),
+        ).toHaveLength(1);
+      }
+    } finally {
+      if (previousDecodeDescriptor === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(HTMLImageElement.prototype, "decode", {
+          ...previousDecodeDescriptor,
+        });
+      }
+    }
+  });
+
+  test("poisons the media lane when browser-native decodes exceed their deadline", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => mediaQuery(query, true)),
+    );
+    const createdUrls: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+      const url = `blob:hung-source-${createdUrls.length + 1}`;
+      createdUrls.push(url);
+      return url;
+    });
+    const revokeObjectUrl = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const previousDecodeDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "decode",
+    );
+    const decode = vi.fn(() => new Promise<void>(() => {}));
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value: decode,
+    });
+    try {
+      const media = Array.from({ length: 6 }, (_, index) =>
+        sizedRasterMedia(`hung-version-${index + 1}`)
+      );
+      const mounted = await mountNeighborhoodSurface(
+        validNeighborhood(),
+        "brane-current",
+        undefined,
+        async () => ({
+          files: media.map(spatialFileDescriptor),
+          media,
+        }),
+      );
+      await flushMicrotasks();
+
+      expect(decode).toHaveBeenCalledTimes(2);
+      expect(createdUrls).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(5_001);
+      await flushMicrotasks();
+
+      // Both browser promises are intentionally still pending. No later item
+      // may start decoding, and source URL custody must already be released.
+      expect(decode).toHaveBeenCalledTimes(2);
+      expect(createdUrls).toHaveLength(2);
+      for (const url of createdUrls) {
+        expect(
+          revokeObjectUrl.mock.calls.filter(([candidate]) => candidate === url),
+        ).toHaveLength(1);
+      }
+      mounted.setFreshness("degraded");
+      await flushMicrotasks();
+      expect(
+        mounted.container.querySelectorAll(
+          ".spatial-reader-semantic-card__thumbnail",
+        ),
+      ).toHaveLength(0);
+    } finally {
+      if (previousDecodeDescriptor === undefined) {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      } else {
+        Object.defineProperty(
+          HTMLImageElement.prototype,
+          "decode",
+          previousDecodeDescriptor,
+        );
+      }
+      vi.useRealTimers();
     }
   });
 
@@ -823,12 +1038,12 @@ describe("Spatial semantic surface interaction", () => {
     const createObjectUrl = vi.spyOn(URL, "createObjectURL");
     const content = new Blob(["png"], { type: "image/png" });
     const resolveMessagePresentation = vi.fn(async () => ({
-      files: [1, 2, 3].map((position) => ({
+      files: [1, 2, 3, 4, 5, 6, 7].map((position) => ({
         versionId: `version-image-${position}`,
         displayName: `image-${position}.png`,
         mediaType: "image/png",
       })),
-      media: [1, 2, 3].map((position) => ({
+      media: [1, 2, 3, 4, 5, 6, 7].map((position) => ({
         versionId: `version-image-${position}`,
         displayName: `image-${position}.png`,
         mediaType: "image/png",

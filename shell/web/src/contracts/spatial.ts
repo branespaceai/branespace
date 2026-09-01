@@ -4,7 +4,7 @@ export const AGENTIC_SPATIAL_EXTENSION_TARGET =
   "ai.branespace.agentic.spatial-surface.v3";
 
 export const MAX_SPATIAL_MESSAGE_FILE_ITEMS = 6;
-export const MAX_SPATIAL_MESSAGE_MEDIA_ITEMS = 2;
+export const MAX_SPATIAL_MESSAGE_MEDIA_ITEMS = 6;
 export const MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES = 8 * 1024 * 1024;
 export const MAX_SPATIAL_MESSAGE_MEDIA_BYTES = 12 * 1024 * 1024;
 
@@ -127,7 +127,7 @@ export interface SpatialSemanticMediaQuery {
   readonly sourceWatermark?: number;
   /** Caller-owned live-projection byte budget; zero requests descriptors only. */
   readonly maxContentBytes: number;
-  /** Defaults to two media items; zero requests descriptors only. */
+  /** Defaults to six media items; zero requests descriptors only. */
   readonly maxItems?: number;
   readonly signal?: AbortSignal;
 }

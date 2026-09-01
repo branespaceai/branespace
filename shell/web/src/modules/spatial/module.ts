@@ -78,6 +78,7 @@ const MAX_SPATIAL_MEDIA_BYTES = 48 * 1024 * 1024;
 const MAX_SPATIAL_MEDIA_EDGE_PX = 8_192;
 const MAX_SPATIAL_MEDIA_PIXELS = 33_554_432;
 const MAX_SPATIAL_THUMBNAIL_EDGE_PX = 512;
+const MAX_SPATIAL_MEDIA_DECODE_CONCURRENCY = 2;
 const SPATIAL_MEDIA_DECODE_DEADLINE_MS = 5_000;
 const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
 const READER_MASONRY_COLUMN_MIN_PX = 240;
@@ -129,6 +130,18 @@ interface SpatialMediaPreview {
   readonly contentSizeBytes: number;
   readonly url: string;
   readonly image: HTMLImageElement;
+}
+
+interface SpatialMediaPreviewBatch {
+  readonly previews: readonly SpatialMediaPreview[];
+  readonly decodePoisoned: boolean;
+}
+
+class SpatialMediaDecodePoisonedError extends Error {
+  constructor() {
+    super("A browser-native spatial image decode did not settle.");
+    this.name = "SpatialMediaDecodePoisonedError";
+  }
 }
 
 let readerSemanticLayerSequence = 0;
@@ -266,6 +279,7 @@ class SpatialFallbackController implements Disposable {
         readonly controller: AbortController;
       }
     | undefined;
+  #mediaDecodePoisoned = false;
   #items: readonly SpatialSemanticItem[] = [];
   #itemProjectionAvailable = false;
   #neighborhood: SpatialSemanticNeighborhood | null = null;
@@ -798,7 +812,8 @@ class SpatialFallbackController implements Disposable {
         this.scheduleLayout();
       }
     }
-    const mediaCapacityAvailable = remainingItems > 0 && remainingBytes > 0;
+    const mediaCapacityAvailable = !this.#mediaDecodePoisoned &&
+      remainingItems > 0 && remainingBytes > 0;
     const requestItemLimit = mediaCapacityAvailable
       ? Math.min(remainingItems, MAX_SPATIAL_MESSAGE_MEDIA_ITEMS)
       : 0;
@@ -858,13 +873,12 @@ class SpatialFallbackController implements Disposable {
           0,
         ),
       });
-      const previews = (
-        await Promise.all(
-          exact.media.map((item) =>
-            createSpatialMediaPreview(item, controller.signal)
-          ),
-        )
-      ).filter((item): item is SpatialMediaPreview => item !== undefined);
+      const previewBatch = await createSpatialMediaPreviews(
+        exact.media,
+        controller.signal,
+      );
+      if (previewBatch.decodePoisoned) this.#mediaDecodePoisoned = true;
+      const previews = previewBatch.previews;
       if (
         this.#disposed ||
         controller.signal.aborted ||
@@ -3131,6 +3145,44 @@ function safeSpatialRasterMediaType(value: unknown): value is string {
   ].includes(value);
 }
 
+async function createSpatialMediaPreviews(
+  media: readonly SpatialSemanticMedia[],
+  signal: AbortSignal,
+): Promise<SpatialMediaPreviewBatch> {
+  const results = new Array<SpatialMediaPreview | undefined>(media.length);
+  let nextIndex = 0;
+  let decodePoisoned = false;
+  const worker = async (): Promise<void> => {
+    while (!signal.aborted && !decodePoisoned) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const item = media[index];
+      if (item === undefined) return;
+      try {
+        results[index] = await createSpatialMediaPreview(item, signal);
+      } catch (error) {
+        if (error instanceof SpatialMediaDecodePoisonedError) {
+          decodePoisoned = true;
+          return;
+        }
+        throw error;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(MAX_SPATIAL_MEDIA_DECODE_CONCURRENCY, media.length) },
+      () => worker(),
+    ),
+  );
+  return {
+    previews: results.filter(
+      (item): item is SpatialMediaPreview => item !== undefined,
+    ),
+    decodePoisoned,
+  };
+}
+
 async function createSpatialMediaPreview(
   media: SpatialSemanticMedia,
   signal: AbortSignal,
@@ -3182,7 +3234,8 @@ async function createSpatialMediaPreview(
     } satisfies SpatialMediaPreview;
     ownedUrl = undefined;
     return preview;
-  } catch {
+  } catch (error) {
+    if (error instanceof SpatialMediaDecodePoisonedError) throw error;
     return undefined;
   } finally {
     if (ownedUrl !== undefined) revokeSpatialMediaUrl(ownedUrl);
@@ -3197,9 +3250,15 @@ async function decodeSpatialMediaImage(
   image.decoding = "async";
   let cancelFallback: (() => void) | undefined;
   let decode: Promise<void>;
+  let nativeDecodePending = false;
   if (typeof image.decode === "function") {
     image.src = url;
+    nativeDecodePending = true;
     decode = image.decode();
+    void decode.then(
+      () => (nativeDecodePending = false),
+      () => (nativeDecodePending = false),
+    );
   } else {
     decode = new Promise<void>((resolve, reject) => {
       const cleanup = () => {
@@ -3233,6 +3292,7 @@ async function decodeSpatialMediaImage(
     // without awaiting it so the deadline/abort fence can release the owned
     // object URL immediately.
     void decode.catch(() => {});
+    if (nativeDecodePending) throw new SpatialMediaDecodePoisonedError();
     throw error;
   }
   return image;

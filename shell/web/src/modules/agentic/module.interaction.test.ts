@@ -2315,6 +2315,55 @@ describe("Agentic workspace interaction boundary", () => {
     });
   });
 
+  test("releases six safe raster previews from one exact assistant message", async () => {
+    const base = completedSessionTurn(
+      ["Create six reference images."],
+      completedSubmission(),
+    );
+    const content = new Blob(["image"], { type: "image/png" });
+    const versionCharacters = ["a", "b", "c", "d", "e", "f"] as const;
+    const images = versionCharacters.map((character, index) => ({
+      position: index + 1,
+      artifactId: `brane_${String(index + 1).repeat(32)}`,
+      versionId: `brane_${character.repeat(32)}`,
+      contentObjectId: String(index + 1).repeat(64),
+      contentSizeBytes: content.size,
+      displayName: `reference-${index + 1}.png`,
+      mediaType: content.type,
+      sessionId: SESSION_ID,
+      turnId: base.turnId,
+    }));
+    const turn: AgentSessionTurn = {
+      ...base,
+      outputArtifacts: images,
+    };
+    const getContent = vi.fn<
+      NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>
+    >(async () => content);
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn),
+      getAgentSessionTurn: vi.fn(async () => turn),
+      getAgentSessionArtifactContent: getContent,
+    });
+    const surface = getSpatialSurface();
+    const assistant = surface.getItems().find(
+      (item) => item.braneId === turn.outputMessageId,
+    );
+
+    const presentation = await surface.resolveMessagePresentation({
+      target: assistant!.target!,
+      sourceRevision: assistant!.sourceRevision,
+      maxContentBytes: 12 * 1024 * 1024,
+    });
+
+    expect(presentation.files).toHaveLength(6);
+    expect(presentation.media).toHaveLength(6);
+    expect(presentation.media.map((item) => item.displayName)).toEqual(
+      images.map((image) => image.displayName),
+    );
+    expect(getContent).toHaveBeenCalledTimes(6);
+  });
+
   test("re-reads exact current descriptor-only assistant output without reading file bytes", async () => {
     const base = completedSessionTurn(["Create a report."], completedSubmission());
     const report = {

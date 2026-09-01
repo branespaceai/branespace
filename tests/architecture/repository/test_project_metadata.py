@@ -491,7 +491,7 @@ class ProjectMetadataTests(unittest.TestCase):
             "provider response, ranking input, validated semantic projection, and public node schema "
             "remain text-and-identity only",
             "AVIF, BMP, GIF, JPEG, PNG, and WebP",
-            "Per message node the first at most two eligible artifacts",
+            "Per message node the first at most six eligible artifacts",
             "at most twenty-four media items and 48 MiB of exact encoded content",
             "no more than four content reads concurrently",
             "no more than two image decodes concurrently",

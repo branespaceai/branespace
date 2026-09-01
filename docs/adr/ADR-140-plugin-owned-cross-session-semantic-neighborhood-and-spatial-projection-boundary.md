@@ -295,7 +295,7 @@ content operation. Eligible parameter-free media types are exactly AVIF, BMP,
 GIF, JPEG, PNG, and WebP. SVG, HTML, PDF, video, audio, unknown or parameterized
 types, malformed content, and decode failures produce no thumbnail.
 
-Per message node the first at most two eligible artifacts in canonical order
+Per message node the first at most six eligible artifacts in canonical order
 may appear. One live spatial projection may retain at most twenty-four media
 items and 48 MiB of exact encoded content. Resolution performs no more than
 four content reads concurrently and no more than two image decodes concurrently.
