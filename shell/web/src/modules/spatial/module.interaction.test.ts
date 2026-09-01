@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { SpatialRendererProjection } from "./threeRenderer";
+import type {
+  SpatialRendererCallbacks,
+  SpatialRendererProjection,
+} from "./threeRenderer";
 
 const rendererTransitionState = vi.hoisted(() => ({
   calls: [] as Array<{
@@ -7,6 +10,7 @@ const rendererTransitionState = vi.hoisted(() => ({
     readonly full: boolean;
     readonly mode?: string;
   }>,
+  callbacks: [] as SpatialRendererCallbacks[],
   projections: [] as SpatialRendererProjection[],
 }));
 
@@ -82,6 +86,7 @@ vi.mock("./threeRenderer", async (importOriginal) => {
     async mountThreeSpatialRenderer(
       ...args: Parameters<typeof actual.mountThreeSpatialRenderer>
     ) {
+      rendererTransitionState.callbacks.push(args[1] ?? {});
       const renderer = await actual.mountThreeSpatialRenderer(...args);
       if (renderer === undefined) return undefined;
       const container = args[0];
@@ -262,6 +267,7 @@ describe("Spatial semantic surface interaction", () => {
       );
     }
     rendererTransitionState.calls.length = 0;
+    rendererTransitionState.callbacks.length = 0;
     rendererTransitionState.projections.length = 0;
     document.body.replaceChildren();
   });
@@ -2537,6 +2543,94 @@ describe("Spatial semantic surface interaction", () => {
       sessionId: "session-related",
       messageBraneId: "brane-related",
       turnId: "turn-related",
+    });
+  });
+
+  test("routes a full-spatial brane selection to its exact navigation target", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const { container, navigateToTarget } = await mountNeighborhoodSurface(
+      validNeighborhood(),
+    );
+    await flushMicrotasks();
+
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    if (mode === null) throw new Error("Spatial mode control was not mounted.");
+    mode.click();
+    const callbacks = rendererTransitionState.callbacks.at(-1);
+    expect(callbacks).toBeDefined();
+    callbacks?.onSatelliteHover?.("brane-related");
+    const inspector = container.querySelector<HTMLElement>(
+      ".spatial-inspector",
+    );
+    expect(inspector?.hidden).toBe(false);
+    expect(inspector?.textContent).toContain("Semantic preview");
+    expect(inspector?.textContent).toContain("Related answer");
+    callbacks?.onSatelliteSelect?.({
+      satelliteId: "brane-related",
+      anchorId: "brane-current",
+    });
+    await flushMicrotasks();
+
+    expect(navigateToTarget).toHaveBeenCalledOnce();
+    expect(navigateToTarget).toHaveBeenCalledWith({
+      sessionId: "session-related",
+      messageBraneId: "brane-related",
+      turnId: "turn-related",
+    });
+  });
+
+  test("opens a target-bearing current-conversation brane in the exact reader location", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const { container, navigateToTarget } = await mountNeighborhoodSurface(
+      focusOnlyNeighborhood(),
+      "brane-current",
+      undefined,
+      async () => ({ files: [], media: [] }),
+      true,
+    );
+    await flushMicrotasks();
+    const root = container.querySelector<HTMLElement>(".spatial-enhancement");
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    if (root === null || mode === null) {
+      throw new Error("Spatial controls were not mounted.");
+    }
+    mode.click();
+    const card = container.querySelector<HTMLButtonElement>(
+      ".spatial-card:not(.spatial-source-card)",
+    );
+    if (card === null) throw new Error("Current message brane was not mounted.");
+
+    card.click();
+    await flushMicrotasks();
+
+    expect(root.classList.contains("spatial-enhancement--full")).toBe(false);
+    expect(navigateToTarget).toHaveBeenCalledOnce();
+    expect(navigateToTarget).toHaveBeenCalledWith({
+      sessionId: "session-current",
+      messageBraneId: "brane-current",
+      turnId: "turn-current",
     });
   });
 

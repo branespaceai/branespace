@@ -866,6 +866,10 @@
   touch-action: none;
 }
 
+.spatial-enhancement--full .spatial-field[data-spatial-pointer-target="satellite"] {
+  cursor: pointer;
+}
+
 .spatial-enhancement--full .spatial-css3d-layer {
   pointer-events: auto;
 }

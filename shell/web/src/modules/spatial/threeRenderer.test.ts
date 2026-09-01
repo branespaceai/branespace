@@ -600,8 +600,15 @@ describe("ThreeSpatialRenderer", () => {
     document.body.append(container);
     const onPrimaryHover = vi.fn(); const onPrimarySelect = vi.fn();
     const onSatelliteSelect = vi.fn();
-    const renderer = await mountThreeSpatialRenderer(container, {
-      onPrimaryHover, onPrimarySelect, onSatelliteSelect,
+    let renderer: Awaited<ReturnType<typeof mountThreeSpatialRenderer>>;
+    const onSatelliteHover = vi.fn((satelliteId: string | undefined) => {
+      renderer?.setInteraction({ hoveredSatelliteId: satelliteId });
+    });
+    renderer = await mountThreeSpatialRenderer(container, {
+      onPrimaryHover,
+      onPrimarySelect,
+      onSatelliteHover,
+      onSatelliteSelect,
     });
 
     const projection = {
@@ -787,6 +794,55 @@ describe("ThreeSpatialRenderer", () => {
     expect(sourceCard.getAttribute("aria-pressed")).toBe("true");
     expect(connector.visible).toBe(false);
     expect(onPrimarySelect).not.toHaveBeenCalled();
+    const sourceFocusedScale = neighborA.scale.x;
+    rayPick.mockReset()
+      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
+        THREE.Intersection[])
+      .mockReturnValueOnce([]);
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true,
+      clientX: 720,
+      clientY: 320,
+    }));
+    drainFrames(frameCallbacks);
+    expect(onSatelliteHover).toHaveBeenLastCalledWith("neighbor-a");
+    expect(neighborA.scale.x).toBeGreaterThan(sourceFocusedScale);
+    expect(container.dataset.spatialPointerTarget).toBe("satellite");
+
+    const onParticlePointerDown = vi.fn();
+    container.addEventListener("pointerdown", onParticlePointerDown);
+    rayPick.mockReset()
+      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
+        THREE.Intersection[])
+      .mockReturnValueOnce([]);
+    const particlePointerDown = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 720,
+      clientY: 320,
+    });
+    expect(container.dispatchEvent(particlePointerDown)).toBe(false);
+    expect(particlePointerDown.defaultPrevented).toBe(true);
+    expect(onParticlePointerDown).not.toHaveBeenCalled();
+
+    rayPick.mockReset()
+      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
+        THREE.Intersection[])
+      .mockReturnValueOnce([]);
+    const particleClick = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: 720,
+      clientY: 320,
+    });
+    expect(container.dispatchEvent(particleClick)).toBe(false);
+    expect(onSatelliteSelect).toHaveBeenCalledWith({
+      satelliteId: "neighbor-a",
+      anchorId: collidingId,
+    });
+    expect(sourceCard.getAttribute("aria-pressed")).toBe("false");
+    rayPick.mockRestore();
     renderer?.setMode("helix");
     drainFrames(frameCallbacks);
     expect(sourceCard.getAttribute("aria-pressed")).toBe("false");

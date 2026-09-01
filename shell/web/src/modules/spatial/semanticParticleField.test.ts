@@ -774,6 +774,53 @@ describe("SemanticParticleField", () => {
     field.dispose();
   });
 
+  test("keeps an explicitly positioned full-spatial brane pickable after its DOM anchor leaves view", () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -9);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const canvas = document.createElement("canvas");
+    mockRect(canvas, rect(0, 0, 1000, 500));
+    const field = new SemanticParticleField(
+      scene,
+      camera,
+      canvas,
+      new DomAnchorProvider(camera, canvas),
+    );
+    field.sync(
+      [{
+        id: "related",
+        type: "Related response",
+        title: "Related brane",
+        summary: "Its source cluster remains visible after camera focus.",
+      }],
+      [{
+        anchorId: "message",
+        satelliteId: "related",
+        similarity: 0.92,
+        rank: 1,
+      }],
+    );
+    field.setSpatialLayout(new Map([
+      ["related", new THREE.Vector3(0, 0, -9)],
+    ]));
+    field.setMode("sphere");
+    field.setAnchors(new Map());
+    field.update(1 / 60, true);
+
+    const card = scene.getObjectByName("semantic-satellite:related") as
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    expect(card.visible).toBe(true);
+    expect(card.material.opacity).toBeGreaterThan(0.5);
+    expect(field.pick(500, 250)).toEqual({
+      satelliteId: "related",
+      anchorId: "message",
+    });
+    field.dispose();
+  });
+
   test("morphs an identity-matched reader card while unmatched cards fade at their final targets", () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);

@@ -407,6 +407,7 @@ class SpatialFallbackController implements Disposable {
     });
     this.ensureDomainRecordCatalog();
     void mountThreeSpatialRenderer(this.#field, {
+      onPrimarySelect: (primaryId) => this.selectPrimary(primaryId),
       onSatelliteHover: (satelliteId) => this.previewSatellite(satelliteId),
       onSatelliteSelect: ({ satelliteId }) =>
         this.selectSatellite(satelliteId),
@@ -1594,9 +1595,12 @@ class SpatialFallbackController implements Disposable {
     card.addEventListener("focus", () => this.preview(itemId), {
       signal: this.#abort.signal,
     });
-    card.addEventListener("click", () => this.toggleSelection(itemId), {
-      signal: this.#abort.signal,
-    });
+    card.addEventListener("click", () => {
+      // SpatialConversation owns clicks after this card moves into CSS3D.
+      // Keeping this listener reader-only prevents one activation from being
+      // handled twice while retaining the bounded legacy fallback.
+      if (!this.#fullSpatial) this.toggleSelection(itemId);
+    }, { signal: this.#abort.signal });
     return card;
   }
 
@@ -1812,6 +1816,39 @@ class SpatialFallbackController implements Disposable {
       navigated
         ? `Opened related session: ${node.title}.`
         : `Could not open the exact related message: ${node.title}.`,
+    );
+  }
+
+  private async selectPrimary(itemId: string): Promise<void> {
+    const item = this.#itemById.get(itemId);
+    if (item?.target === undefined) {
+      this.toggleSelection(itemId);
+      return;
+    }
+    this.#selectedId = undefined;
+    this.#selectedSatelliteId = undefined;
+    this.#alternative.open = false;
+    // The exact-message host observer can acknowledge navigation only after
+    // the canonical reader is visible. Restore it before publishing the
+    // already validated target; the host owns URL state and auto-scroll.
+    this.exitFullSpatial(false);
+    const navigationSequence = ++this.#semanticNavigationSequence;
+    let navigated = false;
+    try {
+      navigated = await this.surface.navigateToTarget(item.target);
+    } catch {
+      navigated = false;
+    }
+    if (
+      this.#disposed ||
+      navigationSequence !== this.#semanticNavigationSequence
+    ) {
+      return;
+    }
+    this.announce(
+      navigated
+        ? `Opened conversation message: ${item.title}.`
+        : `Could not open the exact conversation message: ${item.title}.`,
     );
   }
 
@@ -2101,7 +2138,8 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     const primaryId = this.#selectedId ?? this.#hoveredId;
-    const satelliteId = this.#selectedSatelliteId;
+    const satelliteId =
+      this.#selectedSatelliteId ?? this.#hoveredSatelliteId;
     const item = this.#itemById.get(primaryId ?? "");
     const satellite = this.#satelliteById.get(satelliteId ?? "");
     const recordTarget = this.#domainRecordTargetById.get(satelliteId ?? "");

@@ -1014,7 +1014,10 @@ export class SemanticParticleField {
     );
     const bestRelationBySatellite = new Map<string, SemanticRelationInput>();
     for (const relation of this.#relations) {
-      if (!this.#anchors.has(relation.anchorId)) continue;
+      const hasAnchor = this.#anchors.has(relation.anchorId);
+      const hasFullSpatialTarget = this.#mode !== "reader" &&
+        this.#spatialLayout.has(relation.satelliteId);
+      if (!hasAnchor && !hasFullSpatialTarget) continue;
       if (!bestRelationBySatellite.has(relation.satelliteId)) {
         bestRelationBySatellite.set(relation.satelliteId, relation);
       }
@@ -1105,8 +1108,14 @@ export class SemanticParticleField {
       const anchor = relation === undefined
         ? undefined
         : this.#anchors.get(relation.anchorId);
+      const spatialTarget = this.#mode === "reader"
+        ? undefined
+        : this.#spatialLayout.get(satelliteId);
       record.anchorId = relation?.anchorId;
-      if (anchor === undefined || relation === undefined) {
+      if (
+        relation === undefined ||
+        (anchor === undefined && spatialTarget === undefined)
+      ) {
         record.targetOpacity = 0;
         record.targetScale.setScalar(0.01);
         continue;
@@ -1127,6 +1136,11 @@ export class SemanticParticleField {
       let readerScale: number | undefined;
       let readerOpacity: number | undefined;
       if (this.#mode === "reader") {
+        if (anchor === undefined) {
+          record.targetOpacity = 0;
+          record.targetScale.setScalar(0.01);
+          continue;
+        }
         const readerPlacement = readerPlacementBySatellite.get(satelliteId);
         if (readerPlacement === undefined) {
           record.targetOpacity = 0;
@@ -1160,15 +1174,21 @@ export class SemanticParticleField {
         record.material.depthWrite = false;
         record.mesh.renderOrder = 13;
       } else {
-        record.targetPosition.copy(
-          this.#spatialLayout.get(satelliteId) ??
-            fullSpatialSatelliteTarget(
-              anchor,
-              satelliteId,
-              index,
-              visualSalience,
-            ),
-        );
+        const target = spatialTarget ??
+          (anchor === undefined
+            ? undefined
+            : fullSpatialSatelliteTarget(
+                anchor,
+                satelliteId,
+                index,
+                visualSalience,
+              ));
+        if (target === undefined) {
+          record.targetOpacity = 0;
+          record.targetScale.setScalar(0.01);
+          continue;
+        }
+        record.targetPosition.copy(target);
         this.camera.getWorldQuaternion(record.targetQuaternion);
         record.material.depthWrite = true;
         record.mesh.renderOrder = 0;
@@ -1188,17 +1208,19 @@ export class SemanticParticleField {
         this.#mode === "reader"
           ? readerScale ?? 0.01
           : (0.78 + visualSalience * 0.24) *
-            (selected ? 1.18 : hovered ? 1.08 : muted ? 0.82 : 1),
+            (selected ? 1.18 : hovered ? 1.14 : muted ? 0.82 : 1),
       );
       record.targetOpacity = this.#mode === "reader"
         ? readerOpacity ?? 0
-        : muted
-          ? 0.1
-          : focusActive
-            ? 0.82 + visualSalience * 0.16
-            : anchor.overscanOnly
-              ? 0.26
-              : 0.62 + visualSalience * 0.34;
+        : hovered || selected
+          ? 1
+          : muted
+            ? 0.1
+            : focusActive
+              ? 0.82 + visualSalience * 0.16
+              : anchor?.overscanOnly === true
+                ? 0.26
+                : 0.62 + visualSalience * 0.34;
       // Selection is communicated through scale and opacity. Keep the
       // material neutral so it never tints the theme-resolved card texture.
       record.material.color.set(0xffffff);

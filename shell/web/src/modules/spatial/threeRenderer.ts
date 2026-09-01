@@ -456,6 +456,7 @@ export async function mountThreeSpatialRenderer(
 
   function clearPointerHover(): void {
     updatePointerConversationPick(undefined);
+    delete container.dataset.spatialPointerTarget;
     if (hoveredSatelliteId === undefined) return;
     hoveredSatelliteId = undefined;
     callbacks.onSatelliteHover?.(undefined);
@@ -893,10 +894,12 @@ export async function mountThreeSpatialRenderer(
         }
       }
       conversation.setInteraction({
+        hoveredPrimaryId: interaction.hoveredPrimaryId,
         focusActive: true,
         emphasizedPrimaryIds,
       });
       particles.setInteraction({
+        hoveredSatelliteId: interaction.hoveredSatelliteId,
         sourceFocusActive: true,
         emphasizedSatelliteIds,
       });
@@ -1162,6 +1165,7 @@ export async function mountThreeSpatialRenderer(
         }
       }
     }
+    delete container.dataset.spatialPointerTarget;
     canvas.remove();
     cssHost.remove();
     if (cleanupFailed) throw cleanupError;
@@ -1178,8 +1182,13 @@ export async function mountThreeSpatialRenderer(
       );
       if (overlay !== null && overlay !== undefined) return;
       // A semantic particle in front owns the interaction. Its picker already
-      // rejects hits hidden behind these same exact card-depth planes.
-      if (pick(event.clientX, event.clientY) !== undefined) return;
+      // rejects hits hidden behind these same exact card-depth planes. Keep
+      // OrbitControls from converting the press into a scene rotation.
+      if (pick(event.clientX, event.clientY) !== undefined) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       const nativeCard = eventTarget?.closest(".spatial-card");
       if (nativeCard !== null && nativeCard !== undefined) return;
       const interactiveTarget = eventTarget?.closest(READER_INTERACTIVE_SELECTOR);
@@ -1225,11 +1234,13 @@ export async function mountThreeSpatialRenderer(
       const nextSatellite = pick(event.clientX, event.clientY);
       if (nextSatellite !== undefined) {
         updatePointerConversationPick(undefined);
+        container.dataset.spatialPointerTarget = "satellite";
         if (nextSatellite.satelliteId === hoveredSatelliteId) return;
         hoveredSatelliteId = nextSatellite.satelliteId;
         callbacks.onSatelliteHover?.(nextSatellite.satelliteId);
         return;
       }
+      delete container.dataset.spatialPointerTarget;
       if (hoveredSatelliteId !== undefined) {
         hoveredSatelliteId = undefined;
         callbacks.onSatelliteHover?.(undefined);
