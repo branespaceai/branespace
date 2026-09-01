@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 import {
   buildSpatialClusterLayout,
@@ -29,7 +30,7 @@ describe("spatial source topology", () => {
       ]);
       expect(plan.sources.map(({ count }) => count)).toEqual([2, 1]);
       expect(plan.positions.size).toBe(3);
-      expect(plan.fitPoints.length).toBeGreaterThan(plan.positions.size);
+      expect(plan.fitPoints).toHaveLength(mode === "sphere" ? 6 : 2);
       for (const source of plan.sources) {
         expect(source.normal.length()).toBeCloseTo(1, 8);
         const outward = source.clusterCenter.clone().sub(source.position);
@@ -42,13 +43,14 @@ describe("spatial source topology", () => {
         }
       }
       const conversationSource = plan.sources[0]!;
-      const moduleSource = plan.sources[1]!;
       const moduleChild = plan.positions.get("satellite:c")!;
-      expect(
-        conversationSource.focusPoints.some((point) =>
-          point.equals(moduleSource.position)
-        ),
-      ).toBe(true);
+      for (const fitPoint of plan.fitPoints) {
+        expect(
+          conversationSource.focusPoints.some((point) =>
+            point.equals(fitPoint)
+          ),
+        ).toBe(true);
+      }
       expect(
         conversationSource.focusPoints.some((point) =>
           point.equals(moduleChild)
@@ -70,15 +72,101 @@ describe("spatial source topology", () => {
       ),
       "sphere",
     );
-    const center = plan.sources.reduce(
-      (sum, source) => sum.add(source.position),
-      plan.sources[0]!.position.clone().set(0, 0, 0),
-    ).multiplyScalar(1 / plan.sources.length);
-
     for (const source of plan.sources) {
-      const radial = source.position.clone().sub(center).normalize();
+      const radial = source.position.clone()
+        .sub(plan.sourceShell.center)
+        .normalize();
       expect(radial.dot(source.normal)).toBeGreaterThan(0.99);
+      expect(source.position.distanceTo(plan.sourceShell.center)).toBeCloseTo(
+        plan.sourceShell.radius,
+        8,
+      );
     }
+    expect(plan.fitPoints).toHaveLength(6);
+    for (const point of plan.fitPoints) {
+      expect(point.distanceTo(plan.sourceShell.center)).toBeCloseTo(
+        plan.sourceShell.radius,
+        8,
+      );
+    }
+    expect(plan.sourceShell.radius).toBeGreaterThanOrEqual(3.2);
+    expect(
+      Math.max(...plan.sources.map(({ position }) => position.z)) -
+        Math.min(...plan.sources.map(({ position }) => position.z)),
+    ).toBeGreaterThan(4);
+  });
+
+  test.each([1, 4, 8])(
+    "keeps a sparse %i-source sphere dense without collapsing source cards",
+    (count) => {
+      const sourceWidth = 1.64;
+      const sourceHeight = 1;
+      const plan = buildSpatialClusterLayout(
+        Array.from({ length: count }, (_, index) => item(
+          `satellite:${index}`,
+          `message-${index}`,
+          `conversation:${index}`,
+          `Conversation ${index}`,
+          "satellite",
+        )),
+        "sphere",
+        {
+          sourceFootprintWidth: sourceWidth,
+          sourceFootprintHeight: sourceHeight,
+        },
+      );
+
+      // The shell is compact enough for each real card to occupy a meaningful
+      // fraction of the home view, while the pairwise constraint below keeps
+      // every measured card distinct as cardinality grows.
+      expect(sourceWidth / plan.sourceShell.radius).toBeGreaterThan(0.2);
+      for (let left = 0; left < plan.sources.length; left += 1) {
+        for (let right = left + 1; right < plan.sources.length; right += 1) {
+          expect(
+            plan.sources[left]!.position.distanceTo(
+              plan.sources[right]!.position,
+            ),
+          ).toBeGreaterThanOrEqual(
+            Math.hypot(sourceWidth, sourceHeight) + 0.5,
+          );
+        }
+      }
+    },
+  );
+
+  test.each([2, 3, 4, 5, 6, 7, 8])(
+    "keeps %i sparse source rays clear of the silhouette and camera axis",
+    (count) => {
+      const plan = buildSpatialClusterLayout(
+        Array.from({ length: count }, (_, index) => item(
+          `satellite:${index}`,
+          `message-${index}`,
+          `conversation:${index}`,
+          `Conversation ${index}`,
+          "satellite",
+        )),
+        "sphere",
+      );
+
+      for (const source of plan.sources) {
+        expect(Math.abs(source.normal.z)).toBeGreaterThan(0.25);
+        expect(Math.hypot(source.normal.x, source.normal.y)).toBeGreaterThan(
+          0.25,
+        );
+      }
+      expect(
+        Math.max(...plan.sources.map(({ normal }) => Math.abs(normal.z))),
+      ).toBeLessThan(0.85);
+    },
+  );
+
+  test("keeps a single spherical source readable without facing it flat-on", () => {
+    const source = buildSpatialClusterLayout([
+      item("primary:a", "a", "conversation:a", "A", "primary"),
+    ], "sphere").sources[0]!;
+
+    expect(source.normal.x).toBeGreaterThan(0.6);
+    expect(source.normal.z).toBeGreaterThan(0.6);
   });
 
   test("keeps the maximum source helix inside a camera-fit vertical span", () => {
@@ -247,18 +335,37 @@ describe("spatial source topology", () => {
     }));
     const plan = buildSpatialClusterLayout(objects, "helix");
     const positions = objects.map((object) => plan.positions.get(object.key)!);
+    const normal = plan.sources[0]!.normal;
+    const tangent = new THREE.Vector3(0, 1, 0).cross(normal).normalize();
+    const bitangent = normal.clone().cross(tangent).normalize();
 
     expect(positions[0]!.distanceTo(positions[1]!)).toBeGreaterThanOrEqual(4.21);
     for (let left = 0; left < positions.length; left += 1) {
       for (let right = left + 1; right < positions.length; right += 1) {
         const delta = positions[left]!.clone().sub(positions[right]!);
         expect(
-          Math.abs(delta.x) >= 3.72 ||
-            Math.abs(delta.y) >= 1.54 ||
-            Math.abs(delta.z) >= 3.72,
+          Math.abs(delta.dot(tangent)) >= 3.72 ||
+            Math.abs(delta.dot(bitangent)) >= 1.54,
         ).toBe(true);
       }
     }
+  });
+
+  test("packs a large measured cluster into a balanced patch instead of a wall", () => {
+    const objects = Array.from({ length: 64 }, (_, index) => ({
+      ...item(
+        `primary:${index}`,
+        `message-${index}`,
+        "conversation:current",
+        "Current conversation",
+        "primary" as const,
+      ),
+      footprintWidth: 3.72,
+      footprintHeight: 1.54,
+    }));
+    const source = buildSpatialClusterLayout(objects, "sphere").sources[0]!;
+
+    expect(source.clusterRadius).toBeLessThan(19);
   });
 
   test.each<SpatialClusterMode>(["helix", "sphere"])(
@@ -317,6 +424,27 @@ describe("spatial source topology", () => {
             source.normal,
           ),
         ).toBeGreaterThan(0.999);
+        const childShellRadius = mode === "sphere"
+          ? source.clusterCenter.distanceTo(plan.sourceShell.center)
+          : Math.hypot(
+            source.clusterCenter.x - plan.sourceShell.center.x,
+            source.clusterCenter.z - plan.sourceShell.center.z,
+          );
+        expect(childShellRadius - source.clusterRadius).toBeGreaterThanOrEqual(
+          plan.sourceShell.radius + 5.99,
+        );
+      }
+      const center = new THREE.Vector3(0, 0, -9.5);
+      const shellRadii = plan.sources.map((source) =>
+        mode === "sphere"
+          ? source.clusterCenter.distanceTo(center)
+          : Math.hypot(
+            source.clusterCenter.x - center.x,
+            source.clusterCenter.z - center.z,
+          )
+      );
+      for (const radius of shellRadii.slice(1)) {
+        expect(radius).toBeCloseTo(shellRadii[0]!, 8);
       }
     },
   );

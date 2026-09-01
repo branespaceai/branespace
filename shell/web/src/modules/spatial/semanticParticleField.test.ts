@@ -274,6 +274,7 @@ describe("SemanticParticleField", () => {
       if (object instanceof THREE.Sprite) sprites.push(object);
     });
     const edges = scene.getObjectByName("semantic-relation-edges") as THREE.LineSegments;
+    expect(edges.frustumCulled).toBe(false);
     expect(cards.map((card) => card.userData.satelliteId)).toEqual(["related"]);
     expect(points).toHaveLength(0);
     expect(sprites).toHaveLength(0);
@@ -610,7 +611,7 @@ describe("SemanticParticleField", () => {
     const edgeMaterial = (
       scene.getObjectByName("semantic-relation-edges") as THREE.LineSegments
     ).material as THREE.LineBasicMaterial;
-    expect(edgeMaterial.depthTest).toBe(true);
+    expect(edgeMaterial.depthTest).toBe(false);
 
     const highOrientation = high.quaternion.clone();
     camera.position.set(9, 2, 0);
@@ -826,7 +827,7 @@ describe("SemanticParticleField", () => {
     field.dispose();
   });
 
-  test("dims nonincident full-spatial cards and edges from the complete relation graph", () => {
+  test("shows only hovered full-spatial relations and hides wiring at rest", () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
     camera.position.set(0, 0, 4);
@@ -888,6 +889,19 @@ describe("SemanticParticleField", () => {
       [anchorA.id, anchorA],
       [anchorB.id, anchorB],
     ]));
+    field.setInteraction({});
+    field.update(1 / 60, true);
+    const edges = scene.getObjectByName(
+      "semantic-relation-edges",
+    ) as THREE.LineSegments;
+    expect(edges.visible).toBe(false);
+    expect(edges.geometry.drawRange.count).toBe(0);
+
+    field.setInteraction({ selectedSatelliteId: "shared" });
+    field.update(1 / 60, true);
+    expect(edges.visible).toBe(false);
+    expect(edges.geometry.drawRange.count).toBe(0);
+
     field.setInteraction({ hoveredSatelliteId: "shared" });
     field.update(1 / 60, true);
 
@@ -898,13 +912,11 @@ describe("SemanticParticleField", () => {
     expect(shared.material.opacity).toBeGreaterThan(0.9);
     expect(other.material.opacity).toBeCloseTo(0.1);
 
-    const edges = scene.getObjectByName(
-      "semantic-relation-edges",
-    ) as THREE.LineSegments;
     const colors = edges.geometry.getAttribute("color");
+    expect(edges.visible).toBe(true);
+    expect(edges.geometry.drawRange.count).toBe(4);
     expect(edgeColorPeak(colors, 0)).toBeGreaterThan(0.5);
     expect(edgeColorPeak(colors, 1)).toBeGreaterThan(0.5);
-    expect(edgeColorPeak(colors, 2)).toBeLessThan(0.15);
 
     field.setInteraction({
       hoveredPrimaryId: "message-b",
@@ -913,9 +925,9 @@ describe("SemanticParticleField", () => {
     field.update(1 / 60, true);
     expect(shared.material.opacity).toBeGreaterThan(0.9);
     expect(other.material.opacity).toBeGreaterThan(0.9);
-    expect(edgeColorPeak(colors, 0)).toBeLessThan(0.15);
+    expect(edges.geometry.drawRange.count).toBe(4);
+    expect(edgeColorPeak(colors, 0)).toBeGreaterThan(0.5);
     expect(edgeColorPeak(colors, 1)).toBeGreaterThan(0.5);
-    expect(edgeColorPeak(colors, 2)).toBeGreaterThan(0.5);
     field.dispose();
   });
 

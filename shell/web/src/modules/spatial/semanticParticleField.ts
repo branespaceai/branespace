@@ -621,7 +621,9 @@ export class SemanticParticleField {
   readonly #edgeGeometry = new THREE.BufferGeometry();
   readonly #edgeMaterial = new THREE.LineBasicMaterial({
     color: 0xffffff,
-    depthTest: true,
+    // Relation wiring exists only as a transient hover highlight. Keeping it
+    // above card depth prevents the selected connection appearing severed.
+    depthTest: false,
     depthWrite: false,
     opacity: 0.58,
     transparent: true,
@@ -654,6 +656,9 @@ export class SemanticParticleField {
   ) {
     this.#group.name = "semantic-particle-field";
     this.#edges.name = "semantic-relation-edges";
+    // Positions are rewritten for each hovered relation subset. Do not let a
+    // cached bound from an earlier hover cull the next connection.
+    this.#edges.frustumCulled = false;
     this.#group.add(this.#edges);
     this.scene.add(this.#group);
   }
@@ -1272,8 +1277,18 @@ export class SemanticParticleField {
       this.#relations,
       this.#interaction,
     );
+    const hoverFocus = relationFocus.source === "hovered-primary" ||
+      relationFocus.source === "hovered-satellite";
+    if (this.#interaction.sourceFocusActive === true || !hoverFocus) {
+      this.#edgeGeometry.setDrawRange(0, 0);
+      this.#edges.visible = false;
+      return;
+    }
     let edgeIndex = 0;
     for (const relation of this.#relations) {
+      if (!relationFocus.relationKeys.has(semanticRelationKey(relation))) {
+        continue;
+      }
       const anchor = this.#anchors.get(relation.anchorId);
       const record = this.#records.get(relation.satelliteId);
       if (anchor === undefined || record === undefined || !record.mesh.visible) continue;
@@ -1289,22 +1304,8 @@ export class SemanticParticleField {
         ],
         offset,
       );
-      const sourceFocusActive = this.#interaction.sourceFocusActive === true;
-      const emphasized = !sourceFocusActive && relationFocus.active &&
-        relationFocus.relationKeys.has(semanticRelationKey(relation));
-      const color = emphasized
-        ? colorFromCss(this.#palette.emphasis)
-        : colorForSemanticRole(record.data, this.#palette).lerp(
-          colorFromCss(this.#palette.edgeMuted),
-          0.5,
-        );
-      const strength = emphasized
-        ? 1
-        : sourceFocusActive || relationFocus.active
-          ? 0.045 +
-            semanticRelationOrdinalSalience(relation.rank) * 0.04
-          : 0.2 +
-            semanticRelationOrdinalSalience(relation.rank) * 0.42;
+      const color = colorFromCss(this.#palette.emphasis);
+      const strength = 1;
       this.#edgeColors.set(
         [
           color.r * strength,
@@ -1528,13 +1529,6 @@ function semanticCssColor(
   palette: ResolvedSpatialPalette,
 ): string {
   return palette[semanticRole(data)];
-}
-
-function colorForSemanticRole(
-  data: SemanticSatelliteInput,
-  palette: ResolvedSpatialPalette,
-): THREE.Color {
-  return colorFromCss(semanticCssColor(data, palette));
 }
 
 function colorFromCss(value: string): THREE.Color {

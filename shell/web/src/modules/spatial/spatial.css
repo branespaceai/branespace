@@ -439,8 +439,8 @@
 .spatial-source-card {
   --spatial-accent: var(--spatial-card-emphasis);
   display: block;
-  width: 214px;
-  min-height: 84px;
+  width: 156px;
+  min-height: 96px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -801,8 +801,8 @@
 }
 
 .spatial-enhancement--full .spatial-source-card {
-  width: 214px;
-  min-height: 84px;
+  width: 156px;
+  min-height: 96px;
   padding: 0;
   border: 0;
   background: transparent;

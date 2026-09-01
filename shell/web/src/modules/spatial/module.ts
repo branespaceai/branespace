@@ -186,7 +186,7 @@ class SpatialFallbackController implements Disposable {
     "Checking 3D spatial mode availability…",
     "spatial-renderer-loading",
   );
-  readonly #layout = button("Layout: helix", "spatial-control");
+  readonly #layout = button("Layout: sphere", "spatial-control");
   readonly #rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
   readonly #rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
   readonly #zoomOut = button("Zoom out", "spatial-control spatial-control--icon");
@@ -268,7 +268,7 @@ class SpatialFallbackController implements Disposable {
   #domainRecordHost: DomainRecordPresentationHost | undefined;
   #domainRecordCatalogRevision: number | undefined;
   #domainRecordCatalogRefresh: Promise<void> | undefined;
-  #layoutMode: SpatialLayout = "helix";
+  #layoutMode: SpatialLayout = "sphere";
   #fullSpatial = false;
   #selectedId: string | undefined;
   #hoveredId: string | undefined;

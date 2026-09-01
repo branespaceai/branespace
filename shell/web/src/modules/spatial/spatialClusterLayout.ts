@@ -39,7 +39,13 @@ export interface SpatialSourcePlacement {
 
 export interface SpatialClusterLayoutPlan {
   readonly positions: ReadonlyMap<string, THREE.Vector3>;
+  /** Central source topology used for the default camera framing. */
   readonly fitPoints: readonly THREE.Vector3[];
+  /** Presentation-only shell occupied by the real source nodes. */
+  readonly sourceShell: {
+    readonly center: THREE.Vector3;
+    readonly radius: number;
+  };
   readonly sources: readonly SpatialSourcePlacement[];
 }
 
@@ -50,12 +56,23 @@ export interface SpatialClusterLayoutOptions {
 }
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const SOURCE_AZIMUTH_OFFSET = Math.PI * 0.25;
+const SOURCE_AZIMUTH_SAMPLES = 360;
+const SOURCE_MIN_HOME_FACING = 0.25;
+const SOURCE_MIN_HOME_RADIAL_CLEARANCE = 0.5;
+// Keep source normals outside OrbitControls' polar dead zone so a focused
+// child plane uses the same world-up basis as its billboard cards.
+const SOURCE_MAX_ABSOLUTE_Y = Math.cos(0.3);
 const LAYOUT_CENTER = new THREE.Vector3(0, 0, -9.5);
-const SOURCE_SPHERE_RADIUS_BASE = 3.7;
+// Keep sparse, real source sets visually dense enough to read as one central
+// topology. Pairwise footprint separation below still expands the shell when
+// many sources need more room; this base is presentation, never cardinality.
+const SOURCE_SPHERE_RADIUS_BASE = 3.2;
+const SOURCE_SPHERE_RADIUS_PER_SQRT_SOURCE = 0.28;
 const SOURCE_HELIX_RADIUS_BASE = 3.5;
 const SOURCE_HELIX_VERTICAL_STEP = 1.65;
 const SOURCE_HELIX_MAX_VERTICAL_SPAN = 30;
-const OUTER_CLUSTER_GAP = 5.25;
+const OUTER_CLUSTER_GAP = 6;
 const BRANE_COLUMN_GAP = 3.15;
 const BRANE_ROW_GAP = 1.9;
 const BRANE_FOOTPRINT_GUTTER = 0.5;
@@ -63,8 +80,6 @@ const DEFAULT_BRANE_WIDTH = BRANE_COLUMN_GAP - BRANE_FOOTPRINT_GUTTER;
 const DEFAULT_BRANE_HEIGHT = BRANE_ROW_GAP - BRANE_FOOTPRINT_GUTTER;
 const BRANE_BOUNDS_PADDING = 1.25;
 const CLUSTER_SEPARATION_GAP = 0.75;
-const CLUSTER_RADIAL_STEP = 0.5;
-const MAX_CLUSTER_PLACEMENT_STEPS = 512;
 
 /**
  * Builds a disposable source-to-brane projection. Sources occupy the inner
@@ -78,7 +93,12 @@ export function buildSpatialClusterLayout(
   options: SpatialClusterLayoutOptions = {},
 ): SpatialClusterLayoutPlan {
   if (objects.length === 0) {
-    return { positions: new Map(), fitPoints: [], sources: [] };
+    return {
+      positions: new Map(),
+      fitPoints: [],
+      sourceShell: { center: LAYOUT_CENTER.clone(), radius: 0 },
+      sources: [],
+    };
   }
 
   const bySource = new Map<string, SpatialClusterObject[]>();
@@ -102,12 +122,26 @@ export function buildSpatialClusterLayout(
     ? sphereSourceGeometry(orderedSources.length, minimumSourceDistance)
     : helixSourceGeometry(orderedSources.length, minimumSourceDistance);
   const positions = new Map<string, THREE.Vector3>();
-  const centralSourcePoints = sourceGeometry.map((source) =>
-    source.position.clone()
+  const centralSourcePoints = sourceGeometry.map(({ position }) =>
+    position.clone()
   );
-  const fitPoints: THREE.Vector3[] = centralSourcePoints.map((point) =>
-    point.clone()
+  const sourceRadius = sourceGeometry.reduce(
+    (radius, source) => Math.max(
+      radius,
+      mode === "sphere"
+        ? source.position.distanceTo(LAYOUT_CENTER)
+        : Math.hypot(
+          source.position.x - LAYOUT_CENTER.x,
+          source.position.z - LAYOUT_CENTER.z,
+        ),
+    ),
+    0,
   );
+  // Sparse real samples do not bound the sphere they occupy. The six shell
+  // extrema frame the intended volume without fabricating semantic objects.
+  const fitPoints: THREE.Vector3[] = mode === "sphere"
+    ? sphereShellExtrema(sourceRadius)
+    : centralSourcePoints.map((point) => point.clone());
   const sources: SpatialSourcePlacement[] = [];
 
   const preparedSources = orderedSources.map(
@@ -117,29 +151,19 @@ export function buildSpatialClusterLayout(
         normal: new THREE.Vector3(0, 0, 1),
       };
       const plane = branePlaneLayout(members, geometry.normal);
-      const clusterRadius = plane.offsets.reduce(
-        (radius, offset, memberIndex) => Math.max(
-          radius,
-          offset.length() + memberHalfDiagonal(members[memberIndex]!),
-        ),
-        0,
-      );
+      const clusterRadius = plane.radius;
       return { sourceId, members, geometry, plane, clusterRadius };
     },
   );
-  const placedClusters: Array<{
-    readonly center: THREE.Vector3;
-    readonly radius: number;
-  }> = [];
+  const outerShellRadius = clusterShellRadius(preparedSources, mode);
 
   preparedSources.forEach((prepared) => {
     const { sourceId, members, geometry, plane, clusterRadius } = prepared;
-    const clusterCenter = collisionFreeClusterCenter(
+    const clusterCenter = clusterCenterOnShell(
       geometry,
-      clusterRadius,
-      placedClusters,
+      outerShellRadius,
+      mode,
     );
-    placedClusters.push({ center: clusterCenter, radius: clusterRadius });
     members.forEach((member, memberIndex) => {
       const position = clusterCenter.clone().add(
         plane.offsets[memberIndex] ?? new THREE.Vector3(),
@@ -148,17 +172,15 @@ export function buildSpatialClusterLayout(
     });
 
     const clusterFocusPoints = sourceFocusPoints(
-      [],
       clusterCenter,
       geometry.normal,
       members,
       plane,
     );
     const focusPoints = [
-      ...centralSourcePoints.map((point) => point.clone()),
+      ...fitPoints.map((point) => point.clone()),
       ...clusterFocusPoints,
     ];
-    fitPoints.push(...clusterFocusPoints.map((point) => point.clone()));
     const representative = members[0]!;
     sources.push({
       sourceId,
@@ -174,7 +196,23 @@ export function buildSpatialClusterLayout(
     });
   });
 
-  return { positions, fitPoints, sources };
+  return {
+    positions,
+    fitPoints,
+    sourceShell: { center: LAYOUT_CENTER.clone(), radius: sourceRadius },
+    sources,
+  };
+}
+
+function sphereShellExtrema(radius: number): THREE.Vector3[] {
+  return [
+    new THREE.Vector3(radius, 0, 0),
+    new THREE.Vector3(-radius, 0, 0),
+    new THREE.Vector3(0, radius, 0),
+    new THREE.Vector3(0, -radius, 0),
+    new THREE.Vector3(0, 0, radius),
+    new THREE.Vector3(0, 0, -radius),
+  ].map((offset) => LAYOUT_CENTER.clone().add(offset));
 }
 
 interface SourceGeometry {
@@ -187,28 +225,39 @@ function sphereSourceGeometry(
   minimumDistance: number,
 ): SourceGeometry[] {
   if (count === 1) {
+    const normal = new THREE.Vector3(
+      Math.cos(SOURCE_AZIMUTH_OFFSET),
+      0,
+      Math.sin(SOURCE_AZIMUTH_OFFSET),
+    ).normalize();
     return [{
-      position: LAYOUT_CENTER.clone().add(new THREE.Vector3(
-        0,
-        0,
+      position: LAYOUT_CENTER.clone().addScaledVector(
+        normal,
         SOURCE_SPHERE_RADIUS_BASE,
-      )),
-      normal: new THREE.Vector3(0, 0, 1),
+      ),
+      normal,
     }];
   }
-  const normals = Array.from({ length: count }, (_, index) => {
+  const latitudes = Array.from({ length: count }, (_, index) => {
     // Fibonacci-sphere placement mirrors the official CSS3D sphere example:
     // the position itself defines the outward surface normal.
-    const y = 1 - (2 * index + 1) / count;
-    const radial = Math.sqrt(Math.max(0, 1 - y * y));
-    const theta = index * GOLDEN_ANGLE + Math.PI * 0.5;
+    const y = SOURCE_MAX_ABSOLUTE_Y * (1 - (2 * index + 1) / count);
+    return { y, radial: Math.sqrt(Math.max(0, 1 - y * y)) };
+  });
+  const azimuthOffset = readableSphereAzimuth(latitudes);
+  const normals = latitudes.map(({ y, radial }, index) => {
+    // Start on the lateral axis. A camera-facing first normal puts the
+    // usually-largest current-conversation cluster directly over the source
+    // topology and makes the sphere read as a flat wall.
+    const theta = index * GOLDEN_ANGLE + azimuthOffset;
     return new THREE.Vector3(
       Math.cos(theta) * radial,
       y,
       Math.sin(theta) * radial,
     ).normalize();
   });
-  let radius = SOURCE_SPHERE_RADIUS_BASE + Math.sqrt(count) * 0.34;
+  let radius = SOURCE_SPHERE_RADIUS_BASE +
+    Math.sqrt(count) * SOURCE_SPHERE_RADIUS_PER_SQRT_SOURCE;
   for (let left = 0; left < normals.length; left += 1) {
     for (let right = left + 1; right < normals.length; right += 1) {
       radius = Math.max(
@@ -228,6 +277,64 @@ function sphereSourceGeometry(
   });
 }
 
+/**
+ * Rotates the whole Fibonacci set as one rigid geometry so sparse tangent
+ * cards avoid both the home-view silhouette and the camera axis. Absolute Z
+ * measures readable front/rear facing; the complementary lateral component
+ * keeps a source and its radial outer cluster from collapsing over the globe
+ * center. Pairwise distances, latitudes, radial normals, and source
+ * cardinality remain unchanged.
+ */
+function readableSphereAzimuth(
+  latitudes: readonly { readonly radial: number }[],
+): number {
+  let bestOffset = SOURCE_AZIMUTH_OFFSET;
+  let bestClearanceScore = Number.NEGATIVE_INFINITY;
+  let bestPreferredDistance = Number.POSITIVE_INFINITY;
+  for (let sample = 0; sample < SOURCE_AZIMUTH_SAMPLES; sample += 1) {
+    // Front and rear source faces are intentionally equivalent, so the score
+    // repeats after PI. Searching only that interval avoids an arbitrary
+    // perspective-worse opposite tie.
+    const offset = sample / SOURCE_AZIMUTH_SAMPLES * Math.PI;
+    const clearanceScore = latitudes.reduce(
+      (minimum, { radial }, index) => Math.min(
+        minimum,
+        (() => {
+          const z = Math.sin(index * GOLDEN_ANGLE + offset) * radial;
+          const facing = Math.abs(z);
+          const radialClearance = Math.sqrt(Math.max(0, 1 - z * z));
+          return Math.min(
+            facing / SOURCE_MIN_HOME_FACING,
+            radialClearance / SOURCE_MIN_HOME_RADIAL_CLEARANCE,
+          );
+        })(),
+      ),
+      Number.POSITIVE_INFINITY,
+    );
+    const preferredDistance = circularAngleDistance(
+      offset,
+      SOURCE_AZIMUTH_OFFSET,
+    );
+    if (
+      clearanceScore > bestClearanceScore + 1e-12 ||
+      (
+        Math.abs(clearanceScore - bestClearanceScore) <= 1e-12 &&
+        preferredDistance < bestPreferredDistance
+      )
+    ) {
+      bestOffset = offset;
+      bestClearanceScore = clearanceScore;
+      bestPreferredDistance = preferredDistance;
+    }
+  }
+  return bestOffset;
+}
+
+function circularAngleDistance(left: number, right: number): number {
+  const difference = Math.abs(left - right) % (Math.PI * 2);
+  return Math.min(difference, Math.PI * 2 - difference);
+}
+
 function helixSourceGeometry(
   count: number,
   minimumDistance: number,
@@ -239,7 +346,7 @@ function helixSourceGeometry(
   );
   const angles = Array.from(
     { length: count },
-    (_, index) => Math.PI * 0.5 + index * GOLDEN_ANGLE,
+    (_, index) => index * GOLDEN_ANGLE + SOURCE_AZIMUTH_OFFSET,
   );
   for (let left = 0; left < count; left += 1) {
     for (let right = left + 1; right < count; right += 1) {
@@ -285,6 +392,7 @@ interface BranePlaneLayout {
   readonly offsets: readonly THREE.Vector3[];
   readonly tangent: THREE.Vector3;
   readonly bitangent: THREE.Vector3;
+  readonly radius: number;
 }
 
 function branePlaneLayout(
@@ -292,13 +400,49 @@ function branePlaneLayout(
   normal: THREE.Vector3,
 ): BranePlaneLayout {
   const count = members.length;
-  const reference = Math.abs(normal.y) > 0.86
-    ? new THREE.Vector3(1, 0, 0)
-    : new THREE.Vector3(0, 1, 0);
-  const tangent = reference.clone().cross(normal).normalize();
+  // Child cards billboard with world-up when this source is focused. Keep the
+  // cluster grid in that exact camera plane so measured rectangles cannot
+  // rotate into one another at high sphere latitudes.
+  const tangent = new THREE.Vector3(0, 1, 0).cross(normal);
+  if (tangent.lengthSq() <= Number.EPSILON) tangent.set(1, 0, 0);
+  tangent.normalize();
   const bitangent = normal.clone().cross(tangent).normalize();
-  if (count <= 0) return { offsets: [], tangent, bitangent };
-  const columns = Math.max(1, Math.ceil(Math.sqrt(count * 1.35)));
+  if (count <= 0) return { offsets: [], tangent, bitangent, radius: 0 };
+  let best: BranePlaneLayout | undefined;
+  let bestBalance = Number.POSITIVE_INFINITY;
+  for (let columns = 1; columns <= count; columns += 1) {
+    const candidate = branePlaneCandidate(
+      members,
+      tangent,
+      bitangent,
+      columns,
+    );
+    const balance = Math.abs(candidate.width - candidate.height);
+    if (
+      best === undefined ||
+      candidate.radius < best.radius - 1e-9 ||
+      (Math.abs(candidate.radius - best.radius) <= 1e-9 &&
+        balance < bestBalance - 1e-9)
+    ) {
+      best = candidate;
+      bestBalance = balance;
+    }
+  }
+  return best!;
+}
+
+interface BranePlaneCandidate extends BranePlaneLayout {
+  readonly width: number;
+  readonly height: number;
+}
+
+function branePlaneCandidate(
+  members: readonly SpatialClusterObject[],
+  tangent: THREE.Vector3,
+  bitangent: THREE.Vector3,
+  columns: number,
+): BranePlaneCandidate {
+  const count = members.length;
   const rows = Math.ceil(count / columns);
   const rowHeights = Array.from({ length: rows }, (_, row) =>
     Math.max(
@@ -310,6 +454,7 @@ function branePlaneLayout(
   const totalHeight = rowHeights.reduce((sum, height) => sum + height, 0) +
     Math.max(0, rows - 1) * BRANE_FOOTPRINT_GUTTER;
   const offsets: THREE.Vector3[] = [];
+  let totalWidth = 0;
   let rowTop = totalHeight * 0.5;
   for (let row = 0; row < rows; row += 1) {
     const rowMembers = members.slice(
@@ -317,10 +462,11 @@ function branePlaneLayout(
       Math.min(count, (row + 1) * columns),
     );
     const widths = rowMembers.map(memberWidth);
-    const totalWidth = widths.reduce((sum, width) => sum + width, 0) +
+    const rowWidth = widths.reduce((sum, width) => sum + width, 0) +
       Math.max(0, widths.length - 1) * BRANE_FOOTPRINT_GUTTER;
+    totalWidth = Math.max(totalWidth, rowWidth);
     const y = rowTop - rowHeights[row]! * 0.5;
-    let left = -totalWidth * 0.5;
+    let left = -rowWidth * 0.5;
     widths.forEach((width) => {
       const x = left + width * 0.5;
       offsets.push(
@@ -330,7 +476,21 @@ function branePlaneLayout(
     });
     rowTop -= rowHeights[row]! + BRANE_FOOTPRINT_GUTTER;
   }
-  return { offsets, tangent, bitangent };
+  const radius = offsets.reduce(
+    (current, offset, memberIndex) => Math.max(
+      current,
+      offset.length() + memberHalfDiagonal(members[memberIndex]!),
+    ),
+    0,
+  );
+  return {
+    offsets,
+    tangent,
+    bitangent,
+    radius,
+    width: totalWidth,
+    height: totalHeight,
+  };
 }
 
 function memberWidth(member: SpatialClusterObject): number {
@@ -354,47 +514,84 @@ function memberHalfDiagonal(member: SpatialClusterObject): number {
   return Math.hypot(memberWidth(member), memberHeight(member)) * 0.5;
 }
 
-function collisionFreeClusterCenter(
+function clusterShellRadius(
+  sources: readonly {
+    readonly geometry: SourceGeometry;
+    readonly clusterRadius: number;
+  }[],
+  mode: SpatialClusterMode,
+): number {
+  const sourceRadius = sources.reduce(
+    (radius, source) => Math.max(
+      radius,
+      mode === "sphere"
+        ? source.geometry.position.distanceTo(LAYOUT_CENTER)
+        : Math.hypot(
+          source.geometry.position.x - LAYOUT_CENTER.x,
+          source.geometry.position.z - LAYOUT_CENTER.z,
+        ),
+    ),
+    0,
+  );
+  const maximumClusterRadius = sources.reduce(
+    (maximum, source) => Math.max(maximum, source.clusterRadius),
+    0,
+  );
+  // The nearest child card starts after the gap; placing only the cluster
+  // center after it lets a large group cut back through the central sphere.
+  let radius = sourceRadius + OUTER_CLUSTER_GAP + maximumClusterRadius;
+  for (let left = 0; left < sources.length; left += 1) {
+    for (let right = left + 1; right < sources.length; right += 1) {
+      const leftSource = sources[left]!;
+      const rightSource = sources[right]!;
+      const requiredDistance = leftSource.clusterRadius +
+        rightSource.clusterRadius + CLUSTER_SEPARATION_GAP;
+      const normalDistance = leftSource.geometry.normal.distanceTo(
+        rightSource.geometry.normal,
+      );
+      if (normalDistance <= Number.EPSILON) continue;
+      if (mode === "sphere") {
+        radius = Math.max(radius, requiredDistance / normalDistance);
+        continue;
+      }
+      const verticalDistance = Math.abs(
+        leftSource.geometry.position.y - rightSource.geometry.position.y,
+      );
+      const radialDistanceSquared = requiredDistance ** 2 -
+        verticalDistance ** 2;
+      if (radialDistanceSquared > 0) {
+        radius = Math.max(
+          radius,
+          Math.sqrt(radialDistanceSquared) / normalDistance,
+        );
+      }
+    }
+  }
+  return radius;
+}
+
+function clusterCenterOnShell(
   geometry: SourceGeometry,
   radius: number,
-  placed: readonly { readonly center: THREE.Vector3; readonly radius: number }[],
+  mode: SpatialClusterMode,
 ): THREE.Vector3 {
-  let radialDistance = OUTER_CLUSTER_GAP + radius * 0.12;
-  for (let step = 0; step < MAX_CLUSTER_PLACEMENT_STEPS; step += 1) {
-    const center = geometry.position.clone().addScaledVector(
-      geometry.normal,
-      radialDistance,
-    );
-    let penetration = 0;
-    for (const previous of placed) {
-      penetration = Math.max(
-        penetration,
-        radius + previous.radius + CLUSTER_SEPARATION_GAP -
-          center.distanceTo(previous.center),
-      );
-    }
-    if (penetration <= 0) return center;
-    radialDistance += Math.max(CLUSTER_RADIAL_STEP, penetration + 0.1);
+  if (mode === "sphere") {
+    return LAYOUT_CENTER.clone().addScaledVector(geometry.normal, radius);
   }
-  // Bounded source admission makes this defensive path unreachable in normal
-  // operation. It remains deterministic and preserves the source normal.
-  return geometry.position.clone().addScaledVector(
-    geometry.normal,
-    radialDistance,
+  return new THREE.Vector3(
+    LAYOUT_CENTER.x + geometry.normal.x * radius,
+    geometry.position.y,
+    LAYOUT_CENTER.z + geometry.normal.z * radius,
   );
 }
 
 function sourceFocusPoints(
-  sourcePositions: readonly THREE.Vector3[],
   clusterCenter: THREE.Vector3,
   normal: THREE.Vector3,
   members: readonly SpatialClusterObject[],
   plane: BranePlaneLayout,
 ): THREE.Vector3[] {
-  const points = [
-    ...sourcePositions.map((position) => position.clone()),
-    clusterCenter.clone(),
-  ];
+  const points = [clusterCenter.clone()];
   for (const [index, offset] of plane.offsets.entries()) {
     const position = clusterCenter.clone().add(offset);
     points.push(position);

@@ -221,6 +221,84 @@ describe("critical spatial settling", () => {
     conversation.dispose();
   });
 
+  test.each([1, 4, 8])(
+    "keeps %i real tangent source cards materially visible in the home sphere",
+    (count) => {
+      const width = 1_000;
+      const height = 640;
+      const { camera, conversation, items } = mountConversation(
+        count,
+        width,
+        height,
+      );
+      for (const item of items) {
+        Object.defineProperties(item.cardElement, {
+          offsetWidth: { configurable: true, value: 156 },
+          offsetHeight: { configurable: true, value: 96 },
+        });
+      }
+      const sourceItems = items.map((item) => ({
+        ...item,
+        spatialScale: 0.9,
+      }));
+      conversation.sync(sourceItems, []);
+      const sourceFootprint = conversation.measureSpatialPixelFootprint(
+        156,
+        96,
+        0.9,
+      );
+      const objects = sourceItems.map((item, index) => ({
+        key: `source:${item.id}`,
+        id: item.id,
+        kind: "primary" as const,
+        sourceId: `conversation:${String(index).padStart(2, "0")}`,
+        sourceTitle: `Conversation ${index}`,
+        sourceKind: "conversation" as const,
+      }));
+      const plan = buildSpatialClusterLayout(objects, "sphere", {
+        sourceFootprintWidth: sourceFootprint.width,
+        sourceFootprintHeight: sourceFootprint.height,
+      });
+      const sourceById = new Map(plan.sources.map((source) => [
+        source.sourceId,
+        source,
+      ]));
+      conversation.setMode("sphere");
+      conversation.setSpatialLayout(
+        new Map(objects.map((object) => [
+          object.id,
+          sourceById.get(object.sourceId)!.position,
+        ])),
+        plan.fitPoints,
+        new Map(objects.map((object) => [
+          object.id,
+          sourceById.get(object.sourceId)!.normal,
+        ])),
+      );
+
+      expect(drainConversation(conversation)).toBeLessThan(120);
+      const viewport = rect(0, 0, width, height);
+      for (const item of sourceItems) {
+        const object = conversation.scene.getObjectByName(
+          `spatial-primary:${item.id}`,
+        )!;
+        const bounds = projectedCardBounds(
+          object,
+          156,
+          96,
+          camera,
+          viewport,
+        );
+        expect(
+          Math.min(bounds.width, bounds.height),
+          `${item.id} projected to only ${bounds.width} by ${bounds.height}`,
+        ).toBeGreaterThan(28);
+      }
+
+      conversation.dispose();
+    },
+  );
+
   test("frames the maximum central source helix and one selected outer cluster", () => {
     const { camera, conversation } = mountConversation(3, 1_000, 640);
     const plan = buildSpatialClusterLayout(
@@ -240,7 +318,8 @@ describe("critical spatial settling", () => {
       true,
     );
     expect(drainConversation(conversation)).toBeLessThan(120);
-    expect(camera.zoom).toBe(1);
+    expect(camera.zoom).toBeGreaterThan(0.99);
+    expect(camera.zoom).toBeLessThanOrEqual(1);
     camera.updateMatrixWorld();
     for (const point of source.focusPoints) {
       const projected = point.clone().project(camera);
@@ -302,9 +381,9 @@ describe("critical spatial settling", () => {
     );
     expect(drainConversation(conversation)).toBeLessThan(120);
     expect(camera.position.distanceTo(conversation.controls.target)).toBeLessThanOrEqual(
-      72.001,
+      360.001,
     );
-    expect(camera.zoom).toBeLessThan(1);
+    expect(camera.zoom).toBeLessThanOrEqual(1);
     camera.updateMatrixWorld();
     for (const point of source.focusPoints) {
       const projected = point.clone().project(camera);
@@ -328,13 +407,13 @@ describe("critical spatial settling", () => {
       true,
     );
     expect(drainConversation(conversation)).toBeLessThan(120);
-    const landscapeZoom = camera.zoom;
+    const landscapePosition = camera.position.clone();
 
     camera.aspect = 375 / 812;
     camera.updateProjectionMatrix();
     conversation.resize(375, 812);
     expect(drainConversation(conversation)).toBeLessThan(120);
-    expect(camera.zoom).toBeLessThan(landscapeZoom);
+    expect(camera.position.distanceTo(landscapePosition)).toBeGreaterThan(0.1);
     expectPointsInsideView(source.focusPoints, camera);
 
     conversation.dispose();
@@ -386,7 +465,100 @@ describe("critical spatial settling", () => {
     });
     for (let left = 0; left < bounds.length; left += 1) {
       for (let right = left + 1; right < bounds.length; right += 1) {
-        expect(rectanglesOverlap(bounds[left]!, bounds[right]!)).toBe(false);
+        expect(
+          rectanglesOverlap(bounds[left]!, bounds[right]!),
+          `projected cards ${left} and ${right} overlap: ` +
+            `${bounds[left]!.left},${bounds[left]!.top},` +
+            `${bounds[left]!.right},${bounds[left]!.bottom} / ` +
+            `${bounds[right]!.left},${bounds[right]!.top},` +
+            `${bounds[right]!.right},${bounds[right]!.bottom}`,
+        ).toBe(false);
+      }
+    }
+
+    conversation.dispose();
+  });
+
+  test("keeps a high-latitude spherical child cluster readable after focus", () => {
+    const { camera, conversation, items } = mountConversation(18, 1_000, 640);
+    const spatialItems = items.map((item) => ({ ...item, spatialScale: 0.58 }));
+    conversation.sync(spatialItems, []);
+    const focusedObjects = spatialItems.map((item, index) => {
+      const footprint = conversation.measureSpatialFootprint(item);
+      return {
+        key: `primary:${item.id}`,
+        id: item.id,
+        kind: "primary" as const,
+        sourceId: "conversation:00",
+        sourceTitle: "Focused conversation",
+        sourceKind: "conversation" as const,
+        streamOrder: 0,
+        rank: index + 1,
+        footprintWidth: footprint.width,
+        footprintHeight: footprint.height,
+      };
+    });
+    const plan = buildSpatialClusterLayout([
+      ...focusedObjects,
+      ...Array.from({ length: 63 }, (_, index) => ({
+        key: `satellite:${index}`,
+        id: `related-${index}`,
+        kind: "satellite" as const,
+        sourceId: `conversation:${String(index + 1).padStart(2, "0")}`,
+        sourceTitle: `Related ${index + 1}`,
+        sourceKind: "conversation" as const,
+      })),
+    ], "sphere");
+    const source = plan.sources.find(
+      ({ sourceId }) => sourceId === "conversation:00",
+    )!;
+    expect(source.normal.y).toBeGreaterThan(0.9);
+    conversation.setSpatialLayout(
+      new Map(focusedObjects.map((object) => [
+        object.id,
+        plan.positions.get(object.key)!,
+      ])),
+      plan.fitPoints,
+    );
+    conversation.focusPoints(source.focusPoints, source.normal);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    const focusedDirection = camera.position.clone()
+      .sub(conversation.controls.target)
+      .normalize();
+    expect(focusedDirection.dot(source.normal)).toBeGreaterThan(0.999);
+    const expectedUp = source.normal.clone().cross(
+      new THREE.Vector3(0, 1, 0).cross(source.normal).normalize(),
+    ).normalize();
+    const firstObject = conversation.scene.getObjectByName(
+      `spatial-primary:${spatialItems[0]!.id}`,
+    )!;
+    const cardUp = new THREE.Vector3(0, 1, 0)
+      .applyQuaternion(firstObject.quaternion)
+      .normalize();
+    expect(Math.abs(cardUp.dot(expectedUp))).toBeGreaterThan(0.999);
+    const viewport = rect(0, 0, 1_000, 640);
+    const bounds = spatialItems.map((item) => {
+      const object = conversation.scene.getObjectByName(
+        `spatial-primary:${item.id}`,
+      )!;
+      return projectedCardBounds(
+        object,
+        item.cardElement.offsetWidth,
+        item.cardElement.offsetHeight,
+        camera,
+        viewport,
+      );
+    });
+    for (let left = 0; left < bounds.length; left += 1) {
+      for (let right = left + 1; right < bounds.length; right += 1) {
+        expect(
+          rectanglesOverlap(bounds[left]!, bounds[right]!),
+          `projected cards ${left} and ${right} overlap: ` +
+            `${bounds[left]!.left},${bounds[left]!.top},` +
+            `${bounds[left]!.right},${bounds[left]!.bottom} / ` +
+            `${bounds[right]!.left},${bounds[right]!.top},` +
+            `${bounds[right]!.right},${bounds[right]!.bottom}`,
+        ).toBe(false);
       }
     }
 
@@ -418,9 +590,9 @@ describe("critical spatial settling", () => {
         };
       });
       const sourceFootprint = conversation.measureSpatialPixelFootprint(
-        214,
-        84,
-        0.72,
+        156,
+        96,
+        0.9,
       );
       const plan = buildSpatialClusterLayout([
         ...primaryObjects,
@@ -440,9 +612,14 @@ describe("critical spatial settling", () => {
       expect(drainConversation(conversation)).toBeLessThan(120);
       expect(
         camera.position.distanceTo(conversation.controls.target),
-      ).toBeLessThanOrEqual(72.001);
-      expect(camera.zoom).toBeLessThan(1);
+      ).toBeLessThanOrEqual(360.001);
       expectPointsInsideView(plan.fitPoints, camera);
+      const sourceCenter = new THREE.Box3()
+        .setFromPoints([...plan.fitPoints])
+        .getCenter(new THREE.Vector3());
+      expect(conversation.controls.target.distanceTo(sourceCenter)).toBeLessThan(
+        0.002,
+      );
 
       conversation.dispose();
     },
@@ -654,7 +831,7 @@ describe("critical spatial settling", () => {
     conversation.dispose();
   });
 
-  test("uses meaningful deterministic depth and continuously faces the live camera", () => {
+  test("uses meaningful deterministic depth and continuously shares the live camera orientation", () => {
     const camera = new THREE.PerspectiveCamera(48, 4 / 3, 0.1, 100);
     camera.position.set(0, 0, 4);
     camera.lookAt(0, 0, -9);
@@ -712,19 +889,19 @@ describe("critical spatial settling", () => {
     conversation.update(1 / 60, true);
 
     expect(objects[0]!.quaternion.angleTo(originalQuaternion)).toBeGreaterThan(0.05);
-    const towardMovedCamera = camera.position.clone()
-      .sub(objects[0]!.position)
-      .normalize();
     const objectForward = new THREE.Vector3(0, 0, 1)
       .applyQuaternion(objects[0]!.quaternion)
       .normalize();
-    expect(objectForward.dot(towardMovedCamera)).toBeGreaterThan(0.999);
+    const cameraForward = new THREE.Vector3(0, 0, 1)
+      .applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()))
+      .normalize();
+    expect(objectForward.dot(cameraForward)).toBeGreaterThan(0.999);
 
     conversation.dispose();
     document.body.replaceChildren();
   });
 
-  test("uses an external category layout, includes its fit points, and falls back per ID", () => {
+  test("uses external home-fit points and falls back per object ID", () => {
     const mounted = mountConversation(4, 960, 640);
     const { conversation, items } = mounted;
     const positions = new Map([
@@ -751,7 +928,7 @@ describe("critical spatial settling", () => {
         position.distanceTo(fallback.position) < 1e-8
       ),
     ).toBe(false);
-    expect(conversation.controls.target.x).toBeCloseTo(2.5, 5);
+    expect(conversation.controls.target.x).toBeCloseTo(13, 5);
 
     positions.get(items[0]!.id)!.set(50, 50, 50);
     satelliteFitPoint.set(50, 50, 50);
@@ -813,7 +990,7 @@ function mountConversation(
   height: number,
   callbacks: Omit<SpatialConversationCallbacks, "onInvalidate"> = {},
 ): MountedConversation {
-  const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 120);
+  const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 1_600);
   camera.position.set(0, 0, 4);
   camera.lookAt(0, 0, -9);
   camera.updateProjectionMatrix();

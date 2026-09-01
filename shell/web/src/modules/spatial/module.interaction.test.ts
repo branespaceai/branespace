@@ -1231,7 +1231,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(readerRoot.hidden).toBe(false);
     expect(composerRoot.hidden).toBe(false);
     for (const label of [
-      "Layout: helix",
+      "Layout: sphere",
       "Rotate left",
       "Rotate right",
       "Zoom out",
@@ -2254,7 +2254,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(rendererTransitionState.calls.slice(0, 3)).toEqual([
       { operation: "capture", full: false },
       { operation: "resize", full: true },
-      { operation: "set-mode", full: true, mode: "helix" },
+      { operation: "set-mode", full: true, mode: "sphere" },
     ]);
   });
 

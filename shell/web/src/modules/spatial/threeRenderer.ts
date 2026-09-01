@@ -22,7 +22,10 @@ import {
   type SpatialSourceKind,
   type SpatialSourcePlacement,
 } from "./spatialClusterLayout";
-import { PrimaryCardDepthField } from "./primaryCardDepthField";
+import {
+  PrimaryCardDepthField,
+  type SpatialPrimaryDepthPick,
+} from "./primaryCardDepthField";
 import { resolveSpatialPalette } from "./spatialPalette";
 
 export type SpatialRendererBackend = "webgpu" | "webgl";
@@ -116,13 +119,19 @@ interface RendererLike {
 }
 
 const CAMERA_FOV = 48;
+// CSS3D cards are not GPU-frustum clipped, while semantic meshes and lines are.
+// This range covers the bounded source/brane topology without splitting those
+// two projections at the former 120-unit plane.
+const CAMERA_FAR = 1_600;
 const MAX_PIXEL_RATIO = 2;
 const MAX_FRAME_DELTA_SECONDS = 0.05;
 const SOURCE_ITEM_PREFIX = "spatial-source:";
 const PRIMARY_BRANE_SCALE = 0.58;
-const SOURCE_CARD_SCALE = 0.72;
-const SOURCE_CARD_WIDTH_PX = 214;
-const SOURCE_CARD_HEIGHT_PX = 84;
+// Source nodes carry the 1:N topology, so keep them materially larger than a
+// compact label while preserving their true tangent orientation on the shell.
+const SOURCE_CARD_SCALE = 0.9;
+const SOURCE_CARD_WIDTH_PX = 156;
+const SOURCE_CARD_HEIGHT_PX = 96;
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 
@@ -154,7 +163,7 @@ export async function mountThreeSpatialRenderer(
   }
   const { renderer, backend } = mounted;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 120);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, CAMERA_FAR);
   camera.position.set(0, 0, 4);
   camera.lookAt(0, 0, -9);
   camera.updateMatrixWorld();
@@ -185,12 +194,14 @@ export async function mountThreeSpatialRenderer(
   let interaction: SpatialRendererInteraction = {};
   let mode: SpatialRendererMode = "reader";
   let hoveredSatelliteId: string | undefined;
+  let hoveredConversationPick: SpatialPrimaryDepthPick | undefined;
   let hoveredSourceId: string | undefined;
   let focusedSourceId: string | undefined;
   let selectedSourceId: string | undefined;
   let topologyPlan: SpatialClusterLayoutPlan = {
     positions: new Map(),
     fitPoints: [],
+    sourceShell: { center: new THREE.Vector3(), radius: 0 },
     sources: [],
   };
   let renderedSatelliteIds = new Set<string>();
@@ -207,7 +218,9 @@ export async function mountThreeSpatialRenderer(
   sourceConnectorGeometry.setAttribute("position", sourceConnectorPositions);
   const sourceConnectorMaterial = new THREE.LineBasicMaterial({
     color: 0xffffff,
-    depthTest: true,
+    // This is a transient interaction affordance. Cards must not make the
+    // highlighted source-to-cluster connection look cut in half.
+    depthTest: false,
     depthWrite: false,
     opacity: 0.94,
     transparent: true,
@@ -226,6 +239,61 @@ export async function mountThreeSpatialRenderer(
   const sourceConnectorMember = new THREE.Vector3();
   const sourceConnectorMemberDelta = new THREE.Vector3();
   const sourceConnectorClusterDelta = new THREE.Vector3();
+  const topologyGuideGroup = new THREE.Group();
+  topologyGuideGroup.name = "spatial-topology-guides";
+  const sourceGlobeGeometry = new THREE.SphereGeometry(1, 28, 18);
+  const sourceGlobeSurfaceMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    depthTest: true,
+    depthWrite: false,
+    opacity: 0.025,
+    side: THREE.DoubleSide,
+    transparent: true,
+  });
+  const sourceGlobeSurface = new THREE.Mesh(
+    sourceGlobeGeometry,
+    sourceGlobeSurfaceMaterial,
+  );
+  sourceGlobeSurface.name = "spatial-source-globe-surface";
+  sourceGlobeSurface.renderOrder = 1;
+  sourceGlobeSurface.visible = false;
+  const sourceGlobeScaffold = new THREE.IcosahedronGeometry(1, 2);
+  const sourceGlobeWireGeometry = new THREE.WireframeGeometry(
+    sourceGlobeScaffold,
+  );
+  sourceGlobeScaffold.dispose();
+  const sourceGlobeWireMaterial = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    depthTest: true,
+    depthWrite: false,
+    opacity: 0.075,
+    transparent: true,
+  });
+  const sourceGlobeWire = new THREE.LineSegments(
+    sourceGlobeWireGeometry,
+    sourceGlobeWireMaterial,
+  );
+  sourceGlobeWire.name = "spatial-source-globe-wire";
+  sourceGlobeWire.renderOrder = 2;
+  sourceGlobeWire.visible = false;
+  const clusterGuideGeometry = createUnitCircleGeometry(56);
+  const clusterGuideMaterial = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    depthTest: true,
+    depthWrite: false,
+    opacity: 0.16,
+    transparent: true,
+  });
+  const clusterGuideActiveMaterial = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    depthTest: false,
+    depthWrite: false,
+    opacity: 0.7,
+    transparent: true,
+  });
+  const clusterGuideBySourceId = new Map<string, THREE.LineLoop>();
+  topologyGuideGroup.add(sourceGlobeSurface, sourceGlobeWire);
+  scene.add(topologyGuideGroup);
 
   const invalidate = (): void => {
     if (disposed) return;
@@ -277,6 +345,10 @@ export async function mountThreeSpatialRenderer(
     paletteKey = palette.key;
     particles.setPalette(palette);
     sourceConnectorMaterial.color.set(palette.emphasis);
+    sourceGlobeSurfaceMaterial.color.set(palette.emphasis);
+    sourceGlobeWireMaterial.color.set(palette.emphasis);
+    clusterGuideMaterial.color.set(palette.neutral);
+    clusterGuideActiveMaterial.color.set(palette.emphasis);
     invalidate();
   };
   refreshSpatialPalette();
@@ -318,6 +390,32 @@ export async function mountThreeSpatialRenderer(
     updateSourcePresentation();
     applyInteraction();
     invalidate();
+  }
+
+  function updatePointerConversationPick(
+    next: SpatialPrimaryDepthPick | undefined,
+  ): void {
+    if (
+      next?.itemId === hoveredConversationPick?.itemId &&
+      next?.internalKey === hoveredConversationPick?.internalKey
+    ) return;
+    if (hoveredConversationPick !== undefined) {
+      handleConversationHover(
+        undefined,
+        hoveredConversationPick.internalKey,
+      );
+    }
+    hoveredConversationPick = next;
+    if (next !== undefined) {
+      handleConversationHover(next.itemId, next.internalKey);
+    }
+  }
+
+  function clearPointerHover(): void {
+    updatePointerConversationPick(undefined);
+    if (hoveredSatelliteId === undefined) return;
+    hoveredSatelliteId = undefined;
+    callbacks.onSatelliteHover?.(undefined);
   }
 
   function handleConversationSelect(itemId: string, internalKey?: symbol): void {
@@ -400,11 +498,56 @@ export async function mountThreeSpatialRenderer(
         String(sourceId === selectedSourceId),
       );
     }
+    updateTopologyGuides();
     updateSourceConnector();
   }
 
+  function updateTopologyGuides(): void {
+    const showSphere = mode === "sphere" && topologyPlan.sourceShell.radius > 0;
+    for (const globe of [sourceGlobeSurface, sourceGlobeWire]) {
+      globe.visible = showSphere;
+      globe.position.copy(topologyPlan.sourceShell.center);
+      globe.scale.setScalar(Math.max(0.001, topologyPlan.sourceShell.radius));
+    }
+    const retainedSourceIds = new Set(
+      topologyPlan.sources.map(({ sourceId }) => sourceId),
+    );
+    for (const [sourceId, guide] of clusterGuideBySourceId) {
+      if (retainedSourceIds.has(sourceId)) continue;
+      guide.removeFromParent();
+      clusterGuideBySourceId.delete(sourceId);
+    }
+    const activeSourceId = hoveredSourceId ?? focusedSourceId;
+    for (const source of topologyPlan.sources) {
+      let guide = clusterGuideBySourceId.get(source.sourceId);
+      if (guide === undefined) {
+        guide = new THREE.LineLoop(
+          clusterGuideGeometry,
+          clusterGuideMaterial,
+        );
+        guide.name = `spatial-cluster-guide:${source.sourceId}`;
+        guide.renderOrder = 18;
+        guide.frustumCulled = false;
+        clusterGuideBySourceId.set(source.sourceId, guide);
+        topologyGuideGroup.add(guide);
+      }
+      guide.visible = mode !== "reader";
+      guide.position.copy(source.clusterCenter);
+      guide.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 0, 1),
+        source.normal,
+      );
+      guide.scale.setScalar(Math.max(1.25, source.clusterRadius + 0.7));
+      guide.material = source.sourceId === activeSourceId
+        ? clusterGuideActiveMaterial
+        : clusterGuideMaterial;
+    }
+  }
+
   function updateSourceConnector(): void {
-    const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
+    // Selection persists camera focus, not visual wiring. Pointer hover and
+    // keyboard focus are the only transient connector affordances.
+    const activeSourceId = hoveredSourceId ?? focusedSourceId;
     const source = topologyPlan.sources.find(
       (candidate) => candidate.sourceId === activeSourceId,
     );
@@ -458,9 +601,7 @@ export async function mountThreeSpatialRenderer(
     sourceConnectorPositions.needsUpdate = true;
     sourceConnectorMaterial.opacity = hoveredSourceId === source.sourceId
       ? 1
-      : focusedSourceId === source.sourceId
-        ? 0.9
-        : 0.76;
+      : 0.9;
     sourceConnector.visible = true;
   }
 
@@ -817,6 +958,7 @@ export async function mountThreeSpatialRenderer(
   function setMode(nextMode: SpatialRendererMode): void {
     if (disposed || mode === nextMode) return;
     preserveReaderEntryFrame = mode === "reader" && nextMode !== "reader";
+    clearPointerHover();
     clearSourceFocus();
     mode = nextMode;
     conversation.setMode(nextMode);
@@ -876,6 +1018,14 @@ export async function mountThreeSpatialRenderer(
     return particles.pick(clientX, clientY, primaryDepth.occluders());
   }
 
+  function pickConversation(
+    clientX: number,
+    clientY: number,
+  ): SpatialPrimaryDepthPick | undefined {
+    if (mode === "reader") return undefined;
+    return primaryDepth.pick(clientX, clientY, camera, canvas);
+  }
+
   const onWebGLContextLost = (event: Event): void => {
     if (disposed || accelerationLost) return;
     event.preventDefault();
@@ -908,6 +1058,14 @@ export async function mountThreeSpatialRenderer(
       () => sourceConnector.removeFromParent(),
       () => sourceConnectorGeometry.dispose(),
       () => sourceConnectorMaterial.dispose(),
+      () => topologyGuideGroup.removeFromParent(),
+      () => sourceGlobeGeometry.dispose(),
+      () => sourceGlobeSurfaceMaterial.dispose(),
+      () => sourceGlobeWireGeometry.dispose(),
+      () => sourceGlobeWireMaterial.dispose(),
+      () => clusterGuideGeometry.dispose(),
+      () => clusterGuideMaterial.dispose(),
+      () => clusterGuideActiveMaterial.dispose(),
       () => renderer.dispose(),
     ]) {
       try {
@@ -925,21 +1083,62 @@ export async function mountThreeSpatialRenderer(
   }
 
   container.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (mode === "reader") return;
+      const eventTarget = event.target instanceof Element ? event.target : undefined;
+      const overlay = eventTarget?.closest(
+        ".spatial-toolbar, .spatial-alternative",
+      );
+      if (overlay !== null && overlay !== undefined) return;
+      // A semantic particle in front owns the interaction. Its picker already
+      // rejects hits hidden behind these same exact card-depth planes.
+      if (pick(event.clientX, event.clientY) !== undefined) return;
+      const nativeCard = eventTarget?.closest(".spatial-card");
+      if (nativeCard !== null && nativeCard !== undefined) return;
+      const interactiveTarget = eventTarget?.closest(READER_INTERACTIVE_SELECTOR);
+      if (interactiveTarget !== null && interactiveTarget !== undefined) return;
+      if (pickConversation(event.clientX, event.clientY) === undefined) return;
+      // CSS3D card hit testing is renderer-owned; prevent OrbitControls from
+      // treating a press on the projected card as the start of a scene drag.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    { capture: true, signal: abort.signal },
+  );
+  container.addEventListener(
     "pointermove",
     (event) => {
-      const nextHoveredId = pick(event.clientX, event.clientY)?.satelliteId;
-      if (nextHoveredId === hoveredSatelliteId) return;
-      hoveredSatelliteId = nextHoveredId;
-      callbacks.onSatelliteHover?.(nextHoveredId);
+      const eventTarget = event.target instanceof Element ? event.target : undefined;
+      const overlay = eventTarget?.closest(
+        ".spatial-toolbar, .spatial-alternative",
+      );
+      if (overlay !== null && overlay !== undefined) {
+        clearPointerHover();
+        return;
+      }
+      const nextSatellite = pick(event.clientX, event.clientY);
+      if (nextSatellite !== undefined) {
+        updatePointerConversationPick(undefined);
+        if (nextSatellite.satelliteId === hoveredSatelliteId) return;
+        hoveredSatelliteId = nextSatellite.satelliteId;
+        callbacks.onSatelliteHover?.(nextSatellite.satelliteId);
+        return;
+      }
+      if (hoveredSatelliteId !== undefined) {
+        hoveredSatelliteId = undefined;
+        callbacks.onSatelliteHover?.(undefined);
+      }
+      updatePointerConversationPick(
+        pickConversation(event.clientX, event.clientY),
+      );
     },
     { signal: abort.signal },
   );
   container.addEventListener(
     "pointerleave",
     () => {
-      if (hoveredSatelliteId === undefined) return;
-      hoveredSatelliteId = undefined;
-      callbacks.onSatelliteHover?.(undefined);
+      clearPointerHover();
     },
     { signal: abort.signal },
   );
@@ -947,19 +1146,38 @@ export async function mountThreeSpatialRenderer(
     "click",
     (event) => {
       if (event.detail === 0) return;
+      const eventTarget = event.target instanceof Element ? event.target : undefined;
+      const overlay = eventTarget?.closest(
+        ".spatial-toolbar, .spatial-alternative",
+      );
+      if (overlay !== null && overlay !== undefined) return;
       const selected = pick(event.clientX, event.clientY);
-      if (selected === undefined) return;
-      // The GPU canvas is pointer-transparent so CSS3D cards remain native DOM
-      // controls. Capture a semantic card that is genuinely in front before
-      // the underlying CSS card can consume the click.
+      if (selected !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (selectedSourceId !== undefined) {
+          selectedSourceId = undefined;
+          updateSourcePresentation();
+          applyInteraction();
+        }
+        callbacks.onSatelliteSelect?.(selected);
+        return;
+      }
+      const nativeCard = eventTarget?.closest(".spatial-card");
+      if (nativeCard !== null && nativeCard !== undefined) return;
+      const interactiveTarget = eventTarget?.closest(READER_INTERACTIVE_SELECTOR);
+      if (interactiveTarget !== null && interactiveTarget !== undefined) return;
+      const selectedConversation = pickConversation(
+        event.clientX,
+        event.clientY,
+      );
+      if (selectedConversation === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      if (selectedSourceId !== undefined) {
-        selectedSourceId = undefined;
-        updateSourcePresentation();
-        applyInteraction();
-      }
-      callbacks.onSatelliteSelect?.(selected);
+      handleConversationSelect(
+        selectedConversation.itemId,
+        selectedConversation.internalKey,
+      );
     },
     { capture: true, signal: abort.signal },
   );
@@ -984,6 +1202,7 @@ export async function mountThreeSpatialRenderer(
       return focus === undefined ? false : conversation.focusPoint(focus);
     },
     clearFocus() {
+      clearPointerHover();
       const clearedSourceFocus = clearSourceFocus();
       conversation.clearFocus();
       return clearedSourceFocus;
@@ -1125,4 +1344,14 @@ function sourceCardPart<K extends keyof HTMLElementTagNameMap>(
   const part = document.createElement(tag);
   part.className = className;
   return part;
+}
+
+function createUnitCircleGeometry(segments: number): THREE.BufferGeometry {
+  const count = Math.max(12, Math.floor(segments));
+  return new THREE.BufferGeometry().setFromPoints(
+    Array.from({ length: count }, (_, index) => {
+      const angle = index / count * Math.PI * 2;
+      return new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
+    }),
+  );
 }

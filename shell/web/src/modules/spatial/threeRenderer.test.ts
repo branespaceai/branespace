@@ -45,6 +45,13 @@ vi.mock("three/addons/renderers/CSS3DRenderer.js", async () => {
   }
   class CSS3DRenderer {
     readonly domElement = document.createElement("div");
+    constructor() {
+      const viewElement = document.createElement("div");
+      const cameraElement = document.createElement("div");
+      viewElement.style.pointerEvents = "none";
+      viewElement.append(cameraElement);
+      this.domElement.append(viewElement);
+    }
     setSize(width: number, height: number): void {
       rendererState.cssSizes.push([width, height]);
     }
@@ -211,9 +218,26 @@ describe("ThreeSpatialRenderer", () => {
     expect(renderer).toBeDefined();
     expect(frames).toBeLessThan(300);
     expect(frameCallbacks.size).toBe(0);
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-host")?.style
+        .pointerEvents,
+    ).toBe("auto");
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-layer")?.style
+        .pointerEvents,
+    ).toBe("auto");
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-layer > div")
+        ?.style.pointerEvents,
+    ).toBe("auto");
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-layer > div > div")
+        ?.style.pointerEvents,
+    ).toBe("auto");
     expect(rendererState.cssCameras.length).toBeGreaterThan(0);
     const sharedCamera = rendererState.gpuCameras.at(-1);
     expect(rendererState.cssCameras.every((camera) => camera === sharedCamera)).toBe(true);
+    expect((sharedCamera as THREE.PerspectiveCamera).far).toBe(1_600);
     const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
     const semanticCards: THREE.Mesh[] = [];
     const points: THREE.Points[] = [];
@@ -243,6 +267,22 @@ describe("ThreeSpatialRenderer", () => {
 
     renderer?.setMode("reader");
     expect(frameCallbacks.size).toBe(0);
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-host")?.style
+        .pointerEvents,
+    ).toBe("none");
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-layer")?.style
+        .pointerEvents,
+    ).toBe("none");
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-layer > div")
+        ?.style.pointerEvents,
+    ).toBe("none");
+    expect(
+      container.querySelector<HTMLElement>(".spatial-css3d-layer > div > div")
+        ?.style.pointerEvents,
+    ).toBe("none");
     expect(card.hidden).toBe(true);
     expect(
       (scene.getObjectByName("semantic-relation-edges") as THREE.LineSegments)
@@ -614,9 +654,51 @@ describe("ThreeSpatialRenderer", () => {
     expect(collidingObjects.find(({ element }) => element === firstCard)).toBeDefined();
     const sourceCard = sourceObject.element;
     container.append(sourceCard);
+    Object.defineProperties(sourceCard, {
+      offsetWidth: { configurable: true, value: 156 },
+      offsetHeight: { configurable: true, value: 96 },
+    });
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
     const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
+    const projectedSource = sourceObject.position.clone().project(camera);
+    const sourceClientX = (projectedSource.x + 1) * 500;
+    const sourceClientY = (1 - projectedSource.y) * 300;
     const connector = scene.getObjectByName("spatial-source-connector") as
       THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+    expect(connector.material.depthTest).toBe(false);
+    expect(connector.geometry.getAttribute("position").count).toBe(2);
+    const globe = scene.getObjectByName("spatial-source-globe-wire") as
+      THREE.LineSegments;
+    expect(globe.visible).toBe(true);
+    expect(globe.scale.x).toBeGreaterThanOrEqual(3.2);
+    const sourceGuide = scene.getObjectByName(
+      "spatial-cluster-guide:conversation:a",
+    ) as THREE.LineLoop;
+    expect(sourceGuide.visible).toBe(true);
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true,
+      clientX: sourceClientX,
+      clientY: sourceClientY,
+    }));
+    expect(connector.visible).toBe(true);
+    container.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: sourceClientX,
+      clientY: sourceClientY,
+    }));
+    drainFrames(frameCallbacks);
+    expect(sourceCard.getAttribute("aria-pressed")).toBe("true");
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true,
+      clientX: 20,
+      clientY: 20,
+    }));
+    expect(connector.visible).toBe(false);
+    expect(renderer?.clearFocus()).toBe(true);
     expect(sourceCard.querySelectorAll(".spatial-source-card__face")).toHaveLength(2);
     const depth = scene.getObjectByName("spatial-primary-depth-field")!;
     const collidingDepth = depth.children.filter(
@@ -634,6 +716,24 @@ describe("ThreeSpatialRenderer", () => {
     onPrimaryHover.mockClear();
     onPrimarySelect.mockClear();
 
+    const nativeMatches = sourceCard.matches.bind(sourceCard);
+    const pointerFocus = vi.spyOn(sourceCard, "matches").mockImplementation(
+      (selector) => selector === ":focus-visible"
+        ? false
+        : nativeMatches(selector),
+    );
+    sourceCard.focus();
+    sourceCard.dispatchEvent(new Event("pointerenter"));
+    sourceCard.dispatchEvent(new Event("pointerleave"));
+    expect(connector.visible).toBe(false);
+    sourceCard.blur();
+    pointerFocus.mockRestore();
+
+    const keyboardFocus = vi.spyOn(sourceCard, "matches").mockImplementation(
+      (selector) => selector === ":focus-visible"
+        ? true
+        : nativeMatches(selector),
+    );
     sourceCard.focus();
     sourceCard.dispatchEvent(new Event("pointerenter"));
     sourceCard.dispatchEvent(new Event("pointerleave"));
@@ -655,6 +755,7 @@ describe("ThreeSpatialRenderer", () => {
     drainFrames(frameCallbacks);
     expect(connector.visible).toBe(false);
     sourceCard.blur();
+    keyboardFocus.mockRestore();
     sourceCard.dispatchEvent(new Event("pointerenter"));
     renderer?.syncProjection(projection);
     drainFrames(frameCallbacks);
@@ -665,12 +766,13 @@ describe("ThreeSpatialRenderer", () => {
     expect(connector.visible).toBe(true);
     sourceCard.dispatchEvent(new Event("pointerleave"));
     expect(connector.visible).toBe(false);
-    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
     const outward = new THREE.Vector3(0, 0, 1).applyQuaternion(
       sourceObject.quaternion,
     ).normalize();
-    expect(camera.position.clone().sub(sourceObject.position).normalize().dot(outward))
-      .toBeGreaterThan(0.65);
+    const radial = sourceObject.position.clone()
+      .sub(new THREE.Vector3(0, 0, -9.5))
+      .normalize();
+    expect(radial.dot(outward)).toBeGreaterThan(0.99);
     const rayPick = vi.spyOn(THREE.Raycaster.prototype, "intersectObjects")
       .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
         THREE.Intersection[]).mockReturnValueOnce([]);
@@ -682,7 +784,7 @@ describe("ThreeSpatialRenderer", () => {
     expect(onSatelliteSelect).not.toHaveBeenCalled();
     expect(sourceCard.classList.contains("spatial-source-card--selected")).toBe(true);
     expect(sourceCard.getAttribute("aria-pressed")).toBe("true");
-    expect(connector.visible).toBe(true);
+    expect(connector.visible).toBe(false);
     expect(onPrimarySelect).not.toHaveBeenCalled();
     renderer?.setMode("helix");
     drainFrames(frameCallbacks);
@@ -843,6 +945,13 @@ describe("ThreeSpatialRenderer", () => {
     const connector = scene.getObjectByName(
       "spatial-source-connector",
     ) as THREE.Line;
+    const nativeMatches = firstSourceA.element.matches.bind(firstSourceA.element);
+    const keyboardFocus = vi.spyOn(firstSourceA.element, "matches")
+      .mockImplementation(
+        (selector) => selector === ":focus-visible"
+          ? true
+          : nativeMatches(selector),
+      );
     firstSourceA.element.focus();
     drainFrames(frameCallbacks);
     expect(document.activeElement).toBe(firstSourceA.element);
@@ -863,6 +972,7 @@ describe("ThreeSpatialRenderer", () => {
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
     expect(restoredSourceA.element.getAttribute("aria-pressed")).toBe("false");
     expect(connector.visible).toBe(false);
+    keyboardFocus.mockRestore();
 
     renderer?.dispose();
   });
@@ -907,6 +1017,12 @@ describe("ThreeSpatialRenderer", () => {
           "spatial-primary:spatial-source:conversation:a",
     ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
 
+    const nativeMatches = source.element.matches.bind(source.element);
+    const keyboardFocus = vi.spyOn(source.element, "matches").mockImplementation(
+      (selector) => selector === ":focus-visible"
+        ? true
+        : nativeMatches(selector),
+    );
     source.element.dispatchEvent(new FocusEvent("focus"));
     drainFrames(frameCallbacks);
     expect(camera.position.distanceTo(homePosition)).toBeGreaterThan(0.1);
@@ -915,6 +1031,7 @@ describe("ThreeSpatialRenderer", () => {
     drainFrames(frameCallbacks);
     expect(source.element.getAttribute("aria-pressed")).toBe("false");
     expect(camera.position.distanceTo(homePosition)).toBeLessThan(0.001);
+    keyboardFocus.mockRestore();
 
     renderer?.dispose();
   });
@@ -990,12 +1107,12 @@ describe("ThreeSpatialRenderer", () => {
     drainFrames(frameCallbacks);
     expect(document.activeElement).not.toBe(source.element);
     expect(source.element.getAttribute("aria-pressed")).toBe("true");
-    expect(connector.visible).toBe(true);
+    expect(connector.visible).toBe(false);
 
     renderer?.syncProjection(projection);
     drainFrames(frameCallbacks);
     expect(source.element.getAttribute("aria-pressed")).toBe("true");
-    expect(connector.visible).toBe(true);
+    expect(connector.visible).toBe(false);
 
     renderer?.syncProjection({
       ...projection,
@@ -1011,20 +1128,8 @@ describe("ThreeSpatialRenderer", () => {
         cardElement: earlierCard,
       }, ...projection.primary],
     });
-    const primary = rendererState.cssObjects.find(
-      (object) => (object as THREE.Object3D).name === "spatial-primary:message-a",
-    ) as THREE.Object3D;
-    const connectorPosition = connector.geometry.getAttribute("position");
-    expect(
-      new THREE.Vector3().fromBufferAttribute(connectorPosition, 0)
-        .distanceTo(source.position),
-    ).toBeLessThan(1e-5);
-    expect(
-      new THREE.Vector3().fromBufferAttribute(connectorPosition, 1)
-        .distanceTo(primary.position),
-    ).toBeLessThan(1e-5);
     expect(source.element.getAttribute("aria-pressed")).toBe("true");
-    expect(connector.visible).toBe(true);
+    expect(connector.visible).toBe(false);
     drainFrames(frameCallbacks);
 
     renderer?.syncProjection({ ...projection, primary: [] });

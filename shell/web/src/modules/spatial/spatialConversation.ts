@@ -86,17 +86,18 @@ const CAMERA_SPRING_FREQUENCY = 9.5;
 const READER_ENTRY_CAMERA_SPRING_FREQUENCY = 6.2;
 const CONTROL_DAMPING_FACTOR = 0.14;
 const CONTROL_MIN_DISTANCE = 4.5;
-const CONTROL_MAX_DISTANCE = 72;
+const CONTROL_MAX_DISTANCE = 360;
 const CONTROL_MIN_POLAR_ANGLE = 0.24;
 const CONTROL_MAX_POLAR_ANGLE = Math.PI - CONTROL_MIN_POLAR_ANGLE;
 const CONTROL_SETTLE_QUIET_FRAMES = 4;
 const CONTROL_MIN_TARGET_RADIUS = 12;
-const CONTROL_MAX_TARGET_RADIUS = 48;
+const CONTROL_MAX_TARGET_RADIUS = 320;
 const SCENE_FIT_MARGIN = 1.16;
 const SCENE_MIN_HALF_EXTENT = 2.6;
 const FOCUS_MIN_DISTANCE = 5.5;
 const FOCUS_MAX_DISTANCE = 12;
-const FOCUS_FIT_MARGIN = 1.34;
+const FOCUS_FIT_MARGIN = 1.1;
+const FOCUS_POINT_PADDING = 1.15;
 const FOCUS_MIN_ZOOM = 0.04;
 const POSITION_EPSILON = 0.0008;
 const VELOCITY_EPSILON = 0.0015;
@@ -320,6 +321,9 @@ export class SpatialConversation {
         "focus",
         () => {
           if (this.#mode === "reader") return;
+          // Pointer clicks have their own selection path. Only keyboard-visible
+          // focus mirrors hover so a clicked source cannot pin its connector.
+          if (!card.matches(":focus-visible")) return;
           if (this.callbacks.onPrimaryFocus !== undefined) {
             this.callbacks.onPrimaryFocus(item.id, item.internalKey);
           } else {
@@ -413,6 +417,8 @@ export class SpatialConversation {
     this.controls.enabled = mode !== "reader";
     this.host.hidden = mode === "reader";
     this.host.setAttribute("aria-hidden", String(mode === "reader"));
+    const pointerEvents = mode === "reader" ? "none" : "auto";
+    this.#setPointerEvents(pointerEvents);
 
     if (mode === "reader") {
       this.#readerEntryTransition = false;
@@ -452,6 +458,19 @@ export class SpatialConversation {
       this.#fitScene(false);
     }
     this.callbacks.onInvalidate();
+  }
+
+  #setPointerEvents(value: "none" | "auto"): void {
+    this.host.style.pointerEvents = value;
+    this.renderer.domElement.style.pointerEvents = value;
+    // CSS3DRenderer inserts a view wrapper with pointer-events:none and a
+    // transformed camera wrapper below it. Both sit between the projected DOM
+    // cards and this public root, so they must follow the active mode too.
+    const viewElement = this.renderer.domElement.firstElementChild;
+    const cameraElement = viewElement?.firstElementChild;
+    for (const element of [viewElement, cameraElement]) {
+      if (element instanceof HTMLElement) element.style.pointerEvents = value;
+    }
   }
 
   setInteraction(interaction: SpatialConversationInteraction): void {
@@ -578,17 +597,49 @@ export class SpatialConversation {
     }
     this.#focusedPoints = points.map((point) => point.clone());
     this.#focusApproachDirection = direction.clone();
-    const { vertical: verticalHalfFov, horizontal: horizontalHalfFov } =
-      this.#cameraHalfFovs(this.#defaultCameraZoom);
-    const limitingHalfFov = Math.min(verticalHalfFov, horizontalHalfFov);
-    const paddedRadius = FOCUS_FIT_MARGIN * (sphere.radius + 1.8);
-    const requiredDistance = paddedRadius /
-      Math.max(0.1, Math.sin(limitingHalfFov));
+    // Fit in the selected source's approach plane rather than around one
+    // world-space bounding sphere. The latter wastes most of the viewport on
+    // the source-to-cluster depth gap even though that gap points toward the
+    // camera. Every supplied point remains inside the perspective frustum.
+    const right = this.camera.up.clone().cross(direction);
+    if (right.lengthSq() <= Number.EPSILON) {
+      right.set(1, 0, 0).cross(direction);
+    }
+    right.normalize();
+    const up = direction.clone().cross(right).normalize();
+    const pointOffsets = points.map((point) => point.clone().sub(center));
+    const rawVerticalTangent = Math.tan(
+      THREE.MathUtils.degToRad(this.camera.fov * 0.5),
+    );
+    const rawHorizontalTangent = rawVerticalTangent *
+      Math.max(0.1, this.camera.aspect);
+    const defaultVerticalTangent = rawVerticalTangent /
+      this.#defaultCameraZoom;
+    const defaultHorizontalTangent = rawHorizontalTangent /
+      this.#defaultCameraZoom;
+    let requiredDistance = FOCUS_MIN_DISTANCE;
+    let minimumForwardOffset = Number.POSITIVE_INFINITY;
+    for (const offset of pointOffsets) {
+      const forwardOffset = offset.dot(direction);
+      minimumForwardOffset = Math.min(minimumForwardOffset, forwardOffset);
+      requiredDistance = Math.max(
+        requiredDistance,
+        forwardOffset +
+          (FOCUS_FIT_MARGIN * Math.abs(offset.dot(right)) +
+            FOCUS_POINT_PADDING) /
+            Math.max(0.001, defaultHorizontalTangent),
+        forwardOffset +
+          (FOCUS_FIT_MARGIN * Math.abs(offset.dot(up)) +
+            FOCUS_POINT_PADDING) /
+            Math.max(0.001, defaultVerticalTangent),
+        forwardOffset + this.camera.near + FOCUS_POINT_PADDING,
+      );
+    }
     const maximumDistance = Math.max(
       FOCUS_MIN_DISTANCE,
       Math.min(
         CONTROL_MAX_DISTANCE,
-        this.camera.far - sphere.radius - 1.8,
+        this.camera.far + minimumForwardOffset - FOCUS_POINT_PADDING,
       ),
     );
     const distance = THREE.MathUtils.clamp(
@@ -596,7 +647,38 @@ export class SpatialConversation {
       FOCUS_MIN_DISTANCE,
       maximumDistance,
     );
-    const zoom = this.#zoomForBoundingSphere(paddedRadius, distance);
+    let zoom = this.#defaultCameraZoom;
+    for (const offset of pointOffsets) {
+      const availableDistance = Math.max(
+        0.001,
+        distance - offset.dot(direction) - this.camera.near,
+      );
+      const horizontalExtent =
+        FOCUS_FIT_MARGIN * Math.abs(offset.dot(right)) + FOCUS_POINT_PADDING;
+      const verticalExtent =
+        FOCUS_FIT_MARGIN * Math.abs(offset.dot(up)) + FOCUS_POINT_PADDING;
+      zoom = Math.min(
+        zoom,
+        availableDistance * rawHorizontalTangent /
+          Math.max(0.001, horizontalExtent),
+        availableDistance * rawVerticalTangent /
+          Math.max(0.001, verticalExtent),
+      );
+    }
+    zoom = THREE.MathUtils.clamp(
+      zoom,
+      FOCUS_MIN_ZOOM,
+      this.#defaultCameraZoom,
+    );
+    // OrbitControls constrains its target around `cursor`. Source clusters can
+    // live far outside the home topology, so move that constraint origin with
+    // the programmatic focus instead of letting it clamp the transition.
+    this.controls.cursor?.copy(center);
+    this.controls.maxTargetRadius = THREE.MathUtils.clamp(
+      sphere.radius * 1.4,
+      CONTROL_MIN_TARGET_RADIUS,
+      CONTROL_MAX_TARGET_RADIUS,
+    );
     this.#beginCameraTransition(
       center,
       center.clone().addScaledVector(direction, distance),
@@ -970,7 +1052,10 @@ export class SpatialConversation {
   ): THREE.Quaternion {
     const outwardNormal = this.#externalOutwardNormals.get(itemId);
     return outwardNormal === undefined
-      ? cameraFacingQuaternion(position, this.camera.position)
+      // A billboard shares the camera's orientation. Pointing every card at
+      // the camera position independently introduces toe-in/roll across a
+      // wide cluster and can rotate measured rectangles into one another.
+      ? this.camera.getWorldQuaternion(new THREE.Quaternion())
       : outwardFacingQuaternion(position, outwardNormal);
   }
 
@@ -1051,10 +1136,12 @@ export class SpatialConversation {
   #fitScene(immediate: boolean): void {
     this.#clearFocusedPoints();
     const records = [...this.#records.values()];
-    const fitPoints = [
-      ...records.map((record) => record.targetPosition),
-      ...this.#externalFitPoints,
-    ];
+    // An external topology owns its home frame explicitly. Folding every
+    // outer brane back into this set lets one large source cluster recenter and
+    // flatten the inner source geometry. Built-in layouts still fit records.
+    const fitPoints = this.#externalFitPoints.length > 0
+      ? this.#externalFitPoints.map((point) => point.clone())
+      : records.map((record) => record.targetPosition);
     if (fitPoints.length === 0) {
       this.#homeTarget.copy(this.#defaultTarget);
       this.#homeCameraPosition.copy(this.#defaultCameraPosition);
@@ -1208,25 +1295,6 @@ export class SpatialConversation {
     };
   }
 
-  #zoomForBoundingSphere(paddedRadius: number, distance: number): number {
-    const angularRadius = Math.asin(
-      THREE.MathUtils.clamp(paddedRadius / Math.max(distance, 0.1), 0, 0.995),
-    );
-    const requiredLimitingTangent = Math.tan(angularRadius);
-    const rawVerticalTangent = Math.tan(
-      THREE.MathUtils.degToRad(this.camera.fov * 0.5),
-    );
-    const availableLimitingTangent = rawVerticalTangent * Math.min(
-      1,
-      Math.max(0.1, this.camera.aspect),
-    );
-    return THREE.MathUtils.clamp(
-      availableLimitingTangent / Math.max(0.001, requiredLimitingTangent),
-      FOCUS_MIN_ZOOM,
-      this.#defaultCameraZoom,
-    );
-  }
-
   #updateControls(immediate: boolean): boolean {
     if (!immediate || !this.controls.enableDamping) {
       return this.controls.update();
@@ -1337,17 +1405,6 @@ function sphereTarget(
     Math.sin(theta) * Math.sin(phi) * SPHERE_RADIUS,
     LAYOUT_CENTER_Z + Math.cos(phi) * SPHERE_RADIUS,
   );
-}
-
-export function cameraFacingQuaternion(
-  position: THREE.Vector3,
-  cameraPosition: THREE.Vector3,
-): THREE.Quaternion {
-  const object = new THREE.Object3D();
-  object.position.copy(position);
-  object.up.set(0, 1, 0);
-  object.lookAt(cameraPosition);
-  return object.quaternion.clone();
 }
 
 export function outwardFacingQuaternion(

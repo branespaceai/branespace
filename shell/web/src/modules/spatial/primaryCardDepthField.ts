@@ -12,6 +12,11 @@ export interface SpatialPrimaryDepthSurface {
   readonly doubleSided?: boolean;
 }
 
+export interface SpatialPrimaryDepthPick {
+  readonly itemId: string;
+  readonly internalKey?: symbol;
+}
+
 interface PrimaryDepthRecord {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 }
@@ -43,6 +48,8 @@ export class PrimaryCardDepthField {
   });
   readonly #records = new Map<string | symbol, PrimaryDepthRecord>();
   readonly #pixelScale = new THREE.Matrix4();
+  readonly #pointer = new THREE.Vector2();
+  readonly #raycaster = new THREE.Raycaster();
 
   constructor(readonly scene: THREE.Scene) {
     this.#group.name = "spatial-primary-depth-field";
@@ -104,6 +111,31 @@ export class PrimaryCardDepthField {
     return [...this.#records.values()]
       .map((record) => record.mesh)
       .filter((mesh) => mesh.visible);
+  }
+
+  /** Resolves the exact transformed card plane, including its front/back side. */
+  pick(
+    clientX: number,
+    clientY: number,
+    camera: THREE.PerspectiveCamera,
+    viewport: HTMLElement,
+  ): SpatialPrimaryDepthPick | undefined {
+    const rect = viewport.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return undefined;
+    this.#pointer.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    camera.updateMatrixWorld();
+    this.#raycaster.setFromCamera(this.#pointer, camera);
+    const hit = this.#raycaster.intersectObjects([...this.occluders()], false)[0];
+    const itemId = hit?.object.userData.primaryId;
+    if (typeof itemId !== "string") return undefined;
+    const internalKey = hit.object.userData.internalKey;
+    return {
+      itemId,
+      internalKey: typeof internalKey === "symbol" ? internalKey : undefined,
+    };
   }
 
   dispose(): void {
