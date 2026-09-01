@@ -558,6 +558,79 @@ describe("SystemSurface Core projection boundary", () => {
     ).toBe("gpt-5.6");
   });
 
+  test("keeps profile creation progress inside the owning editor dialog", async () => {
+    const created = compositionPreset();
+    const refreshPending = deferred<
+      Awaited<ReturnType<OnboardingOperations["listCompositionPresets"]>>
+    >();
+    const listCompositionPresets = vi
+      .fn<OnboardingOperations["listCompositionPresets"]>()
+      .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
+      .mockImplementationOnce(() => refreshPending.promise);
+    const createCompositionPreset = vi
+      .fn<OnboardingOperations["createCompositionPreset"]>()
+      .mockResolvedValue(created);
+    const operations = onboardingOperations({
+      listCompositionPresets,
+      createCompositionPreset,
+      setDefaultCompositionPreset: vi.fn().mockResolvedValue(undefined),
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    clickButton(host, "Create profile");
+    await waitForRunProviderSelection(host);
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        host,
+        'input[aria-label="Inference model ID"]',
+      ),
+      "gpt-5.6-terra",
+    );
+    setInputValue(
+      await waitForElement<HTMLInputElement>(
+        host,
+        'input[aria-label="Profile name"]',
+      ),
+      "Visible progress",
+    );
+    const dialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    clickButton(dialog, "Create profile");
+
+    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+    const editor = dialog.querySelector<HTMLFormElement>(
+      ".profile-editor-form",
+    );
+    const indicator = editor?.querySelector<HTMLElement>(
+      '.ui-loading-indicator[role="status"]',
+    );
+    expect(indicator?.textContent).toBe(
+      "Creating quick single-step profile…",
+    );
+    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
+      true,
+    );
+    expect(editor?.getAttribute("aria-busy")).toBe("true");
+    expect(
+      host.querySelector(
+        '#system-panel-profiles:not([hidden]) .profiles-agenda > .ui-loading-indicator',
+      ),
+    ).toBeNull();
+
+    refreshPending.resolve({
+      defaultPresetId: created.presetId,
+      presets: [created],
+    });
+    await waitFor(() => host.querySelector('[role="dialog"]') === null);
+    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+  });
+
   test("keeps provider-catalog failures visible in profile workflows", async () => {
     const providerMessage = "Unable to reach the local branespace node.";
     const operations = onboardingOperations({

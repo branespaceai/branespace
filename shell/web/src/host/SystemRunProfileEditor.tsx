@@ -28,7 +28,13 @@ export function SystemRunProfileEditor(props: {
     controller.providersLoading() ||
     controller.presetsLoading() ||
     controller.busyPresetId() !== undefined;
-  const optionLoadingLabel = () => {
+  const loadingLabel = () => {
+    if (controller.busyPresetId() === "composition-create") {
+      return "Creating quick single-step profile…";
+    }
+    if (controller.busyPresetId() === "sequential-create") {
+      return "Creating autonomous workspace profile…";
+    }
     if (controller.busyPresetId() === "composition-options") {
       return "Fetching available inference models…";
     }
@@ -41,13 +47,13 @@ export function SystemRunProfileEditor(props: {
   return (
     <form
       class="profile-editor-form"
-      aria-busy={optionLoadingLabel() !== undefined}
+      aria-busy={loadingLabel() !== undefined}
       onSubmit={(event) => {
         event.preventDefault();
         props.onSubmit();
       }}
     >
-      <Show when={optionLoadingLabel()}>
+      <Show when={loadingLabel()}>
         {(label) => (
           <UiLoadingIndicator
             class="system-empty"

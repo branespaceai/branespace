@@ -42,11 +42,13 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
       ? "…"
       : (props.profiles?.profiles.length ?? 0);
   const loadingLabel = () =>
-    profileLoadingLabel(
-      props.loading,
-      providersLoading(),
-      presetsLoading(),
-    );
+    runProfileCreatePending(busyPresetId())
+      ? undefined
+      : profileLoadingLabel(
+          props.loading,
+          providersLoading(),
+          presetsLoading(),
+        );
 
   function selectAgenda(value: string) {
     if (value === "run" || value === "embedding" || value === "contracts") {
@@ -142,4 +144,11 @@ function profileLoadingLabel(
     return "Loading profile catalogs from Core…";
   }
   return undefined;
+}
+
+function runProfileCreatePending(busyPresetId: string | undefined): boolean {
+  return (
+    busyPresetId === "composition-create" ||
+    busyPresetId === "sequential-create"
+  );
 }
