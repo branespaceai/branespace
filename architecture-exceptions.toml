@@ -123,9 +123,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/ShellCompositionWorkspace.tsx"
-ceiling = 2854
+ceiling = 3012
 owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153"
-reason = "Keep durable views and sessions, archived-conversation actions, Memory and installed-module surfaces, record presentations, semantic navigation, spatial handoff, and safe-mode command projection in the single workspace owner pending a lifecycle-preserving extraction."
+reason = "Keep durable views and sessions, archived-conversation actions, Memory and installed-module surfaces, record presentations, exact-message semantic navigation, spatial handoff, and safe-mode command projection in the single workspace owner pending a lifecycle-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -323,9 +323,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/ShellCompositionWorkspace.interaction.test.tsx"
-ceiling = 2655
+ceiling = 3143
 owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153"
-reason = "Keep remount, multi-tab and installed-module behavior, archive and Memory surfaces, catalog-fenced record presentation, semantic navigation, safe mode, and spatial fallback and disposal in one workspace interaction matrix pending fixture extraction."
+reason = "Keep remount, multi-tab and installed-module behavior, archive and Memory surfaces, catalog-fenced record presentation, exact-message semantic navigation and restoration, safe mode, and spatial fallback and disposal in one workspace interaction matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -347,17 +347,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.interaction.test.ts"
-ceiling = 2925
+ceiling = 3040
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
-reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
+reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, generic source provenance, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.ts"
-ceiling = 3824
+ceiling = 3820
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
-reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, focus, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
+reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, generic source provenance, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, focus, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -371,17 +371,25 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.ts"
-ceiling = 1807
+ceiling = 1814
 owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep bounded satellites, media and record previews, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
+reason = "Keep bounded satellites, media and record previews, source-provenance projection, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatialConversation.ts"
-ceiling = 1091
+ceiling = 1393
 owner = "ADR-140"
-reason = "Keep card lifecycle, helix and sphere layout, spring camera and card motion, controls, focus, and cleanup in one disposable conversation renderer pending motion-preserving extraction."
+reason = "Keep card lifecycle, collision-safe internal record identity, generic source-to-brane helix and sphere layout, measured footprints, spring camera and zoom motion, controls, focus, and cleanup in one disposable conversation renderer pending motion-preserving extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/modules/spatial/threeRenderer.ts"
+ceiling = 1062
+owner = "ADR-140/ADR-151/ADR-152"
+reason = "Keep the shared CSS3D and GPU renderer composition, generic source topology, disjoint source identity, hover and keyboard focus coordination, camera framing, and bounded teardown together pending a render-pipeline extraction that preserves interaction semantics."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -675,9 +683,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatial.css"
-ceiling = 1216
+ceiling = 1308
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
-reason = "Keep semantic particles, paged two-column reader masonry, aspect-preserving media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift."
+reason = "Keep semantic particles, source-to-brane topology surfaces, paged two-column reader masonry, aspect-preserving media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift."
 review_by = 2026-10-31
 
 [[exceptions]]

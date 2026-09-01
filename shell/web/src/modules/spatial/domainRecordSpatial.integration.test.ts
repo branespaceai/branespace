@@ -3,7 +3,12 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 const rendererState = vi.hoisted(() => ({
   projections: [] as Array<{
     readonly primary: readonly { readonly id: string }[];
-    readonly satellites?: readonly { readonly id: string }[];
+    readonly satellites?: readonly {
+      readonly id: string;
+      readonly sourceId?: string;
+      readonly sourceTitle?: string;
+      readonly sourceKind?: string;
+    }[];
     readonly relations?: readonly {
       readonly anchorId: string;
       readonly satelliteId: string;
@@ -21,7 +26,9 @@ vi.mock("./threeRenderer", () => ({
     setMode() {},
     setInteraction() {},
     focus: () => true,
-    clearFocus() {},
+    clearFocus() {
+      return false;
+    },
     pick: () => undefined,
     refreshAnchors() {},
     resize() {},
@@ -320,6 +327,14 @@ describe("generic record spatial projection", () => {
       .toContain("Example record");
     expect(rendererState.projections.some((projection) =>
       projection.satellites?.some((item) => item.id.startsWith("domain-record:"))))
+      .toBe(true);
+    expect(rendererState.projections.some((projection) =>
+      projection.satellites?.some((item) =>
+        item.id.startsWith("domain-record:") &&
+        item.sourceId === "module:ai.example.records" &&
+        item.sourceTitle === "Records" &&
+        item.sourceKind === "module"
+      )))
       .toBe(true);
     expect(rendererState.projections.some((projection) =>
       projection.relations?.some((item) => item.satelliteId.startsWith("domain-record:"))))

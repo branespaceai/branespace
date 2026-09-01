@@ -92,6 +92,8 @@ interface DomainRecordSpatialTarget {
   readonly id: string;
   readonly node: SpatialSemanticRecordNode;
   readonly typeLabel: string;
+  readonly declaringPluginId: string;
+  readonly sourceTitle: string;
 }
 
 interface ReaderSemanticCandidate {
@@ -342,10 +344,6 @@ class SpatialFallbackController implements Disposable {
     this.#readerSemanticMore.setAttribute(
       "aria-controls",
       this.#readerSemanticLayer.id,
-    );
-    setUiTooltip(
-      this.#readerSemanticMore,
-      "Show more related objects from the loaded results",
     );
     this.#readerSemanticFooter.append(
       this.#readerSemanticCount,
@@ -1088,6 +1086,8 @@ class SpatialFallbackController implements Disposable {
         id: identity,
         node,
         typeLabel: read.title,
+        declaringPluginId: recordType.declaringPluginId,
+        sourceTitle: semanticProviderLabel(recordType.declaringPluginId),
       });
     }
   }
@@ -1534,6 +1534,12 @@ class SpatialFallbackController implements Disposable {
     }
     const primary: SpatialRendererPrimary[] = [];
     const primaryIdByBraneId = new Map<string, string>();
+    const semanticFocus = this.surface.getSemanticFocus?.();
+    const currentSessionId = semanticFocus?.sessionId ??
+      this.#neighborhood?.focusSessionId ??
+      this.#domainRecordNeighborhood?.focusSessionId ??
+      `view:${this.surface.viewId}`;
+    const currentSourceTitle = "Current conversation";
     for (const item of this.#items) {
       const card = this.#cardById.get(item.id);
       if (card === undefined) {
@@ -1546,6 +1552,9 @@ class SpatialFallbackController implements Disposable {
         title: item.title,
         summary: item.summary,
         createdAt: item.createdAt,
+        sourceId: `conversation:${item.target?.sessionId ?? currentSessionId}`,
+        sourceTitle: currentSourceTitle,
+        sourceKind: "conversation",
         element: item.element,
         cardElement: card,
       });
@@ -1568,6 +1577,10 @@ class SpatialFallbackController implements Disposable {
             role: node.role,
             accent: accentForRole(node.role),
             sessionId: node.sessionId,
+            sourceId: `conversation:${node.sessionId}`,
+            sourceTitle:
+              `Conversation ${compactSemanticIdentity(node.sessionId)}`,
+            sourceKind: "conversation" as const,
             readerElement: this.#readerSemanticCardById.get(node.braneId),
           })));
     }
@@ -1580,6 +1593,9 @@ class SpatialFallbackController implements Disposable {
           summary: target.node.summary,
           role: "neutral" as const,
           accent: accentForRole("neutral"),
+          sourceId: `module:${target.declaringPluginId}`,
+          sourceTitle: target.sourceTitle,
+          sourceKind: "module" as const,
           readerElement: this.#readerDomainRecordCardById.get(target.id),
         }),
       ));
@@ -2646,18 +2662,6 @@ class SpatialFallbackController implements Disposable {
       "aria-busy",
       String(this.#readerLoadingMore),
     );
-    setUiTooltip(
-      this.#readerSemanticMore,
-      this.#readerLoadingMore
-        ? "Loading the next exact ranked page from Core"
-        : action === "reveal"
-          ? "Show more related objects from the loaded results"
-          : action === "load"
-            ? "Load the next exact ranked page from Core"
-            : this.readerCandidateSnapshotWasTruncated()
-              ? "All ranked objects from the bounded candidate snapshot are shown"
-              : "All loaded related objects are shown",
-    );
   }
 
   private layoutReaderSatellites(): void {
@@ -2725,18 +2729,6 @@ class SpatialFallbackController implements Disposable {
       typeof this.options.semanticRecords?.()
           ?.queryPagedSpatialSemanticRecordNeighborhood === "function"
     );
-  }
-
-  private readerCandidateSnapshotWasTruncated(): boolean {
-    const messageTruncated =
-      this.#neighborhood?.schemaId ===
-        SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID &&
-      this.#neighborhood.candidateSnapshotTruncated;
-    const recordTruncated =
-      this.#domainRecordNeighborhood?.schemaId ===
-        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID &&
-      this.#domainRecordNeighborhood.candidateSnapshotTruncated;
-    return messageTruncated || recordTruncated;
   }
 
   private async loadMoreDomainRecordNeighborhood(): Promise<boolean> {
@@ -2916,6 +2908,10 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     event.preventDefault();
+    if (this.#threeRenderer?.clearFocus() === true) {
+      this.announce("Spatial source focus cleared.");
+      return;
+    }
     if (
       this.#selectedId !== undefined ||
       this.#selectedSatelliteId !== undefined

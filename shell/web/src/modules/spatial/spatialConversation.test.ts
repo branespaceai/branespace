@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DomAnchorProvider } from "./domAnchorProvider";
+import { buildSpatialClusterLayout } from "./spatialClusterLayout";
 import {
   SpatialConversation,
   stepCriticalScalar,
@@ -130,6 +131,261 @@ describe("critical spatial settling", () => {
 
     conversation.dispose();
   });
+
+  test("frames an arbitrary source cluster along its non-Z surface normal", () => {
+    const { camera, conversation } = mountConversation(3, 960, 640);
+    const points = [
+      new THREE.Vector3(-3, -3, -14),
+      new THREE.Vector3(9, 4, -13),
+      new THREE.Vector3(7, -4, -7),
+      new THREE.Vector3(-2, 3, -8),
+    ];
+    const normal = new THREE.Vector3(1, 0.2, -0.15).normalize();
+
+    expect(conversation.focusPoints(points, normal)).toBe(true);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+
+    const sphere = new THREE.Box3().setFromPoints(points).getBoundingSphere(
+      new THREE.Sphere(),
+    );
+    const approach = camera.position.clone().sub(sphere.center).normalize();
+    expect(approach.dot(normal)).toBeGreaterThan(0.999);
+    camera.updateMatrixWorld();
+    for (const point of points) {
+      const projected = point.clone().project(camera);
+      expect(Math.abs(projected.x)).toBeLessThan(1);
+      expect(Math.abs(projected.y)).toBeLessThan(1);
+    }
+
+    conversation.dispose();
+  });
+
+  test("frames the maximum central source helix and one selected outer cluster", () => {
+    const { camera, conversation } = mountConversation(3, 1_000, 640);
+    const plan = buildSpatialClusterLayout(
+      Array.from({ length: 64 }, (_, index) => ({
+        key: `satellite:${index}`,
+        id: `brane-${index}`,
+        kind: "satellite" as const,
+        sourceId: `conversation:${index}`,
+        sourceTitle: `Conversation ${index}`,
+        sourceKind: "conversation" as const,
+      })),
+      "helix",
+    );
+    const source = plan.sources[0]!;
+
+    expect(conversation.focusPoints(source.focusPoints, source.normal)).toBe(
+      true,
+    );
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    expect(camera.zoom).toBe(1);
+    camera.updateMatrixWorld();
+    for (const point of source.focusPoints) {
+      const projected = point.clone().project(camera);
+      expect(Math.abs(projected.x)).toBeLessThan(1);
+      expect(Math.abs(projected.y)).toBeLessThan(1);
+    }
+
+    conversation.dispose();
+  });
+
+  test.each([
+    {
+      name: "maximum current-conversation brane cluster",
+      objects: Array.from({ length: 64 }, (_, index) => ({
+        key: `primary:${index}`,
+        id: `current-${index}`,
+        kind: "primary" as const,
+        sourceId: "conversation:current",
+        sourceTitle: "Current conversation",
+        sourceKind: "conversation" as const,
+        streamOrder: 0,
+        rank: index + 1,
+      })),
+    },
+    {
+      name: "maximum current and admitted related topology",
+      objects: [
+        ...Array.from({ length: 64 }, (_, index) => ({
+          key: `primary:${index}`,
+          id: `current-${index}`,
+          kind: "primary" as const,
+          sourceId: "conversation:current",
+          sourceTitle: "Current conversation",
+          sourceKind: "conversation" as const,
+          streamOrder: 0,
+          rank: index + 1,
+        })),
+        ...Array.from({ length: 64 }, (_, index) => ({
+          key: `satellite:${index}`,
+          id: `related-${index}`,
+          kind: "satellite" as const,
+          sourceId: `conversation:related-${index}`,
+          sourceTitle: `Related conversation ${index}`,
+          sourceKind: "conversation" as const,
+          streamOrder: 1,
+          rank: index + 1,
+        })),
+      ],
+    },
+  ])("frames the $name in a 375 by 812 portrait viewport", ({ objects }) => {
+    const { camera, conversation } = mountConversation(3, 375, 812);
+    const plan = buildSpatialClusterLayout(objects, "helix");
+    const source = plan.sources.find(
+      ({ sourceId }) => sourceId === "conversation:current",
+    )!;
+
+    expect(conversation.focusPoints(source.focusPoints, source.normal)).toBe(
+      true,
+    );
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    expect(camera.position.distanceTo(conversation.controls.target)).toBeLessThanOrEqual(
+      72.001,
+    );
+    expect(camera.zoom).toBeLessThan(1);
+    camera.updateMatrixWorld();
+    for (const point of source.focusPoints) {
+      const projected = point.clone().project(camera);
+      expect(Math.abs(projected.x)).toBeLessThan(1);
+      expect(Math.abs(projected.y)).toBeLessThan(1);
+      expect(projected.z).toBeGreaterThan(-1);
+      expect(projected.z).toBeLessThan(1);
+    }
+
+    conversation.dispose();
+  });
+
+  test("reframes an active source focus after a landscape-to-portrait resize", () => {
+    const { camera, conversation } = mountConversation(3, 1_000, 640);
+    const plan = buildSpatialClusterLayout(maximumTopologyObjects(), "helix");
+    const source = plan.sources.find(
+      ({ sourceId }) => sourceId === "conversation:current",
+    )!;
+
+    expect(conversation.focusPoints(source.focusPoints, source.normal)).toBe(
+      true,
+    );
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    const landscapeZoom = camera.zoom;
+
+    camera.aspect = 375 / 812;
+    camera.updateProjectionMatrix();
+    conversation.resize(375, 812);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    expect(camera.zoom).toBeLessThan(landscapeZoom);
+    expectPointsInsideView(source.focusPoints, camera);
+
+    conversation.dispose();
+  });
+
+  test("uses live DOM card bounds to prevent overlap at 1000 by 400", () => {
+    const { camera, conversation, items } = mountConversation(18, 1_000, 400);
+    const spatialItems = items.map((item) => ({ ...item, spatialScale: 0.58 }));
+    conversation.sync(spatialItems, []);
+    const objects = spatialItems.map((item, index) => {
+      const footprint = conversation.measureSpatialFootprint(item);
+      return {
+        key: `primary:${item.id}`,
+        id: item.id,
+        kind: "primary" as const,
+        sourceId: "conversation:current",
+        sourceTitle: "Current conversation",
+        sourceKind: "conversation" as const,
+        streamOrder: 0,
+        rank: index + 1,
+        footprintWidth: footprint.width,
+        footprintHeight: footprint.height,
+      };
+    });
+    expect(objects[0]!.footprintWidth).toBeGreaterThan(3.7);
+    const plan = buildSpatialClusterLayout(objects, "helix");
+    conversation.setSpatialLayout(
+      new Map(objects.map((object) => [
+        object.id,
+        plan.positions.get(object.key)!,
+      ])),
+      plan.fitPoints,
+    );
+    const source = plan.sources[0]!;
+    conversation.focusPoints(source.focusPoints, source.normal);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    const viewport = rect(0, 0, 1_000, 400);
+    const bounds = spatialItems.map((item) => {
+      const object = conversation.scene.getObjectByName(
+        `spatial-primary:${item.id}`,
+      )!;
+      return projectedCardBounds(
+        object,
+        item.cardElement.offsetWidth,
+        item.cardElement.offsetHeight,
+        camera,
+        viewport,
+      );
+    });
+    for (let left = 0; left < bounds.length; left += 1) {
+      for (let right = left + 1; right < bounds.length; right += 1) {
+        expect(rectanglesOverlap(bounds[left]!, bounds[right]!)).toBe(false);
+      }
+    }
+
+    conversation.dispose();
+  });
+
+  test.each(["helix", "sphere"] as const)(
+    "fits the maximum admitted %s topology at home in portrait",
+    (mode) => {
+      const { camera, conversation, items } = mountConversation(64, 375, 812);
+      const spatialItems = items.map((item) => ({
+        ...item,
+        spatialScale: 0.58,
+      }));
+      conversation.sync(spatialItems, []);
+      const primaryObjects = spatialItems.map((item, index) => {
+        const footprint = conversation.measureSpatialFootprint(item);
+        return {
+          key: `primary:${item.id}`,
+          id: item.id,
+          kind: "primary" as const,
+          sourceId: "conversation:current",
+          sourceTitle: "Current conversation",
+          sourceKind: "conversation" as const,
+          streamOrder: 0,
+          rank: index + 1,
+          footprintWidth: footprint.width,
+          footprintHeight: footprint.height,
+        };
+      });
+      const sourceFootprint = conversation.measureSpatialPixelFootprint(
+        214,
+        84,
+        0.72,
+      );
+      const plan = buildSpatialClusterLayout([
+        ...primaryObjects,
+        ...maximumTopologyObjects().slice(64),
+      ], mode, {
+        sourceFootprintWidth: sourceFootprint.width,
+        sourceFootprintHeight: sourceFootprint.height,
+      });
+      conversation.setSpatialLayout(
+        new Map(primaryObjects.map((object) => [
+          object.id,
+          plan.positions.get(object.key)!,
+        ])),
+        plan.fitPoints,
+      );
+
+      expect(drainConversation(conversation)).toBeLessThan(120);
+      expect(
+        camera.position.distanceTo(conversation.controls.target),
+      ).toBeLessThanOrEqual(72.001);
+      expect(camera.zoom).toBeLessThan(1);
+      expectPointsInsideView(plan.fitPoints, camera);
+
+      conversation.dispose();
+    },
+  );
 
   test("removes camera inertia when reduced motion is requested", () => {
     const listeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -604,6 +860,50 @@ function expectCentersInsideView(
     expect(projected.z).toBeGreaterThan(-1);
     expect(projected.z).toBeLessThan(1);
   }
+}
+
+function expectPointsInsideView(
+  points: readonly THREE.Vector3[],
+  camera: THREE.PerspectiveCamera,
+): void {
+  camera.updateMatrixWorld();
+  for (const point of points) {
+    const projected = point.clone().project(camera);
+    expect(Math.abs(projected.x)).toBeLessThan(1);
+    expect(Math.abs(projected.y)).toBeLessThan(1);
+    expect(projected.z).toBeGreaterThan(-1);
+    expect(projected.z).toBeLessThan(1);
+  }
+}
+
+function maximumTopologyObjects() {
+  return [
+    ...Array.from({ length: 64 }, (_, index) => ({
+      key: `primary:${index}`,
+      id: `message-${index}`,
+      kind: "primary" as const,
+      sourceId: "conversation:current",
+      sourceTitle: "Current conversation",
+      sourceKind: "conversation" as const,
+      streamOrder: 0,
+      rank: index + 1,
+    })),
+    ...Array.from({ length: 64 }, (_, index) => ({
+      key: `satellite:${index}`,
+      id: `related-${index}`,
+      kind: "satellite" as const,
+      sourceId: `conversation:related-${index}`,
+      sourceTitle: `Related conversation ${index}`,
+      sourceKind: "conversation" as const,
+      streamOrder: 1,
+      rank: index + 1,
+    })),
+  ];
+}
+
+function rectanglesOverlap(left: DOMRect, right: DOMRect): boolean {
+  return Math.min(left.right, right.right) - Math.max(left.left, right.left) > 0.1 &&
+    Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top) > 0.1;
 }
 
 function projectedCardBounds(

@@ -16,6 +16,14 @@ export type SpatialConversationMode = "reader" | "helix" | "sphere";
 
 export interface SpatialConversationItem extends DomAnchorItem {
   readonly cardElement: HTMLElement;
+  /** Shell-private identity for disposable cards outside the canonical ID lane. */
+  readonly internalKey?: symbol;
+  /** Relative full-spatial size. Reader-entry geometry remains exact. */
+  readonly spatialScale?: number;
+  /** False for Shell-derived source nodes that are not semantic anchors. */
+  readonly semanticAnchor?: boolean;
+  /** True only when the DOM card intentionally exposes a readable rear face. */
+  readonly doubleSidedDepth?: boolean;
 }
 
 export interface SpatialConversationInteraction {
@@ -29,11 +37,17 @@ export interface SpatialConversationInteraction {
 
 export interface SpatialConversationCallbacks {
   readonly onInvalidate: () => void;
-  readonly onPrimaryHover?: (primaryId: string | undefined) => void;
-  readonly onPrimarySelect?: (primaryId: string) => void;
+  readonly onPrimaryHover?: (
+    primaryId: string | undefined,
+    internalKey?: symbol,
+  ) => void;
+  readonly onPrimaryFocus?: (primaryId: string, internalKey?: symbol) => void;
+  readonly onPrimaryBlur?: (primaryId: string, internalKey?: symbol) => void;
+  readonly onPrimarySelect?: (primaryId: string, internalKey?: symbol) => void;
 }
 
 interface SpatialConversationRecord {
+  readonly key: string | symbol;
   item: SpatialConversationItem;
   readonly object: CSS3DObject;
   readonly originalParent: Node | null;
@@ -82,6 +96,7 @@ const SCENE_MIN_HALF_EXTENT = 2.6;
 const FOCUS_MIN_DISTANCE = 5.5;
 const FOCUS_MAX_DISTANCE = 12;
 const FOCUS_FIT_MARGIN = 1.34;
+const FOCUS_MIN_ZOOM = 0.04;
 const POSITION_EPSILON = 0.0008;
 const VELOCITY_EPSILON = 0.0015;
 const OPACITY_EPSILON = 0.001;
@@ -99,23 +114,30 @@ export class SpatialConversation {
   readonly scene = new THREE.Scene();
   readonly controls: OrbitControls;
 
-  readonly #records = new Map<string, SpatialConversationRecord>();
+  readonly #records = new Map<string | symbol, SpatialConversationRecord>();
   readonly #seedById = new Map<string, SpatialPrimarySeed>();
   readonly #defaultCameraPosition = new THREE.Vector3();
   readonly #defaultCameraQuaternion = new THREE.Quaternion();
+  readonly #defaultCameraZoom: number;
   readonly #defaultTarget = new THREE.Vector3();
   readonly #defaultViewDirection = new THREE.Vector3();
   readonly #homeCameraPosition = new THREE.Vector3();
   readonly #homeTarget = new THREE.Vector3();
+  #homeCameraZoom: number;
   readonly #cameraTarget = new THREE.Vector3();
   readonly #cameraTargetVelocity = new THREE.Vector3();
   readonly #cameraPositionTarget = new THREE.Vector3();
   readonly #cameraPositionVelocity = new THREE.Vector3();
+  #cameraZoomTarget: number;
+  #cameraZoomVelocity = 0;
   readonly #scratchNdc = new THREE.Vector3();
   readonly #scratchRight = new THREE.Vector3();
   readonly #reducedMotion: MediaQueryList | undefined;
-  #externalSpatialLayout = new Map<string, THREE.Vector3>();
+  #externalSpatialLayout = new Map<string | symbol, THREE.Vector3>();
+  #externalOutwardNormals = new Map<string | symbol, THREE.Vector3>();
   #externalFitPoints: readonly THREE.Vector3[] = [];
+  #focusedPoints: readonly THREE.Vector3[] = [];
+  #focusApproachDirection: THREE.Vector3 | undefined;
   #mode: SpatialConversationMode = "reader";
   #interaction: SpatialConversationInteraction = {};
   #cameraIntent: "home" | "focus" | "manual" = "home";
@@ -178,6 +200,8 @@ export class SpatialConversation {
 
     this.#defaultCameraPosition.copy(this.camera.position);
     this.#defaultCameraQuaternion.copy(this.camera.quaternion);
+    this.#defaultCameraZoom = this.camera.zoom;
+    this.#cameraZoomTarget = this.camera.zoom;
     this.#defaultTarget.copy(this.controls.target);
     this.#defaultViewDirection
       .copy(this.#defaultCameraPosition)
@@ -185,6 +209,7 @@ export class SpatialConversation {
       .normalize();
     this.#homeCameraPosition.copy(this.#defaultCameraPosition);
     this.#homeTarget.copy(this.#defaultTarget);
+    this.#homeCameraZoom = this.#defaultCameraZoom;
     this.#cameraPositionTarget.copy(this.camera.position);
     this.#cameraTarget.copy(this.controls.target);
 
@@ -208,18 +233,19 @@ export class SpatialConversation {
     seeds: readonly SpatialPrimarySeed[],
   ): void {
     this.setReaderSeeds(seeds);
-    const desiredIds = new Set(items.map((item) => item.id));
+    const desiredKeys = new Set(items.map(itemRecordKey));
 
-    for (const [id, record] of this.#records) {
-      if (desiredIds.has(id)) continue;
+    for (const [key, record] of this.#records) {
+      if (desiredKeys.has(key)) continue;
       record.abort.abort();
       record.object.removeFromParent();
       record.item.cardElement.remove();
-      this.#records.delete(id);
+      this.#records.delete(key);
     }
 
     items.forEach((item, index) => {
-      const existing = this.#records.get(item.id);
+      const key = itemRecordKey(item);
+      const existing = this.#records.get(key);
       if (existing !== undefined) {
         existing.item = item;
         return;
@@ -228,6 +254,7 @@ export class SpatialConversation {
       const abort = new AbortController();
       const card = item.cardElement;
       const record: SpatialConversationRecord = {
+        key,
         item,
         object: new CSS3DObject(card),
         originalParent: card.parentNode,
@@ -256,7 +283,11 @@ export class SpatialConversation {
         "pointerenter",
         () => {
           if (this.#mode === "reader") return;
-          this.callbacks.onPrimaryHover?.(item.id);
+          if (item.internalKey === undefined) {
+            this.callbacks.onPrimaryHover?.(item.id);
+          } else {
+            this.callbacks.onPrimaryHover?.(item.id, item.internalKey);
+          }
         },
         { signal: abort.signal },
       );
@@ -264,7 +295,41 @@ export class SpatialConversation {
         "pointerleave",
         () => {
           if (this.#mode === "reader") return;
-          this.callbacks.onPrimaryHover?.(undefined);
+          if (item.internalKey === undefined) {
+            this.callbacks.onPrimaryHover?.(undefined);
+          } else {
+            this.callbacks.onPrimaryHover?.(undefined, item.internalKey);
+          }
+        },
+        { signal: abort.signal },
+      );
+      card.addEventListener(
+        "focus",
+        () => {
+          if (this.#mode === "reader") return;
+          if (this.callbacks.onPrimaryFocus !== undefined) {
+            this.callbacks.onPrimaryFocus(item.id, item.internalKey);
+          } else {
+            if (item.internalKey === undefined) {
+              this.callbacks.onPrimaryHover?.(item.id);
+            } else {
+              this.callbacks.onPrimaryHover?.(item.id, item.internalKey);
+            }
+          }
+        },
+        { signal: abort.signal },
+      );
+      card.addEventListener(
+        "blur",
+        () => {
+          if (this.#mode === "reader") return;
+          if (this.callbacks.onPrimaryBlur !== undefined) {
+            this.callbacks.onPrimaryBlur(item.id, item.internalKey);
+          } else if (item.internalKey === undefined) {
+            this.callbacks.onPrimaryHover?.(undefined);
+          } else {
+            this.callbacks.onPrimaryHover?.(undefined, item.internalKey);
+          }
         },
         { signal: abort.signal },
       );
@@ -273,12 +338,12 @@ export class SpatialConversation {
         (event) => {
           if (this.#mode === "reader") return;
           event.stopPropagation();
-          this.callbacks.onPrimarySelect?.(item.id);
+          this.callbacks.onPrimarySelect?.(item.id, item.internalKey);
         },
         { signal: abort.signal },
       );
       this.scene.add(record.object);
-      this.#records.set(item.id, record);
+      this.#records.set(key, record);
     });
 
     this.#applyLayout();
@@ -298,6 +363,33 @@ export class SpatialConversation {
   setReaderSeeds(seeds: readonly SpatialPrimarySeed[]): void {
     this.#seedById.clear();
     for (const seed of seeds) this.#seedById.set(seed.id, seed);
+  }
+
+  /** Measures one DOM-backed card exactly as it will be scaled in 3D. */
+  measureSpatialFootprint(item: SpatialConversationItem): {
+    readonly width: number;
+    readonly height: number;
+  } {
+    const rect = item.cardElement.getBoundingClientRect();
+    const width = item.cardElement.offsetWidth || rect.width || 190;
+    const height = item.cardElement.offsetHeight || rect.height || 100;
+    return this.measureSpatialPixelFootprint(
+      width,
+      height,
+      item.spatialScale ?? 1,
+    );
+  }
+
+  measureSpatialPixelFootprint(
+    widthPixels: number,
+    heightPixels: number,
+    spatialScale = 1,
+  ): { readonly width: number; readonly height: number } {
+    const scale = this.#baseCardScale() * spatialScale;
+    return {
+      width: Math.max(0, widthPixels) * scale,
+      height: Math.max(0, heightPixels) * scale,
+    };
   }
 
   setMode(mode: SpatialConversationMode): void {
@@ -355,16 +447,18 @@ export class SpatialConversation {
     const hoveredId = selectedId === undefined
       ? interaction.hoveredPrimaryId
       : undefined;
-    for (const [id, record] of this.#records) {
+    for (const record of this.#records.values()) {
+      const primaryId = record.item.id;
+      const isPrimary = record.item.semanticAnchor !== false;
       record.item.cardElement.classList.toggle(
         "spatial-card--preview",
-        id === hoveredId,
+        isPrimary && primaryId === hoveredId,
       );
       record.item.cardElement.classList.toggle(
         "spatial-card--selected",
-        id === selectedId,
+        isPrimary && primaryId === selectedId,
       );
-      record.targetOpacity = this.#targetOpacityFor(id);
+      record.targetOpacity = this.#targetOpacityFor(record);
     }
     this.callbacks.onInvalidate();
   }
@@ -375,8 +469,10 @@ export class SpatialConversation {
    * cloned so a shared layout plan remains caller-owned.
    */
   setSpatialLayout(
-    positions: ReadonlyMap<string, THREE.Vector3> | undefined,
+    positions: ReadonlyMap<string | symbol, THREE.Vector3> | undefined,
     fitPoints: readonly THREE.Vector3[] = [],
+    outwardNormals:
+      ReadonlyMap<string | symbol, THREE.Vector3> | undefined = undefined,
   ): void {
     this.#externalSpatialLayout = positions === undefined
       ? new Map()
@@ -384,6 +480,14 @@ export class SpatialConversation {
         [...positions].map(([id, position]) => [id, position.clone()]),
       );
     this.#externalFitPoints = fitPoints.map((point) => point.clone());
+    this.#externalOutwardNormals = outwardNormals === undefined
+      ? new Map()
+      : new Map(
+        [...outwardNormals].map(([id, normal]) => [
+          id,
+          normal.clone().normalize(),
+        ]),
+      );
     this.#applyLayout();
     if (this.#mode !== "reader" && this.#cameraIntent === "home") {
       this.#fitScene(false);
@@ -393,7 +497,12 @@ export class SpatialConversation {
 
   focus(primaryId: string): boolean {
     const record = this.#records.get(primaryId);
-    if (record === undefined || this.#mode === "reader") return false;
+    if (
+      record === undefined ||
+      record.item.semanticAnchor === false ||
+      this.#mode === "reader"
+    ) return false;
+    this.#clearFocusedPoints();
     this.#settleControlMomentum();
     const direction = this.camera.position.clone().sub(record.object.position);
     if (direction.lengthSq() <= Number.EPSILON) {
@@ -414,6 +523,7 @@ export class SpatialConversation {
 
   focusPoint(point: THREE.Vector3): boolean {
     if (this.#mode === "reader") return false;
+    this.#clearFocusedPoints();
     this.#settleControlMomentum();
     const direction = this.camera.position.clone().sub(this.controls.target);
     if (direction.lengthSq() <= Number.EPSILON) {
@@ -436,8 +546,58 @@ export class SpatialConversation {
     return true;
   }
 
+  /** Frames the central source topology and one selected outer brane cluster. */
+  focusPoints(
+    points: readonly THREE.Vector3[],
+    approachDirection?: THREE.Vector3,
+  ): boolean {
+    if (this.#mode === "reader" || points.length === 0) return false;
+    this.#settleControlMomentum();
+    const bounds = new THREE.Box3().setFromPoints([...points]);
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const center = sphere.center;
+    const direction = approachDirection?.clone() ??
+      this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() <= Number.EPSILON) {
+      direction.copy(this.#defaultViewDirection);
+    } else {
+      direction.normalize();
+    }
+    this.#focusedPoints = points.map((point) => point.clone());
+    this.#focusApproachDirection = direction.clone();
+    const { vertical: verticalHalfFov, horizontal: horizontalHalfFov } =
+      this.#cameraHalfFovs(this.#defaultCameraZoom);
+    const limitingHalfFov = Math.min(verticalHalfFov, horizontalHalfFov);
+    const paddedRadius = FOCUS_FIT_MARGIN * (sphere.radius + 1.8);
+    const requiredDistance = paddedRadius /
+      Math.max(0.1, Math.sin(limitingHalfFov));
+    const maximumDistance = Math.max(
+      FOCUS_MIN_DISTANCE,
+      Math.min(
+        CONTROL_MAX_DISTANCE,
+        this.camera.far - sphere.radius - 1.8,
+      ),
+    );
+    const distance = THREE.MathUtils.clamp(
+      requiredDistance,
+      FOCUS_MIN_DISTANCE,
+      maximumDistance,
+    );
+    const zoom = this.#zoomForBoundingSphere(paddedRadius, distance);
+    this.#beginCameraTransition(
+      center,
+      center.clone().addScaledVector(direction, distance),
+      "focus",
+      false,
+      zoom,
+    );
+    this.callbacks.onInvalidate();
+    return true;
+  }
+
   clearFocus(): void {
     if (this.#mode === "reader") return;
+    this.#clearFocusedPoints();
     this.#settleControlMomentum();
     this.#fitScene(false);
     this.callbacks.onInvalidate();
@@ -445,6 +605,7 @@ export class SpatialConversation {
 
   setExternalTransform(rotationDegrees: number, zoom: number): void {
     if (this.#mode === "reader") return;
+    this.#clearFocusedPoints();
     this.#settleControlMomentum();
     const angle = THREE.MathUtils.degToRad(rotationDegrees);
     const distance = THREE.MathUtils.clamp(12 / Math.max(0.25, zoom), 4.5, 26);
@@ -491,6 +652,21 @@ export class SpatialConversation {
         dt,
         immediate,
       ) || moving;
+      const zoom = stepCriticalScalar(
+        this.camera.zoom,
+        this.#cameraZoomVelocity,
+        this.#cameraZoomTarget,
+        cameraFrequency,
+        dt,
+        immediate,
+        POSITION_EPSILON,
+      );
+      this.#cameraZoomVelocity = zoom.velocity;
+      if (zoom.value !== this.camera.zoom) {
+        this.camera.zoom = zoom.value;
+        this.camera.updateProjectionMatrix();
+      }
+      moving = zoom.moving || moving;
       if (!moving) this.#focusTransition = false;
     }
 
@@ -546,7 +722,7 @@ export class SpatialConversation {
       );
       moving = opacity.moving || moving;
       record.targetQuaternion.copy(
-        cameraFacingQuaternion(record.object.position, this.camera.position),
+        this.#targetQuaternionFor(record.key, record.object.position),
       );
       moving = stepDampedQuaternion(
         record.object.quaternion,
@@ -577,6 +753,12 @@ export class SpatialConversation {
       this.#applyLayout();
       if (viewportChanged && this.#cameraIntent === "home") {
         this.#fitScene(false);
+      } else if (
+        viewportChanged &&
+        this.#cameraIntent === "focus" &&
+        this.#focusedPoints.length > 0
+      ) {
+        this.focusPoints(this.#focusedPoints, this.#focusApproachDirection);
       }
     }
   }
@@ -592,7 +774,8 @@ export class SpatialConversation {
       ? hostRect
       : this.controlsElement.getBoundingClientRect();
 
-    for (const [id, record] of this.#records) {
+    for (const record of this.#records.values()) {
+      if (record.item.semanticAnchor === false) continue;
       if (record.opacity < 0.025) continue;
       const rect = record.item.cardElement.getBoundingClientRect();
       if (
@@ -619,8 +802,8 @@ export class SpatialConversation {
       const leftWorld = centerWorld.clone().addScaledVector(right, -halfWidth);
       const rightWorld = centerWorld.clone().addScaledVector(right, halfWidth);
       const visible = intersects(rect, viewportRect);
-      anchors.set(id, {
-        id,
+      anchors.set(record.item.id, {
+        id: record.item.id,
         role: record.item.role,
         side,
         visible,
@@ -641,25 +824,27 @@ export class SpatialConversation {
   getDepthSurfaces(): readonly SpatialPrimaryDepthSurface[] {
     if (this.#mode === "reader") return [];
     const surfaces: SpatialPrimaryDepthSurface[] = [];
-    for (const [id, record] of this.#records) {
+    for (const [key, record] of this.#records) {
       const card = record.item.cardElement;
       const bounds = card.getBoundingClientRect();
       const widthPixels = card.offsetWidth || bounds.width;
       const heightPixels = card.offsetHeight || bounds.height;
       record.object.updateMatrixWorld(true);
       surfaces.push({
-        id,
+        id: record.item.id,
+        internalKey: typeof key === "symbol" ? key : undefined,
         matrixWorld: record.object.matrixWorld,
         widthPixels,
         heightPixels,
         visible: !card.hidden && record.opacity > 0.005,
+        doubleSided: record.item.doubleSidedDepth === true,
       });
     }
     return surfaces;
   }
 
   hasPrimary(primaryId: string): boolean {
-    return this.#records.has(primaryId);
+    return this.#records.get(primaryId)?.item.semanticAnchor !== false;
   }
 
   dispose(): void {
@@ -682,12 +867,15 @@ export class SpatialConversation {
   }
 
   #onControlsStart = (): void => {
+    this.#clearFocusedPoints();
     this.#cameraIntent = "manual";
     this.#focusTransition = false;
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
     this.#cameraTargetVelocity.set(0, 0, 0);
     this.#cameraPositionVelocity.set(0, 0, 0);
+    this.#cameraZoomTarget = this.camera.zoom;
+    this.#cameraZoomVelocity = 0;
   };
 
   #onControlsEnd = (): void => {
@@ -707,27 +895,42 @@ export class SpatialConversation {
   #applyLayout(): void {
     const records = [...this.#records.values()];
     const count = Math.max(1, records.length);
-    const centerDepth = Math.max(
-      0.1,
-      this.#defaultCameraPosition.distanceTo(this.#defaultTarget),
-    );
-    const cardScale = this.coordinates.worldPerPixelAtCameraDepth(centerDepth) * 0.82;
+    const cardScale = this.#baseCardScale();
     records.forEach((record, index) => {
-      const target = this.#externalSpatialLayout.get(record.item.id) ?? (
+      const target = this.#externalSpatialLayout.get(record.key) ?? (
         this.#mode === "sphere"
           ? sphereTarget(index, count, record.item.role)
           : helixTarget(index, count, record.item.role)
       );
       record.targetPosition.copy(target);
       record.targetQuaternion.copy(
-        cameraFacingQuaternion(target, this.camera.position),
+        this.#targetQuaternionFor(record.key, target),
       );
-      record.targetScale.setScalar(cardScale);
-      record.targetOpacity = this.#targetOpacityFor(record.item.id);
+      record.targetScale.setScalar(cardScale * (record.item.spatialScale ?? 1));
+      record.targetOpacity = this.#targetOpacityFor(record);
     });
   }
 
-  #targetOpacityFor(primaryId: string): number {
+  #baseCardScale(): number {
+    const centerDepth = Math.max(
+      0.1,
+      this.#defaultCameraPosition.distanceTo(this.#defaultTarget),
+    );
+    const viewportHeight = Math.max(
+      1,
+      this.controlsElement.getBoundingClientRect().height ||
+        this.#viewportHeight,
+    );
+    const verticalHalfFov = Math.atan(
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)) /
+        this.#defaultCameraZoom,
+    );
+    return 2 * centerDepth * Math.tan(verticalHalfFov) / viewportHeight * 0.82;
+  }
+
+  #targetOpacityFor(record: SpatialConversationRecord): number {
+    if (record.item.semanticAnchor === false) return 1;
+    const primaryId = record.item.id;
     if (this.#interaction.focusActive === true) {
       return this.#interaction.emphasizedPrimaryIds?.has(primaryId) === true
         ? 1
@@ -737,12 +940,24 @@ export class SpatialConversation {
     return selectedId === undefined || selectedId === primaryId ? 1 : 0.34;
   }
 
+  #targetQuaternionFor(
+    itemId: string | symbol,
+    position: THREE.Vector3,
+  ): THREE.Quaternion {
+    const outwardNormal = this.#externalOutwardNormals.get(itemId);
+    return outwardNormal === undefined
+      ? cameraFacingQuaternion(position, this.camera.position)
+      : outwardFacingQuaternion(position, outwardNormal);
+  }
+
   #seedStart(
     item: SpatialConversationItem,
     index: number,
     count: number,
   ): { position: THREE.Vector3; scale: THREE.Vector3; visible: boolean } {
-    const seed = this.#seedById.get(item.id);
+    const seed = item.semanticAnchor === false
+      ? undefined
+      : this.#seedById.get(item.id);
     const worldPerPixel = this.coordinates.worldPerPixelAtZ(
       this.coordinates.worldZ,
     );
@@ -786,16 +1001,21 @@ export class SpatialConversation {
     position: THREE.Vector3,
     intent: "home" | "focus" | "manual",
     immediate: boolean,
+    zoom = this.#defaultCameraZoom,
   ): void {
     this.#cameraIntent = intent;
     this.#cameraTarget.copy(target);
     this.#cameraPositionTarget.copy(position);
     this.#cameraTargetVelocity.set(0, 0, 0);
     this.#cameraPositionVelocity.set(0, 0, 0);
+    this.#cameraZoomTarget = zoom;
+    this.#cameraZoomVelocity = 0;
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
     if (immediate) {
       this.camera.position.copy(position);
+      this.camera.zoom = zoom;
+      this.camera.updateProjectionMatrix();
       this.controls.target.copy(target);
       this.#updateControls(true);
       this.#focusTransition = false;
@@ -805,6 +1025,7 @@ export class SpatialConversation {
   }
 
   #fitScene(immediate: boolean): void {
+    this.#clearFocusedPoints();
     const records = [...this.#records.values()];
     const fitPoints = [
       ...records.map((record) => record.targetPosition),
@@ -813,6 +1034,7 @@ export class SpatialConversation {
     if (fitPoints.length === 0) {
       this.#homeTarget.copy(this.#defaultTarget);
       this.#homeCameraPosition.copy(this.#defaultCameraPosition);
+      this.#homeCameraZoom = this.#defaultCameraZoom;
       this.controls.cursor?.copy(this.#homeTarget);
       this.controls.maxTargetRadius = CONTROL_MIN_TARGET_RADIUS;
       this.#beginCameraTransition(
@@ -820,6 +1042,7 @@ export class SpatialConversation {
         this.#homeCameraPosition,
         "home",
         immediate,
+        this.#homeCameraZoom,
       );
       return;
     }
@@ -841,22 +1064,40 @@ export class SpatialConversation {
       );
     }
 
-    const verticalHalfFov = THREE.MathUtils.degToRad(
-      this.camera.getEffectiveFOV() * 0.5,
-    );
-    const horizontalHalfFov = Math.atan(
-      Math.tan(verticalHalfFov) * Math.max(0.1, this.camera.aspect),
-    );
+    const { vertical: verticalHalfFov, horizontal: horizontalHalfFov } =
+      this.#cameraHalfFovs(this.#defaultCameraZoom);
     const halfWidth = Math.max(SCENE_MIN_HALF_EXTENT, size.x * 0.5 + cardRadius);
     const halfHeight = Math.max(SCENE_MIN_HALF_EXTENT, size.y * 0.5 + cardRadius);
     const frontOffset = size.z * 0.5 + cardRadius;
-    const distance = THREE.MathUtils.clamp(
-      frontOffset + SCENE_FIT_MARGIN * Math.max(
+    const requiredDistance = frontOffset +
+      SCENE_FIT_MARGIN * Math.max(
         halfWidth / Math.tan(horizontalHalfFov),
         halfHeight / Math.tan(verticalHalfFov),
-      ),
+      );
+    const maximumDistance = Math.max(
       CONTROL_MIN_DISTANCE,
-      CONTROL_MAX_DISTANCE,
+      Math.min(CONTROL_MAX_DISTANCE, this.camera.far - frontOffset - 1.8),
+    );
+    const distance = THREE.MathUtils.clamp(
+      requiredDistance,
+      CONTROL_MIN_DISTANCE,
+      maximumDistance,
+    );
+    const availableProjectionDistance = Math.max(0.1, distance - frontOffset);
+    const rawVerticalTangent = Math.tan(
+      THREE.MathUtils.degToRad(this.camera.fov * 0.5),
+    );
+    this.#homeCameraZoom = THREE.MathUtils.clamp(
+      Math.min(
+        this.#defaultCameraZoom,
+        rawVerticalTangent * Math.max(0.1, this.camera.aspect) *
+          availableProjectionDistance /
+          Math.max(0.1, SCENE_FIT_MARGIN * halfWidth),
+        rawVerticalTangent * availableProjectionDistance /
+          Math.max(0.1, SCENE_FIT_MARGIN * halfHeight),
+      ),
+      FOCUS_MIN_ZOOM,
+      this.#defaultCameraZoom,
     );
     this.#homeCameraPosition
       .copy(center)
@@ -874,6 +1115,7 @@ export class SpatialConversation {
       this.#homeCameraPosition,
       "home",
       immediate,
+      this.#homeCameraZoom,
     );
   }
 
@@ -881,12 +1123,8 @@ export class SpatialConversation {
     const rect = record.item.cardElement.getBoundingClientRect();
     const width = record.item.cardElement.offsetWidth || rect.width || 190;
     const height = record.item.cardElement.offsetHeight || rect.height || 100;
-    const verticalHalfFov = THREE.MathUtils.degToRad(
-      this.camera.getEffectiveFOV() * 0.5,
-    );
-    const horizontalHalfFov = Math.atan(
-      Math.tan(verticalHalfFov) * Math.max(0.1, this.camera.aspect),
-    );
+    const { vertical: verticalHalfFov, horizontal: horizontalHalfFov } =
+      this.#cameraHalfFovs(this.#defaultCameraZoom);
     return THREE.MathUtils.clamp(
       FOCUS_FIT_MARGIN * Math.max(
         width * record.targetScale.x * 0.5 / Math.tan(horizontalHalfFov),
@@ -902,11 +1140,15 @@ export class SpatialConversation {
     this.#cameraPositionTarget.copy(this.#defaultCameraPosition);
     this.#cameraTargetVelocity.set(0, 0, 0);
     this.#cameraPositionVelocity.set(0, 0, 0);
+    this.#cameraZoomTarget = this.#defaultCameraZoom;
+    this.#cameraZoomVelocity = 0;
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
     if (immediate) {
       this.camera.position.copy(this.#defaultCameraPosition);
       this.camera.quaternion.copy(this.#defaultCameraQuaternion);
+      this.camera.zoom = this.#defaultCameraZoom;
+      this.camera.updateProjectionMatrix();
       this.controls.target.copy(this.#defaultTarget);
       this.#updateControls(true);
       this.#focusTransition = false;
@@ -919,6 +1161,46 @@ export class SpatialConversation {
     if (this.controls.enableDamping) this.#updateControls(true);
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
+  }
+
+  #clearFocusedPoints(): void {
+    this.#focusedPoints = [];
+    this.#focusApproachDirection = undefined;
+  }
+
+  #cameraHalfFovs(zoom: number): {
+    readonly vertical: number;
+    readonly horizontal: number;
+  } {
+    const vertical = Math.atan(
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)) /
+        Math.max(FOCUS_MIN_ZOOM, zoom),
+    );
+    return {
+      vertical,
+      horizontal: Math.atan(
+        Math.tan(vertical) * Math.max(0.1, this.camera.aspect),
+      ),
+    };
+  }
+
+  #zoomForBoundingSphere(paddedRadius: number, distance: number): number {
+    const angularRadius = Math.asin(
+      THREE.MathUtils.clamp(paddedRadius / Math.max(distance, 0.1), 0, 0.995),
+    );
+    const requiredLimitingTangent = Math.tan(angularRadius);
+    const rawVerticalTangent = Math.tan(
+      THREE.MathUtils.degToRad(this.camera.fov * 0.5),
+    );
+    const availableLimitingTangent = rawVerticalTangent * Math.min(
+      1,
+      Math.max(0.1, this.camera.aspect),
+    );
+    return THREE.MathUtils.clamp(
+      availableLimitingTangent / Math.max(0.001, requiredLimitingTangent),
+      FOCUS_MIN_ZOOM,
+      this.#defaultCameraZoom,
+    );
   }
 
   #updateControls(immediate: boolean): boolean {
@@ -999,6 +1281,10 @@ export function stepCriticalVector(
   return x.moving || y.moving || z.moving;
 }
 
+function itemRecordKey(item: SpatialConversationItem): string | symbol {
+  return item.internalKey ?? item.id;
+}
+
 function helixTarget(
   index: number,
   count: number,
@@ -1037,6 +1323,22 @@ export function cameraFacingQuaternion(
   object.position.copy(position);
   object.up.set(0, 1, 0);
   object.lookAt(cameraPosition);
+  return object.quaternion.clone();
+}
+
+export function outwardFacingQuaternion(
+  position: THREE.Vector3,
+  outwardNormal: THREE.Vector3,
+): THREE.Quaternion {
+  const normal = outwardNormal.clone().normalize();
+  const object = new THREE.Object3D();
+  object.position.copy(position);
+  object.up.copy(
+    Math.abs(normal.y) > 0.9
+      ? new THREE.Vector3(0, 0, 1)
+      : new THREE.Vector3(0, 1, 0),
+  );
+  object.lookAt(position.clone().add(normal));
   return object.quaternion.clone();
 }
 

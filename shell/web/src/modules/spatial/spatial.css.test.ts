@@ -87,6 +87,25 @@ describe("spatial reader CSS contract", () => {
     expect(ruleBody(".spatial-css3d-host")).toContain("z-index: 1");
   });
 
+  test("gives one accessible source control readable front and rear faces", () => {
+    expect(ruleBody(".spatial-card")).toContain(
+      "backface-visibility: hidden",
+    );
+    expect(ruleBody(".spatial-source-card")).toContain(
+      "backface-visibility: visible",
+    );
+    expect(ruleBody(".spatial-source-card__face")).toContain(
+      "backface-visibility: hidden",
+    );
+    expect(ruleBody(".spatial-source-card__face--back")).toContain(
+      "transform: rotateY(180deg)",
+    );
+    expect(ruleBody(".spatial-source-card::before")).toContain("display: none");
+    expect(
+      ruleBody(".spatial-enhancement--full .spatial-source-card"),
+    ).toContain("padding: 0");
+  });
+
   test("gives reader semantic-card clusters bounded depth and accessible interaction", () => {
     expect(ruleBody(".spatial-reader-semantic-layer")).toContain(
       "perspective: 900px",

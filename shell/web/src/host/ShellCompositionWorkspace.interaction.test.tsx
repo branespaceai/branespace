@@ -38,7 +38,7 @@ import {
 
 const AGENT_PROVIDER = "ai.branespace.agent.default";
 const MODEL_PROVIDER = "ai.branespace.model.default";
-const SEMANTIC_NAVIGATION_TEST_DEADLINE_MS = 8_500;
+const SEMANTIC_NAVIGATION_TEST_DEADLINE_MS = 35_000;
 const activeDisposers: Array<() => void> = [];
 let bindAgenticView: ReturnType<typeof vi.fn<AgenticHostOperations["bindAgenticView"]>>;
 let sessionWorkspace: AgentSessionWorkspaceOperations;
@@ -861,6 +861,463 @@ describe("Shell contribution workspace", () => {
       "Durable secondary lifecycle evidence.",
     );
   });
+
+  test("restores a shareable exact-message URL only after profile and conversation loading settle", async () => {
+    const session = secondaryAgentSession();
+    const turn = session.turns[0]!;
+    const profileGate = deferred<void>();
+    const conversationGate = deferred<void>();
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [session.summary],
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([session]);
+    operations.listSequentialCompositionPresets = vi
+      .fn<
+        NonNullable<
+          AgenticViewOperations["listSequentialCompositionPresets"]
+        >
+      >()
+      .mockResolvedValue({
+        defaultPresetId: "preset_cccccccccccccccccccccccccccccccc",
+        presets: [
+          {
+            family: "agent.run.composition_preset.sequential_trusted_host.v1",
+            executionProfile: "agent.run.sequential.trusted_host.v1",
+            presetId: "preset_cccccccccccccccccccccccccccccccc",
+            displayName: "Standard local agent",
+            agentProviderId: AGENT_PROVIDER,
+            agentProviderPluginId: "ai.branespace.agent",
+            modelProviderId: MODEL_PROVIDER,
+            modelProviderPluginId: "ai.branespace.model",
+            modelId: "local-model:latest",
+            memoryMode: "disabled",
+            memoryPluginId: null,
+            memoryRecallProviderId: null,
+            memoryObserveProviderId: null,
+            memoryScopeId: null,
+            computerResourceReference:
+              "aaaaaaaa-0000-4000-8000-00000000000a",
+            imageGenerationProviderId: null,
+            imageGenerationProviderPluginId: null,
+            imageGenerationModelId: null,
+            webSearchProviderId: null,
+            webSearchProviderPluginId: null,
+            webSearchModelId: null,
+            revision: "rev_cccccccccccccccccccccccccccccccc",
+            availability: "available",
+            availabilityReason: null,
+          },
+        ],
+      });
+    operations.listModelOnlyCompositionPresets = vi
+      .fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>()
+      .mockImplementation(async () => {
+        await profileGate.promise;
+        return {
+          defaultPresetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          presets: [
+            {
+              presetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              displayName: "Local model",
+              agentProviderId: AGENT_PROVIDER,
+              agentProviderPluginId: "ai.branespace.agent",
+              modelProviderId: MODEL_PROVIDER,
+              modelProviderPluginId: "ai.branespace.model",
+              modelId: "local-model:latest",
+              revision: "rev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              availability: "available",
+              availabilityReason: null,
+            },
+          ],
+        };
+      });
+    operations.getAgentSession = vi.fn(async ({ sessionId }) => {
+      if (sessionId !== session.summary.sessionId) {
+        throw new Error("Unknown durable test session.");
+      }
+      await conversationGate.promise;
+      return session;
+    });
+    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
+      if (
+        sessionId !== session.summary.sessionId ||
+        turnId !== turn.turnId
+      ) {
+        throw new Error("Unknown durable test turn.");
+      }
+      return turn;
+    });
+    bindAgenticView.mockImplementation(() => operations);
+    window.history.replaceState(
+      {},
+      "",
+      `/?session=${session.summary.sessionId}&turn=${turn.turnId}&message=${turn.outputMessageId!}`,
+    );
+
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(() => host.querySelector(".agentic-workspace") !== null);
+    await waitFor(
+      () => vi.mocked(operations.getAgentSession!).mock.calls.length > 0,
+    );
+    expect(operations.listModelOnlyCompositionPresets).toHaveBeenCalledOnce();
+    expect(
+      host.querySelector(".agentic-session-message--semantic-target"),
+    ).toBeNull();
+
+    conversationGate.resolve(undefined);
+    const message = await waitForElement<HTMLElement>(
+      host,
+      `[data-spatial-id="${turn.outputMessageId}"]`,
+    );
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(message, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    expect(document.activeElement).not.toBe(message);
+    expect(message.classList).not.toContain(
+      "agentic-session-message--semantic-target",
+    );
+
+    profileGate.resolve(undefined);
+    await waitFor(() => document.activeElement === message);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "center",
+      behavior: "smooth",
+    });
+    expect(message.classList).toContain(
+      "agentic-session-message--semantic-target",
+    );
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      session.summary.sessionId,
+    );
+    expect(new URL(window.location.href).searchParams.get("turn")).toBe(
+      turn.turnId,
+    );
+    expect(new URL(window.location.href).searchParams.get("message")).toBe(
+      turn.outputMessageId,
+    );
+    expect(operations.getAgentSessionTurn).toHaveBeenCalledWith({
+      sessionId: session.summary.sessionId,
+      turnId: turn.turnId,
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  test("does not let a delayed exact-message target steal focus from an installed view", async () => {
+    const session = secondaryAgentSession();
+    const turn = session.turns[0]!;
+    const conversationGate = deferred<void>();
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [session.summary],
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([session]);
+    operations.getAgentSession = vi.fn(async ({ sessionId }) => {
+      if (sessionId !== session.summary.sessionId) {
+        throw new Error("Unknown durable test session.");
+      }
+      await conversationGate.promise;
+      return session;
+    });
+    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
+      if (
+        sessionId !== session.summary.sessionId ||
+        turnId !== turn.turnId
+      ) {
+        throw new Error("Unknown durable test turn.");
+      }
+      return turn;
+    });
+    bindAgenticView.mockImplementation(() => operations);
+    const installedView = installedViewDescriptor();
+    const pluginViews = {
+      listPluginViewTypes: vi.fn<PluginViewOperations["listPluginViewTypes"]>(
+        async () => ({ schemaVersion: 1, viewTypes: [installedView] }),
+      ),
+      readPluginViewAsset: vi.fn<PluginViewOperations["readPluginViewAsset"]>(),
+    } satisfies PluginViewOperations;
+    window.history.replaceState(
+      {},
+      "",
+      `/?session=${session.summary.sessionId}&turn=${turn.turnId}` +
+        `&message=${turn.outputMessageId!}`,
+    );
+
+    const { host } = renderWorkspace(agenticHost(), {
+      domainRecords: emptyDomainRecordOperations(),
+      pluginViews,
+    });
+    await waitFor(() =>
+      vi.mocked(operations.getAgentSessionTurn!).mock.calls.length > 0,
+    );
+    viewMenuSummary(host)?.click();
+    await waitFor(() => pluginViews.listPluginViewTypes.mock.calls.length > 0);
+    await waitFor(() =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+        .some((button) =>
+          button.querySelector("strong")?.textContent === installedView.title
+        ),
+    );
+    const installedChoice = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((button) =>
+      button.querySelector("strong")?.textContent === installedView.title
+    );
+    if (installedChoice === undefined) {
+      throw new Error("Installed view choice was not rendered.");
+    }
+    installedChoice.click();
+    const consent = await waitForElement<HTMLElement>(
+      host,
+      ".plugin-view-consent",
+    );
+    expect(consent.closest<HTMLElement>(".workspace-plugin-pane")?.hidden).toBe(
+      false,
+    );
+
+    conversationGate.resolve(undefined);
+    const message = await waitForElement<HTMLElement>(
+      host,
+      `[data-spatial-id="${turn.outputMessageId}"]`,
+    );
+    await flushMicrotasks();
+    expect(message.closest<HTMLElement>(".workspace-pane")?.hidden).toBe(true);
+    expect(document.activeElement).not.toBe(message);
+    expect(message.classList).not.toContain(
+      "agentic-session-message--semantic-target",
+    );
+    expect(new URL(window.location.href).searchParams.get("session")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+  });
+
+  test("cancels a delayed exact-message target when its view closes", async () => {
+    const first = spatialAgentSession();
+    const targetSession = secondaryAgentSession();
+    const targetTurn = targetSession.turns[0]!;
+    const profileGate = deferred<void>();
+    const conversationGate = deferred<void>();
+    const trackedObservers: Array<{
+      readonly disconnect: ReturnType<typeof vi.fn>;
+      readonly observations: MutationObserverInit[];
+    }> = [];
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        readonly disconnect = vi.fn();
+        readonly observations: MutationObserverInit[] = [];
+
+        constructor(_callback: MutationCallback) {
+          trackedObservers.push(this);
+        }
+
+        observe(_target: Node, options: MutationObserverInit = {}): void {
+          this.observations.push(options);
+        }
+
+        takeRecords(): MutationRecord[] {
+          return [];
+        }
+      },
+    );
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [first.summary, targetSession.summary],
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([first, targetSession]);
+    const listModelOnlyCompositionPresets =
+      operations.listModelOnlyCompositionPresets;
+    operations.listModelOnlyCompositionPresets = vi.fn(async (options) => {
+      await profileGate.promise;
+      return listModelOnlyCompositionPresets(options);
+    });
+    const getAgentSession = operations.getAgentSession!;
+    operations.getAgentSession = vi.fn(async (request) => {
+      if (request.sessionId === targetSession.summary.sessionId) {
+        await conversationGate.promise;
+      }
+      return getAgentSession(request);
+    });
+    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
+      if (
+        sessionId !== targetSession.summary.sessionId ||
+        turnId !== targetTurn.turnId
+      ) {
+        throw new Error("Unknown durable test turn.");
+      }
+      return targetTurn;
+    });
+    bindAgenticView.mockImplementation(() => operations);
+    window.history.replaceState(
+      {},
+      "",
+      `/?session=${targetSession.summary.sessionId}&turn=${targetTurn.turnId}` +
+        `&message=${targetTurn.outputMessageId!}`,
+    );
+
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(() =>
+      vi.mocked(operations.getAgentSessionTurn!).mock.calls.length > 0,
+    );
+    const semanticObserver = await vi.waitFor(() => {
+      const observer = trackedObservers.find((candidate) =>
+        candidate.observations.some((options) =>
+          options.attributeFilter?.includes("aria-busy") === true
+        )
+      );
+      if (observer === undefined) {
+        throw new Error("Semantic navigation observer is pending.");
+      }
+      return observer;
+    });
+    expect(semanticObserver.disconnect).not.toHaveBeenCalled();
+
+    const targetMenuIndex = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label^="Session options for "]',
+      ),
+    ).findIndex((button) =>
+      button.getAttribute("aria-label")?.includes(targetSession.summary.title)
+    );
+    if (targetMenuIndex < 0) throw new Error("Target session menu is missing.");
+    const close = Array.from(
+      openSessionOptions(host, targetMenuIndex).panel.querySelectorAll<
+        HTMLButtonElement
+      >("button"),
+    ).find((button) => button.textContent?.trim() === "Close");
+    if (close === undefined) {
+      throw new Error("Target view close action is missing.");
+    }
+    close.click();
+
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    expect(semanticObserver.disconnect).toHaveBeenCalledOnce();
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      first.summary.sessionId,
+    );
+    expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+
+    conversationGate.resolve(undefined);
+    profileGate.resolve(undefined);
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(
+      host.querySelector(`[data-spatial-id="${targetTurn.outputMessageId}"]`),
+    ).toBeNull();
+    expect(
+      host.querySelector(".agentic-session-message--semantic-target"),
+    ).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      first.summary.sessionId,
+    );
+    expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+  });
+
+  test("replays exact-message browser history navigation and returns to a plain session URL", async () => {
+    const first = spatialAgentSession();
+    const second = secondaryAgentSession();
+    const targetTurn = second.turns[0]!;
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [first.summary, second.summary],
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    const operations = agenticViewOperationsForSessions([first, second]);
+    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
+      if (
+        sessionId !== second.summary.sessionId ||
+        turnId !== targetTurn.turnId
+      ) {
+        throw new Error("Unknown durable test turn.");
+      }
+      return targetTurn;
+    });
+    bindAgenticView.mockImplementation(() => operations);
+    window.history.replaceState({}, "", `/?session=${first.summary.sessionId}`);
+    const pushState = vi.spyOn(window.history, "pushState");
+
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    window.history.pushState(
+      {},
+      "",
+      `/?session=${second.summary.sessionId}&turn=${targetTurn.turnId}&message=${targetTurn.outputMessageId!}`,
+    );
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    expect(pushState).toHaveBeenCalledTimes(1);
+
+    const targetMessage = await waitForElement<HTMLElement>(
+      host,
+      `[data-spatial-id="${targetTurn.outputMessageId}"]`,
+    );
+    await waitFor(() => document.activeElement === targetMessage);
+    expect(
+      host
+        .querySelector(`[role="tabpanel"]:not([hidden])`)
+        ?.contains(targetMessage),
+    ).toBe(true);
+
+    window.history.pushState({}, "", `/?session=${first.summary.sessionId}`);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    expect(pushState).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      host
+        .querySelector(`[role="tabpanel"]:not([hidden])`)
+        ?.textContent?.includes("Durable spatial lifecycle evidence."),
+    );
+    expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+    const activeTab = host.querySelector<HTMLElement>(
+      `[role="tab"][aria-selected="true"]`,
+    );
+    expect(activeTab?.textContent).toContain(first.summary.title);
+    expect(document.activeElement).toBe(activeTab);
+  });
+
+  test.each([
+    ["partial", (turnId: string) => `&turn=${turnId}`],
+    [
+      "malformed",
+      (turnId: string) => `&turn=${turnId}&message=not-a-canonical-message-id`,
+    ],
+  ])(
+    "drops %s exact-message parameters without attempting semantic navigation",
+    async (_kind, targetParameters) => {
+      const session = secondaryAgentSession();
+      const turn = session.turns[0]!;
+      sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+        sessions: [session.summary],
+      }));
+      sessionWorkspace.createAgentSession = vi.fn();
+      const operations = agenticViewOperationsForSessions([session]);
+      operations.getAgentSessionTurn = vi.fn();
+      bindAgenticView.mockImplementation(() => operations);
+      window.history.replaceState(
+        {},
+        "",
+        `/?session=${session.summary.sessionId}${targetParameters(turn.turnId)}`,
+      );
+
+      const { host } = renderWorkspace(agenticHost());
+      await waitFor(
+        () => host.querySelectorAll(".agentic-session-message").length > 0,
+      );
+
+      expect(new URL(window.location.href).searchParams.get("session")).toBe(
+        session.summary.sessionId,
+      );
+      expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+      expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+      expect(operations.getAgentSessionTurn).not.toHaveBeenCalled();
+      expect(
+        host.querySelector(".agentic-session-message--semantic-target"),
+      ).toBeNull();
+    },
+  );
 
   test("refreshes only the selected idle session whose catalog-fenced revision advances", async () => {
     const selected = spatialAgentSession();
@@ -1711,6 +2168,12 @@ describe("Shell contribution workspace", () => {
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       targetSession.summary.sessionId,
     );
+    expect(new URL(window.location.href).searchParams.get("turn")).toBe(
+      exactTargetTurn.turnId,
+    );
+    expect(new URL(window.location.href).searchParams.get("message")).toBe(
+      exactTargetTurn.outputMessageId,
+    );
     expect(operations.getAgentSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: targetSession.summary.sessionId }),
     );
@@ -1832,6 +2295,27 @@ describe("Shell contribution workspace", () => {
       expect(
         host.querySelector(".agentic-session-message--semantic-target"),
       ).toBeNull();
+      expect(new URL(window.location.href).searchParams.get("session")).toBe(
+        targetSession.summary.sessionId,
+      );
+      expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+      expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
+
+      window.history.pushState(
+        {},
+        "",
+        `/?session=${targetSession.summary.sessionId}` +
+          `&turn=${targetSession.turns[0]!.turnId}` +
+          `&message=${missingMessageId}`,
+      );
+      window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      await vi.advanceTimersByTimeAsync(SEMANTIC_NAVIGATION_TEST_DEADLINE_MS);
+      await flushMicrotasks();
+      expect(new URL(window.location.href).searchParams.get("session")).toBe(
+        targetSession.summary.sessionId,
+      );
+      expect(new URL(window.location.href).searchParams.get("turn")).toBeNull();
+      expect(new URL(window.location.href).searchParams.get("message")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -2159,6 +2643,8 @@ function renderWorkspace(
   options: {
     onArchiveDialogClose?: () => void;
     spatialEnabledByDefault?: boolean;
+    pluginViews?: PluginViewOperations;
+    domainRecords?: DomainRecordOperations;
   } = {},
 ) {
   const host = document.createElement("div");
@@ -2175,7 +2661,9 @@ function renderWorkspace(
     () => (
       <ShellCompositionWorkspace
         agenticHost={agenticHost}
+        domainRecords={options.domainRecords}
         onArchiveDialogClose={options.onArchiveDialogClose}
+        pluginViews={options.pluginViews}
         spatialEnabledByDefault={options.spatialEnabledByDefault}
         utilityRequest={utilityRequest()}
       />

@@ -116,7 +116,7 @@ interface WorkspaceTabScrollState {
 const WORKSPACE_TOAST_AUTO_DISMISS_MS = 5_000;
 const SESSION_MUTATION_DEADLINE_MS = 3_000;
 const SESSION_RECONCILIATION_DEADLINE_MS = 3_000;
-const SEMANTIC_NAVIGATION_DEADLINE_MS = 8_500;
+const SEMANTIC_NAVIGATION_DEADLINE_MS = 35_000;
 const SEMANTIC_NAVIGATION_HIGHLIGHT_MS = 3_000;
 const SPATIAL_CANDIDATE_CORPUS_WAIT_MS = 15_000;
 const SPATIAL_CANDIDATE_CORPUS_REQUEST_DEADLINE_MS = 18_000;
@@ -125,6 +125,10 @@ const COMPUTER_OPERATION_ATTENTION_LABEL = "Approval";
 const PLUGIN_VIEW_CATALOG_RETRY_LABEL = "Retry";
 const SPATIAL_CANDIDATE_CORPUS_LIMIT = 100;
 const PLUGIN_VIEW_CATALOG_REFRESH_MS = 5_000;
+const SEMANTIC_TARGET_TURN_QUERY_PARAMETER = "turn";
+const SEMANTIC_TARGET_MESSAGE_QUERY_PARAMETER = "message";
+
+type SemanticNavigationHistoryMode = "preserve" | "push";
 
 export function ShellCompositionWorkspace(
   props: ShellCompositionWorkspaceProps,
@@ -262,6 +266,7 @@ export function ShellCompositionWorkspace(
   let previousCoreConfigurationRevision = props.coreConfigurationRevision ?? 0;
   let workspaceRoot: HTMLElement | undefined;
   let semanticNavigationController: AbortController | undefined;
+  let semanticNavigationViewId: string | undefined;
   let semanticNavigationHighlight: HTMLElement | undefined;
   let semanticNavigationHighlightTimeout: number | undefined;
   let spatialCandidateCorpusMonitorTimer: number | undefined;
@@ -413,6 +418,7 @@ export function ShellCompositionWorkspace(
       showToast("Installed app views are not available right now.");
       return;
     }
+    clearSemanticNavigationTarget();
     const id = `installed-view-${crypto.randomUUID()}`;
     setPluginViewInstances((current) => {
       const next = new Map(current);
@@ -972,6 +978,7 @@ export function ShellCompositionWorkspace(
       );
       viewMenu?.removeAttribute("open");
       if (focusTab) {
+        clearSemanticNavigationTarget();
         setActivePluginViewId(undefined);
         queueMicrotask(() => revealTab(viewId, true));
       }
@@ -1011,6 +1018,7 @@ export function ShellCompositionWorkspace(
 
   async function navigateToAgenticSemanticTarget(
     target: SpatialSemanticNavigationTarget,
+    historyMode: SemanticNavigationHistoryMode = "push",
   ): Promise<boolean> {
     if (
       destroyed ||
@@ -1021,13 +1029,14 @@ export function ShellCompositionWorkspace(
     ) {
       return false;
     }
+    clearSemanticNavigationTarget();
     const existing = [...viewSnapshots().values()].find(
       (snapshot) => sessionIdForView(snapshot) === target.sessionId,
     );
     let viewId: string;
     if (existing !== undefined) {
       viewId = existing.instance.id;
-      activateAndFocus(viewId);
+      activateAndFocus(viewId, false);
     } else {
       const summary = sessionSummaries().get(target.sessionId);
       const createdViewId = createBoundAgenticView(
@@ -1040,10 +1049,64 @@ export function ShellCompositionWorkspace(
       }
       viewId = createdViewId;
       views.activateView(viewId);
-      setSelectedSessionUrl(target.sessionId);
+      props.onActivate?.();
+      setActivePluginViewId(undefined);
+      revealTab(viewId, true);
+    }
+    if (historyMode === "push") {
+      setSelectedSessionUrl(target.sessionId, target, "push");
     }
     semanticNavigationTargets.publish(viewId, target);
-    return focusSemanticMessageAfterRender(viewId, target);
+    const focused = await focusSemanticMessageAfterRender(viewId, target);
+    if (
+      !focused &&
+      sameSemanticNavigationTarget(
+        requestedSemanticNavigationTargetFromUrl(),
+        target,
+      )
+    ) {
+      // The active conversation changed, but Core could not prove the exact
+      // message target. Keep the session URL truthful without retaining a
+      // broken message deep link.
+      setSelectedSessionUrl(target.sessionId);
+    }
+    return focused;
+  }
+
+  function navigateToRequestedBrowserLocation(): void {
+    if (destroyed || safeMode()) return;
+    clearSemanticNavigationTarget();
+    const target = requestedSemanticNavigationTargetFromUrl();
+    if (target !== undefined) {
+      void navigateToAgenticSemanticTarget(target, "preserve");
+      return;
+    }
+    const sessionId = requestedSessionIdFromUrl();
+    if (sessionId === undefined) return;
+    const existing = [...viewSnapshots().values()].find(
+      (snapshot) => sessionIdForView(snapshot) === sessionId,
+    );
+    if (existing !== undefined) {
+      activateAndFocus(existing.instance.id);
+      return;
+    }
+    if (
+      archivedSessionSummaries().some(
+        (summary) => summary.sessionId === sessionId,
+      )
+    ) {
+      return;
+    }
+    const summary = sessionSummaries().get(sessionId);
+    const viewId = createBoundAgenticView(
+      sessionId,
+      summary?.title ?? "Restoring session…",
+      true,
+    );
+    if (viewId !== undefined) {
+      views.activateView(viewId);
+      setSelectedSessionUrl(sessionId);
+    }
   }
 
   function focusSemanticMessageAfterRender(
@@ -1055,6 +1118,7 @@ export function ShellCompositionWorkspace(
     if (root === undefined) return Promise.resolve(false);
     const controller = new AbortController();
     semanticNavigationController = controller;
+    semanticNavigationViewId = viewId;
     return new Promise<boolean>((resolve) => {
       let settled = false;
       let observer: MutationObserver | undefined;
@@ -1066,6 +1130,7 @@ export function ShellCompositionWorkspace(
         if (deadline !== undefined) window.clearTimeout(deadline);
         if (semanticNavigationController === controller) {
           semanticNavigationController = undefined;
+          semanticNavigationViewId = undefined;
         }
         resolve(found);
       };
@@ -1074,6 +1139,15 @@ export function ShellCompositionWorkspace(
         const pane = Array.from(
           root.querySelectorAll<HTMLElement>(".workspace-pane"),
         ).find((candidate) => candidate.id === `workspace-panel-${viewId}`);
+        if (pane === undefined || pane.hidden) return false;
+        const profile = pane?.querySelector<HTMLFormElement>(".agentic-form");
+        const reader = pane?.querySelector<HTMLElement>(".agentic-reader");
+        if (
+          profile?.getAttribute("aria-busy") === "true" ||
+          reader?.getAttribute("aria-busy") === "true"
+        ) {
+          return false;
+        }
         const message = Array.from(
           pane?.querySelectorAll<HTMLElement>("[data-spatial-id]") ?? [],
         ).find(
@@ -1106,7 +1180,12 @@ export function ShellCompositionWorkspace(
       observer = new MutationObserver(() => {
         focusTarget();
       });
-      observer.observe(root, { childList: true, subtree: true });
+      observer.observe(root, {
+        attributes: true,
+        attributeFilter: ["aria-busy"],
+        childList: true,
+        subtree: true,
+      });
       deadline = window.setTimeout(
         () => finish(false),
         SEMANTIC_NAVIGATION_DEADLINE_MS,
@@ -1117,6 +1196,7 @@ export function ShellCompositionWorkspace(
   function clearSemanticNavigationTarget(): void {
     semanticNavigationController?.abort();
     semanticNavigationController = undefined;
+    semanticNavigationViewId = undefined;
     semanticNavigationHighlight?.classList.remove(
       "agentic-session-message--semantic-target",
     );
@@ -1297,7 +1377,10 @@ export function ShellCompositionWorkspace(
         new Map(sessions.map((session) => [session.sessionId, session])),
       );
       agentSessionSummaries.publish(sessions);
-      const requestedSessionId = requestedSessionIdFromUrl();
+      const requestedSemanticTarget =
+        requestedSemanticNavigationTargetFromUrl();
+      const requestedSessionId =
+        requestedSemanticTarget?.sessionId ?? requestedSessionIdFromUrl();
       const restorableRequestedSessionId =
         requestedSessionId !== undefined &&
         !archivedSessionIds.has(requestedSessionId)
@@ -1333,9 +1416,27 @@ export function ShellCompositionWorkspace(
           : viewBySession.get(preferredSessionId);
       if (preferredViewId !== undefined) {
         views.activateView(preferredViewId);
-        setSelectedSessionUrl(preferredSessionId);
+        setSelectedSessionUrl(
+          preferredSessionId,
+          requestedSemanticTarget?.sessionId === preferredSessionId
+            ? requestedSemanticTarget
+            : undefined,
+        );
       }
       dismissToast();
+      if (
+        preferredViewId !== undefined &&
+        requestedSemanticTarget?.sessionId === preferredSessionId
+      ) {
+        queueMicrotask(() => {
+          if (!destroyed && !controller.signal.aborted) {
+            void navigateToAgenticSemanticTarget(
+              requestedSemanticTarget,
+              "preserve",
+            );
+          }
+        });
+      }
     } catch {
       if (!destroyed && !controller.signal.aborted) {
         showToast(
@@ -1391,6 +1492,9 @@ export function ShellCompositionWorkspace(
     }
     try {
       const closeOperation = views.closeView(viewId);
+      if (semanticNavigationViewId === viewId) {
+        clearSemanticNavigationTarget();
+      }
       // FrontendViewManager removes the disposable projection and activates
       // its neighbor synchronously before bounded module cleanup begins. Keep
       // the durable-session URL aligned with that visible handoff immediately,
@@ -1648,17 +1752,19 @@ export function ShellCompositionWorkspace(
       true,
     );
     if (viewId === undefined) return false;
+    clearSemanticNavigationTarget();
     views.activateView(viewId);
     setSelectedSessionUrl(summary.sessionId);
     return true;
   }
 
-  function activateAndFocus(viewId: string): void {
+  function activateAndFocus(viewId: string, updateUrl = true): void {
+    if (updateUrl) clearSemanticNavigationTarget();
     props.onActivate?.();
     setActivePluginViewId(undefined);
     views.activateView(viewId);
     const sessionId = sessionIdForView(viewSnapshots().get(viewId));
-    if (sessionId !== undefined) setSelectedSessionUrl(sessionId);
+    if (updateUrl && sessionId !== undefined) setSelectedSessionUrl(sessionId);
     revealTab(viewId, true);
   }
 
@@ -1668,6 +1774,7 @@ export function ShellCompositionWorkspace(
       activateAndFocus(viewId);
       return;
     }
+    clearSemanticNavigationTarget();
     props.onActivate?.();
     setActivePluginViewId(viewId);
     setSelectedSessionUrl(undefined);
@@ -1925,6 +2032,7 @@ export function ShellCompositionWorkspace(
 
   onMount(() => {
     window.addEventListener("resize", scheduleTabScrollStateUpdate);
+    window.addEventListener("popstate", navigateToRequestedBrowserLocation);
     if (pluginRecordPresentationToolbar !== undefined) {
       pluginRecordPresentationHost = new DomainRecordPresentationHost({
         toolbar: pluginRecordPresentationToolbar,
@@ -1957,6 +2065,7 @@ export function ShellCompositionWorkspace(
     agentSessionSummaries.dispose();
     spatialCandidateCorpus.dispose();
     window.removeEventListener("resize", scheduleTabScrollStateUpdate);
+    window.removeEventListener("popstate", navigateToRequestedBrowserLocation);
     tabListResizeObserver?.disconnect();
     tabListResizeObserver = undefined;
     tabList = undefined;
@@ -2832,17 +2941,66 @@ function requestedSessionIdFromUrl(): string | undefined {
   return value !== null && CANONICAL_SESSION_ID.test(value) ? value : undefined;
 }
 
-function setSelectedSessionUrl(sessionId: string | undefined): void {
+function requestedSemanticNavigationTargetFromUrl():
+  | SpatialSemanticNavigationTarget
+  | undefined {
+  const url = new URL(window.location.href);
+  const sessionId = url.searchParams.get("session");
+  const turnId = url.searchParams.get(SEMANTIC_TARGET_TURN_QUERY_PARAMETER);
+  const messageBraneId = url.searchParams.get(
+    SEMANTIC_TARGET_MESSAGE_QUERY_PARAMETER,
+  );
+  return sessionId !== null &&
+    turnId !== null &&
+    messageBraneId !== null &&
+    CANONICAL_SESSION_ID.test(sessionId) &&
+    CANONICAL_SESSION_ID.test(turnId) &&
+    CANONICAL_SESSION_ID.test(messageBraneId)
+    ? { sessionId, turnId, messageBraneId }
+    : undefined;
+}
+
+function sameSemanticNavigationTarget(
+  left: SpatialSemanticNavigationTarget | undefined,
+  right: SpatialSemanticNavigationTarget,
+): boolean {
+  return (
+    left !== undefined &&
+    left.sessionId === right.sessionId &&
+    left.turnId === right.turnId &&
+    left.messageBraneId === right.messageBraneId
+  );
+}
+
+function setSelectedSessionUrl(
+  sessionId: string | undefined,
+  target?: SpatialSemanticNavigationTarget,
+  historyMode: "replace" | "push" = "replace",
+): void {
   const url = new URL(window.location.href);
   if (sessionId === undefined) {
     url.searchParams.delete("session");
   } else {
     url.searchParams.set("session", sessionId);
   }
-  window.history.replaceState(
+  if (target !== undefined && target.sessionId === sessionId) {
+    url.searchParams.set(SEMANTIC_TARGET_TURN_QUERY_PARAMETER, target.turnId);
+    url.searchParams.set(
+      SEMANTIC_TARGET_MESSAGE_QUERY_PARAMETER,
+      target.messageBraneId,
+    );
+  } else {
+    url.searchParams.delete(SEMANTIC_TARGET_TURN_QUERY_PARAMETER);
+    url.searchParams.delete(SEMANTIC_TARGET_MESSAGE_QUERY_PARAMETER);
+  }
+  const nextLocation = `${url.pathname}${url.search}${url.hash}`;
+  const currentLocation =
+    `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextLocation === currentLocation) return;
+  window.history[historyMode === "push" ? "pushState" : "replaceState"](
     window.history.state,
     document.title,
-    `${url.pathname}${url.search}${url.hash}`,
+    nextLocation,
   );
 }
 

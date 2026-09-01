@@ -2,10 +2,14 @@ import * as THREE from "three";
 
 export interface SpatialPrimaryDepthSurface {
   readonly id: string;
+  /** Shell-private identity for a disposable surface outside the canonical lane. */
+  readonly internalKey?: symbol;
   readonly matrixWorld: THREE.Matrix4;
   readonly widthPixels: number;
   readonly heightPixels: number;
   readonly visible: boolean;
+  /** Source cards expose a readable rear face and therefore occlude both ways. */
+  readonly doubleSided?: boolean;
 }
 
 interface PrimaryDepthRecord {
@@ -23,7 +27,7 @@ interface PrimaryDepthRecord {
 export class PrimaryCardDepthField {
   readonly #group = new THREE.Group();
   readonly #geometry = new THREE.PlaneGeometry(1, 1);
-  readonly #material = new THREE.MeshBasicMaterial({
+  readonly #frontMaterial = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthTest: true,
     depthWrite: true,
@@ -31,7 +35,13 @@ export class PrimaryCardDepthField {
     // the same rear view instead of occluding content through an absent card.
     side: THREE.FrontSide,
   });
-  readonly #records = new Map<string, PrimaryDepthRecord>();
+  readonly #doubleMaterial = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthTest: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+  });
+  readonly #records = new Map<string | symbol, PrimaryDepthRecord>();
   readonly #pixelScale = new THREE.Matrix4();
 
   constructor(readonly scene: THREE.Scene) {
@@ -40,24 +50,34 @@ export class PrimaryCardDepthField {
   }
 
   sync(surfaces: readonly SpatialPrimaryDepthSurface[]): void {
-    const desiredIds = new Set(surfaces.map((surface) => surface.id));
-    for (const [id, record] of this.#records) {
-      if (desiredIds.has(id)) continue;
+    const desiredKeys = new Set(surfaces.map(surfaceRecordKey));
+    for (const [key, record] of this.#records) {
+      if (desiredKeys.has(key)) continue;
       record.mesh.removeFromParent();
-      this.#records.delete(id);
+      this.#records.delete(key);
     }
 
     for (const surface of surfaces) {
-      let record = this.#records.get(surface.id);
+      const key = surfaceRecordKey(surface);
+      let record = this.#records.get(key);
       if (record === undefined) {
-        const mesh = new THREE.Mesh(this.#geometry, this.#material);
+        const mesh = new THREE.Mesh(
+          this.#geometry,
+          surface.doubleSided === true
+            ? this.#doubleMaterial
+            : this.#frontMaterial,
+        );
         mesh.name = `spatial-primary-depth:${surface.id}`;
         mesh.userData.primaryId = surface.id;
+        mesh.userData.internalKey = surface.internalKey;
         mesh.matrixAutoUpdate = false;
         record = { mesh };
-        this.#records.set(surface.id, record);
+        this.#records.set(key, record);
         this.#group.add(mesh);
       }
+      record.mesh.material = surface.doubleSided === true
+        ? this.#doubleMaterial
+        : this.#frontMaterial;
 
       record.mesh.visible = surface.visible &&
         surface.widthPixels > 0 &&
@@ -89,7 +109,14 @@ export class PrimaryCardDepthField {
   dispose(): void {
     this.#records.clear();
     this.#geometry.dispose();
-    this.#material.dispose();
+    this.#frontMaterial.dispose();
+    this.#doubleMaterial.dispose();
     this.#group.removeFromParent();
   }
+}
+
+function surfaceRecordKey(
+  surface: SpatialPrimaryDepthSurface,
+): string | symbol {
+  return surface.internalKey ?? surface.id;
 }

@@ -16,7 +16,12 @@ import {
   type SpatialConversationItem,
   type SpatialConversationMode,
 } from "./spatialConversation";
-import { buildSpatialClusterLayout } from "./spatialClusterLayout";
+import {
+  buildSpatialClusterLayout,
+  type SpatialClusterLayoutPlan,
+  type SpatialSourceKind,
+  type SpatialSourcePlacement,
+} from "./spatialClusterLayout";
 import { PrimaryCardDepthField } from "./primaryCardDepthField";
 import { resolveSpatialPalette } from "./spatialPalette";
 
@@ -31,6 +36,10 @@ export interface SpatialRendererPrimary {
   readonly title: string;
   readonly summary: string;
   readonly createdAt?: string;
+  /** Opaque owner of this disposable brane projection. */
+  readonly sourceId?: string;
+  readonly sourceTitle?: string;
+  readonly sourceKind?: SpatialSourceKind;
   /** The ordinary reader-mode DOM message used only as a position anchor. */
   readonly element: HTMLElement;
   /** The compact card projected into CSS3D in explicit spatial mode. */
@@ -38,6 +47,10 @@ export interface SpatialRendererPrimary {
 }
 
 export interface SpatialRendererSatellite extends SemanticSatelliteInput {
+  /** Opaque owner of this disposable brane projection. */
+  readonly sourceId?: string;
+  readonly sourceTitle?: string;
+  readonly sourceKind?: SpatialSourceKind;
   /** Ordinary-reader semantic card used only as a transition origin. */
   readonly readerElement?: HTMLElement;
 }
@@ -81,7 +94,8 @@ export interface ThreeSpatialRenderer {
   setMode(mode: SpatialRendererMode): void;
   setInteraction(interaction: SpatialRendererInteraction): void;
   focus(objectId: string): boolean;
-  clearFocus(): void;
+  /** Clears renderer-owned source focus; returns whether one was active. */
+  clearFocus(): boolean;
   pick(clientX: number, clientY: number): SpatialRendererPick | undefined;
   /** Re-read reader DOM coordinates after scrolling or virtualized layout. */
   refreshAnchors(): void;
@@ -102,6 +116,11 @@ interface RendererLike {
 const CAMERA_FOV = 48;
 const MAX_PIXEL_RATIO = 2;
 const MAX_FRAME_DELTA_SECONDS = 0.05;
+const SOURCE_ITEM_PREFIX = "spatial-source:";
+const PRIMARY_BRANE_SCALE = 0.58;
+const SOURCE_CARD_SCALE = 0.72;
+const SOURCE_CARD_WIDTH_PX = 214;
+const SOURCE_CARD_HEIGHT_PX = 84;
 const READER_INTERACTIVE_SELECTOR =
   "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 
@@ -164,8 +183,36 @@ export async function mountThreeSpatialRenderer(
   let interaction: SpatialRendererInteraction = {};
   let mode: SpatialRendererMode = "reader";
   let hoveredSatelliteId: string | undefined;
+  let hoveredSourceId: string | undefined;
+  let focusedSourceId: string | undefined;
+  let selectedSourceId: string | undefined;
+  let topologyPlan: SpatialClusterLayoutPlan = {
+    positions: new Map(),
+    fitPoints: [],
+    sources: [],
+  };
+  let renderedSatelliteIds = new Set<string>();
+  const sourceCardById = new Map<string, HTMLButtonElement>();
+  const sourceInternalKeyById = new Map<string, symbol>();
+  const sourceIdByInternalKey = new Map<symbol, string>();
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const abort = new AbortController();
+  const sourceConnectorGeometry = new THREE.BufferGeometry();
+  const sourceConnectorMaterial = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    depthTest: true,
+    depthWrite: false,
+    opacity: 0.94,
+    transparent: true,
+  });
+  const sourceConnector = new THREE.Line(
+    sourceConnectorGeometry,
+    sourceConnectorMaterial,
+  );
+  sourceConnector.name = "spatial-source-connector";
+  sourceConnector.renderOrder = 60;
+  sourceConnector.visible = false;
+  scene.add(sourceConnector);
 
   const invalidate = (): void => {
     if (disposed) return;
@@ -193,8 +240,10 @@ export async function mountThreeSpatialRenderer(
     coordinates,
     {
       onInvalidate: invalidate,
-      onPrimaryHover: callbacks.onPrimaryHover,
-      onPrimarySelect: callbacks.onPrimarySelect,
+      onPrimaryHover: handleConversationHover,
+      onPrimaryFocus: handleConversationFocus,
+      onPrimaryBlur: handleConversationBlur,
+      onPrimarySelect: handleConversationSelect,
     },
   );
   const particles = new SemanticParticleField(
@@ -213,6 +262,7 @@ export async function mountThreeSpatialRenderer(
     if (palette.key === paletteKey) return;
     paletteKey = palette.key;
     particles.setPalette(palette);
+    sourceConnectorMaterial.color.set(palette.emphasis);
     invalidate();
   };
   refreshSpatialPalette();
@@ -230,6 +280,137 @@ export async function mountThreeSpatialRenderer(
       });
     }
   }
+
+  function handleConversationHover(
+    itemId: string | undefined,
+    internalKey?: symbol,
+  ): void {
+    const sourceId = internalKey === undefined
+      ? undefined
+      : sourceIdByInternalKey.get(internalKey);
+    if (sourceId === undefined) {
+      if (internalKey === undefined) callbacks.onPrimaryHover?.(itemId);
+      return;
+    }
+    if (itemId === undefined) {
+      if (hoveredSourceId !== sourceId) return;
+      hoveredSourceId = undefined;
+      updateSourcePresentation();
+      applyInteraction();
+      invalidate();
+      return;
+    }
+    hoveredSourceId = sourceId;
+    updateSourcePresentation();
+    applyInteraction();
+    invalidate();
+  }
+
+  function handleConversationSelect(itemId: string, internalKey?: symbol): void {
+    const sourceId = internalKey === undefined
+      ? undefined
+      : sourceIdByInternalKey.get(internalKey);
+    if (sourceId === undefined) {
+      if (internalKey !== undefined) return;
+      if (selectedSourceId !== undefined) {
+        selectedSourceId = undefined;
+        updateSourcePresentation();
+        applyInteraction();
+      }
+      callbacks.onPrimarySelect?.(itemId);
+      return;
+    }
+    const source = topologyPlan.sources.find(
+      (candidate) => candidate.sourceId === sourceId,
+    );
+    if (source === undefined) return;
+    selectedSourceId = sourceId;
+    updateSourcePresentation();
+    applyInteraction();
+    conversation.focusPoints(source.focusPoints, source.normal);
+    invalidate();
+  }
+
+  function handleConversationFocus(itemId: string, internalKey?: symbol): void {
+    const sourceId = internalKey === undefined
+      ? undefined
+      : sourceIdByInternalKey.get(internalKey);
+    if (sourceId === undefined) {
+      if (internalKey === undefined) callbacks.onPrimaryHover?.(itemId);
+      return;
+    }
+    focusedSourceId = sourceId;
+    updateSourcePresentation();
+    applyInteraction();
+    const source = topologyPlan.sources.find(
+      (candidate) => candidate.sourceId === sourceId,
+    );
+    if (source === undefined) return;
+    conversation.focusPoints(source.focusPoints, source.normal);
+    invalidate();
+  }
+
+  function handleConversationBlur(_itemId: string, internalKey?: symbol): void {
+    const sourceId = internalKey === undefined
+      ? undefined
+      : sourceIdByInternalKey.get(internalKey);
+    if (sourceId === undefined) {
+      if (internalKey === undefined) callbacks.onPrimaryHover?.(undefined);
+      return;
+    }
+    if (focusedSourceId !== sourceId) return;
+    focusedSourceId = undefined;
+    updateSourcePresentation();
+    applyInteraction();
+    invalidate();
+  }
+
+  function updateSourcePresentation(): void {
+    const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
+    for (const [sourceId, card] of sourceCardById) {
+      card.classList.toggle(
+        "spatial-source-card--selected",
+        sourceId === selectedSourceId,
+      );
+      card.setAttribute(
+        "aria-pressed",
+        String(sourceId === selectedSourceId),
+      );
+    }
+    const source = topologyPlan.sources.find(
+      (candidate) => candidate.sourceId === activeSourceId,
+    );
+    if (mode === "reader" || source === undefined) {
+      sourceConnector.visible = false;
+      return;
+    }
+    sourceConnectorGeometry.setFromPoints([
+      source.position,
+      source.clusterCenter,
+    ]);
+    sourceConnectorGeometry.computeBoundingSphere();
+    sourceConnectorMaterial.opacity = hoveredSourceId === source.sourceId
+      ? 1
+      : focusedSourceId === source.sourceId
+        ? 0.9
+        : 0.76;
+    sourceConnector.visible = true;
+  }
+
+  function clearSourceFocus(): boolean {
+    const hadSourceFocus =
+      hoveredSourceId !== undefined ||
+      focusedSourceId !== undefined ||
+      selectedSourceId !== undefined;
+    if (!hadSourceFocus) return false;
+    hoveredSourceId = undefined;
+    focusedSourceId = undefined;
+    selectedSourceId = undefined;
+    updateSourcePresentation();
+    applyInteraction();
+    return true;
+  }
+
   function currentAnchors() {
     return mode === "reader"
       ? coordinates.createAnchors(projection.primary, projection.readerRoot)
@@ -258,41 +439,207 @@ export async function mountThreeSpatialRenderer(
     return exclusions.filter((rect) => rect.width > 0 && rect.height > 0);
   }
 
-  function applySpatialLayout(): void {
-    const plan = buildSpatialClusterLayout(
+  function buildCurrentTopology(): SpatialClusterLayoutPlan {
+    const sourceFootprint = conversation.measureSpatialPixelFootprint(
+      SOURCE_CARD_WIDTH_PX,
+      SOURCE_CARD_HEIGHT_PX,
+      SOURCE_CARD_SCALE,
+    );
+    const relationOrderBySatellite = new Map<
+      string,
+      { readonly streamOrder: number; readonly rank: number }
+    >();
+    for (const relation of projection.relations ?? []) {
+      const candidate = {
+        streamOrder: relation.streamOrder ?? Number.MAX_SAFE_INTEGER,
+        rank: relation.rank ?? Number.MAX_SAFE_INTEGER,
+      };
+      const current = relationOrderBySatellite.get(relation.satelliteId);
+      if (
+        current === undefined ||
+        candidate.streamOrder < current.streamOrder ||
+        (candidate.streamOrder === current.streamOrder &&
+          candidate.rank < current.rank)
+      ) {
+        relationOrderBySatellite.set(relation.satelliteId, candidate);
+      }
+    }
+    const connectedSatelliteIds = new Set(
+      [...relationOrderBySatellite.keys()].filter((satelliteId) =>
+        renderedSatelliteIds.has(satelliteId)
+      ),
+    );
+    return buildSpatialClusterLayout(
       [
-        ...projection.primary.map((item) => ({
-          key: `primary:${item.id}`,
-          id: item.id,
-          type: item.type,
-          kind: "primary" as const,
-          role: item.role,
-        })),
-        ...(projection.satellites ?? []).map((item) => ({
-          key: `satellite:${item.id}`,
-          id: item.id,
-          type: item.type,
-          kind: "satellite" as const,
-          role: item.role,
-        })),
+        ...projection.primary.map((item, index) => {
+          const footprint = conversation.measureSpatialFootprint({
+            ...item,
+            spatialScale: PRIMARY_BRANE_SCALE,
+          });
+          return {
+            key: `primary:${item.id}`,
+            id: item.id,
+            kind: "primary" as const,
+            sourceId: item.sourceId ?? "conversation:current",
+            sourceTitle: item.sourceTitle ?? "Current conversation",
+            sourceKind: item.sourceKind ?? "conversation",
+            streamOrder: 0,
+            rank: index + 1,
+            footprintWidth: footprint.width,
+            footprintHeight: footprint.height,
+          };
+        }),
+        ...(projection.satellites ?? [])
+          .filter((item) => connectedSatelliteIds.has(item.id))
+          .map((item) => {
+            const order = relationOrderBySatellite.get(item.id);
+            return {
+              key: `satellite:${item.id}`,
+              id: item.id,
+              kind: "satellite" as const,
+              sourceId: item.sourceId ?? (
+                item.sessionId === undefined
+                  ? "source:related"
+                  : `conversation:${item.sessionId}`
+              ),
+              sourceTitle: item.sourceTitle ?? (
+                item.sessionId === undefined
+                  ? "Related source"
+                  : `Conversation ${compactSourceIdentity(item.sessionId)}`
+              ),
+              sourceKind: item.sourceKind ?? (
+                item.sessionId === undefined ? "source" : "conversation"
+              ),
+              streamOrder: order?.streamOrder,
+              rank: order?.rank,
+            };
+          }),
       ],
       mode === "sphere" ? "sphere" : "helix",
+      {
+        sourceFootprintWidth: sourceFootprint.width,
+        sourceFootprintHeight: sourceFootprint.height,
+      },
     );
-    const primaryPositions = new Map<string, THREE.Vector3>();
+  }
+
+  function reconcileSourceCards(
+    sources: readonly SpatialSourcePlacement[],
+  ): readonly SpatialConversationItem[] {
+    const retainedSourceIds = new Set(sources.map((source) => source.sourceId));
+    for (const [sourceId, card] of sourceCardById) {
+      if (retainedSourceIds.has(sourceId)) continue;
+      card.remove();
+      sourceCardById.delete(sourceId);
+      sourceInternalKeyById.delete(sourceId);
+    }
+    sourceIdByInternalKey.clear();
+    const items: SpatialConversationItem[] = sources.map((source) => {
+      let card = sourceCardById.get(source.sourceId);
+      if (card === undefined) {
+        card = createSourceCard();
+        sourceCardById.set(source.sourceId, card);
+      }
+      updateSourceCard(card, source);
+      let internalKey = sourceInternalKeyById.get(source.sourceId);
+      if (internalKey === undefined) {
+        internalKey = Symbol("spatial-source");
+        sourceInternalKeyById.set(source.sourceId, internalKey);
+      }
+      const itemId = sourceItemIdentity(source.sourceId);
+      sourceIdByInternalKey.set(internalKey, source.sourceId);
+      return {
+        id: itemId,
+        internalKey,
+        role: "neutral",
+        element: card,
+        cardElement: card,
+        semanticAnchor: false,
+        doubleSidedDepth: true,
+        spatialScale: SOURCE_CARD_SCALE,
+      };
+    });
+    return items;
+  }
+
+  function applySpatialLayout(
+    plan: SpatialClusterLayoutPlan = buildCurrentTopology(),
+  ): void {
+    topologyPlan = plan;
+    const retainedSourceIds = new Set(
+      plan.sources.map((source) => source.sourceId),
+    );
+    if (
+      hoveredSourceId !== undefined &&
+      !retainedSourceIds.has(hoveredSourceId)
+    ) {
+      hoveredSourceId = undefined;
+    }
+    if (
+      focusedSourceId !== undefined &&
+      !retainedSourceIds.has(focusedSourceId)
+    ) {
+      focusedSourceId = undefined;
+    }
+    if (
+      selectedSourceId !== undefined &&
+      !retainedSourceIds.has(selectedSourceId)
+    ) {
+      selectedSourceId = undefined;
+    }
     const satellitePositions = new Map<string, THREE.Vector3>();
+    const conversationPositions = new Map<string | symbol, THREE.Vector3>();
+    const outwardNormals = new Map<string | symbol, THREE.Vector3>();
     for (const item of projection.primary) {
       const position = plan.positions.get(`primary:${item.id}`);
-      if (position !== undefined) primaryPositions.set(item.id, position);
+      if (position !== undefined) {
+        conversationPositions.set(item.id, position);
+      }
     }
     for (const item of projection.satellites ?? []) {
       const position = plan.positions.get(`satellite:${item.id}`);
       if (position !== undefined) satellitePositions.set(item.id, position);
     }
-    conversation.setSpatialLayout(primaryPositions, plan.fitPoints);
+    for (const source of plan.sources) {
+      const internalKey = sourceInternalKeyById.get(source.sourceId);
+      if (internalKey === undefined) continue;
+      conversationPositions.set(internalKey, source.position);
+      outwardNormals.set(internalKey, source.normal);
+    }
+    conversation.setSpatialLayout(
+      conversationPositions,
+      plan.fitPoints,
+      outwardNormals,
+    );
     particles.setSpatialLayout(satellitePositions);
+    updateSourcePresentation();
   }
 
   function applyInteraction(): void {
+    const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
+    const activeSource = topologyPlan.sources.find(
+      (source) => source.sourceId === activeSourceId,
+    );
+    if (activeSource !== undefined) {
+      const emphasizedPrimaryIds = new Set<string>();
+      const emphasizedSatelliteIds = new Set<string>();
+      for (const key of activeSource.memberKeys) {
+        if (key.startsWith("primary:")) {
+          emphasizedPrimaryIds.add(key.slice("primary:".length));
+        } else if (key.startsWith("satellite:")) {
+          emphasizedSatelliteIds.add(key.slice("satellite:".length));
+        }
+      }
+      conversation.setInteraction({
+        focusActive: true,
+        emphasizedPrimaryIds,
+      });
+      particles.setInteraction({
+        sourceFocusActive: true,
+        emphasizedSatelliteIds,
+      });
+      return;
+    }
     const relationFocus = resolveSemanticRelationFocus(
       projection.relations ?? [],
       interaction,
@@ -342,19 +689,38 @@ export async function mountThreeSpatialRenderer(
 
   function syncProjection(next: SpatialRendererProjection): void {
     if (disposed) return;
+    const hadSourceCameraFocus =
+      focusedSourceId !== undefined || selectedSourceId !== undefined;
+    selectedSourceId = undefined;
     projection = normalizeProjection(next);
-    const primary: readonly SpatialConversationItem[] = projection.primary;
-    conversation.sync(
-      primary,
-      coordinates.createSeeds(primary, projection.readerRoot),
-    );
     const semanticStatus = particles.sync(
       projection.satellites ?? [],
       projection.relations ?? [],
     );
+    renderedSatelliteIds = new Set(semanticStatus.renderedSatelliteIds);
+    const plan = buildCurrentTopology();
+    const primary: readonly SpatialConversationItem[] = projection.primary.map(
+      (item) => ({
+        ...item,
+        spatialScale: PRIMARY_BRANE_SCALE,
+      }),
+    );
+    const sourceItems = reconcileSourceCards(plan.sources);
+    conversation.sync(
+      [...primary, ...sourceItems],
+      coordinates.createSeeds(primary, projection.readerRoot),
+    );
     callbacks.onSemanticProjectionStatus?.(semanticStatus);
-    applySpatialLayout();
+    applySpatialLayout(plan);
     applyInteraction();
+    const focusedSource = plan.sources.find(
+      ({ sourceId }) => sourceId === focusedSourceId,
+    );
+    if (focusedSource !== undefined) {
+      conversation.focusPoints(focusedSource.focusPoints, focusedSource.normal);
+    } else if (hadSourceCameraFocus) {
+      conversation.clearFocus();
+    }
     anchorsDirty = true;
     if (mode === "reader") {
       drawReaderImmediately();
@@ -385,11 +751,13 @@ export async function mountThreeSpatialRenderer(
   function setMode(nextMode: SpatialRendererMode): void {
     if (disposed || mode === nextMode) return;
     preserveReaderEntryFrame = mode === "reader" && nextMode !== "reader";
+    clearSourceFocus();
     mode = nextMode;
     conversation.setMode(nextMode);
     particles.setMode(nextMode);
     applySpatialLayout();
     applyInteraction();
+    updateSourcePresentation();
     anchorsDirty = true;
     if (mode === "reader") {
       drawReaderImmediately();
@@ -416,6 +784,19 @@ export async function mountThreeSpatialRenderer(
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     conversation.resize(width, height);
+    if (mode !== "reader") {
+      const plan = buildCurrentTopology();
+      applySpatialLayout(plan);
+      const focusedSource = plan.sources.find(
+        ({ sourceId }) => sourceId === (focusedSourceId ?? selectedSourceId),
+      );
+      if (focusedSource !== undefined) {
+        conversation.focusPoints(
+          focusedSource.focusPoints,
+          focusedSource.normal,
+        );
+      }
+    }
     anchorsDirty = true;
     if (mode === "reader") {
       drawReaderImmediately();
@@ -458,6 +839,9 @@ export async function mountThreeSpatialRenderer(
       () => primaryDepth.dispose(),
       () => particles.dispose(),
       () => conversation.dispose(),
+      () => sourceConnector.removeFromParent(),
+      () => sourceConnectorGeometry.dispose(),
+      () => sourceConnectorMaterial.dispose(),
       () => renderer.dispose(),
     ]) {
       try {
@@ -496,6 +880,7 @@ export async function mountThreeSpatialRenderer(
   container.addEventListener(
     "click",
     (event) => {
+      if (event.detail === 0) return;
       const selected = pick(event.clientX, event.clientY);
       if (selected === undefined) return;
       // The GPU canvas is pointer-transparent so CSS3D cards remain native DOM
@@ -503,6 +888,11 @@ export async function mountThreeSpatialRenderer(
       // the underlying CSS card can consume the click.
       event.preventDefault();
       event.stopPropagation();
+      if (selectedSourceId !== undefined) {
+        selectedSourceId = undefined;
+        updateSourcePresentation();
+        applyInteraction();
+      }
       callbacks.onSatelliteSelect?.(selected);
     },
     { capture: true, signal: abort.signal },
@@ -522,12 +912,15 @@ export async function mountThreeSpatialRenderer(
     setMode,
     setInteraction,
     focus(objectId) {
+      clearSourceFocus();
       if (conversation.hasPrimary(objectId)) return conversation.focus(objectId);
       const focus = particles.focusPosition(objectId);
       return focus === undefined ? false : conversation.focusPoint(focus);
     },
     clearFocus() {
+      const clearedSourceFocus = clearSourceFocus();
       conversation.clearFocus();
+      return clearedSourceFocus;
     },
     pick,
     refreshAnchors() {
@@ -602,4 +995,68 @@ function normalizeProjection(
     satellites,
     relations,
   };
+}
+
+function sourceItemIdentity(sourceId: string): string {
+  return `${SOURCE_ITEM_PREFIX}${sourceId}`;
+}
+
+function compactSourceIdentity(value: string): string {
+  return value.length <= 10 ? value : `${value.slice(0, 8)}\u2026`;
+}
+
+function createSourceCard(): HTMLButtonElement {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "spatial-card spatial-source-card";
+  card.setAttribute("aria-pressed", "false");
+  card.append(sourceCardFace("front"), sourceCardFace("back"));
+  return card;
+}
+
+function updateSourceCard(
+  card: HTMLButtonElement,
+  source: SpatialSourcePlacement,
+): void {
+  const kind = source.kind === "conversation"
+      ? "Conversation source"
+      : source.kind === "module"
+        ? "Module source"
+        : "Data source";
+  const count = `${source.count} ${source.count === 1 ? "brane" : "branes"}`;
+  for (const part of card.querySelectorAll<HTMLElement>(
+    ".spatial-source-card__kind",
+  )) part.textContent = kind;
+  for (const part of card.querySelectorAll<HTMLElement>(
+    ".spatial-source-card__title",
+  )) part.textContent = source.title;
+  for (const part of card.querySelectorAll<HTMLElement>(
+    ".spatial-source-card__count",
+  )) part.textContent = count;
+  card.setAttribute(
+    "aria-label",
+    `Focus ${source.title} and ${source.count} ` +
+      `${source.count === 1 ? "brane" : "branes"}.`,
+  );
+}
+
+function sourceCardFace(side: "front" | "back"): HTMLSpanElement {
+  const face = document.createElement("span");
+  face.className = `spatial-source-card__face spatial-source-card__face--${side}`;
+  face.setAttribute("aria-hidden", "true");
+  face.append(
+    sourceCardPart("span", "spatial-source-card__kind"),
+    sourceCardPart("strong", "spatial-source-card__title"),
+    sourceCardPart("span", "spatial-source-card__count"),
+  );
+  return face;
+}
+
+function sourceCardPart<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+): HTMLElementTagNameMap[K] {
+  const part = document.createElement(tag);
+  part.className = className;
+  return part;
 }

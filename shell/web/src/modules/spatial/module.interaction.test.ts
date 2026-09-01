@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import type { SpatialRendererProjection } from "./threeRenderer";
 
 const rendererTransitionState = vi.hoisted(() => ({
   calls: [] as Array<{
@@ -6,6 +7,7 @@ const rendererTransitionState = vi.hoisted(() => ({
     readonly full: boolean;
     readonly mode?: string;
   }>,
+  projections: [] as SpatialRendererProjection[],
 }));
 
 vi.mock("three", async (importOriginal) => {
@@ -35,7 +37,17 @@ vi.mock("three/addons/renderers/CSS3DRenderer.js", async () => {
   class CSS3DRenderer {
     readonly domElement = document.createElement("div");
     setSize(): void {}
-    render(): void {}
+    render(scene: import("three").Object3D): void {
+      scene.traverse((object) => {
+        const element = (object as CSS3DObject).element;
+        if (
+          element instanceof HTMLElement &&
+          element.parentElement !== this.domElement
+        ) {
+          this.domElement.append(element);
+        }
+      });
+    }
   }
   return { CSS3DObject, CSS3DRenderer };
 });
@@ -101,6 +113,10 @@ vi.mock("./threeRenderer", async (importOriginal) => {
           });
           renderer.setMode(mode);
         },
+        syncProjection(projection: SpatialRendererProjection) {
+          rendererTransitionState.projections.push(projection);
+          renderer.syncProjection(projection);
+        },
       };
     },
   };
@@ -111,6 +127,7 @@ import type {
   ExtensionContribution,
   FrontendModuleContext,
 } from "../../composition/contracts";
+import { bindUiTooltips } from "../../host/tooltipOverlay";
 import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
@@ -217,6 +234,7 @@ describe("Spatial semantic surface interaction", () => {
       );
     }
     rendererTransitionState.calls.length = 0;
+    rendererTransitionState.projections.length = 0;
     document.body.replaceChildren();
   });
 
@@ -1580,6 +1598,8 @@ describe("Spatial semantic surface interaction", () => {
       ".spatial-reader-semantic-more",
     );
     if (more === null) throw new Error("Missing semantic disclosure control.");
+    const tooltipBinding = bindUiTooltips(container, { enterDelayMs: 0 });
+    disposables.push(tooltipBinding);
     expect(count?.getAttribute("role")).toBe("status");
     expect(count?.getAttribute("aria-live")).toBe("polite");
     expect(count?.textContent).toBe(
@@ -1590,6 +1610,12 @@ describe("Spatial semantic surface interaction", () => {
       container.querySelector(".spatial-reader-semantic-layer")?.id,
     );
     more.focus();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(more.hasAttribute("data-ui-tooltip")).toBe(false);
+    expect(
+      document.querySelector<HTMLElement>(`#${tooltipBinding.descriptionId}`)
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
     more.click();
     await flushMicrotasks();
 
@@ -1790,6 +1816,46 @@ describe("Spatial semantic surface interaction", () => {
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.dataset.rendererState).toBe("accelerated");
     expect(status?.textContent).toContain("semantic projection unavailable");
+  });
+
+  test("projects generic current and related conversation provenance", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => null,
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+
+    await mountNeighborhoodSurface(
+      validNeighborhood(),
+      "brane-current",
+      undefined,
+      undefined,
+      true,
+    );
+    await flushMicrotasks();
+
+    const projection = rendererTransitionState.projections.at(-1);
+    expect(projection?.primary).toContainEqual(
+      expect.objectContaining({
+        id: "message-current",
+        sourceId: "conversation:session-current",
+        sourceTitle: "Current conversation",
+        sourceKind: "conversation",
+      }),
+    );
+    expect(projection?.satellites).toContainEqual(
+      expect.objectContaining({
+        id: "brane-related",
+        sourceId: "conversation:session-related",
+        sourceTitle: "Conversation session-…",
+        sourceKind: "conversation",
+      }),
+    );
   });
 
   test("keeps full spatial entry disabled while renderer capability is pending", async () => {
@@ -2190,6 +2256,55 @@ describe("Spatial semantic surface interaction", () => {
       { operation: "resize", full: true },
       { operation: "set-mode", full: true, mode: "helix" },
     ]);
+  });
+
+  test("clears a keyboard-selected source before Escape exits spatial mode", async () => {
+    vi.stubGlobal("WebGLRenderingContext", class {});
+    let frame = 0;
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn((callback: FrameRequestCallback) => {
+        const id = ++frame;
+        queueMicrotask(() => callback(performance.now()));
+        return id;
+      }),
+    );
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)),
+    );
+    const { container } = await mountNeighborhoodSurface(
+      focusOnlyNeighborhood(),
+    );
+    await flushMicrotasks();
+    const root = container.querySelector<HTMLElement>(".spatial-enhancement");
+    const mode = container.querySelector<HTMLButtonElement>(
+      ".spatial-control--primary",
+    );
+    if (root === null || mode === null) {
+      throw new Error("Spatial source controls were not mounted.");
+    }
+
+    mode.click();
+    const source = await vi.waitFor(() => {
+      const candidate = container.querySelector<HTMLButtonElement>(
+        ".spatial-source-card",
+      );
+      if (candidate === null) throw new Error("Spatial source is pending.");
+      return candidate;
+    });
+    source.focus();
+    source.click();
+    expect(source.getAttribute("aria-pressed")).toBe("true");
+    expect(root.classList.contains("spatial-enhancement--full")).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(source.getAttribute("aria-pressed")).toBe("false");
+    expect(root.classList.contains("spatial-enhancement--full")).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(root.classList.contains("spatial-enhancement--full")).toBe(false);
   });
 
   test("shows message details only while the full spatial scene is active", async () => {

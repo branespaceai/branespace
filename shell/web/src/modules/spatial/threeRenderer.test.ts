@@ -538,6 +538,317 @@ describe("ThreeSpatialRenderer", () => {
     expect(semanticCard.material.map).toBe(lightTexture);
   });
 
+  test("keeps colliding primary/source identities distinct across source interaction", async () => {
+    const collidingId = "spatial-source:conversation:a";
+    const viewport = rect(0, 0, 1_000, 640);
+    const container = document.createElement("div");
+    mockRect(container, viewport);
+    const reader = document.createElement("main");
+    mockRect(reader, viewport);
+    const composer = document.createElement("form");
+    mockRect(composer, rect(260, 520, 480, 100));
+    const firstMessage = document.createElement("article"); const secondMessage = document.createElement("article");
+    mockRect(firstMessage, rect(420, 140, 300, 90)); mockRect(secondMessage, rect(420, 260, 300, 90));
+    const firstCard = document.createElement("button"); const secondCard = document.createElement("button");
+    for (const card of [firstCard, secondCard]) {
+      Object.defineProperties(card, {
+        offsetWidth: { configurable: true, value: 220 },
+        offsetHeight: { configurable: true, value: 100 },
+      });
+    }
+    container.append(reader, composer, firstMessage, secondMessage, firstCard, secondCard);
+    document.body.append(container);
+    const onPrimaryHover = vi.fn(); const onPrimarySelect = vi.fn();
+    const onSatelliteSelect = vi.fn();
+    const renderer = await mountThreeSpatialRenderer(container, {
+      onPrimaryHover, onPrimarySelect, onSatelliteSelect,
+    });
+
+    const projection = {
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: [
+        {
+          id: collidingId, role: "assistant" as const, title: "A",
+          summary: "First source brane", sourceId: "conversation:a",
+          sourceTitle: "Conversation A", sourceKind: "conversation" as const,
+          element: firstMessage, cardElement: firstCard,
+        },
+        {
+          id: "message-b", role: "assistant" as const, title: "B",
+          summary: "Second source brane", sourceId: "conversation:b",
+          sourceTitle: "Conversation B", sourceKind: "conversation" as const,
+          element: secondMessage, cardElement: secondCard,
+        },
+      ],
+      satellites: [
+        {
+          id: "neighbor-a", type: "Related response", title: "A related",
+          summary: "First source satellite", sourceId: "conversation:a",
+          sourceTitle: "Conversation A", sourceKind: "conversation" as const,
+        },
+        {
+          id: "neighbor-b", type: "Related response", title: "B related",
+          summary: "Second source satellite", sourceId: "conversation:b",
+          sourceTitle: "Conversation B", sourceKind: "conversation" as const,
+        },
+      ],
+      relations: [
+        { anchorId: collidingId, satelliteId: "neighbor-a",
+          similarity: 0.91, streamOrder: 0, rank: 1 },
+        { anchorId: "message-b", satelliteId: "neighbor-b",
+          similarity: 0.89, streamOrder: 0, rank: 2 },
+      ],
+    };
+    renderer?.syncProjection(projection);
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+
+    const collidingObjects = rendererState.cssObjects.filter(
+      (object) => (object as THREE.Object3D).name === `spatial-primary:${collidingId}`,
+    ) as Array<THREE.Object3D & { readonly element: HTMLButtonElement }>;
+    expect(collidingObjects).toHaveLength(2);
+    const sourceObject = collidingObjects.find(
+      ({ element }) => element.classList.contains("spatial-source-card"),
+    )!;
+    expect(collidingObjects.find(({ element }) => element === firstCard)).toBeDefined();
+    const sourceCard = sourceObject.element;
+    container.append(sourceCard);
+    const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    const connector = scene.getObjectByName("spatial-source-connector") as
+      THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+    expect(sourceCard.querySelectorAll(".spatial-source-card__face")).toHaveLength(2);
+    const depth = scene.getObjectByName("spatial-primary-depth-field")!;
+    const collidingDepth = depth.children.filter(
+      ({ name }) => name === `spatial-primary-depth:${collidingId}`,
+    ) as Array<THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>>;
+    expect(collidingDepth).toHaveLength(2);
+    expect(new Set(collidingDepth.map(({ material }) => material.side)))
+      .toEqual(new Set([THREE.FrontSide, THREE.DoubleSide]));
+
+    firstCard.dispatchEvent(new Event("pointerenter"));
+    firstCard.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onPrimaryHover).toHaveBeenCalledWith(collidingId);
+    expect(onPrimarySelect).toHaveBeenCalledWith(collidingId);
+    firstCard.dispatchEvent(new Event("pointerleave"));
+    onPrimaryHover.mockClear();
+    onPrimarySelect.mockClear();
+
+    sourceCard.focus();
+    sourceCard.dispatchEvent(new Event("pointerenter"));
+    sourceCard.dispatchEvent(new Event("pointerleave"));
+    drainFrames(frameCallbacks);
+    expect(connector.visible).toBe(true);
+    expect(Number(secondCard.style.opacity)).toBeLessThan(0.3);
+    const neighborA = scene.getObjectByName("semantic-satellite:neighbor-a") as
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    const neighborB = scene.getObjectByName("semantic-satellite:neighbor-b") as
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    expect(neighborB.material.opacity).toBeLessThan(0.2);
+    expect(onPrimaryHover).not.toHaveBeenCalled();
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
+    expect(document.activeElement).toBe(sourceCard);
+    expect(connector.visible).toBe(true);
+    expect(renderer?.clearFocus()).toBe(true);
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
+    expect(connector.visible).toBe(false);
+    sourceCard.blur();
+    sourceCard.dispatchEvent(new Event("pointerenter"));
+    renderer?.syncProjection(projection);
+    drainFrames(frameCallbacks);
+    const sourceB = rendererState.cssObjects.find((object) =>
+      (object as THREE.Object3D).name === "spatial-primary:spatial-source:conversation:b"
+    ) as THREE.Object3D & { readonly element: HTMLButtonElement };
+    sourceB.element.dispatchEvent(new FocusEvent("blur"));
+    expect(connector.visible).toBe(true);
+    sourceCard.dispatchEvent(new Event("pointerleave"));
+    expect(connector.visible).toBe(false);
+    const camera = rendererState.gpuCameras.at(-1) as THREE.PerspectiveCamera;
+    const outward = new THREE.Vector3(0, 0, 1).applyQuaternion(
+      sourceObject.quaternion,
+    ).normalize();
+    expect(camera.position.clone().sub(sourceObject.position).normalize().dot(outward))
+      .toBeGreaterThan(0.65);
+    const rayPick = vi.spyOn(THREE.Raycaster.prototype, "intersectObjects")
+      .mockReturnValueOnce([{ object: neighborA, distance: 1 }] as unknown as
+        THREE.Intersection[]).mockReturnValueOnce([]);
+    sourceCard.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true, detail: 0, clientX: 0, clientY: 0,
+    }));
+    drainFrames(frameCallbacks);
+    expect(rayPick).not.toHaveBeenCalled();
+    expect(onSatelliteSelect).not.toHaveBeenCalled();
+    expect(sourceCard.classList.contains("spatial-source-card--selected")).toBe(true);
+    expect(sourceCard.getAttribute("aria-pressed")).toBe("true");
+    expect(connector.visible).toBe(true);
+    expect(onPrimarySelect).not.toHaveBeenCalled();
+    renderer?.setMode("helix");
+    drainFrames(frameCallbacks);
+    expect(sourceCard.getAttribute("aria-pressed")).toBe("false");
+    expect(connector.visible).toBe(false);
+
+    renderer?.dispose();
+    expect(scene.getObjectByName("spatial-source-connector")).toBeUndefined();
+    expect(collidingObjects.every(({ parent }) => parent === null)).toBe(true);
+    expect(sourceCard.isConnected).toBe(false);
+    expect(firstCard.parentNode).toBe(container);
+  });
+
+  test("counts and frames only the satellites admitted by the bounded GPU field", async () => {
+    const container = document.createElement("div");
+    mockRect(container, rect(0, 0, 1_000, 640));
+    const reader = document.createElement("main");
+    mockRect(reader, rect(0, 0, 1_000, 640));
+    const composer = document.createElement("form");
+    mockRect(composer, rect(260, 520, 480, 100));
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    mockRect(message, rect(420, 220, 280, 90));
+    mockRect(card, rect(420, 220, 220, 100));
+    container.append(reader, composer, message, card);
+    document.body.append(container);
+    const renderer = await mountThreeSpatialRenderer(container);
+    const satellites = Array.from({ length: 70 }, (_, index) => ({
+      id: `neighbor-${String(index).padStart(2, "0")}`,
+      type: "Related response",
+      title: `Neighbor ${index}`,
+      summary: "A bounded related brane",
+      sourceId: "module:example.records",
+      sourceTitle: "Example records",
+      sourceKind: "module" as const,
+    }));
+
+    renderer?.syncProjection({
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: [{
+        id: "bounded-focus",
+        role: "assistant",
+        title: "Current message",
+        summary: "The current-conversation lane remains independent.",
+        sourceId: "conversation:current",
+        sourceTitle: "Current conversation",
+        sourceKind: "conversation",
+        element: message,
+        cardElement: card,
+      }],
+      satellites,
+      relations: satellites.map((satellite, index) => ({
+        anchorId: "bounded-focus",
+        satelliteId: satellite.id,
+        similarity: 1 - index / 100,
+        streamOrder: 0,
+        rank: index + 1,
+      })),
+    });
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+
+    const sourceObject = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:module:example.records",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    expect(sourceObject.element.textContent).toContain("64 branes");
+    expect(
+      rendererState.cssObjects.some(
+        (object) =>
+          (object as THREE.Object3D).name ===
+            "spatial-primary:bounded-focus",
+      ),
+    ).toBe(true);
+    const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    expect(
+      scene.children
+        .flatMap((child) => child.children)
+        .filter((child) => child.name.startsWith("semantic-satellite:")),
+    ).toHaveLength(64);
+
+    renderer?.dispose();
+  });
+
+  test("does not resurrect a removed source hover when its identity returns", async () => {
+    const container = document.createElement("div");
+    mockRect(container, rect(0, 0, 1_000, 640));
+    const reader = document.createElement("main");
+    const composer = document.createElement("form");
+    mockRect(reader, rect(0, 0, 1_000, 640));
+    mockRect(composer, rect(260, 520, 480, 100));
+    const messageA = document.createElement("article");
+    const messageB = document.createElement("article");
+    const cardA = document.createElement("button");
+    const cardB = document.createElement("button");
+    mockRect(messageA, rect(420, 140, 300, 90));
+    mockRect(messageB, rect(420, 260, 300, 90));
+    mockRect(cardA, rect(420, 140, 220, 100));
+    mockRect(cardB, rect(420, 260, 220, 100));
+    container.append(reader, composer, messageA, messageB, cardA, cardB);
+    document.body.append(container);
+    const renderer = await mountThreeSpatialRenderer(container);
+    const primary = [
+      {
+        id: "message-a",
+        role: "assistant" as const,
+        title: "A",
+        summary: "Source A",
+        sourceId: "conversation:a",
+        sourceTitle: "Conversation A",
+        sourceKind: "conversation" as const,
+        element: messageA,
+        cardElement: cardA,
+      },
+      {
+        id: "message-b",
+        role: "assistant" as const,
+        title: "B",
+        summary: "Source B",
+        sourceId: "conversation:b",
+        sourceTitle: "Conversation B",
+        sourceKind: "conversation" as const,
+        element: messageB,
+        cardElement: cardB,
+      },
+    ];
+    const sync = (items: typeof primary): void => renderer?.syncProjection({
+      readerRoot: reader,
+      composerRoot: composer,
+      primary: items,
+    });
+
+    sync(primary);
+    renderer?.setMode("sphere");
+    drainFrames(frameCallbacks);
+    const firstSourceA = rendererState.cssObjects.find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:a",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    const scene = rendererState.gpuScenes.at(-1) as THREE.Scene;
+    const connector = scene.getObjectByName(
+      "spatial-source-connector",
+    ) as THREE.Line;
+    firstSourceA.element.dispatchEvent(new FocusEvent("focus"));
+    drainFrames(frameCallbacks);
+    expect(connector.visible).toBe(true);
+
+    sync(primary.slice(1));
+    drainFrames(frameCallbacks);
+    expect(connector.visible).toBe(false);
+    sync(primary);
+    drainFrames(frameCallbacks);
+    const restoredSourceA = [...rendererState.cssObjects].reverse().find(
+      (object) =>
+        (object as THREE.Object3D).name ===
+          "spatial-primary:spatial-source:conversation:a",
+    ) as (THREE.Object3D & { readonly element: HTMLButtonElement });
+    expect(restoredSourceA.element.getAttribute("aria-pressed")).toBe("false");
+    expect(connector.visible).toBe(false);
+
+    renderer?.dispose();
+  });
+
   test("treats WebGL context loss as terminal acceleration loss", async () => {
     const container = document.createElement("div");
     mockRect(container, rect(0, 0, 1000, 600));

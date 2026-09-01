@@ -40,6 +40,21 @@ describe("PrimaryCardDepthField", () => {
     expect(proxy.material.side).toBe(THREE.FrontSide);
     expect(field.occluders()).toEqual([proxy]);
 
+    field.sync([{
+      id: "turn",
+      matrixWorld,
+      widthPixels: 240,
+      heightPixels: 100,
+      visible: true,
+      doubleSided: true,
+    }]);
+    expect(proxy.material.side).toBe(THREE.DoubleSide);
+    const rearRay = new THREE.Raycaster(
+      new THREE.Vector3(2, -1, -9),
+      new THREE.Vector3(0, 0, 1),
+    );
+    expect(rearRay.intersectObject(proxy).length).toBeGreaterThan(0);
+
     field.sync([]);
     expect(scene.getObjectByName("spatial-primary-depth:turn")).toBeUndefined();
     expect(field.occluders()).toEqual([]);

@@ -1,120 +1,325 @@
 import { describe, expect, test } from "vitest";
 import {
   buildSpatialClusterLayout,
-  classifySpatialProjectionCluster,
   type SpatialClusterMode,
   type SpatialClusterObject,
 } from "./spatialClusterLayout";
 
-describe("spatial projection cluster classification", () => {
-  test("uses canonical type, projection kind, and role without content heuristics", () => {
-    expect(cluster("agent.session.message", "primary", "user")).toBe("conversation");
-    expect(cluster("Related response", "satellite", "assistant")).toBe(
-      "related-message",
-    );
-    expect(cluster("attachment.image", "satellite")).toBe("file");
-    expect(cluster("image/png", "primary")).toBe("file");
-    expect(cluster("agent.run.result", "primary", "assistant")).toBe("agentic");
-    expect(cluster("agent.tool.call", "satellite")).toBe("agentic");
-    expect(cluster(undefined, "primary", "user")).toBe("conversation");
-    expect(cluster("unrecognized.domain.object", "satellite", "assistant")).toBe(
-      "other",
-    );
-  });
-});
+describe("spatial source topology", () => {
+  test.each<SpatialClusterMode>(["helix", "sphere"])(
+    "%s places one real source node per source and its branes farther outward",
+    (mode) => {
+      const objects = [
+        item("primary:a", "a", "conversation:one", "Conversation one", "primary"),
+        item("satellite:b", "b", "conversation:one", "Conversation one", "satellite"),
+        item(
+          "satellite:c",
+          "c",
+          "module:calendar",
+          "Calendar",
+          "satellite",
+          "module",
+        ),
+      ];
+      const plan = buildSpatialClusterLayout(objects, mode);
 
-describe("spatial cluster layout", () => {
-  test("places present semantic categories into separated 3D neighborhoods", () => {
-    const plan = buildSpatialClusterLayout([
-      item("primary:message", "message", "agent.session.message", "primary", "user"),
-      item("satellite:message", "related", "Related question", "satellite", "user"),
-      item("primary:file", "file", "application/pdf", "primary"),
-      item("primary:run", "run", "agent.run.result", "primary", "assistant"),
-    ], "helix");
-
-    expect(plan.clusters.map(({ cluster }) => cluster)).toEqual([
-      "conversation",
-      "related-message",
-      "file",
-      "agentic",
-    ]);
-    for (let left = 0; left < plan.clusters.length; left += 1) {
-      for (let right = left + 1; right < plan.clusters.length; right += 1) {
-        expect(
-          plan.clusters[left]!.center.distanceTo(plan.clusters[right]!.center),
-        ).toBeGreaterThan(5);
+      expect(plan.sources.map(({ sourceId }) => sourceId)).toEqual([
+        "conversation:one",
+        "module:calendar",
+      ]);
+      expect(plan.sources.map(({ count }) => count)).toEqual([2, 1]);
+      expect(plan.positions.size).toBe(3);
+      expect(plan.fitPoints.length).toBeGreaterThan(plan.positions.size);
+      for (const source of plan.sources) {
+        expect(source.normal.length()).toBeCloseTo(1, 8);
+        const outward = source.clusterCenter.clone().sub(source.position);
+        expect(outward.dot(source.normal)).toBeGreaterThan(5);
+        for (const key of source.memberKeys) {
+          const child = plan.positions.get(key)!;
+          expect(
+            child.clone().sub(source.position).dot(source.normal),
+          ).toBeGreaterThan(5);
+        }
       }
+      const conversationSource = plan.sources[0]!;
+      const moduleSource = plan.sources[1]!;
+      const moduleChild = plan.positions.get("satellite:c")!;
+      expect(
+        conversationSource.focusPoints.some((point) =>
+          point.equals(moduleSource.position)
+        ),
+      ).toBe(true);
+      expect(
+        conversationSource.focusPoints.some((point) =>
+          point.equals(moduleChild)
+        ),
+      ).toBe(false);
+    },
+  );
+
+  test("orients sphere sources along their actual radial surface normals", () => {
+    const plan = buildSpatialClusterLayout(
+      Array.from({ length: 7 }, (_, index) =>
+        item(
+          `satellite:${index}`,
+          `message-${index}`,
+          `conversation:${index}`,
+          `Conversation ${index}`,
+          "satellite",
+        )
+      ),
+      "sphere",
+    );
+    const center = plan.sources.reduce(
+      (sum, source) => sum.add(source.position),
+      plan.sources[0]!.position.clone().set(0, 0, 0),
+    ).multiplyScalar(1 / plan.sources.length);
+
+    for (const source of plan.sources) {
+      const radial = source.position.clone().sub(center).normalize();
+      expect(radial.dot(source.normal)).toBeGreaterThan(0.99);
     }
-    expect(plan.positions.size).toBe(4);
-    expect(plan.fitPoints.length).toBeGreaterThan(plan.positions.size);
   });
 
-  test("is stable when canonical projection input order changes", () => {
-    const objects = Array.from({ length: 9 }, (_, index) =>
+  test("keeps the maximum source helix inside a camera-fit vertical span", () => {
+    const plan = buildSpatialClusterLayout(
+      Array.from({ length: 64 }, (_, index) =>
+        item(
+          `satellite:${index}`,
+          `message-${index}`,
+          `conversation:${index}`,
+          `Conversation ${index}`,
+          "satellite",
+        )
+      ),
+      "helix",
+    );
+    const y = plan.sources.map((source) => source.position.y);
+
+    expect(Math.max(...y) - Math.min(...y)).toBeLessThanOrEqual(30);
+    for (const source of plan.sources) {
+      expect(Math.abs(source.normal.y)).toBeLessThan(1e-10);
+    }
+  });
+
+  test.each<SpatialClusterMode>(["helix", "sphere"])(
+    "%s keeps 65 measured source cards separated in the central geometry",
+    (mode) => {
+      const sourceWidth = 3.66;
+      const sourceHeight = 1.44;
+      const minimumDistance = Math.hypot(sourceWidth, sourceHeight) + 0.49;
+      const plan = buildSpatialClusterLayout(
+        Array.from({ length: 65 }, (_, index) => item(
+          `satellite:${index}`,
+          `message-${index}`,
+          `conversation:${index}`,
+          `Conversation ${index}`,
+          "satellite",
+        )),
+        mode,
+        {
+          sourceFootprintWidth: sourceWidth,
+          sourceFootprintHeight: sourceHeight,
+        },
+      );
+
+      for (let left = 0; left < plan.sources.length; left += 1) {
+        for (let right = left + 1; right < plan.sources.length; right += 1) {
+          expect(
+            plan.sources[left]!.position.distanceTo(
+              plan.sources[right]!.position,
+            ),
+          ).toBeGreaterThanOrEqual(minimumDistance);
+        }
+      }
+    },
+  );
+
+  test("uses non-overlapping deterministic brane slots within each outer plane", () => {
+    const objects = Array.from({ length: 18 }, (_, index) =>
       item(
-        `primary:${index}`,
-        `message-${index}`,
-        index % 3 === 0 ? "agent.run.result" : "agent.session.message",
-        "primary",
-        index % 2 === 0 ? "user" : "assistant",
+        `satellite:${index}`,
+        `brane-${index}`,
+        "conversation:shared",
+        "Shared conversation",
+        "satellite",
       )
     );
     const forward = buildSpatialClusterLayout(objects, "helix");
     const reversed = buildSpatialClusterLayout([...objects].reverse(), "helix");
+    const points = objects.map((object) => forward.positions.get(object.key)!);
 
     for (const object of objects) {
       expect(forward.positions.get(object.key)?.toArray()).toEqual(
         reversed.positions.get(object.key)?.toArray(),
       );
     }
+    for (let left = 0; left < points.length; left += 1) {
+      for (let right = left + 1; right < points.length; right += 1) {
+        expect(points[left]!.distanceTo(points[right]!)).toBeGreaterThan(1.89);
+      }
+    }
+  });
+
+  test("keeps source identities separate even when their brane types match", () => {
+    const plan = buildSpatialClusterLayout([
+      item("primary:one", "one", "conversation:a", "A", "primary"),
+      item("satellite:two", "two", "conversation:b", "B", "satellite"),
+      item(
+        "satellite:three",
+        "three",
+        "module:c",
+        "C",
+        "satellite",
+        "module",
+      ),
+    ], "helix");
+
+    expect(plan.sources).toHaveLength(3);
+    expect(new Set(plan.sources.map((source) => source.kind))).toEqual(
+      new Set(["conversation", "module"]),
+    );
+  });
+
+  test("preserves opaque source identity bytes when grouping branes", () => {
+    const plan = buildSpatialClusterLayout([
+      item("primary:a", "a", "conversation:s", "S", "primary"),
+      item("primary:b", "b", "conversation:s ", "S space", "primary"),
+    ], "helix");
+
+    expect(plan.sources.map(({ sourceId }) => sourceId)).toEqual([
+      "conversation:s",
+      "conversation:s ",
+    ]);
+  });
+
+  test("orders children by contract lane, lane-local rank, then stable identity", () => {
+    const objects: SpatialClusterObject[] = [
+      {
+        ...item("satellite:a", "a", "module:x", "X", "satellite", "module"),
+        streamOrder: 1,
+        rank: 1,
+      },
+      {
+        ...item("satellite:z", "z", "module:x", "X", "satellite", "module"),
+        streamOrder: 0,
+        rank: 2,
+      },
+      {
+        ...item("satellite:y", "y", "module:x", "X", "satellite", "module"),
+        streamOrder: 0,
+        rank: 1,
+      },
+    ];
+
+    expect(
+      buildSpatialClusterLayout(objects, "sphere").sources[0]?.memberKeys,
+    ).toEqual(["satellite:y", "satellite:z", "satellite:a"]);
+  });
+
+  test("separates live card footprints within one outer brane plane", () => {
+    const objects = Array.from({ length: 18 }, (_, index) => ({
+      ...item(
+        `primary:${index}`,
+        `message-${index}`,
+        "conversation:current",
+        "Current conversation",
+        "primary" as const,
+      ),
+      footprintWidth: 3.72,
+      footprintHeight: 1.54,
+    }));
+    const plan = buildSpatialClusterLayout(objects, "helix");
+    const positions = objects.map((object) => plan.positions.get(object.key)!);
+
+    expect(positions[0]!.distanceTo(positions[1]!)).toBeGreaterThanOrEqual(4.21);
+    for (let left = 0; left < positions.length; left += 1) {
+      for (let right = left + 1; right < positions.length; right += 1) {
+        const delta = positions[left]!.clone().sub(positions[right]!);
+        expect(
+          Math.abs(delta.x) >= 3.72 ||
+            Math.abs(delta.y) >= 1.54 ||
+            Math.abs(delta.z) >= 3.72,
+        ).toBe(true);
+      }
+    }
   });
 
   test.each<SpatialClusterMode>(["helix", "sphere"])(
-    "%s distributes members through real X, Y, and Z depth",
+    "%s keeps maximum outer clusters collision-free across source planes",
     (mode) => {
-      const objects = Array.from({ length: 8 }, (_, index) =>
-        item(
-          `primary:${index}`,
-          `message-${index}`,
-          "agent.session.message",
-          "primary",
-          index % 2 === 0 ? "user" : "assistant",
-        )
-      );
+      const objects: SpatialClusterObject[] = [
+        ...Array.from({ length: 64 }, (_, index) => ({
+          ...item(
+            `primary:${index}`,
+            `current-${index}`,
+            "conversation:a",
+            "Conversation A",
+            "primary" as const,
+          ),
+          footprintWidth: 3.72,
+          footprintHeight: 1.54,
+        })),
+        ...Array.from({ length: 64 }, (_, index) => item(
+          `satellite:${index}`,
+          `related-${index}`,
+          `module:${String.fromCharCode(98 + Math.floor(index / 16))}`,
+          `Module ${String.fromCharCode(66 + Math.floor(index / 16))}`,
+          "satellite",
+          "module",
+        )),
+      ];
       const plan = buildSpatialClusterLayout(objects, mode);
-      const points = objects.map((object) => plan.positions.get(object.key)!);
+      const sourceByKey = new Map(
+        plan.sources.flatMap((source) =>
+          source.memberKeys.map((key) => [key, source.sourceId] as const)
+        ),
+      );
 
-      expect(axisRange(points, "x")).toBeGreaterThan(1);
-      expect(axisRange(points, "y")).toBeGreaterThan(1);
-      expect(axisRange(points, "z")).toBeGreaterThan(1);
-      expect(plan.clusters).toHaveLength(1);
-      expect(plan.clusters[0]!.center.toArray()).toEqual([0, 0, -9.5]);
+      for (let left = 0; left < objects.length; left += 1) {
+        for (let right = left + 1; right < objects.length; right += 1) {
+          const leftObject = objects[left]!;
+          const rightObject = objects[right]!;
+          if (
+            sourceByKey.get(leftObject.key) ===
+              sourceByKey.get(rightObject.key)
+          ) {
+            continue;
+          }
+          const minimumDistance = objectHalfDiagonal(leftObject) +
+            objectHalfDiagonal(rightObject) + 0.74;
+          expect(
+            plan.positions.get(leftObject.key)!.distanceTo(
+              plan.positions.get(rightObject.key)!,
+            ),
+          ).toBeGreaterThanOrEqual(minimumDistance);
+        }
+      }
+      for (const source of plan.sources) {
+        expect(
+          source.clusterCenter.clone().sub(source.position).normalize().dot(
+            source.normal,
+          ),
+        ).toBeGreaterThan(0.999);
+      }
     },
   );
 });
 
-function cluster(
-  type: string | undefined,
-  kind: "primary" | "satellite",
-  role?: string,
-): string {
-  return classifySpatialProjectionCluster({ type, kind, role });
+function objectHalfDiagonal(object: SpatialClusterObject): number {
+  return Math.hypot(
+    object.footprintWidth ?? 2.65,
+    object.footprintHeight ?? 1.4,
+  ) * 0.5;
 }
 
 function item(
   key: string,
   id: string,
-  type: string,
+  sourceId: string,
+  sourceTitle: string,
   kind: "primary" | "satellite",
-  role?: string,
+  sourceKind: "conversation" | "module" = "conversation",
 ): SpatialClusterObject {
-  return { key, id, type, kind, role };
-}
-
-function axisRange(
-  points: readonly { readonly x: number; readonly y: number; readonly z: number }[],
-  axis: "x" | "y" | "z",
-): number {
-  const values = points.map((point) => point[axis]);
-  return Math.max(...values) - Math.min(...values);
+  return { key, id, sourceId, sourceTitle, kind, sourceKind };
 }

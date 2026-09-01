@@ -60,6 +60,9 @@ export interface SemanticFieldInteraction {
   readonly selectedPrimaryId?: string;
   readonly hoveredSatelliteId?: string;
   readonly selectedSatelliteId?: string;
+  /** Shell-derived source focus; never inferred from semantic scores. */
+  readonly sourceFocusActive?: boolean;
+  readonly emphasizedSatelliteIds?: ReadonlySet<string>;
 }
 
 export function semanticRelationKey(
@@ -1161,9 +1164,12 @@ export class SemanticParticleField {
       const hovered = satelliteId === this.#interaction.hoveredSatelliteId ||
         (this.#interaction.hoveredPrimaryId !== undefined &&
           relationFocus.satelliteIds.has(satelliteId));
-      const incident = !relationFocus.active ||
-        relationFocus.satelliteIds.has(satelliteId);
-      const muted = relationFocus.active && !incident;
+      const focusActive = this.#interaction.sourceFocusActive === true ||
+        relationFocus.active;
+      const incident = this.#interaction.sourceFocusActive === true
+        ? this.#interaction.emphasizedSatelliteIds?.has(satelliteId) === true
+        : !relationFocus.active || relationFocus.satelliteIds.has(satelliteId);
+      const muted = focusActive && !incident;
       record.targetScale.setScalar(
         this.#mode === "reader"
           ? readerScale ?? 0.01
@@ -1174,7 +1180,7 @@ export class SemanticParticleField {
         ? readerOpacity ?? 0
         : muted
           ? 0.1
-          : relationFocus.active
+          : focusActive
             ? 0.82 + visualSalience * 0.16
             : anchor.overscanOnly
               ? 0.26
@@ -1274,7 +1280,8 @@ export class SemanticParticleField {
         ],
         offset,
       );
-      const emphasized = relationFocus.active &&
+      const sourceFocusActive = this.#interaction.sourceFocusActive === true;
+      const emphasized = !sourceFocusActive && relationFocus.active &&
         relationFocus.relationKeys.has(semanticRelationKey(relation));
       const color = emphasized
         ? colorFromCss(this.#palette.emphasis)
@@ -1284,7 +1291,7 @@ export class SemanticParticleField {
         );
       const strength = emphasized
         ? 1
-        : relationFocus.active
+        : sourceFocusActive || relationFocus.active
           ? 0.045 +
             semanticRelationOrdinalSalience(relation.rank) * 0.04
           : 0.2 +
