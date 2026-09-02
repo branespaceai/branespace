@@ -47,11 +47,13 @@ from branespace.kernel.domain.extensions.plugin_views import (
     parse_view_type_declarations,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
+    MAX_RUNTIME_ARTIFACT_PATHS,
     RuntimeArtifactValidationError,
     validate_runtime_artifact_paths,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
     JsonValueValidationError,
     freeze_json_like,
     validate_json_object,
@@ -84,6 +86,7 @@ OPTIONAL_MANIFEST_FIELDS = frozenset(
         "domain_record_authority",
         "view_types",
         "runtime_artifacts",
+        "provider_runtime_artifacts",
         "settings_actions",
     }
 )
@@ -109,6 +112,8 @@ CONNECTION_SECRET_REQUIREMENT_FIELDS = frozenset({"kind", "required", "display_n
 PLUGIN_SETTINGS_ACTION_FIELDS = frozenset(
     {"id", "label", "description", "placement", "operation_contract_reference"}
 )
+PROVIDER_RUNTIME_ARTIFACT_FIELDS = frozenset({"provider_id", "capability_name", "artifact_paths"})
+SUPPORTED_PROVIDER_RUNTIME_ARTIFACT_CAPABILITIES = frozenset({"model.embed"})
 SUPPORTED_METADATA_FACET_SUBJECT_TYPES = frozenset({"provider"})
 PLUGIN_SETTINGS_ACTION_PLACEMENT = "plugin.settings"
 MAX_PLUGIN_SETTINGS_ACTIONS = 32
@@ -489,6 +494,52 @@ class PluginSettingsAction:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class ProviderRuntimeArtifactDeclaration:
+    provider_id: str
+    capability_name: str
+    artifact_paths: tuple[str, ...]
+
+    @classmethod
+    def from_value(cls, value: Any) -> ProviderRuntimeArtifactDeclaration:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("provider_runtime_artifacts items must be objects.")
+        keys = set(value.keys())
+        missing_fields = PROVIDER_RUNTIME_ARTIFACT_FIELDS - keys
+        if missing_fields:
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts item is missing fields: "
+                f"{format_field_names(missing_fields)}."
+            )
+        unknown_fields = keys - PROVIDER_RUNTIME_ARTIFACT_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts item contains unknown fields: "
+                f"{format_field_names(unknown_fields)}."
+            )
+        capability_name = validate_identifier(
+            "provider_runtime_artifacts.capability_name",
+            value["capability_name"],
+        )
+        if capability_name not in SUPPORTED_PROVIDER_RUNTIME_ARTIFACT_CAPABILITIES:
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts.capability_name is not supported."
+            )
+        artifact_paths = validate_manifest_runtime_artifacts(value["artifact_paths"])
+        if not artifact_paths:
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts.artifact_paths must not be empty."
+            )
+        return cls(
+            provider_id=validate_identifier(
+                "provider_runtime_artifacts.provider_id",
+                value["provider_id"],
+            ),
+            capability_name=capability_name,
+            artifact_paths=artifact_paths,
+        )
+
+
 @dataclass(frozen=True)
 class PluginManifest:
     id: str
@@ -506,6 +557,7 @@ class PluginManifest:
     settings_schema: Mapping[str, Any]
     settings_actions: tuple[PluginSettingsAction, ...]
     runtime_artifacts: tuple[str, ...]
+    provider_runtime_artifacts: tuple[ProviderRuntimeArtifactDeclaration, ...]
     metadata_facet_schemas: tuple[PluginMetadataFacetSchema, ...]
     connection_types: tuple[PluginConnectionType, ...]
     domain_record_types: tuple[DomainRecordTypeDeclaration, ...] = ()
@@ -544,6 +596,11 @@ class PluginManifest:
         )
         event_types = validate_identifier_sequence("event_types", value["event_types"])
         runtime_artifacts = validate_manifest_runtime_artifacts(value.get("runtime_artifacts", ()))
+        provider_runtime_artifacts = validate_provider_runtime_artifacts(
+            value.get("provider_runtime_artifacts", ()),
+            capabilities=capabilities,
+            runtime_artifacts=runtime_artifacts,
+        )
         entrypoints = validate_entrypoints(
             value["entrypoints"],
             allow_empty=allow_empty_entrypoints_for_phase(value, phase=phase),
@@ -604,6 +661,7 @@ class PluginManifest:
             settings_schema=settings_schema,
             settings_actions=validate_plugin_settings_actions(value.get("settings_actions", ())),
             runtime_artifacts=runtime_artifacts,
+            provider_runtime_artifacts=provider_runtime_artifacts,
             metadata_facet_schemas=validate_metadata_facet_schemas(
                 value.get("metadata_facet_schemas", ())
             ),
@@ -662,6 +720,7 @@ def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("streams")
         and not value.get("migrations")
         and not value.get("runtime_artifacts", ())
+        and not value.get("provider_runtime_artifacts", ())
         and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
         and not value.get("domain_record_types", ())
@@ -685,6 +744,7 @@ def is_capability_requirement_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("streams")
         and not value.get("migrations")
         and not value.get("runtime_artifacts", ())
+        and not value.get("provider_runtime_artifacts", ())
         and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
         and not value.get("connection_types", ())
@@ -708,6 +768,7 @@ def is_domain_record_contract_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("streams")
         and not value.get("migrations")
         and not value.get("runtime_artifacts", ())
+        and not value.get("provider_runtime_artifacts", ())
         and not value.get("settings_schema")
         and not value.get("settings_actions", ())
         and not value.get("metadata_facet_schemas", ())
@@ -756,6 +817,7 @@ def is_sandboxed_view_application_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("migrations")
         and not value.get("settings_schema")
         and not value.get("settings_actions", ())
+        and not value.get("provider_runtime_artifacts", ())
         and not value.get("metadata_facet_schemas", ())
         and not value.get("connection_types", ())
     )
@@ -859,6 +921,57 @@ def validate_manifest_runtime_artifacts(value: Any) -> tuple[str, ...]:
         return validate_runtime_artifact_paths(value)
     except RuntimeArtifactValidationError as exc:
         raise PluginManifestValidationError(str(exc)) from exc
+
+
+def validate_provider_runtime_artifacts(
+    value: Any,
+    *,
+    capabilities: PluginCapabilities,
+    runtime_artifacts: tuple[str, ...],
+) -> tuple[ProviderRuntimeArtifactDeclaration, ...]:
+    if type(value) not in {list, tuple, FrozenJsonArray}:
+        raise PluginManifestValidationError("provider_runtime_artifacts must be a list.")
+
+    declarations: list[ProviderRuntimeArtifactDeclaration] = []
+    for item in value:
+        if len(declarations) >= MAX_RUNTIME_ARTIFACT_PATHS:
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts must not contain more than "
+                f"{MAX_RUNTIME_ARTIFACT_PATHS} items."
+            )
+        declarations.append(ProviderRuntimeArtifactDeclaration.from_value(item))
+
+    identities = tuple(
+        (declaration.provider_id, declaration.capability_name) for declaration in declarations
+    )
+    if len(set(identities)) != len(identities):
+        raise PluginManifestValidationError(
+            "provider_runtime_artifacts must not contain duplicate provider and "
+            "capability identities."
+        )
+
+    provided_capability_names = {capability.name for capability in capabilities.provides}
+    declared_runtime_paths = set(runtime_artifacts)
+    for declaration in declarations:
+        if declaration.capability_name not in provided_capability_names:
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts.capability_name must reference a capability "
+                "provided by the same manifest."
+            )
+        if not set(declaration.artifact_paths).issubset(declared_runtime_paths):
+            raise PluginManifestValidationError(
+                "provider_runtime_artifacts.artifact_paths must be a subset of runtime_artifacts."
+            )
+
+    return tuple(
+        sorted(
+            declarations,
+            key=lambda declaration: (
+                declaration.provider_id,
+                declaration.capability_name,
+            ),
+        )
+    )
 
 
 def validate_migration_path(value: Any) -> str:

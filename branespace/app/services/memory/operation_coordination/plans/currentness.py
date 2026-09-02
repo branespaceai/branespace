@@ -40,7 +40,9 @@ from branespace.app.services.memory.operation_coordination.plans.runtime_evidenc
     _validate_memory_provider_runtime_evidence,
 )
 from branespace.app.services.models.embedding.bindings import (
+    ModelEmbeddingBindingError,
     ModelEmbeddingOperationBindingContext,
+    _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
 from branespace.app.services.models.inference.bindings import (
@@ -831,6 +833,16 @@ def _revalidate_embedding(
         provider_id=binding.provider_id,
         model_id=binding.model_id,
     )
+    if current.vector_space_digest != binding.vector_space_digest:
+        try:
+            current = _resolve_compatible_model_embedding_operation_binding(
+                home=home,
+                runtime_snapshot=runtime_snapshot,
+                binding=current,
+                expected_vector_space_digest=binding.vector_space_digest,
+            )
+        except ModelEmbeddingBindingError:
+            raise _plan_unavailable() from None
     if current != binding:
         raise _plan_unavailable()
 

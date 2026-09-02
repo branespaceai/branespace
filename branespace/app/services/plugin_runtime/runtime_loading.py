@@ -78,6 +78,9 @@ from .dtos import (
     ProviderHandlerReference,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
+from .model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
 from .queries import PluginRuntimeLoadingResult as PluginRuntimeLoadingResult
 from .queries import (
     runtime_inspection_from_loading_result as runtime_inspection_from_loading_result,
@@ -175,6 +178,7 @@ def load_plugin_runtime_providers(
             memory_active_generation_pin_resolvers,
             agent_run_memory_aware_requirements,
             computer_provider_runtime_facets,
+            model_embedding_runtime_artifact_facets,
         ) = load_runtime_contribution(
             activated,
             app_home=app_home,
@@ -204,6 +208,9 @@ def load_plugin_runtime_providers(
                     memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                     agent_run_memory_aware_requirements=(agent_run_memory_aware_requirements),
                     computer_provider_runtime_facets=computer_provider_runtime_facets,
+                    model_embedding_runtime_artifact_facets=(
+                        model_embedding_runtime_artifact_facets
+                    ),
                     agent_run_sequential_worker_facets=(
                         plugin_result.agent_run_sequential_worker_facets
                     ),
@@ -225,6 +232,7 @@ def load_plugin_runtime_providers(
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
+        model_embedding_runtime_artifact_facets,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -296,6 +304,7 @@ def load_plugin_runtime_providers(
         memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
         agent_run_memory_aware_requirements=agent_run_memory_aware_requirements,
         computer_provider_runtime_facets=computer_provider_runtime_facets,
+        model_embedding_runtime_artifact_facets=(model_embedding_runtime_artifact_facets),
         agent_run_sequential_worker_facets=tuple(
             facet
             for result in plugin_results
@@ -333,6 +342,7 @@ def load_runtime_contribution(
     tuple[MemoryActiveGenerationPinResolverReference, ...],
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
+    tuple[ModelEmbeddingProviderRuntimeArtifactFacet, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -497,10 +507,12 @@ def _empty_runtime_contribution(
     tuple[()],
     tuple[()],
     tuple[()],
+    tuple[()],
 ]:
     return (
         result,
         None,
+        (),
         (),
         (),
         (),

@@ -73,8 +73,11 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_active_generation_pin_database,
 )
 from branespace.app.services.models.embedding.bindings import (
+    ModelEmbeddingBindingError,
     ModelEmbeddingOperationBindingContext,
     _ProfileScopedModelEmbeddingBindingCurrentness,
+    _resolve_compatible_model_embedding_operation_binding,
+    _resolve_compatible_profile_scoped_model_embedding_operation_binding,
     _resolve_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
@@ -578,6 +581,16 @@ def _resolve_active_embedding_binding(
     if type(binding) is not ModelEmbeddingOperationBindingContext:
         raise _pin_unavailable()
     if binding.vector_space_digest != resolved.vector_space_digest:
+        try:
+            binding = _resolve_compatible_model_embedding_operation_binding(
+                home=home,
+                runtime_snapshot=runtime_snapshot,
+                binding=binding,
+                expected_vector_space_digest=resolved.vector_space_digest,
+            )
+        except ModelEmbeddingBindingError:
+            raise _active_generation_vector_space_mismatch() from None
+    if binding.vector_space_digest != resolved.vector_space_digest:
         raise _active_generation_vector_space_mismatch()
     return binding
 
@@ -612,6 +625,17 @@ def _resolve_active_embedding_binding_profile(
     )
     if type(binding) is not ModelEmbeddingOperationBindingContext:
         raise _pin_unavailable()
+    if binding.vector_space_digest != resolved.vector_space_digest:
+        try:
+            binding, seal = _resolve_compatible_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=plugin_source_roots,
+                runtime_snapshot=runtime_snapshot,
+                binding=binding,
+                seal=seal,
+                expected_vector_space_digest=resolved.vector_space_digest,
+            )
+        except ModelEmbeddingBindingError:
+            raise _active_generation_vector_space_mismatch() from None
     if binding.vector_space_digest != resolved.vector_space_digest:
         raise _active_generation_vector_space_mismatch()
     return binding, seal

@@ -262,6 +262,18 @@ provider-owned connection type whose secret-requirement set is empty, through
 that existing typed provider-options facet. This creates no kernel Memory
 service, generic metadata/private-SQL inspection, wider secret-capable provider
 context, or change to the model-only profile.
+Its 2026-09-02 in-place amendment makes
+`model.embed.vector_space.v1.provider_artifact_digest` use ADR-118's verified
+provider/capability-scoped digest when declared, otherwise the legacy whole
+runtime revision. An exact historical whole-revision vector may run only after
+a successful historical fallback activation is proved, both stages verify,
+every other vector leaf matches, and the current declared subset hashes
+identically across them; the vector is never rewritten or relabeled. Field
+absence counts as legacy evidence only before that plugin's first explicit
+`provider_runtime_artifacts` marker; absence at or after the marker and
+duplicate or malformed selected-plugin compatibility provenance deny the
+bridge. A true scoped change remains fail-closed vector-space drift and
+requires revectorization into a new generation.
 
 ADR-149 adds two dedicated high-risk operations over one exact active
 provider-private corpus: a bounded, local, model-free item inventory and an
@@ -325,6 +337,15 @@ network authority.
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
 themselves grant trust, authority, routing, semantic conformance, or binding.
+ADR-118's 2026-09-02 in-place amendment preserves the whole
+`runtime_artifact_revision` as activation, execution, sidecar, and full-stage
+currentness identity while admitting an optional `model.embed`
+provider/capability artifact subset and domain-separated host digest. Direct
+handler and resolver origins must lie in the subset, but neither the manifest
+declaration nor host hashing proves transitive or remote semantic closure;
+omission conservatively retains the whole revision as provider artifact. New
+activation facts retain the normalized subset declaration, including explicit
+empty fallback evidence, for ADR-121 compatibility checks.
 ADR-117's 2026-07-31 in-place amendment retains the ordinary
 `capability_name + ".response."` schema-id rule and admits only the exact
 `agent.run.provider_result.v1` provider return in the `agent.run` package's

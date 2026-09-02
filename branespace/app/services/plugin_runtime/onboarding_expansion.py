@@ -465,6 +465,19 @@ def _plugin_contribution_projection(
         _requirement_projection(runtime.agent_run_model_requirements, plugin_id),
         _requirement_projection(runtime.agent_run_memory_aware_requirements, plugin_id),
         _resolver_projection(runtime.memory_active_generation_pin_resolvers, plugin_id),
+        _sorted_projection(
+            runtime.model_embedding_runtime_artifact_facets,
+            plugin_id=plugin_id,
+            field_names=(
+                "provider_id",
+                "provider_plugin_id",
+                "capability_name",
+                "activated_manifest_digest",
+                "runtime_artifact_revision",
+                "provider_artifact_digest",
+                "artifact_paths",
+            ),
+        ),
         _worker_facet_projection(runtime.agent_run_sequential_worker_facets, plugin_id),
         _computer_facet_projection(runtime.computer_provider_runtime_facets, plugin_id),
     )

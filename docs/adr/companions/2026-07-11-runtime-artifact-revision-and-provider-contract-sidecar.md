@@ -11,9 +11,11 @@ Governing ADR: ADR-118. No other ADR incorporates this file.
 ## 1. Scope
 
 This specification fixes the first host-derived runtime artifact revision and
-provider-scoped contract sidecar. It adds inspectable runtime identity. It does
-not make source or runtime declarations trusted proof of semantic correctness,
-and it does not yet change provider selection or binding.
+provider-scoped contract sidecar, plus ADR-118's 2026-09-02 optional
+provider/capability artifact subset. It adds inspectable runtime identity and
+one narrower host-derived identity for `model.embed`. It does not make source
+or runtime declarations trusted proof of semantic correctness, and it does not
+itself grant provider selection, binding, or invocation authority.
 
 ## 2. Manifest Grammar
 
@@ -21,6 +23,36 @@ and it does not yet change provider selection or binding.
 normalizes to an empty tuple and is omitted from the activation manifest
 payload. A non-empty declaration is normalized to sorted path order and is
 included in that payload.
+
+`provider_runtime_artifacts` is an optional top-level list of closed objects:
+
+```json
+{
+  "provider_id": "ai.branespace.example.embedding",
+  "capability_name": "model.embed",
+  "artifact_paths": ["provider_runtime/runtime.py"]
+}
+```
+
+Each object contains exactly `provider_id`, `capability_name`, and
+`artifact_paths`. This amendment accepts only `model.embed`; the capability
+must occur in the same manifest's `capabilities.provides`. `artifact_paths` is
+a non-empty subset of that manifest's `runtime_artifacts`, uses the same path
+grammar and bounds, and normalizes to sorted order. Entries are unique and
+sorted by `(provider_id, capability_name)`. If the normalized list is
+non-empty, runtime validation requires it to cover every `model.embed` provider
+registered by the plugin exactly once; a plugin cannot mix scoped declarations
+with implicit whole-runtime fallback.
+
+`provider_id` and `capability_name` use the existing non-empty, unpadded,
+lowercase dotted-identifier grammar. No aliases, ranges, or provider version
+selectors are admitted.
+
+Omission or explicit `[]` normalizes to an empty tuple and is omitted from the
+activation manifest payload, preserving legacy manifest digests. A non-empty
+normalized list is included in that payload. At most 4,096 entries are
+accepted; the manifest's existing source-byte bound remains independently in
+force.
 
 Normative limits:
 
@@ -31,6 +63,7 @@ maximum one artifact path UTF-8 bytes            1024
 maximum one path-component UTF-8 bytes            255
 maximum one artifact file bytes              16777216
 maximum aggregate artifact bytes             67108864
+maximum provider runtime artifact declarations  4096
 maximum provider contract declarations per plugin 256
 maximum exposed sidecars per inspection          4096
 maximum exposed activated identities             4096
@@ -90,8 +123,12 @@ immediately before idempotent success or success-event append.
 The host-only staging phase result also carries the normalized artifact paths.
 The activation service requires exact equality among those paths, the current
 manifest declaration, and the staged artifact metadata before it may append
-success. The paths need not be duplicated in the event because they already
-participate in the pinned manifest digest.
+success. Whole-stage paths need not be duplicated in the event because they
+already participate in the pinned manifest digest. Every new success event
+also carries the exact normalized `provider_runtime_artifacts` list, including
+`[]` for whole-runtime fallback. The field is compatibility provenance for
+later ADR-121 legacy-pin admission. Field absence is legacy evidence only under
+Section 9's per-plugin sequence rule; absence alone is not proof.
 
 Runtime loading resolves only the event-pinned content-addressed directory,
 re-verifies its complete revision, and captures every verified byte in one
@@ -109,6 +146,16 @@ Successful activation history fixes one revision, including absence, for an
 exact durable release identity. A different revision for the same plugin name,
 version, and manifest path records `activation_runtime_artifact_drift` on every
 retry until explicit release replacement occurs.
+
+After full-stage verification, the host selects a provider declaration's exact
+file metadata from that verified snapshot and derives its scoped provider
+artifact digest. It does not stage or load a second tree. Before retaining the
+facet, it requires exactly one registered `model.embed` provider with the
+declared identity, and requires both its registered handler and selected
+provider-options resolver callables to have snapshot-loader code origins among
+the declared paths. The check uses original callable code identity before any
+host retention wrapper. Missing, duplicate, capability-mismatched, or
+out-of-subset direct origins fail the plugin contribution before publication.
 
 Filesystem modes are accidental-mutation controls, not hostile-local-user
 containment. A process already acting as the same OS user may delete or alter
@@ -182,6 +229,53 @@ The independent reproduction uses ordinary sorted-key, compact JSON with
 UTF-8 output over the exact envelope above; it does not call the Core digest
 implementation.
 
+The provider/capability-scoped digest protocol id is:
+
+```text
+branespace.provider_runtime_artifact_digest.v1
+```
+
+It uses the same normalized `RuntimeArtifactFile` records and hashes
+`branespace.canonical_json.v1` bytes for this domain-separated envelope:
+
+```json
+{
+  "canonical_json_protocol": "branespace.canonical_json.v1",
+  "digest_protocol": "branespace.provider_runtime_artifact_digest.v1",
+  "plugin_id": "ai.branespace.fixture",
+  "provider_id": "ai.branespace.fixture.embedding",
+  "capability_name": "model.embed",
+  "artifacts": [
+    {
+      "path": "a.py",
+      "executable": false,
+      "size_bytes": 5,
+      "content_digest": "sha256:8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8"
+    },
+    {
+      "path": "pkg/runtime.py",
+      "executable": true,
+      "size_bytes": 10,
+      "content_digest": "sha256:58a44735ffdfa6b14977516ad6e6e642d477999cd361537028f2d6b99e07ad68"
+    }
+  ]
+}
+```
+
+For those exact fixture records:
+
+```text
+provider_artifact_digest = sha256:3a9b8f735eb8420ba63c1347df6600c582b5fde6cdfcf43cde41113f4d08e319
+```
+
+The whole runtime revision, activated manifest digest, plugin version,
+connection state, model selector, and remote service state are deliberately
+absent from this envelope. The exact plugin, provider, capability, path, mode,
+size, and content identities remain inside it. If the plugin omits or empties
+the declaration family, each of its embedding providers' artifact digests is
+the existing whole `runtime_artifact_revision`; Core does not rehash the whole
+set with this protocol.
+
 ## 5. Required Coverage
 
 For Python entrypoint `package.runtime:register`, the declared set must include:
@@ -203,7 +297,15 @@ fails provider validation. Modules outside the staged directory are environment
 dependencies, not plugin artifacts under this protocol, and this revision does
 not attest them.
 
-## 6. Runtime Declaration
+A scoped provider declaration strengthens only the direct-origin rule: its
+exact registered handler and provider-options resolver must originate in the
+declared subset. Helper modules, environment packages, generated code, native
+dependencies, remote APIs, model weights, and service behavior are not proven
+to be a transitive or semantic closure merely because the direct callables
+pass. The release owner is responsible for declaring every byte that can
+change the provider/capability's promised vector-space behavior.
+
+## 6. Provider Contract Runtime Declaration
 
 Plugin code supplies exactly:
 
@@ -250,6 +352,24 @@ One runtime declaration is valid only when:
 Failure is `failed_provider_validation`; no descriptor, handler, authority,
 requirement, hook, or sidecar from that plugin is published.
 
+One provider runtime artifact declaration is valid only when:
+
+1. its three-field manifest object and bounds are exact;
+2. exactly one registered provider matches its provider id, plugin id, and
+   `model.embed` capability;
+3. the non-empty declaration set exactly covers every `model.embed` provider
+   registered by the plugin;
+4. every declared path belongs to the verified whole runtime artifact set;
+5. the registered handler and selected provider-options resolver have direct
+   snapshot-loader origins in that subset; and
+6. the scoped digest is derived from the exact verified file metadata under
+   `branespace.provider_runtime_artifact_digest.v1`.
+
+Failure is `failed_provider_validation` and atomically excludes the entire
+plugin contribution. The provider contract sidecar remains the exact
+eight-field record in Section 6 and continues to carry the whole runtime
+artifact revision.
+
 Handler readiness is not part of sidecar identity. A descriptor-only provider
 may publish a valid sidecar but remains non-invokable until the independent
 handler gate is satisfied. Duplicate or mismatched handlers still fail the
@@ -257,8 +377,15 @@ plugin contribution atomically.
 
 ## 8. Publication And Inspection
 
-`RuntimeContribution`, `PluginRuntimeLoadingResult`, and runtime inspection
-carry sidecars as sorted tuples. Sort key:
+`RuntimeContribution` and `PluginRuntimeLoadingResult` carry deeply immutable
+model-embedding provider runtime artifact facets in addition to sidecars. Each
+facet contains the exact provider descriptor, activated manifest digest, whole
+runtime artifact revision, scoped-or-fallback provider artifact digest, and
+normalized artifact paths. It is host-derived and plugin code cannot supply or
+mutate it.
+
+The same runtime results and runtime inspection carry sidecars as sorted
+tuples. Sort key:
 
 ```text
 provider_id
@@ -291,11 +418,52 @@ No source reference creates a sidecar. No runtime declaration means no runtime
 contract identity. Legacy providers without declarations may still load in
 this phase, but an exact-contract binding accepted later must reject them.
 
+An omitted or empty `provider_runtime_artifacts` family means each embedding
+provider artifact digest is exactly the whole runtime revision. This fallback
+preserves existing manifest digests, vector-space construction, and provider
+behavior; it does not infer a subset. A non-empty partial family fails instead
+of falling back for omitted providers.
+
 Unrelated invalid source references or sidecars do not globally poison another
 plugin. Validation is scoped to each declaration and contribution. Runtime
 admission keeps aggregate failures as diagnostics, fails closed for a failed
 caller's own contribution, and preserves valid selected routes from unrelated
 runtime failures.
+
+ADR-121 may admit an exact historical
+`model.embed.vector_space.v1.provider_artifact_digest` naming a prior whole
+runtime revision only after selected-plugin activation-success history proves
+whole-runtime fallback. The historical manifest digest must differ from the
+current scoped activation. An exact empty `provider_runtime_artifacts` list
+proves fallback. Field absence proves the legacy shape only when the event
+sequence is strictly earlier than the selected plugin's first activation-success
+event whose top-level payload contains that key, regardless of the marker value.
+Field absence at or after that marker makes the proof unavailable. A non-empty
+list is scoped evidence and is ineligible as fallback.
+
+Any selected-plugin activation-success row containing duplicate top-level keys
+makes the proof unavailable; a row is attributable to the selected plugin when
+any top-level text `plugin_id` occurrence names it, so duplicate-key ordering
+cannot evade denial. A malformed non-null `runtime_artifact_revision`, or a
+canonical-revision row with malformed or contradictory manifest/marker
+provenance, likewise denies rather than being skipped. Missing or null revisions
+are otherwise non-candidates. Lookup is bounded by distinct canonical fallback
+revisions, so repeated valid success rows cannot permanently crowd out a
+retained candidate.
+
+The host then verifies both the historical and current content-addressed stages
+and derives an equal scoped digest from the current declaration's paths in both
+snapshots. The reconstructed historical vector must exactly match its stored
+vector-space digest with every other leaf equal to the current resolved target.
+The current handler, resolver, contract, authority, manifest, and whole runtime
+are still revalidated normally.
+
+The host executes the current whole runtime while preserving the exact
+historical vector payload and digest. It never rewrites or relabels the stored
+generation. A missing historical stage, undeclared path, non-historical
+revision, differing scoped digest, other-leaf mismatch, or ambiguous match
+fails closed before semantic content or embedding disclosure. A genuine scoped
+change requires ADR-121 shadow-generation revectorization.
 
 ## 10. Required Tests
 
@@ -319,6 +487,15 @@ At minimum:
 10. restart-stable bounded inspection, exact record/byte boundaries, omitted
     counts, no nested sidecar bypass, and no body/byte/exception disclosure;
 11. unchanged active provider descriptor architecture guard;
-12. OpenAI/Ollama legacy-to-current rollover proof and declaration-omission
-    negative proof; and
-13. complete suite, lint, format, architecture, and independent reproduction.
+12. provider declaration grammar, normalization, bounds, subset validation,
+    unsupported capability, dangling/duplicate identity, direct handler and
+    resolver origins, atomic failure, fixed scoped-digest vector, and
+    declaration-omission fallback;
+13. declared-provider legacy-to-current rollover proof, fallback-activation
+    provenance, pre-marker field-absence acceptance, at/after-marker absence
+    denial, duplicate `provider_runtime_artifacts` and either-order duplicate
+    `plugin_id` denial, malformed non-null revision with fallback/scoped evidence
+    denial, distinct-revision rather than row-count bounding, missing/drifted
+    historical stage, nonmatching subset, other-vector-leaf mismatch, and
+    no-rewrite proofs, plus exact OpenAI scoped-manifest conformance; and
+14. complete suite, lint, format, architecture, and independent reproduction.

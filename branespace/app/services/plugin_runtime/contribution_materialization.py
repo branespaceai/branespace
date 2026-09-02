@@ -80,6 +80,11 @@ from .facet_normalization import (
     typed_memory_active_generation_pin_resolvers_from_context,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
+from .model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+    ModelEmbeddingProviderRuntimeArtifactFacetValidationError,
+    materialize_model_embedding_provider_runtime_artifact_facets,
+)
 from .provider_registration_views import (
     staged_construction_operator_validation_error,
 )
@@ -133,6 +138,7 @@ def materialize_runtime_contribution(
     tuple[MemoryActiveGenerationPinResolverReference, ...],
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
+    tuple[ModelEmbeddingProviderRuntimeArtifactFacet, ...],
 ]:
     runtime_snapshot_error = _runtime_artifact_snapshot_validation_error(
         activated,
@@ -251,6 +257,9 @@ def materialize_runtime_contribution(
             )
     if handler_origin_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, handler_origin_error)
+
+    model_embedding_artifact_handlers = provider_handlers
+    model_embedding_artifact_option_resolvers = model_provider_option_resolvers
 
     entrypoint_module_name = entrypoint.partition(":")[0]
     computer_execution_handlers = tuple(
@@ -495,6 +504,20 @@ def materialize_runtime_contribution(
             model_embedding_contract_error,
         )
 
+    try:
+        model_embedding_runtime_artifact_facets = (
+            materialize_model_embedding_provider_runtime_artifact_facets(
+                activated,
+                providers=provider_descriptors,
+                handlers=model_embedding_artifact_handlers,
+                option_resolvers=model_embedding_artifact_option_resolvers,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+                runtime_import_provenance=runtime_import_provenance,
+            )
+        )
+    except ModelEmbeddingProviderRuntimeArtifactFacetValidationError as exc:
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
+
     memory_pin_contract_error = validate_memory_active_generation_pin_runtime_contract(
         activated,
         providers=provider_descriptors,
@@ -563,6 +586,7 @@ def materialize_runtime_contribution(
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
+        model_embedding_runtime_artifact_facets,
     )
 
 
@@ -624,6 +648,7 @@ def _failed_runtime_contribution(
     tuple[()],
     tuple[()],
     tuple[()],
+    tuple[()],
 ]:
     return (
         PluginRuntimeLoadResult(
@@ -632,6 +657,7 @@ def _failed_runtime_contribution(
             detail=detail,
         ),
         None,
+        (),
         (),
         (),
         (),

@@ -33,6 +33,7 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.plugins.activation import (
     ACTIVATION_RUNTIME_ARTIFACT_DRIFT,
     ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED,
@@ -76,6 +77,147 @@ class RuntimeArtifactManifestTests(unittest.TestCase):
             manifest_contract_digest(omitted),
             "sha256:c0e952141a8718c4a5711ae79974f577e1c5add353bc4e1569592b1aef61db18",
         )
+
+    def test_omitted_and_explicit_empty_provider_runtime_artifacts_preserve_digest(
+        self,
+    ) -> None:
+        omitted = plugin_manifest(runtime_artifacts=["runtime.py"])
+        explicit_empty = plugin_manifest(
+            runtime_artifacts=["runtime.py"],
+            provider_runtime_artifacts=[],
+        )
+
+        self.assertEqual(omitted.provider_runtime_artifacts, ())
+        self.assertEqual(explicit_empty.provider_runtime_artifacts, ())
+        self.assertNotIn("provider_runtime_artifacts", manifest_contract_payload(omitted))
+        self.assertNotIn(
+            "provider_runtime_artifacts",
+            manifest_contract_payload(explicit_empty),
+        )
+        self.assertEqual(
+            manifest_contract_digest(omitted),
+            manifest_contract_digest(explicit_empty),
+        )
+
+    def test_provider_runtime_artifacts_are_closed_sorted_and_digest_visible(self) -> None:
+        declarations = [
+            {
+                "provider_id": "ai.branespace.fixture.zeta",
+                "capability_name": "model.embed",
+                "artifact_paths": ["runtime.py", "shared.py"],
+            },
+            {
+                "provider_id": "ai.branespace.fixture.alpha",
+                "capability_name": "model.embed",
+                "artifact_paths": ["runtime.py"],
+            },
+        ]
+        manifest = plugin_manifest(
+            runtime_artifacts=["shared.py", "runtime.py", "unrelated.py"],
+            provider_runtime_artifacts=declarations,
+            provided_capabilities=[{"name": "model.embed", "risk_class": "high"}],
+        )
+        equivalent = plugin_manifest(
+            runtime_artifacts=["unrelated.py", "runtime.py", "shared.py"],
+            provider_runtime_artifacts=list(reversed(declarations)),
+            provided_capabilities=[{"name": "model.embed", "risk_class": "high"}],
+        )
+        without_declarations = plugin_manifest(
+            runtime_artifacts=["shared.py", "runtime.py", "unrelated.py"],
+            provided_capabilities=[{"name": "model.embed", "risk_class": "high"}],
+        )
+
+        self.assertEqual(
+            tuple(item.provider_id for item in manifest.provider_runtime_artifacts),
+            ("ai.branespace.fixture.alpha", "ai.branespace.fixture.zeta"),
+        )
+        self.assertEqual(
+            manifest.provider_runtime_artifacts[1].artifact_paths,
+            ("runtime.py", "shared.py"),
+        )
+        self.assertEqual(
+            manifest_contract_payload(manifest)["provider_runtime_artifacts"],
+            [
+                {
+                    "provider_id": "ai.branespace.fixture.alpha",
+                    "capability_name": "model.embed",
+                    "artifact_paths": ["runtime.py"],
+                },
+                {
+                    "provider_id": "ai.branespace.fixture.zeta",
+                    "capability_name": "model.embed",
+                    "artifact_paths": ["runtime.py", "shared.py"],
+                },
+            ],
+        )
+        self.assertEqual(manifest_contract_digest(manifest), manifest_contract_digest(equivalent))
+        self.assertNotEqual(
+            manifest_contract_digest(manifest),
+            manifest_contract_digest(without_declarations),
+        )
+
+    def test_manifest_rejects_invalid_provider_runtime_artifacts(self) -> None:
+        valid = {
+            "provider_id": "ai.branespace.fixture.embedding",
+            "capability_name": "model.embed",
+            "artifact_paths": ["runtime.py"],
+        }
+        cases = (
+            ("not a list", {}, "must be a list"),
+            ("item not an object", [7], "items must be objects"),
+            (
+                "missing field",
+                [{"provider_id": valid["provider_id"], "capability_name": "model.embed"}],
+                "missing fields: artifact_paths",
+            ),
+            (
+                "unknown field",
+                [valid | {"extra": True}],
+                "unknown fields: extra",
+            ),
+            (
+                "unsupported capability",
+                [valid | {"capability_name": "model.infer"}],
+                "capability_name is not supported",
+            ),
+            (
+                "empty subset",
+                [valid | {"artifact_paths": []}],
+                "artifact_paths must not be empty",
+            ),
+            (
+                "path outside whole runtime",
+                [valid | {"artifact_paths": ["other.py"]}],
+                "must be a subset",
+            ),
+            (
+                "duplicate identity",
+                [valid, dict(valid)],
+                "duplicate provider and capability identities",
+            ),
+        )
+        for label, declarations, expected in cases:
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    PluginManifestValidationError,
+                    expected,
+                ),
+            ):
+                plugin_manifest(
+                    runtime_artifacts=["runtime.py"],
+                    provider_runtime_artifacts=declarations,
+                    provided_capabilities=[{"name": "model.embed", "risk_class": "high"}],
+                )
+
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "must reference a capability provided",
+        ):
+            plugin_manifest(
+                runtime_artifacts=["runtime.py"],
+                provider_runtime_artifacts=[valid],
+            )
 
     def test_runtime_artifact_paths_are_sorted_and_visible_in_manifest_digest(self) -> None:
         manifest = plugin_manifest(runtime_artifacts=["runtime.py", "pkg/zeta.py", "pkg/alpha.py"])
@@ -225,10 +367,51 @@ class RuntimeArtifactActivationServiceTests(unittest.TestCase):
                 "manifest_path": MANIFEST_PATH,
                 "manifest_digest": manifest_contract_digest(manifest),
                 "runtime_artifact_revision": REVISION_A,
+                "provider_runtime_artifacts": [],
             },
         )
         self.assertNotIn("runtime_artifacts", events[0].payload)
         self.assertNotIn("artifact_bytes", events[0].payload)
+
+    def test_success_event_records_normalized_provider_runtime_artifacts(self) -> None:
+        manifest = plugin_manifest(
+            runtime_artifacts=["shared.py", "runtime.py"],
+            provider_runtime_artifacts=[
+                {
+                    "provider_id": "ai.branespace.fixture.zeta",
+                    "capability_name": "model.embed",
+                    "artifact_paths": ["shared.py", "runtime.py"],
+                },
+                {
+                    "provider_id": "ai.branespace.fixture.alpha",
+                    "capability_name": "model.embed",
+                    "artifact_paths": ["runtime.py"],
+                },
+            ],
+            provided_capabilities=[{"name": "model.embed", "risk_class": "high"}],
+        )
+
+        result, events = activate_with_service(
+            manifest=manifest,
+            runtime_artifact_phase_result=artifact_phase(manifest, REVISION_A),
+        )
+
+        self.assertTrue(result.activated)
+        self.assertEqual(
+            events[0].payload["provider_runtime_artifacts"],
+            [
+                {
+                    "provider_id": "ai.branespace.fixture.alpha",
+                    "capability_name": "model.embed",
+                    "artifact_paths": ["runtime.py"],
+                },
+                {
+                    "provider_id": "ai.branespace.fixture.zeta",
+                    "capability_name": "model.embed",
+                    "artifact_paths": ["runtime.py", "shared.py"],
+                },
+            ],
+        )
 
     def test_runtime_artifact_phase_rejects_malformed_revisions(self) -> None:
         manifest = plugin_manifest(runtime_artifacts=["runtime.py"])
@@ -413,7 +596,7 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
 
             persisted_events = all_events(app_home)
             serialized_events = json.dumps(
-                [dict(event.payload) for event in persisted_events],
+                [to_json_compatible(event.payload) for event in persisted_events],
                 sort_keys=True,
             )
             for content in artifact_contents.values():
@@ -430,6 +613,7 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
                     "manifest_path",
                     "manifest_digest",
                     "runtime_artifact_revision",
+                    "provider_runtime_artifacts",
                 },
             )
 
@@ -664,6 +848,8 @@ def plugin_manifest(
     *,
     version: str = "0.1.0",
     runtime_artifacts: object = OMITTED,
+    provider_runtime_artifacts: object = OMITTED,
+    provided_capabilities: object = OMITTED,
 ) -> PluginManifest:
     data: dict[str, object] = {
         "id": PLUGIN_ID,
@@ -671,7 +857,10 @@ def plugin_manifest(
         "version": version,
         "type": "provider",
         "entrypoints": {"python": "runtime:register"},
-        "capabilities": {"provides": [], "requires": []},
+        "capabilities": {
+            "provides": [] if provided_capabilities is OMITTED else provided_capabilities,
+            "requires": [],
+        },
         "brane_types": [],
         "relation_types": [],
         "event_types": [],
@@ -682,6 +871,8 @@ def plugin_manifest(
     }
     if runtime_artifacts is not OMITTED:
         data["runtime_artifacts"] = runtime_artifacts
+    if provider_runtime_artifacts is not OMITTED:
+        data["provider_runtime_artifacts"] = provider_runtime_artifacts
     return PluginManifest.from_mapping(data)
 
 

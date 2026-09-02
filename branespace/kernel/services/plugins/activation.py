@@ -325,6 +325,9 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
         ]
     if manifest.runtime_artifacts:
         payload["runtime_artifacts"] = list(manifest.runtime_artifacts)
+    provider_runtime_artifacts = _provider_runtime_artifact_values(manifest)
+    if provider_runtime_artifacts:
+        payload["provider_runtime_artifacts"] = provider_runtime_artifacts
     if manifest.metadata_facet_schemas:
         payload["metadata_facet_schemas"] = [
             {
@@ -630,6 +633,9 @@ class PluginActivationService:
             }
             if runtime_artifact_revision is not None:
                 success_payload["runtime_artifact_revision"] = runtime_artifact_revision
+            success_payload["provider_runtime_artifacts"] = _provider_runtime_artifact_values(
+                manifest
+            )
             success_payload.update(activation_declaration_identity_payload(manifest))
             event = self._events.append(
                 event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -836,6 +842,19 @@ def runtime_artifact_revision_changed_for_release(
         if prior_revision != runtime_artifact_revision:
             return True
     return False
+
+
+def _provider_runtime_artifact_values(
+    manifest: PluginManifest,
+) -> list[dict[str, str | list[str]]]:
+    return [
+        {
+            "provider_id": declaration.provider_id,
+            "capability_name": declaration.capability_name,
+            "artifact_paths": list(declaration.artifact_paths),
+        }
+        for declaration in manifest.provider_runtime_artifacts
+    ]
 
 
 def migration_phase_failure(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +92,10 @@ from branespace.app.services.models.embedding.binding_evidence import (
 from branespace.app.services.models.embedding.binding_evidence import (
     _static_route_identity as _static_route_identity,
 )
+from branespace.app.services.models.embedding.provider_artifact_compatibility import (
+    ModelEmbeddingProviderArtifactCompatibilityError,
+    resolve_compatible_model_embedding_vector_space,
+)
 from branespace.app.services.models.provider_options import resolve_model_provider_option
 from branespace.app.services.models.provider_options.queries import (
     _resolve_model_provider_option_with_captured_resolver,
@@ -100,6 +104,9 @@ from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     ModelProviderOptionsResolverReference,
     PluginRuntimeLoadingResult,
+)
+from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.app.services.plugin_runtime.queries import (
     _ExactProviderRuntimeRouteSeal,
@@ -202,6 +209,58 @@ def resolve_model_embedding_operation_binding(
     ).binding
 
 
+def _resolve_compatible_model_embedding_operation_binding(
+    *,
+    home: Path | None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    binding: ModelEmbeddingOperationBindingContext,
+    expected_vector_space_digest: str,
+) -> ModelEmbeddingOperationBindingContext:
+    """Bind a current runtime to one host-proven equivalent legacy vector space."""
+
+    try:
+        if type(binding) is not ModelEmbeddingOperationBindingContext:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        facet = _exact_one(
+            candidate
+            for candidate in runtime_snapshot.model_embedding_runtime_artifact_facets
+            if type(candidate) is ModelEmbeddingProviderRuntimeArtifactFacet
+            and candidate.provider_id == binding.provider_id
+            and candidate.provider_plugin_id == binding.provider_plugin_id
+            and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        )
+        if (
+            type(facet) is not ModelEmbeddingProviderRuntimeArtifactFacet
+            or facet.activated_manifest_digest != binding.provider_activated_manifest_digest
+            or facet.runtime_artifact_revision != binding.provider_runtime_artifact_revision
+        ):
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        vector_space = resolve_compatible_model_embedding_vector_space(
+            app_home=resolve_home(home),
+            current_vector_space=binding.vector_space,
+            artifact_facet=facet,
+            expected_vector_space_digest=expected_vector_space_digest,
+        )
+        compatible = _model_embedding_binding_with_vector_space(
+            binding=binding,
+            vector_space=vector_space,
+        )
+        if compatible.vector_space_digest != expected_vector_space_digest:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        return compatible
+    except ModelEmbeddingBindingError:
+        raise
+    except (
+        AttributeError,
+        ModelEmbeddingProviderArtifactCompatibilityError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+
+
 def _resolve_profile_scoped_model_embedding_operation_binding(
     *,
     home: Path | None,
@@ -259,6 +318,65 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
     except ModelEmbeddingBindingError:
         raise
     except AttributeError, OSError, RuntimeError, TypeError, ValueError:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+
+
+def _resolve_compatible_profile_scoped_model_embedding_operation_binding(
+    *,
+    plugin_source_roots: Iterable[Path],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    binding: ModelEmbeddingOperationBindingContext,
+    seal: _ProfileScopedModelEmbeddingBindingCurrentness,
+    expected_vector_space_digest: str,
+) -> tuple[
+    ModelEmbeddingOperationBindingContext,
+    _ProfileScopedModelEmbeddingBindingCurrentness,
+]:
+    """Rebind one sealed profile route to a proven equivalent legacy vector space."""
+
+    try:
+        roots = tuple(plugin_source_roots)
+        if (
+            type(binding) is not ModelEmbeddingOperationBindingContext
+            or type(seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
+            or seal.binding is not binding
+        ):
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        route = seal._route
+        _revalidate_profile_scoped_model_embedding_route_currentness(
+            plugin_source_roots=roots,
+            runtime_snapshot=runtime_snapshot,
+            route=route,
+        )
+        vector_space = resolve_compatible_model_embedding_vector_space(
+            app_home=route.app_home,
+            current_vector_space=binding.vector_space,
+            artifact_facet=route._static.provider_artifact_facet,
+            expected_vector_space_digest=expected_vector_space_digest,
+        )
+        compatible = _model_embedding_binding_with_vector_space(
+            binding=binding,
+            vector_space=vector_space,
+        )
+        if compatible.vector_space_digest != expected_vector_space_digest:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        compatible_seal = _seal_profile_scoped_model_embedding_operation_binding(
+            plugin_source_roots=roots,
+            runtime_snapshot=runtime_snapshot,
+            binding=compatible,
+            route=route,
+        )
+        return compatible, compatible_seal
+    except ModelEmbeddingBindingError:
+        raise
+    except (
+        AttributeError,
+        ModelEmbeddingProviderArtifactCompatibilityError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
 
 
@@ -397,6 +515,7 @@ def _resolve_profile_scoped_model_embedding_vector_space(
         authority=route._static.authority_snapshot,
         activation=route._static.provider_activation,
         sidecar=route._static.sidecar,
+        provider_artifact_digest=(route._static.provider_artifact_facet.provider_artifact_digest),
         model_id=route.model_id,
         revalidate=revalidate_callback_boundary,
     )
@@ -642,6 +761,9 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         or static.caller_reference != sealed_static.caller_reference
         or static.provider_reference != sealed_static.provider_reference
         or static.sidecar != sealed_static.sidecar
+        or static.provider_artifact_facet_reference
+        is not sealed_static.provider_artifact_facet_reference
+        or static.provider_artifact_facet != sealed_static.provider_artifact_facet
         or static.source_identities != sealed_static.source_identities
         or options_resolver_snapshot != route.options_resolver_snapshot
         or artifact_identities != route.artifact_identities
@@ -660,23 +782,7 @@ def _require_profile_scoped_model_embedding_binding_matches_route(
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     static = route._static
-    exact = ModelEmbeddingOperationBindingContext(
-        caller_plugin_id=binding.caller_plugin_id,
-        caller_activated_manifest_digest=binding.caller_activated_manifest_digest,
-        provider_id=binding.provider_id,
-        provider_plugin_id=binding.provider_plugin_id,
-        provider_activated_manifest_digest=binding.provider_activated_manifest_digest,
-        provider_runtime_artifact_revision=binding.provider_runtime_artifact_revision,
-        provider_class=binding.provider_class,
-        data_egress_class=binding.data_egress_class,
-        connection_type_id=binding.connection_type_id,
-        risk_class=binding.risk_class,
-        contract_steward_plugin_id=binding.contract_steward_plugin_id,
-        contract_id=binding.contract_id,
-        contract_digest=binding.contract_digest,
-        model_id=binding.model_id,
-        vector_space=binding.vector_space,
-    )
+    exact = replace(binding)
     if (
         exact != binding
         or exact.digest != binding.digest
@@ -698,3 +804,26 @@ def _require_profile_scoped_model_embedding_binding_matches_route(
         or binding.model_id != route.model_id
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    current_payload = dict(binding.vector_space.payload)
+    current_payload["provider_artifact_digest"] = (
+        static.provider_artifact_facet.provider_artifact_digest
+    )
+    try:
+        compatible_vector_space = resolve_compatible_model_embedding_vector_space(
+            app_home=route.app_home,
+            current_vector_space=ModelEmbeddingVectorSpace.from_payload(current_payload),
+            artifact_facet=static.provider_artifact_facet,
+            expected_vector_space_digest=binding.vector_space_digest,
+        )
+    except ModelEmbeddingProviderArtifactCompatibilityError, TypeError, ValueError:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+    if compatible_vector_space != binding.vector_space:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+
+def _model_embedding_binding_with_vector_space(
+    *,
+    binding: ModelEmbeddingOperationBindingContext,
+    vector_space: ModelEmbeddingVectorSpace,
+) -> ModelEmbeddingOperationBindingContext:
+    return replace(binding, vector_space=vector_space)

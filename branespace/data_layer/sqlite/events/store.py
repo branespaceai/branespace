@@ -370,6 +370,251 @@ def read_events_by_type(
     return events
 
 
+def read_distinct_plugin_runtime_fallback_events(
+    path: Path,
+    *,
+    event_types: tuple[str, ...],
+    event_source: str,
+    plugin_id: str,
+    current_manifest_digest: str,
+    limit: int,
+) -> tuple[Event, ...]:
+    """Read bounded distinct fallback candidates and reject malformed history."""
+
+    if not event_types:
+        return ()
+    normalized_event_types = tuple(
+        require_non_empty("event_type", event_type) for event_type in event_types
+    )
+    normalized_event_source = require_non_empty("event_source", event_source)
+    normalized_plugin_id = require_non_empty("plugin_id", plugin_id)
+    normalized_current_manifest_digest = require_non_empty(
+        "current_manifest_digest",
+        current_manifest_digest,
+    )
+    if type(limit) is not int or limit <= 0:
+        raise ValueError("limit must be a positive integer.")
+    placeholders = ", ".join("?" for _ in normalized_event_types)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                f"""
+                WITH source_events AS (
+                    SELECT
+                        sequence,
+                        id,
+                        event_type,
+                        actor_id,
+                        source,
+                        payload_json,
+                        created_at,
+                        json_type(
+                            payload_json,
+                            '$.runtime_artifact_revision'
+                        ) AS runtime_artifact_revision_type,
+                        json_extract(
+                            payload_json,
+                            '$.runtime_artifact_revision'
+                        ) AS runtime_artifact_revision,
+                        json_type(
+                            payload_json,
+                            '$.manifest_digest'
+                        ) AS manifest_digest_type,
+                        json_extract(
+                            payload_json,
+                            '$.manifest_digest'
+                        ) AS manifest_digest,
+                        json_type(
+                            payload_json,
+                            '$.provider_runtime_artifacts'
+                        ) AS provider_runtime_artifacts_type,
+                        json_array_length(
+                            payload_json,
+                            '$.provider_runtime_artifacts'
+                        ) AS provider_runtime_artifacts_count,
+                        (
+                            SELECT COUNT(*)
+                            FROM json_each(events.payload_json)
+                        ) AS top_level_key_count,
+                        (
+                            SELECT COUNT(DISTINCT entry.key)
+                            FROM json_each(events.payload_json) AS entry
+                        ) AS distinct_top_level_key_count
+                    FROM events
+                    WHERE event_type IN ({placeholders})
+                      AND source = ?
+                ),
+                plugin_events AS (
+                    SELECT *
+                    FROM source_events
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM json_each(source_events.payload_json) AS entry
+                        WHERE entry.key = 'plugin_id'
+                          AND entry.type = 'text'
+                          AND entry.atom = ?
+                    )
+                ),
+                first_explicit_marker AS (
+                    SELECT MIN(sequence) AS sequence
+                    FROM plugin_events
+                    WHERE provider_runtime_artifacts_type IS NOT NULL
+                ),
+                canonical_fallback_candidates AS (
+                    SELECT
+                        *,
+                        CASE
+                            WHEN provider_runtime_artifacts_type = 'array'
+                            THEN 0
+                            ELSE 1
+                        END AS evidence_priority
+                    FROM plugin_events
+                    WHERE top_level_key_count = distinct_top_level_key_count
+                      AND runtime_artifact_revision_type = 'text'
+                      AND length(runtime_artifact_revision) = 71
+                      AND substr(runtime_artifact_revision, 1, 7) = 'sha256:'
+                      AND substr(runtime_artifact_revision, 8)
+                          NOT GLOB '*[^0-9a-f]*'
+                      AND manifest_digest_type = 'text'
+                      AND length(manifest_digest) = 71
+                      AND substr(manifest_digest, 1, 7) = 'sha256:'
+                      AND substr(manifest_digest, 8) NOT GLOB '*[^0-9a-f]*'
+                      AND manifest_digest <> ?
+                      AND (
+                          (
+                              provider_runtime_artifacts_type = 'array'
+                              AND provider_runtime_artifacts_count = 0
+                          )
+                          OR (
+                              provider_runtime_artifacts_type IS NULL
+                              AND sequence < (
+                                  SELECT sequence FROM first_explicit_marker
+                              )
+                          )
+                      )
+                ),
+                ranked_candidates AS (
+                    SELECT
+                        *,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY runtime_artifact_revision
+                            ORDER BY evidence_priority, sequence
+                        ) AS candidate_rank
+                    FROM canonical_fallback_candidates
+                ),
+                malformed_witness AS (
+                    SELECT *
+                    FROM plugin_events
+                    WHERE (
+                        top_level_key_count <> distinct_top_level_key_count
+                        OR (
+                            provider_runtime_artifacts_type IS NULL
+                            AND sequence >= (
+                                SELECT sequence FROM first_explicit_marker
+                            )
+                        )
+                        OR runtime_artifact_revision_type NOT IN ('text', 'null')
+                        OR (
+                            runtime_artifact_revision_type = 'text'
+                            AND (
+                                length(runtime_artifact_revision) <> 71
+                                OR substr(runtime_artifact_revision, 1, 7) <> 'sha256:'
+                                OR substr(runtime_artifact_revision, 8)
+                                    GLOB '*[^0-9a-f]*'
+                            )
+                        )
+                        OR (
+                            runtime_artifact_revision_type = 'text'
+                            AND length(runtime_artifact_revision) = 71
+                            AND substr(
+                                runtime_artifact_revision,
+                                1,
+                                7
+                            ) = 'sha256:'
+                            AND substr(runtime_artifact_revision, 8)
+                                NOT GLOB '*[^0-9a-f]*'
+                            AND (
+                                manifest_digest_type IS NULL
+                                OR manifest_digest_type <> 'text'
+                                OR length(manifest_digest) <> 71
+                                OR substr(manifest_digest, 1, 7) <> 'sha256:'
+                                OR substr(manifest_digest, 8) GLOB '*[^0-9a-f]*'
+                                OR (
+                                    provider_runtime_artifacts_type IS NOT NULL
+                                    AND provider_runtime_artifacts_type <> 'array'
+                                )
+                                OR (
+                                    manifest_digest = ?
+                                    AND (
+                                        provider_runtime_artifacts_type IS NULL
+                                        OR (
+                                            provider_runtime_artifacts_type = 'array'
+                                            AND provider_runtime_artifacts_count = 0
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                    ORDER BY sequence
+                    LIMIT 1
+                ),
+                bounded_results AS (
+                    SELECT
+                        sequence,
+                        id,
+                        event_type,
+                        actor_id,
+                        source,
+                        payload_json,
+                        created_at
+                    FROM ranked_candidates
+                    WHERE candidate_rank = 1
+                    ORDER BY sequence
+                    LIMIT ?
+                )
+                SELECT
+                    sequence,
+                    id,
+                    event_type,
+                    actor_id,
+                    source,
+                    payload_json,
+                    created_at,
+                    1 AS is_malformed_witness
+                FROM malformed_witness
+                UNION ALL
+                SELECT
+                    sequence,
+                    id,
+                    event_type,
+                    actor_id,
+                    source,
+                    payload_json,
+                    created_at,
+                    0 AS is_malformed_witness
+                FROM bounded_results
+                ORDER BY sequence
+                """,
+                (
+                    *normalized_event_types,
+                    normalized_event_source,
+                    normalized_plugin_id,
+                    normalized_current_manifest_digest,
+                    normalized_current_manifest_digest,
+                    limit,
+                ),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
+    if any(row["is_malformed_witness"] != 0 for row in rows):
+        raise EventReadError(EVENT_READ_FAILED_REASON)
+    return tuple(event_from_row(row) for row in rows)
+
+
 def _events_by_type_from_connection(
     connection: sqlite3.Connection,
     *,

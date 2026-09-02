@@ -259,6 +259,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 *("binding_evidence.py", "bindings.py"),
                 "bound_invocations.py",
                 "invocation_events.py",
+                "provider_artifact_compatibility.py",
             },
             Path("app/services/models/provider_options"): {
                 "foreground.py",
@@ -279,6 +280,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 *("contribution_materialization.py", "contribution_publication.py"),
                 *("facet_normalization.py", "health.py"),
                 *("lifecycle.py", "mount.py"),
+                "model_embedding_artifact_facets.py",
                 "onboarding_expansion.py",
                 *("registration.py", "requirement_normalization.py"),
                 "provider_registration_views.py",

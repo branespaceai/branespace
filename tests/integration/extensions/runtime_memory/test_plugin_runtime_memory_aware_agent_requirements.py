@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.services.plugin_runtime import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
@@ -173,7 +174,7 @@ class AgentRunMemoryAwareRuntimeRequirementTests(unittest.TestCase):
 
         loaded = load_contribution(register=register)
 
-        self.assertEqual(len(loaded), 14)
+        self.assertEqual(len(loaded), 15)
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(len(loaded[8]), 1)
         self.assertEqual(loaded[8][0].digest, EXPECTED_MODEL_ONLY_REQUIREMENT_DIGEST)
@@ -478,10 +479,12 @@ def runtime_artifact_stage(
     *,
     artifacts: tuple[RuntimeArtifactFile, ...] = (RUNTIME_ARTIFACT,),
 ):
-    return SimpleNamespace(
+    return PluginRuntimeArtifactSnapshot(
+        plugin_id=PLUGIN_ID,
         root_path=Path("/fixture/runtime-artifact"),
         artifacts=artifacts,
         runtime_artifact_revision=RUNTIME_ARTIFACT_REVISION,
+        contents=tuple((artifact.path, b"x") for artifact in artifacts),
     )
 
 
@@ -496,8 +499,8 @@ def assert_failed_provider_validation(loaded, expected_detail: str) -> None:
         raise AssertionError(
             f"expected {expected_detail!r} in provider validation detail {plugin_result.detail!r}"
         )
-    if len(loaded) != 14:
-        raise AssertionError(f"expected appended 14-item loader tuple, got {len(loaded)}")
+    if len(loaded) != 15:
+        raise AssertionError(f"expected appended 15-item loader tuple, got {len(loaded)}")
     if loaded[1] is not None or any(value != () for value in loaded[2:]):
         raise AssertionError("failed plugin contribution was not discarded atomically")
 

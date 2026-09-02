@@ -44,6 +44,9 @@ from branespace.app.services.plugin_runtime.lifecycle import (
     PluginRuntimeObservationRecorder,
     deliver_app_lifecycle_ready,
 )
+from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
 from branespace.app.services.plugin_runtime.mount import (
     MountedPluginRuntime,
     current_runtime_loading_result,
@@ -124,6 +127,7 @@ __all__ = [
     "DomainRecordExternalAuthorityDescriptor",
     "MemoryActiveGenerationPinResolverReference",
     "ModelEmbeddingProviderAuthorityDescriptor",
+    "ModelEmbeddingProviderRuntimeArtifactFacet",
     "ModelInferenceDownstreamProviderRequirementDescriptor",
     "ModelInferenceProviderAuthorityDescriptor",
     "ModelProviderAccountCatalogResolverReference",

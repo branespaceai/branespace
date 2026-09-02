@@ -21,6 +21,9 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
 )
+from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractPackage,
     CapabilityContractSchema,
@@ -139,13 +142,11 @@ class ModelEmbeddingOperationBindingContext:
         expected_vector_identity = (
             self.provider_id,
             self.provider_plugin_id,
-            self.provider_runtime_artifact_revision,
             self.model_id,
         )
         actual_vector_identity = (
             vector_payload["provider_id"],
             vector_payload["provider_plugin_id"],
-            vector_payload["provider_artifact_digest"],
             vector_payload["model_id"],
         )
         if actual_vector_identity != expected_vector_identity:
@@ -246,6 +247,10 @@ class _ModelEmbeddingStaticEvidence:
     caller_reference: DeclaredCapabilityContractReference
     provider_reference: DeclaredCapabilityContractReference
     sidecar: ProviderContractSidecarResult
+    provider_artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet
+    provider_artifact_facet_reference: ModelEmbeddingProviderRuntimeArtifactFacet = field(
+        repr=False
+    )
     source_records: tuple[SourcePluginRecord, ...] = field(repr=False)
     source_identities: tuple[tuple[str, str, str, str], ...] = field(repr=False)
 
@@ -350,6 +355,37 @@ def _resolve_model_embedding_static_evidence(
         caller_activation_reference != caller_activation
         or provider_activation_reference != provider_activation
         or provider_activation.runtime_artifact_revision is None
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    artifact_facet_reference = _select_model_embedding_static_entry(
+        runtime_snapshot.model_embedding_runtime_artifact_facets,
+        identity=lambda candidate: (
+            getattr(candidate, "provider_id", None),
+            getattr(candidate, "provider_plugin_id", None),
+            getattr(candidate, "capability_name", None),
+        ),
+        identity_fields=("provider_id", "provider_plugin_id", "capability_name"),
+        selected_identity=(provider_id, provider_plugin_id, MODEL_EMBED_CAPABILITY_NAME),
+        expected_type=ModelEmbeddingProviderRuntimeArtifactFacet,
+        profile_scoped=profile_scoped,
+    )
+    if type(artifact_facet_reference) is not ModelEmbeddingProviderRuntimeArtifactFacet:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    try:
+        artifact_facet = ModelEmbeddingProviderRuntimeArtifactFacet(
+            provider=provider_descriptor,
+            activated_manifest_digest=artifact_facet_reference.activated_manifest_digest,
+            runtime_artifact_revision=artifact_facet_reference.runtime_artifact_revision,
+            provider_artifact_digest=artifact_facet_reference.provider_artifact_digest,
+            artifact_paths=artifact_facet_reference.artifact_paths,
+        )
+    except TypeError, ValueError:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+    if (
+        artifact_facet_reference != artifact_facet
+        or artifact_facet.activated_manifest_digest != provider_activation.manifest_digest
+        or artifact_facet.runtime_artifact_revision != provider_activation.runtime_artifact_revision
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
 
@@ -470,6 +506,8 @@ def _resolve_model_embedding_static_evidence(
         caller_reference=caller_reference,
         provider_reference=provider_reference,
         sidecar=sidecar,
+        provider_artifact_facet=artifact_facet,
+        provider_artifact_facet_reference=artifact_facet_reference,
         source_records=source_records,
         source_identities=source_identities,
     )
@@ -541,7 +579,8 @@ def _model_embedding_vector_space_from_option(
         or option.provider_class != static.authority_snapshot.provider_class
         or option.data_egress_class != static.authority_snapshot.data_egress_class
         or option.connection_type_id != static.authority_snapshot.connection_type_id
-        or option.provider_artifact_digest != static.provider_activation.runtime_artifact_revision
+        or option.provider_artifact_digest
+        != static.provider_artifact_facet.provider_artifact_digest
         or option.model_id != model_id
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)

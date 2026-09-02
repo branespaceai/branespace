@@ -490,6 +490,44 @@ def _insert_active_generation(fixture: _Fixture) -> None:
         connection.close()
 
 
+def _replace_embedding_provider_release(
+    fixture: _Fixture,
+    *,
+    change_included_artifact: bool,
+) -> None:
+    provider_dir = fixture.source_root / "model_embedding_provider"
+    manifest_path = provider_dir / "plugin.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["version"] = "0.1.1"
+    manifest["runtime_artifacts"] = ["runtime.py", "unrelated.py"]
+    manifest["provider_runtime_artifacts"] = [
+        {
+            "provider_id": EMBEDDING_PROVIDER_ID,
+            "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+            "artifact_paths": ["runtime.py"],
+        }
+    ]
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (provider_dir / "unrelated.py").write_text(
+        "WEB_TOOL_RELEASE = 'unrelated-change'\n",
+        encoding="utf-8",
+    )
+    if change_included_artifact:
+        runtime_path = provider_dir / "runtime.py"
+        runtime_path.write_text(
+            runtime_path.read_text(encoding="utf-8") + "\nEMBEDDING_RELEASE = 'included-change'\n",
+            encoding="utf-8",
+        )
+    install_enable_activate_plugin(
+        fixture.app_home,
+        EMBEDDING_PROVIDER_PLUGIN_ID,
+        fixture.source_root,
+    )
+
+
 def _recall_selection(scope_id: str) -> _MemoryRecallPrebindingSelection:
     profiles = _profiles(scope_id)
     return _MemoryRecallPrebindingSelection(

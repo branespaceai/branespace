@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -17,6 +18,9 @@ from branespace.app.services.plugin_runtime import (
     ProviderContractSidecarResult,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
+)
+from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
 from branespace.app.services.runtime_connection_context import (
@@ -54,6 +58,7 @@ _MODEL_PROVIDER_OPTIONS_ENVELOPE_FIELDS = frozenset(
 )
 _MODEL_CAPABILITIES = frozenset((MODEL_INFER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME))
 _MAX_IDENTIFIER_CHARACTERS = 255
+_SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE = "available"
 MODEL_PROVIDER_OPTION_INSPECTION_REJECTED = "rejected"
@@ -92,6 +97,7 @@ class _SelectedModelProvider:
     authority: ModelInferenceProviderAuthorityDescriptor | ModelEmbeddingProviderAuthorityDescriptor
     activation: ActivatedPluginManifestDigest
     sidecars: tuple[ProviderContractSidecarResult, ...]
+    provider_artifact_digest: str
 
 
 def list_model_provider_options(
@@ -227,6 +233,7 @@ def _resolve_model_provider_option_with_captured_resolver(
     authority: ModelEmbeddingProviderAuthorityDescriptor,
     activation: ActivatedPluginManifestDigest,
     sidecar: ProviderContractSidecarResult,
+    provider_artifact_digest: str,
     model_id: str,
     revalidate: Callable[[], None],
 ) -> ModelProviderOption:
@@ -248,6 +255,7 @@ def _resolve_model_provider_option_with_captured_resolver(
             authority=authority,
             activation=activation,
             sidecars=(sidecar,),
+            provider_artifact_digest=provider_artifact_digest,
         )
         result = _query_selected_model_provider_options(
             app_home=app_home,
@@ -461,10 +469,12 @@ def _select_model_provider(
         runtime_snapshot,
         plugin_id=provider.provider_plugin_id,
     )
-    artifact_digest = activation.runtime_artifact_revision
-    if artifact_digest is None:
-        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
     sidecars = _validated_provider_sidecars(
+        runtime_snapshot,
+        provider=provider,
+        activation=activation,
+    )
+    provider_artifact_digest = _selected_provider_artifact_digest(
         runtime_snapshot,
         provider=provider,
         activation=activation,
@@ -476,6 +486,7 @@ def _select_model_provider(
         authority=authority,
         activation=activation,
         sidecars=sidecars,
+        provider_artifact_digest=provider_artifact_digest,
     )
 
 
@@ -492,8 +503,8 @@ def _query_selected_model_provider_options(
     provider = selected.provider
     resolver = selected.resolver
     authority = selected.authority
-    artifact_digest = selected.activation.runtime_artifact_revision
-    if artifact_digest is None:
+    artifact_digest = selected.provider_artifact_digest
+    if _SHA256_DIGEST_PATTERN.fullmatch(artifact_digest) is None:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
     if authority.connection_type_id is not None:
         resolved_connection_type = resolve_activated_connection_type(
@@ -747,6 +758,39 @@ def _validated_provider_sidecars(
     )
 
 
+def _selected_provider_artifact_digest(
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    *,
+    provider: ActiveCapabilityProviderDescriptor,
+    activation: ActivatedPluginManifestDigest,
+) -> str:
+    runtime_revision = activation.runtime_artifact_revision
+    if runtime_revision is None:
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+    if provider.capability_name != MODEL_EMBED_CAPABILITY_NAME:
+        return runtime_revision
+
+    matches = tuple(
+        facet
+        for facet in runtime_snapshot.model_embedding_runtime_artifact_facets
+        if type(facet) is ModelEmbeddingProviderRuntimeArtifactFacet
+        and facet.provider_id == provider.provider_id
+        and facet.provider_plugin_id == provider.provider_plugin_id
+        and facet.capability_name == provider.capability_name
+    )
+    if len(matches) != 1:
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+    facet = matches[0]
+    if (
+        facet.provider != provider
+        or facet.activated_manifest_digest != activation.manifest_digest
+        or facet.runtime_artifact_revision != runtime_revision
+        or _SHA256_DIGEST_PATTERN.fullmatch(facet.provider_artifact_digest) is None
+    ):
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+    return facet.provider_artifact_digest
+
+
 def _exact_activation(
     runtime_snapshot: PluginRuntimeLoadingResult,
     *,
@@ -806,7 +850,7 @@ def _unavailable_result(
     requested_provider_id = provider_id if type(provider_id) is str else "unavailable"
     provider = None if selected is None else selected.provider
     authority = None if selected is None else selected.authority
-    activation = None if selected is None else selected.activation
+    artifact_digest = None if selected is None else selected.provider_artifact_digest
     return ModelProviderOptionsResult(
         app_home=app_home,
         state=MODEL_PROVIDER_OPTIONS_UNAVAILABLE,
@@ -818,8 +862,6 @@ def _unavailable_result(
         provider_class=None if authority is None else authority.provider_class,
         data_egress_class=None if authority is None else authority.data_egress_class,
         connection_type_id=None if authority is None else authority.connection_type_id,
-        provider_artifact_digest=(
-            None if activation is None else activation.runtime_artifact_revision
-        ),
+        provider_artifact_digest=artifact_digest,
         options=(),
     )

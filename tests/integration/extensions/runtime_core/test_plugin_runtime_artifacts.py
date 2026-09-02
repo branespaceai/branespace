@@ -26,6 +26,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     MAX_RUNTIME_ARTIFACT_PATHS,
     RuntimeArtifactFile,
     RuntimeArtifactValidationError,
+    derive_provider_runtime_artifact_digest,
     derive_runtime_artifact_revision,
     normalize_runtime_artifact_files,
     validate_runtime_artifact_digest,
@@ -259,6 +260,99 @@ class RuntimeArtifactDomainTests(unittest.TestCase):
         ):
             with self.subTest(value=value), self.assertRaises(RuntimeArtifactValidationError):
                 validate_runtime_artifact_digest(value)
+
+    def test_provider_digest_has_independent_vector_and_scoped_identity(self) -> None:
+        artifacts = (
+            runtime_artifact_file("pkg/runtime.py", b"print(42)\n", executable=True),
+            runtime_artifact_file("a.py", b"alpha"),
+        )
+        provider_id = "ai.branespace.fixture.embedding"
+
+        digest = derive_provider_runtime_artifact_digest(
+            plugin_id=PLUGIN_ID,
+            provider_id=provider_id,
+            capability_name="model.embed",
+            artifacts=artifacts,
+        )
+        independent_envelope = {
+            "canonical_json_protocol": "branespace.canonical_json.v1",
+            "digest_protocol": "branespace.provider_runtime_artifact_digest.v1",
+            "plugin_id": PLUGIN_ID,
+            "provider_id": provider_id,
+            "capability_name": "model.embed",
+            "artifacts": [
+                {
+                    "path": "a.py",
+                    "executable": False,
+                    "size_bytes": 5,
+                    "content_digest": (
+                        "sha256:8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8"
+                    ),
+                },
+                {
+                    "path": "pkg/runtime.py",
+                    "executable": True,
+                    "size_bytes": 10,
+                    "content_digest": (
+                        "sha256:58a44735ffdfa6b14977516ad6e6e642d477999cd361537028f2d6b99e07ad68"
+                    ),
+                },
+            ],
+        }
+        independent_bytes = json.dumps(
+            independent_envelope,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+
+        self.assertEqual(
+            digest,
+            "sha256:3a9b8f735eb8420ba63c1347df6600c582b5fde6cdfcf43cde41113f4d08e319",
+        )
+        self.assertEqual(digest, "sha256:" + hashlib.sha256(independent_bytes).hexdigest())
+        self.assertEqual(
+            digest,
+            derive_provider_runtime_artifact_digest(
+                plugin_id=PLUGIN_ID,
+                provider_id=provider_id,
+                capability_name="model.embed",
+                artifacts=tuple(reversed(artifacts)),
+            ),
+        )
+        changed_identities = (
+            {"plugin_id": "ai.branespace.other"},
+            {"provider_id": "ai.branespace.fixture.other"},
+            {"capability_name": "model.infer"},
+        )
+        base = {
+            "plugin_id": PLUGIN_ID,
+            "provider_id": provider_id,
+            "capability_name": "model.embed",
+            "artifacts": artifacts,
+        }
+        for update in changed_identities:
+            with self.subTest(update=update):
+                self.assertNotEqual(
+                    digest,
+                    derive_provider_runtime_artifact_digest(**(base | update)),
+                )
+        self.assertNotEqual(
+            digest,
+            derive_provider_runtime_artifact_digest(
+                plugin_id=PLUGIN_ID,
+                provider_id=provider_id,
+                capability_name="model.embed",
+                artifacts=(runtime_artifact_file("a.py", b"changed"),),
+            ),
+        )
+        with self.assertRaisesRegex(RuntimeArtifactValidationError, "at least one artifact"):
+            derive_provider_runtime_artifact_digest(
+                plugin_id=PLUGIN_ID,
+                provider_id=provider_id,
+                capability_name="model.embed",
+                artifacts=(),
+            )
 
 
 class PluginRuntimeArtifactStagingTests(unittest.TestCase):

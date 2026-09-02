@@ -6,6 +6,9 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
     _MemoryActiveGenerationVectorSpaceMismatch,
 )
+from branespace.app.services.models.embedding.bindings import (
+    _resolve_compatible_profile_scoped_model_embedding_operation_binding as _resolve_compatible_profile_binding,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -43,6 +46,7 @@ from tests.integration.memory.profile_routing.profile_scoped_plan_admission_supp
     _MemoryActiveGenerationPinUnavailable,
     _MemoryObservePrebindingPlan,
     _pin_retention_dependency,
+    _prepare_agent_run_memory_aware_outer_prebinding,
     _read_prepared_memory_profile_active_generation_pin_database,
     _resolve_profile_scoped_model_embedding_operation_binding,
     _selected_embedding_options_resolver,
@@ -51,7 +55,9 @@ from tests.integration.memory.profile_routing.profile_scoped_plan_admission_supp
     asyncio,
     hashlib,
     inspect,
+    load_plugin_runtime_providers,
     memory_plan_currentness,
+    mount_plugin_runtime,
     patch,
     pin_fixtures,
     profile_fixtures,
@@ -133,6 +139,120 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 _provider_database_dump(fixture.pin.app_home),
                 provider_state_before,
             )
+
+    def test_legacy_vector_survives_scoped_release_and_repeated_profile_revalidation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_profile_pin_fixture(Path(tmpdir))
+            current_mounted_runtime = None
+            admitted = None
+            try:
+                pin_fixtures._insert_active_generation(fixture.pin)
+                legacy_binding = fixture.pin.embedding_binding
+                provider_state_before = _provider_database_dump(fixture.pin.app_home)
+                pin_fixtures._replace_embedding_provider_release(
+                    fixture.pin,
+                    change_included_artifact=False,
+                )
+                current_runtime = load_plugin_runtime_providers(
+                    home=fixture.pin.app_home,
+                    plugin_source_roots=(fixture.pin.source_root,),
+                )
+                current_mounted_runtime = mount_plugin_runtime(
+                    home=fixture.pin.app_home,
+                    loading_result=current_runtime,
+                    source_roots=(fixture.pin.source_root,),
+                )
+                current_outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
+                    home=fixture.pin.app_home,
+                    plugin_source_roots=(fixture.pin.source_root,),
+                    mounted_runtime=current_mounted_runtime,
+                    agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
+                    model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
+                    model_id=profile_fixtures._MODEL_ID,
+                )
+                current_agent_activation = next(
+                    activation
+                    for activation in current_runtime.activated_manifest_digests
+                    if activation.plugin_id == profile_fixtures._AGENT_PLUGIN_ID
+                )
+                current_fixture = replace(
+                    fixture,
+                    runtime=current_runtime,
+                    mounted_runtime=current_mounted_runtime,
+                    outer_prebinding=current_outer_prebinding,
+                    agent_activation=current_agent_activation,
+                )
+                compatibility_results: list[tuple[Any, Any]] = []
+                original_compatibility = _resolve_compatible_profile_binding
+
+                def capture_compatible_binding(**kwargs: object) -> tuple[Any, Any]:
+                    result = original_compatibility(**kwargs)  # type: ignore[arg-type]
+                    compatibility_results.append(result)
+                    return result
+
+                with patch.object(
+                    active_generation_binding_resolution,
+                    "_resolve_compatible_profile_scoped_model_embedding_operation_binding",
+                    side_effect=capture_compatible_binding,
+                ):
+                    admitted = _admit_pin_recall(
+                        current_fixture,
+                        pin_fixtures.ACTIVE_SCOPE_ID,
+                    )
+
+                self.assertEqual(len(compatibility_results), 1)
+                compatible_binding, compatible_seal = compatibility_results[0]
+                query_embedding = admitted.plan.participants[0].selection.dependency.query_embedding
+                self.assertIsNotNone(query_embedding)
+                assert query_embedding is not None
+                self.assertIs(query_embedding.binding, compatible_binding)
+                self.assertEqual(
+                    query_embedding.binding.vector_space,
+                    legacy_binding.vector_space,
+                )
+                self.assertEqual(
+                    query_embedding.binding.vector_space_digest,
+                    legacy_binding.vector_space_digest,
+                )
+                self.assertNotEqual(
+                    query_embedding.binding.provider_runtime_artifact_revision,
+                    legacy_binding.provider_runtime_artifact_revision,
+                )
+                current_provider_activation = next(
+                    activation
+                    for activation in current_runtime.activated_manifest_digests
+                    if activation.plugin_id == pin_fixtures.EMBEDDING_PROVIDER_PLUGIN_ID
+                )
+                self.assertEqual(
+                    query_embedding.binding.provider_runtime_artifact_revision,
+                    current_provider_activation.runtime_artifact_revision,
+                )
+                self.assertEqual(
+                    query_embedding.binding.provider_activated_manifest_digest,
+                    current_provider_activation.manifest_digest,
+                )
+
+                for _ in range(2):
+                    active_generation_participant_materialization._revalidate_profile_scoped_model_embedding_operation_binding(
+                        plugin_source_roots=(fixture.pin.source_root,),
+                        runtime_snapshot=current_runtime,
+                        seal=compatible_seal,
+                    )
+
+                self.assertEqual(
+                    _provider_database_dump(fixture.pin.app_home),
+                    provider_state_before,
+                )
+                self.assertFalse(fixture.pin.memory_handler_log.exists())
+                self.assertFalse(fixture.pin.model_handler_log.exists())
+            finally:
+                if admitted is not None:
+                    admitted._revoke()
+                if current_mounted_runtime is not None:
+                    asyncio.run(current_mounted_runtime.stop())
+                asyncio.run(fixture.mounted_runtime.stop())
 
     def test_final_embedding_revalidation_cannot_leave_provider_handler_drift(
         self,

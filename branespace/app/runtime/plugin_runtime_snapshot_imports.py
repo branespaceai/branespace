@@ -41,10 +41,23 @@ class RuntimeArtifactModuleRecord:
 class RuntimeArtifactImportProvenance:
     code_objects: tuple[CodeType, ...] = field(repr=False)
     module_names: tuple[str, ...] = ()
+    code_artifact_paths: tuple[tuple[CodeType, str], ...] = field(
+        default=(),
+        repr=False,
+    )
 
     def contains_callable(self, value: Any) -> bool:
         code = runtime_callable_code(value)
         return code is not None and any(code is candidate for candidate in self.code_objects)
+
+    def artifact_path_for_callable(self, value: Any) -> str | None:
+        code = runtime_callable_code(value)
+        if code is None:
+            return None
+        for candidate, artifact_path in self.code_artifact_paths:
+            if code is candidate:
+                return artifact_path
+        return None
 
 
 class RuntimeArtifactModuleLoader(importlib.abc.Loader):
@@ -53,7 +66,7 @@ class RuntimeArtifactModuleLoader(importlib.abc.Loader):
         *,
         record: RuntimeArtifactModuleRecord,
         root_path: Path,
-        code_recorder: Callable[[CodeType], None],
+        code_recorder: Callable[[CodeType, str], None],
     ) -> None:
         self._record = record
         self._origin = str(root_path / record.relative_path)
@@ -70,7 +83,7 @@ class RuntimeArtifactModuleLoader(importlib.abc.Loader):
             "exec",
             dont_inherit=True,
         )
-        self._code_recorder(code)
+        self._code_recorder(code, self._record.relative_path)
         exec(code, module.__dict__)
 
     def get_filename(self, fullname: str) -> str:
@@ -87,6 +100,7 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
         self._root_path = snapshot.root_path
         self._records = runtime_artifact_module_records(snapshot)
         self._code_objects: list[CodeType] = []
+        self._code_artifact_paths: list[tuple[CodeType, str]] = []
         self._module_names: list[str] = []
 
     def find_spec(
@@ -122,12 +136,14 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
         return RuntimeArtifactImportProvenance(
             code_objects=tuple(self._code_objects),
             module_names=tuple(self._module_names),
+            code_artifact_paths=tuple(self._code_artifact_paths),
         )
 
-    def _record_compiled_code(self, code: CodeType) -> None:
+    def _record_compiled_code(self, code: CodeType, artifact_path: str) -> None:
         for candidate in nested_code_objects(code):
             if not any(candidate is existing for existing in self._code_objects):
                 self._code_objects.append(candidate)
+                self._code_artifact_paths.append((candidate, artifact_path))
 
 
 def runtime_artifact_module_records(

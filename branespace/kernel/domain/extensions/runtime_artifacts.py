@@ -13,6 +13,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 RUNTIME_ARTIFACT_REVISION_PROTOCOL = "branespace.plugin_runtime_artifact_revision.v1"
+PROVIDER_RUNTIME_ARTIFACT_DIGEST_PROTOCOL = "branespace.provider_runtime_artifact_digest.v1"
 
 MAX_RUNTIME_ARTIFACT_PATHS = 4_096
 MAX_RUNTIME_ARTIFACT_PATH_DEPTH = 16
@@ -206,21 +207,59 @@ def derive_runtime_artifact_revision(
     return "sha256:" + hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
 
 
+def derive_provider_runtime_artifact_digest(
+    *,
+    plugin_id: str,
+    provider_id: str,
+    capability_name: str,
+    artifacts: Sequence[RuntimeArtifactFile],
+) -> str:
+    """Derive one provider/capability implementation identity from verified files."""
+
+    normalized_plugin_id = validate_runtime_artifact_plugin_id(plugin_id)
+    normalized_provider_id = _validate_runtime_artifact_identifier(
+        "provider_id",
+        provider_id,
+    )
+    normalized_capability_name = _validate_runtime_artifact_identifier(
+        "capability_name",
+        capability_name,
+    )
+    normalized_artifacts = normalize_runtime_artifact_files(artifacts)
+    if not normalized_artifacts:
+        raise RuntimeArtifactValidationError(
+            "at least one artifact is required to derive a provider runtime artifact digest."
+        )
+    envelope = {
+        "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
+        "digest_protocol": PROVIDER_RUNTIME_ARTIFACT_DIGEST_PROTOCOL,
+        "plugin_id": normalized_plugin_id,
+        "provider_id": normalized_provider_id,
+        "capability_name": normalized_capability_name,
+        "artifacts": [artifact.canonical_value() for artifact in normalized_artifacts],
+    }
+    return "sha256:" + hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
+
+
 def validate_runtime_artifact_plugin_id(value: Any) -> str:
+    return _validate_runtime_artifact_identifier("plugin_id", value)
+
+
+def _validate_runtime_artifact_identifier(field_name: str, value: Any) -> str:
     if not isinstance(value, str):
-        raise RuntimeArtifactValidationError("plugin_id must be a string.")
-    plugin_id = value if type(value) is str else str.__str__(value)
-    if type(plugin_id) is not str or not plugin_id:
-        raise RuntimeArtifactValidationError("plugin_id must not be empty.")
-    for character in str.__iter__(plugin_id):
+        raise RuntimeArtifactValidationError(f"{field_name} must be a string.")
+    identifier = value if type(value) is str else str.__str__(value)
+    if type(identifier) is not str or not identifier:
+        raise RuntimeArtifactValidationError(f"{field_name} must not be empty.")
+    for character in str.__iter__(identifier):
         code_point = ord(character)
         if 0xD800 <= code_point <= 0xDFFF:
             raise RuntimeArtifactValidationError(
-                "plugin_id must contain only Unicode scalar values."
+                f"{field_name} must contain only Unicode scalar values."
             )
-    if _PLUGIN_ID_PATTERN.fullmatch(plugin_id) is None:
-        raise RuntimeArtifactValidationError("plugin_id must be a lowercase dotted identifier.")
-    return plugin_id
+    if _PLUGIN_ID_PATTERN.fullmatch(identifier) is None:
+        raise RuntimeArtifactValidationError(f"{field_name} must be a lowercase dotted identifier.")
+    return identifier
 
 
 def validate_runtime_artifact_digest(

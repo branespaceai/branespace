@@ -76,6 +76,9 @@ from .dtos import (
     ProviderHandlerReference,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
+from .model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
 from .provider_registration_views import (
     construction_operator_publication_validation_error,
 )
@@ -130,6 +133,9 @@ class RuntimeContribution:
     ] = ()
     computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
     agent_run_sequential_worker_facets: tuple[AgentRunSequentialWorkerRuntimeFacet, ...] = ()
+    model_embedding_runtime_artifact_facets: tuple[
+        ModelEmbeddingProviderRuntimeArtifactFacet, ...
+    ] = ()
 
 
 def publish_runtime_contributions(
@@ -152,12 +158,17 @@ def publish_runtime_contributions(
     tuple[MemoryActiveGenerationPinResolverReference, ...],
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
+    tuple[ModelEmbeddingProviderRuntimeArtifactFacet, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
         active_plugins=active_plugins,
     )
     for plugin_id, detail in provider_handler_validation_failures_for(contributions).items():
+        provider_validation_failures.setdefault(plugin_id, detail)
+    for plugin_id, detail in model_embedding_runtime_artifact_facet_validation_failures_for(
+        contributions
+    ).items():
         provider_validation_failures.setdefault(plugin_id, detail)
     for plugin_id, detail in computer_runtime_facet_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
@@ -299,6 +310,16 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for facet in contribution.computer_provider_runtime_facets
     )
+    model_embedding_runtime_artifact_facets = tuple(
+        sorted(
+            (
+                facet
+                for contribution in eligible_contributions
+                for facet in contribution.model_embedding_runtime_artifact_facets
+            ),
+            key=lambda facet: (facet.provider_id, facet.capability_name),
+        )
+    )
     if not provider_validation_failures:
         return (
             plugin_results,
@@ -315,6 +336,7 @@ def publish_runtime_contributions(
             memory_active_generation_pin_resolvers,
             agent_run_memory_aware_requirements,
             computer_provider_runtime_facets,
+            model_embedding_runtime_artifact_facets,
         )
 
     return (
@@ -337,6 +359,7 @@ def publish_runtime_contributions(
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
+        model_embedding_runtime_artifact_facets,
     )
 
 
@@ -414,6 +437,103 @@ def provider_handler_validation_failures_for(
                 )
 
     return failures
+
+
+def model_embedding_runtime_artifact_facet_validation_failures_for(
+    contributions: Iterable[RuntimeContribution],
+) -> dict[str, str]:
+    failures: dict[str, str] = {}
+    for contribution in contributions:
+        plugin_id = contribution.plugin_result.plugin_id
+        embedding_providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+        for provider in contribution.provider_descriptors:
+            if (
+                provider.provider_plugin_id == plugin_id
+                and provider.capability_name == MODEL_EMBED_CAPABILITY_NAME
+            ):
+                embedding_providers_by_id.setdefault(provider.provider_id, []).append(provider)
+
+        facets_by_provider_id: dict[str, list[ModelEmbeddingProviderRuntimeArtifactFacet]] = {}
+        for facet in contribution.model_embedding_runtime_artifact_facets:
+            if type(facet) is not ModelEmbeddingProviderRuntimeArtifactFacet:
+                failures.setdefault(
+                    plugin_id,
+                    "model embedding provider runtime artifact facet is malformed",
+                )
+                continue
+            facets_by_provider_id.setdefault(facet.provider_id, []).append(facet)
+            matching_providers = embedding_providers_by_id.get(facet.provider_id, ())
+            if len(matching_providers) != 1 or not _provider_descriptors_match(
+                facet.provider,
+                matching_providers[0],
+            ):
+                failures.setdefault(
+                    plugin_id,
+                    "model embedding runtime artifact facet has no exact provider descriptor",
+                )
+                continue
+            if facet.provider_plugin_id != plugin_id:
+                failures.setdefault(
+                    plugin_id,
+                    "model embedding runtime artifact facet plugin id does not match loaded plugin",
+                )
+                continue
+            matching_sidecars = tuple(
+                sidecar
+                for sidecar in contribution.provider_contract_sidecars
+                if type(sidecar) is ProviderContractSidecarResult
+                and sidecar.provider_id == facet.provider_id
+                and sidecar.provider_plugin_id == facet.provider_plugin_id
+                and sidecar.capability_name == facet.capability_name
+            )
+            if len(matching_sidecars) != 1:
+                failures.setdefault(
+                    plugin_id,
+                    "model embedding runtime artifact facet has no exact contract sidecar",
+                )
+                continue
+            sidecar = matching_sidecars[0]
+            if (
+                facet.activated_manifest_digest != sidecar.activated_manifest_digest
+                or facet.runtime_artifact_revision != sidecar.runtime_artifact_revision
+            ):
+                failures.setdefault(
+                    plugin_id,
+                    "model embedding runtime artifact facet does not match the active runtime",
+                )
+
+        for provider_id, providers in embedding_providers_by_id.items():
+            if len(providers) != 1 or len(facets_by_provider_id.get(provider_id, ())) != 1:
+                failures.setdefault(
+                    plugin_id,
+                    "model.embed provider must publish exactly one runtime artifact facet: "
+                    f"{provider_id}.",
+                )
+        for provider_id, facets in facets_by_provider_id.items():
+            if provider_id not in embedding_providers_by_id or len(facets) != 1:
+                failures.setdefault(
+                    plugin_id,
+                    "model embedding runtime artifact facet must match one unique provider: "
+                    f"{provider_id}.",
+                )
+    return failures
+
+
+def _provider_descriptors_match(
+    left: ActiveCapabilityProviderDescriptor,
+    right: ActiveCapabilityProviderDescriptor,
+) -> bool:
+    if (
+        type(left) is not ActiveCapabilityProviderDescriptor
+        or type(right) is not ActiveCapabilityProviderDescriptor
+    ):
+        return False
+    return (
+        left.provider_id == right.provider_id
+        and left.provider_plugin_id == right.provider_plugin_id
+        and left.capability_name == right.capability_name
+        and left.risk_class is right.risk_class
+    )
 
 
 def computer_runtime_facet_validation_failures_for(

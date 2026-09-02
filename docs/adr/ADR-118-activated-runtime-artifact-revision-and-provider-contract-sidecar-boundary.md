@@ -19,6 +19,17 @@ loader to construct a fully validated candidate for the closed, monotonic
 onboarding runtime expansion. This does not admit general dynamic reload or
 artifact replacement.
 
+In-place amendment on 2026-09-02: the old derivation rule reused one plugin's
+whole `runtime_artifact_revision` as every embedding provider's
+`model.embed.vector_space.v1.provider_artifact_digest`. The new rule preserves
+that whole revision as the exact activation and execution identity, and admits
+one optional manifest-declared provider/capability artifact subset from which
+the host derives a separate domain-separated provider artifact digest. The
+reason is to keep unrelated bytes in the same plugin release from changing a
+mathematical vector-space identity. The paired ADR-121 amendment governs use
+of that digest and exact legacy-vector compatibility; neither amendment treats
+the declaration as semantic, transitive-dependency, or remote-service proof.
+
 ## Context
 
 ADR-117 source packages and compatibility references identify plugin-release
@@ -38,12 +49,20 @@ or sandboxing.
 
 ## Decision
 
-branespace accepts two separate runtime facts:
+branespace accepts two foundational runtime facts:
 
 1. a host-derived **activated runtime artifact revision** for one bounded,
    manifest-declared artifact set; and
 2. an atomically published **provider contract sidecar** for one exact runtime
    provider and one exact ADR-117 package.
+
+For an exact operation contract that needs provider-implementation identity,
+Core may additionally derive a host-owned **provider runtime artifact facet**
+from an optional provider/capability subset of the already verified whole
+artifact set. This is a narrower identity over staged bytes, not a second
+executable stage, activation identity, routing descriptor, or provider claim
+accepted without host verification. This amendment admits that facet only for
+`model.embed`.
 
 `ActiveCapabilityProviderDescriptor` remains exactly:
 
@@ -54,7 +73,8 @@ capability_name
 risk_class
 ```
 
-Artifact and package identity live in sidecars rather than expanding this
+Whole runtime and package identity live in sidecars, while a scoped provider
+artifact identity lives in the host-derived facet. Neither expands this
 routing descriptor.
 
 ## Manifest Artifact Set
@@ -73,6 +93,34 @@ routing descriptor.
 The list represents an unordered set and is stored in sorted order. Omission
 or an explicit empty list preserves the prior parsed and activation-digest
 shape. A non-empty declaration participates in the activation manifest digest.
+
+For `model.embed`, `plugin.json` may additionally declare:
+
+```json
+{
+  "provider_runtime_artifacts": [
+    {
+      "provider_id": "ai.branespace.example.embedding",
+      "capability_name": "model.embed",
+      "artifact_paths": [
+        "provider_runtime/runtime.py"
+      ]
+    }
+  ]
+}
+```
+
+Each closed entry names one exact provider/capability identity and one
+non-empty, unordered subset of `runtime_artifacts`. Omission or an explicit
+empty list preserves the prior parsed and activation-digest shape. Non-empty
+entries participate in the activation manifest digest, are unique by
+`(provider_id, capability_name)`, and are stored in that identity order with
+their paths sorted. If the list is non-empty, it must cover every
+`model.embed` provider registered by that plugin exactly once; partial mixing
+of scoped and fallback identities inside one plugin is rejected. A dangling
+provider, unsupported capability, missing provided-capability declaration,
+duplicate identity, empty path set, or path outside the whole artifact set
+fails closed.
 
 Artifact names are bounded relative POSIX paths. Core rejects absolute paths,
 empty or dot segments, `..`, backslashes, duplicate paths, non-scalar Unicode,
@@ -99,6 +147,18 @@ release identity. A different revision for the same plugin name, version, and
 manifest path is drift and remains blocked across retries; explicit release
 replacement is required.
 
+Every new activation success also records the normalized
+`provider_runtime_artifacts` list, including an explicit empty list when the
+whole-runtime fallback applies. Field presence is a per-plugin compatibility
+marker. For ADR-121 only, field absence proves a legacy-shaped activation only
+when that event's sequence is strictly earlier than the selected plugin's first
+activation-success event whose top-level payload contains
+`provider_runtime_artifacts`, regardless of the field's value. Absence at or
+after that marker, duplicate top-level keys, or malformed selected-plugin
+compatibility provenance makes the legacy proof unavailable. This content-free
+evidence does not make the declaration an authority or semantic-conformance
+claim.
+
 ## Revision-Pinned Runtime Loading
 
 Runtime loading resolves the activated revision to the private stage, verifies
@@ -119,6 +179,13 @@ path. Core verifies the stage again after entrypoint registration and before
 publishing the runtime contribution. Missing, modified, path-mismatched, or
 malformed stage data fails closed.
 
+For a declared provider subset, Core also requires the exact registered
+`model.embed` handler and exact selected provider-options resolver to have
+snapshot-loader code origins in that subset. It derives the provider artifact
+digest only from the verified metadata of those declared staged files and the
+exact plugin, provider, and capability identities. The whole stage remains the
+only executable source and is still verified in full.
+
 The artifact revision identifies the staged plugin bytes. It is not a sandbox,
 signature, publisher attestation, or proof that code avoids environment
 packages, absolute files, generated code, native dependencies, network access,
@@ -126,6 +193,13 @@ or external services. Read-only modes and verification prevent accidental or
 Core-controlled drift from being accepted; they do not contain another process
 acting as the same local OS user. Later deletion or tampering makes loading
 fail closed.
+
+Likewise, a provider subset establishes only a stable identity for the exact
+declared files and direct callable origins. It does not prove that the subset
+is a complete transitive dependency closure, that the code is semantically
+correct, or that remote weights, APIs, or service behavior are immutable. The
+provider remains responsible for exposing the strongest honest remote model
+revision separately under its operation contract.
 
 ## Provider Contract Sidecar
 
@@ -158,6 +232,9 @@ contract id
 contract digest
 ```
 
+The sidecar continues to carry the whole `runtime_artifact_revision`.
+Provider-scoped artifact identity does not change its exact eight-field shape.
+
 The declaration must match exactly one compatibility reference on the same
 provided capability in the activated manifest, and that reference must resolve
 to the exact available ADR-117 package without source-catalog failure. No
@@ -179,9 +256,10 @@ Core never infers a sidecar from source references alone.
 
 Provider descriptors, handlers, authority descriptors, downstream
 requirements, lifecycle hooks, agent requirements, and provider contract
-sidecars stage in one plugin `RuntimeContribution`. If any artifact or sidecar
-check fails, none of that plugin's contribution is published. Unrelated valid
-plugins remain eligible.
+sidecars and provider runtime artifact facets stage in one plugin
+`RuntimeContribution`. If any artifact, facet, or sidecar check fails, none of
+that plugin's contribution is published. Unrelated valid plugins remain
+eligible.
 
 The active registry is sealed before the process-local generation is exposed.
 Admission fails globally only for source, lifecycle, or activation uncertainty,
@@ -209,6 +287,12 @@ A provider without a runtime declaration has no sidecar. In this compatibility
 phase, absence alone does not disable legacy providers that are not selected by
 an exact-contract consumer.
 
+For provider artifact identity, omission or emptiness of the plugin's entire
+`provider_runtime_artifacts` family deliberately makes all of its embedding
+providers fall back to the whole `runtime_artifact_revision`. It does not
+derive a differently hashed whole-set surrogate, so existing manifests and
+exact historical values retain their meaning.
+
 This ADR does not enforce contract intersection during generic routing,
 `model.infer`, `agent.run`, or future role binding. A later accepted operation
 boundary must require, in that operation's scope:
@@ -231,7 +315,8 @@ ADR-118 does not add signatures, publisher or marketplace trust, semantic
 conformance proof, contract negotiation, ranges, aliases, provider precedence,
 sidecar-based routing or binding enforcement, dynamic reload, generic runtime
 capability invocation, memory or computer-resource implementations, new
-durable sidecar tables, or hostile-local-user containment.
+durable sidecar tables, transitive dependency analysis, remote-service
+attestation, or hostile-local-user containment.
 
 ## Consequences
 
@@ -240,4 +325,13 @@ contract association without making source claims executable authority or
 expanding the routing descriptor. Atomic contribution publication contains
 invalid plugin state. The remaining deliberate gap is enforcement: trust,
 compatibility, binding, policy, and authority still must be intersected by a
-future concrete consumer in its own operation scope.
+concrete consumer in its own operation scope. ADR-121 performs that
+intersection only for `model.embed`; it does not turn these identities into a
+generic binding rule.
+
+An embedding provider may now retain one vector-space artifact identity across
+a release that changes only unrelated staged bytes, while the whole activated
+runtime remains exact and drift-sensitive. The cost is a narrow release-owner
+declaration whose completeness the host cannot prove beyond direct callable
+origins; undeclared providers remain conservatively coupled to the whole
+runtime artifact.

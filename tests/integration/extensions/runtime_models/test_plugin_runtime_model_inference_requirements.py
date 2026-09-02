@@ -192,6 +192,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             memory_active_generation_pin_resolvers,
             agent_run_memory_aware_requirements,
             computer_provider_runtime_facets,
+            model_embedding_runtime_artifact_facets,
         ) = loaded
 
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
@@ -204,6 +205,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(memory_active_generation_pin_resolvers, ())
         self.assertEqual(agent_run_memory_aware_requirements, ())
         self.assertEqual(computer_provider_runtime_facets, ())
+        self.assertEqual(model_embedding_runtime_artifact_facets, ())
 
         contribution = contribution_publication.RuntimeContribution(
             plugin_result=plugin_result,

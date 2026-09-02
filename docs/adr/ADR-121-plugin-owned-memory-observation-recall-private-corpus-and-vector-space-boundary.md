@@ -50,6 +50,18 @@ inspection and logical-forget contracts. Forget creates a content-free private
 tombstone and removes one exact revision from active recall and revectorization;
 it is not physical deletion, portable Memory, editing, or forensic erasure.
 
+In-place amendment on 2026-09-02: the old binding rule always populated
+`model.embed.vector_space.v1.provider_artifact_digest` with the embedding
+plugin's whole `runtime_artifact_revision`, so an unrelated provider tool file
+could make an unchanged active Memory generation unavailable. The corrected
+rule uses ADR-118's host-derived provider/capability-scoped artifact digest
+where declared and retains the whole revision only as the legacy fallback.
+Exact historical v1 vectors may be admitted without relabeling only through
+the bounded host-verified legacy-equivalence rule below. A real scoped-artifact
+change still fails closed and requires a new shadow generation through
+revectorization. This changes neither the v1 vector payload nor its digest
+algorithm.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
@@ -316,6 +328,13 @@ bounded model selector in that path. The secret-capable
 `ProviderInvocationContext` remains a distinct post-authority invocation
 context and is never exposed to model target or options queries.
 
+For `model.embed`, the provider artifact supplied to the resolver and sealed
+into its returned vector space is ADR-118's scoped provider artifact digest
+when the exact provider/capability declaration exists. Without one, it is the
+whole runtime artifact revision. The operation binding separately seals the
+currently activated whole runtime revision in both cases; scoped identity
+never weakens full-stage loading or currentness checks.
+
 The bounded autonomous revectorization path invokes
 `model.provider_options.v1` only for its exact desired embedding target during
 start admission and each newly acquired or restart-reacquired runner context.
@@ -342,6 +361,59 @@ Every vector-backed corpus generation has one identity covering the exact
 provider, provider artifact, model, strongest honestly exposed revision or
 digest, dimensions, preprocessing, encoding, normalization, and distance
 semantics.
+
+The `provider_artifact_digest` leaf identifies the declared local
+provider/capability implementation bytes, not every unrelated executable byte
+shipped in the same plugin release. A matching ADR-118 declaration uses its
+host-derived scoped digest; omission uses the whole runtime revision. The
+declaration and digest do not prove transitive dependency closure, behavioral
+equivalence, or immutable remote weights or service behavior. Those limits do
+not permit Core to omit any other vector-space leaf or relax provider-managed
+revision honesty.
+
+Core may bind one active generation carrying a historical v1 whole-runtime
+artifact leaf to the current runtime only when all of these facts hold:
+
+1. a successful activation event for the same provider plugin and historical
+   runtime revision proves whole-runtime fallback: its manifest digest differs
+   from the current scoped activation and either (a) it carries an exact empty
+   `provider_runtime_artifacts` list, or (b) the field is absent and its
+   sequence is strictly earlier than the selected plugin's first
+   activation-success event carrying that top-level key, regardless of the
+   marker value. A non-empty list is scoped evidence, not fallback evidence.
+   Field absence at or after the marker, duplicate top-level keys, or malformed
+   selected-plugin compatibility provenance makes the entire proof unavailable;
+2. the stored vector-space digest reconstructs exactly with the historical
+   successful whole runtime revision as `provider_artifact_digest` and every
+   other vector-space leaf exactly equal to the current resolved target;
+3. both that historical stage and the current stage verify under ADR-118 for
+   the same provider plugin;
+4. applying the current provider/capability declaration to both verified
+   stages yields the same scoped provider artifact digest; and
+5. the current handler, resolver, contract, authority, manifest, and whole
+   runtime remain independently current for the operation.
+
+This is an exact compatibility proof, not a vector identity migration. The
+operation continues to carry and return the historical vector-space payload
+and digest while executing the independently sealed current whole runtime.
+Core never rewrites the Memory-private generation, substitutes the scoped
+digest into its stored vector, or treats a missing stage or approximate match
+as equality. If any proof input is absent, ambiguous, drifted, or unequal,
+admission fails before Memory text or an embedding request is disclosed.
+
+The application binding service owns this compatibility path. It supports only
+`model.embed.vector_space.v1` generations whose artifact leaf is an exact
+successful historical fallback whole runtime revision for the same provider
+plugin. Lookup is bounded by distinct canonical fallback revisions, not
+activation-row count, so repeated valid success rows cannot crowd out a retained
+candidate. Missing or null runtime revisions are otherwise non-candidates. Any
+selected-plugin row with duplicate top-level keys, any malformed non-null
+`runtime_artifact_revision`, any canonical-revision row with malformed or
+contradictory manifest/marker provenance, or any field absence at or after the
+first marker denies the whole proof rather than being skipped. It remains
+necessary while such generations may be active and may be removed only after no
+retained generation can reference that legacy shape or a separately accepted
+migration preserves those identities.
 
 Recall pins one exact active generation/fingerprint before query embedding and
 uses only it through return; reveal authority is revalidated before private text
@@ -431,6 +503,11 @@ provider calls.
 
 An already-active target is a zero-call no-op; only one build may exist per
 corpus, and settings-revision drift before promotion conflicts.
+
+A changed scoped provider artifact is vector-space drift even when the plugin's
+provider id and model selector are unchanged. It cannot use legacy equivalence;
+the existing generation stays active until ordinary shadow-generation
+revectorization proves and promotes the new exact space.
 
 Changing a setting, selecting a catalog entry, or holding an ordinary embedding
 grant is not authority to disclose an existing corpus. External
@@ -583,6 +660,21 @@ The first-party provider IDs are `ai.branespace.provider.openai.embedding` and
 
 ## Alternatives Considered
 
+- **Create `model.embed.vector_space.v2` solely to narrow the artifact leaf.**
+  Rejected for this correction because v1 already names a provider artifact,
+  not a whole-plugin release, and the scoped digest preserves that meaning and
+  its closed payload. A v2 contract would not by itself recover an exact active
+  v1 generation and would multiply binding, authority, event, provider, and
+  Memory identities. A future change to vector-space fields or meaning still
+  requires ordinary additive versioning.
+- **Rewrite or relabel active generation digests.** Rejected because it would
+  replace exact historical identity without re-embedding. Compatibility is
+  derived at operation time from verified stages and retains the original
+  vector payload unchanged.
+- **Keep the whole plugin runtime coupled to every embedding space.** Rejected
+  because unrelated same-plugin capability changes are not mathematical-space
+  changes; omission remains available as the conservative fallback when a
+  release owner cannot honestly declare a narrower set.
 - **ADR-120's Core-canonical topology.** Rejected because the pressure is
   private observe/recall and agent context, not mandatory publication. Private
   truth sacrifices automatic portability and shared graph visibility.
@@ -613,6 +705,12 @@ portability to the selected plugin. Revectorization costs storage, compute,
 possible cloud egress, recovery logic, and potentially repeated provider calls.
 The first observation path is explicit post-terminal coordination rather than a
 generic durable reaction system.
+
+The scoped provider artifact corrects incidental coupling between vector-space
+availability and unrelated same-plugin features without weakening exact
+runtime loading. Legacy compatibility costs bounded reads and verification of
+historical content-addressed stages; unavailable stages fail closed and no
+manual database rewrite is an accepted recovery path.
 
 ADR-149 adds bounded inspection and exact logical forgetting. This still adds
 no editing/consolidation, public Memory branes, export/import, backup, physical

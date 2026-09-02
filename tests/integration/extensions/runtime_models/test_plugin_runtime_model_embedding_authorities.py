@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import fields
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -18,6 +19,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 )
 from branespace.app.services.plugin_runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
+    ModelEmbeddingProviderRuntimeArtifactFacet,
     ModelProviderOptionsResolverReference,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
@@ -28,9 +30,16 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.plugin_runtime import commands as plugin_runtime_commands
+from branespace.app.services.plugin_runtime import (
+    contribution_materialization as plugin_runtime_materialization,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.extensions.runtime_artifacts import (
+    RuntimeArtifactFile,
+    derive_provider_runtime_artifact_digest,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
@@ -463,9 +472,11 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(len(runtime.model_embedding_authorities), 1)
             self.assertEqual(len(runtime.model_provider_option_resolvers), 1)
             self.assertEqual(len(runtime.provider_contract_sidecars), 1)
+            self.assertEqual(len(runtime.model_embedding_runtime_artifact_facets), 1)
             authority = runtime.model_embedding_authorities[0]
             resolver = runtime.model_provider_option_resolvers[0]
             sidecar = runtime.provider_contract_sidecars[0]
+            artifact_facet = runtime.model_embedding_runtime_artifact_facets[0]
             identity = next(
                 item for item in runtime.activated_manifest_digests if item.plugin_id == PLUGIN_ID
             )
@@ -479,6 +490,20 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(sidecar.contract_digest, MODEL_EMBED_CONTRACT_DIGEST)
             self.assertIsNotNone(identity.runtime_artifact_revision)
             self.assertEqual(sidecar.runtime_artifact_revision, identity.runtime_artifact_revision)
+            self.assertIs(type(artifact_facet), ModelEmbeddingProviderRuntimeArtifactFacet)
+            self.assertEqual(artifact_facet.provider_id, PROVIDER_ID)
+            self.assertEqual(artifact_facet.capability_name, MODEL_EMBED_CAPABILITY_NAME)
+            self.assertEqual(
+                artifact_facet.runtime_artifact_revision,
+                identity.runtime_artifact_revision,
+            )
+            self.assertEqual(
+                artifact_facet.provider_artifact_digest,
+                identity.runtime_artifact_revision,
+            )
+            self.assertEqual(artifact_facet.artifact_paths, ("embedding_runtime.py",))
+            with self.assertRaises(FrozenInstanceError):
+                artifact_facet.provider_artifact_digest = "sha256:" + "0" * 64  # type: ignore[misc]
             handlers = tuple(
                 handler
                 for handler in runtime.provider_handlers
@@ -489,6 +514,100 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             providers = runtime.active_capabilities.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
             self.assertEqual(len(providers), 1)
             self.assertIs(providers[0].risk_class, RiskClass.HIGH)
+
+    def test_scoped_artifact_digest_ignores_unrelated_runtime_artifact_changes(self) -> None:
+        runtime_source = embedding_runtime_source(resolver_raises=True)
+        observed: list[tuple[str, str]] = []
+        for unrelated_source in ("VALUE = 1\n", "VALUE = 2\n"):
+            with activated_embedding_runtime(
+                runtime_source=runtime_source,
+                additional_runtime_sources={"unrelated.py": unrelated_source},
+                provider_runtime_artifact_paths=("embedding_runtime.py",),
+            ) as runtime:
+                self.assertEqual(
+                    embedding_plugin_result(runtime).state, PluginRuntimeLoadState.LOADED
+                )
+                facet = runtime.model_embedding_runtime_artifact_facets[0]
+                sidecar = runtime.provider_contract_sidecars[0]
+                expected = derive_provider_runtime_artifact_digest(
+                    plugin_id=PLUGIN_ID,
+                    provider_id=PROVIDER_ID,
+                    capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                    artifacts=(runtime_artifact_file("embedding_runtime.py", runtime_source),),
+                )
+                self.assertEqual(facet.provider_artifact_digest, expected)
+                self.assertEqual(facet.artifact_paths, ("embedding_runtime.py",))
+                self.assertEqual(facet.runtime_artifact_revision, sidecar.runtime_artifact_revision)
+                self.assertNotEqual(
+                    facet.provider_artifact_digest,
+                    facet.runtime_artifact_revision,
+                )
+                observed.append((facet.provider_artifact_digest, facet.runtime_artifact_revision))
+
+        self.assertEqual(observed[0][0], observed[1][0])
+        self.assertNotEqual(observed[0][1], observed[1][1])
+
+    def test_loading_rejects_direct_callable_outside_declared_subset(self) -> None:
+        handler_source = (
+            "def handle(request, context):\n"
+            "    raise AssertionError('embedding provider must not run during loading')\n"
+        )
+        resolver_source = (
+            "def resolve_options(query, context):\n"
+            "    raise AssertionError('options resolver must not run during loading')\n"
+        )
+        runtime_source = embedding_runtime_source(
+            artifact_handler_module="handler_impl",
+            artifact_resolver_module="resolver_impl",
+        )
+        cases = (
+            (("embedding_runtime.py", "resolver_impl.py"), "handler"),
+            (("embedding_runtime.py", "handler_impl.py"), "options resolver"),
+        )
+        for subset, expected_detail in cases:
+            with (
+                self.subTest(subset=subset),
+                activated_embedding_runtime(
+                    runtime_source=runtime_source,
+                    additional_runtime_sources={
+                        "handler_impl.py": handler_source,
+                        "resolver_impl.py": resolver_source,
+                    },
+                    provider_runtime_artifact_paths=subset,
+                ) as runtime,
+            ):
+                assert_embedding_contribution_rejected(self, runtime)
+                self.assertEqual(runtime.model_embedding_runtime_artifact_facets, ())
+                self.assertIn(expected_detail, embedding_plugin_result(runtime).detail)
+
+    def test_loading_rejects_scoped_declarations_without_exact_provider_coverage(
+        self,
+    ) -> None:
+        with activated_embedding_runtime(
+            runtime_source=embedding_runtime_source(resolver_raises=True),
+            provider_runtime_artifact_paths=("embedding_runtime.py",),
+            declared_provider_id="ai.branespace.fixture.embedding_provider.other",
+        ) as runtime:
+            assert_embedding_contribution_rejected(self, runtime)
+            self.assertEqual(runtime.model_embedding_runtime_artifact_facets, ())
+            self.assertIn("exactly cover", embedding_plugin_result(runtime).detail)
+
+    def test_publication_rejects_embedding_provider_when_facet_is_missing(self) -> None:
+        with (
+            patch.object(
+                plugin_runtime_materialization,
+                "materialize_model_embedding_provider_runtime_artifact_facets",
+                return_value=(),
+            ),
+            activated_embedding_runtime(
+                runtime_source=embedding_runtime_source(resolver_raises=True)
+            ) as runtime,
+        ):
+            assert_embedding_contribution_rejected(self, runtime)
+            self.assertEqual(runtime.model_embedding_runtime_artifact_facets, ())
+            self.assertIn(
+                "exactly one runtime artifact facet", embedding_plugin_result(runtime).detail
+            )
 
     def test_loading_rejects_provider_without_authority(self) -> None:
         with activated_embedding_runtime(
@@ -589,13 +708,18 @@ def embedding_runtime_source(
     provider_class: str = "local_runtime",
     data_egress_class: str = "local_process",
     connection_type_id: str | None = CONNECTION_TYPE_ID,
+    artifact_handler_module: str | None = None,
+    artifact_resolver_module: str | None = None,
 ) -> str:
     handler_parameters = "request, context" if context_aware_handler else "request"
-    lines = [
-        f"def handle({handler_parameters}):",
-        "    raise AssertionError('embedding provider must not run during loading')",
-        "",
-    ]
+    if artifact_handler_module is None:
+        lines = [
+            f"def handle({handler_parameters}):",
+            "    raise AssertionError('embedding provider must not run during loading')",
+            "",
+        ]
+    else:
+        lines = [f"from {artifact_handler_module} import handle", ""]
     if external_resolver:
         lines.extend(
             [
@@ -608,6 +732,8 @@ def embedding_runtime_source(
                 "",
             ]
         )
+    elif artifact_resolver_module is not None:
+        lines.extend([f"from {artifact_resolver_module} import resolve_options", ""])
     else:
         lines.extend(
             [
@@ -695,6 +821,9 @@ def activated_embedding_runtime(
     *,
     runtime_source: str,
     declare_runtime_artifacts: bool = True,
+    additional_runtime_sources: dict[str, str] | None = None,
+    provider_runtime_artifact_paths: tuple[str, ...] | None = None,
+    declared_provider_id: str = PROVIDER_ID,
 ) -> Iterator[PluginRuntimeLoadingResult]:
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
@@ -708,8 +837,15 @@ def activated_embedding_runtime(
             runtime_source,
             encoding="utf-8",
         )
+        for relative_path, source in (additional_runtime_sources or {}).items():
+            artifact_path = provider_dir / relative_path
+            artifact_path.parent.mkdir(parents=True, exist_ok=True)
+            artifact_path.write_text(source, encoding="utf-8")
         manifest = embedding_manifest(
             declare_runtime_artifacts=declare_runtime_artifacts,
+            additional_runtime_paths=tuple((additional_runtime_sources or {}).keys()),
+            provider_runtime_artifact_paths=provider_runtime_artifact_paths,
+            declared_provider_id=declared_provider_id,
         )
         (provider_dir / "plugin.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
@@ -745,7 +881,13 @@ def activated_embedding_runtime(
         )
 
 
-def embedding_manifest(*, declare_runtime_artifacts: bool) -> dict[str, Any]:
+def embedding_manifest(
+    *,
+    declare_runtime_artifacts: bool,
+    additional_runtime_paths: tuple[str, ...] = (),
+    provider_runtime_artifact_paths: tuple[str, ...] | None = None,
+    declared_provider_id: str = PROVIDER_ID,
+) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "id": PLUGIN_ID,
         "name": "Embedding fixture provider",
@@ -777,8 +919,26 @@ def embedding_manifest(*, declare_runtime_artifacts: bool) -> dict[str, Any]:
         "settings_schema": {},
     }
     if declare_runtime_artifacts:
-        manifest["runtime_artifacts"] = ["embedding_runtime.py"]
+        manifest["runtime_artifacts"] = ["embedding_runtime.py", *additional_runtime_paths]
+    if provider_runtime_artifact_paths is not None:
+        manifest["provider_runtime_artifacts"] = [
+            {
+                "provider_id": declared_provider_id,
+                "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+                "artifact_paths": list(provider_runtime_artifact_paths),
+            }
+        ]
     return manifest
+
+
+def runtime_artifact_file(path: str, source: str) -> RuntimeArtifactFile:
+    content = source.encode("utf-8")
+    return RuntimeArtifactFile(
+        path=path,
+        executable=False,
+        size_bytes=len(content),
+        content_digest="sha256:" + hashlib.sha256(content).hexdigest(),
+    )
 
 
 def forged_options_resolver(
@@ -813,6 +973,7 @@ def assert_embedding_contribution_rejected(
     test_case.assertEqual(runtime.model_embedding_authorities, ())
     test_case.assertEqual(runtime.model_provider_option_resolvers, ())
     test_case.assertEqual(runtime.provider_contract_sidecars, ())
+    test_case.assertEqual(runtime.model_embedding_runtime_artifact_facets, ())
 
 
 def embedding_plugin_result(runtime: PluginRuntimeLoadingResult):

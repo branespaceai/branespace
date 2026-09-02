@@ -88,6 +88,7 @@ from . import invocation_events as embedding_invocation_events
 from .bindings import (
     ModelEmbeddingBindingError,
     ModelEmbeddingOperationBindingContext,
+    _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
 from .invocation_events import ModelEmbeddingInvocationEventContext
@@ -402,6 +403,13 @@ def _inspect_current_embedding_child(
             provider_id=child.binding.provider_id,
             model_id=child.binding.model_id,
         )
+        if current_binding.vector_space_digest != child.binding.vector_space_digest:
+            current_binding = _resolve_compatible_model_embedding_operation_binding(
+                home=app_home,
+                runtime_snapshot=runtime,
+                binding=current_binding,
+                expected_vector_space_digest=child.binding.vector_space_digest,
+            )
         current_scope = _scope_from_binding(current_binding)
         ready_registry = handler_ready_active_capabilities(
             runtime,

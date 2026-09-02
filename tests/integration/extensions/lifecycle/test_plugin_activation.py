@@ -297,7 +297,14 @@ class PluginActivationTests(unittest.TestCase):
         self.assertEqual(events.events[0].event_type, PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE)
         self.assertEqual(
             set(events.events[0].payload),
-            {"plugin_id", "name", "version", "manifest_path", "manifest_digest"},
+            {
+                "plugin_id",
+                "name",
+                "version",
+                "manifest_path",
+                "manifest_digest",
+                "provider_runtime_artifacts",
+            },
         )
         statuses = activation_statuses_from_events(events.events)
         self.assertTrue(

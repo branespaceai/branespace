@@ -52,6 +52,9 @@ from .dtos import (
     validate_sha256_digest,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
+from .model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
 from .requirement_normalization import (
     AgentRunSequentialWorkerHandlerRegistration,
     AgentRunSequentialWorkerRuntimeFacet,
@@ -95,6 +98,9 @@ class PluginRuntimeLoadingResult:
     ] = ()
     computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
     agent_run_sequential_worker_facets: tuple[AgentRunSequentialWorkerRuntimeFacet, ...] = ()
+    model_embedding_runtime_artifact_facets: tuple[
+        ModelEmbeddingProviderRuntimeArtifactFacet, ...
+    ] = ()
 
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:

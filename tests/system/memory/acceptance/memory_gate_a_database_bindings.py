@@ -363,6 +363,7 @@ def _revalidate_activation(binding: SealedMemoryGateADatabaseBinding) -> None:
             "manifest_path": lifecycle.manifest_path,
             "name": lifecycle.name,
             "plugin_id": binding.provider.provider_plugin_id,
+            "provider_runtime_artifacts": [],
             "version": binding.plugin_version,
         }
     ):
