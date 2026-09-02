@@ -144,8 +144,13 @@ def query_sequential_run_composition_options(
     memory_scope_candidates: tuple[SequentialRunMemoryScopeCandidate, ...] = (),
     exact_model_provider_id: str | None = None,
     exact_model_id: str | None = None,
+    exact_model_only: bool = False,
 ) -> SequentialRunCompositionOptionsResult:
-    """Return one bounded, momentary safe projection for an explicit agent."""
+    """Return one bounded, momentary safe projection for an explicit agent.
+
+    ``exact_model_only`` keeps saved-profile availability checks scoped to their
+    bound model instead of enumerating unrelated provider catalogs.
+    """
 
     try:
         exact_agent_provider_id = _identifier(agent_provider_id)
@@ -174,6 +179,7 @@ def query_sequential_run_composition_options(
             runtime=runtime,
             agent_plugin_id=agent.provider_snapshot.provider_plugin_id,
             exact_model=exact_model,
+            exact_model_only=exact_model_only,
         )
         memory_options = _memory_options(
             app_home=app_home,
@@ -275,7 +281,10 @@ def _model_witnesses(
     runtime: PluginRuntimeLoadingResult,
     agent_plugin_id: str,
     exact_model: tuple[str, str] | None,
+    exact_model_only: bool,
 ) -> tuple[_ModelWitness, ...]:
+    if type(exact_model_only) is not bool or (exact_model_only and exact_model is None):
+        raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
     providers = runtime.active_capabilities.descriptors_for(MODEL_INFER_CAPABILITY_NAME)
     if (
         type(providers) is not tuple
@@ -295,25 +304,9 @@ def _model_witnesses(
         provider_ids.add(provider_id)
         if provider_plugin_id == agent_plugin_id:
             continue
-        result = list_model_provider_options_from_mounted_runtime(
-            home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            provider_id=provider_id,
-            max_options=(
-                MODEL_PROVIDER_OPTIONS_MAX_OPTIONS - 1
-                if exact_model is not None and provider_id == exact_model[0]
-                else MODEL_PROVIDER_OPTIONS_MAX_OPTIONS
-            ),
-        )
-        raw_options = _validated_model_options_result(
-            result,
-            app_home=app_home,
-            provider=provider,
-        )
-        if raw_options is None:
-            raw_options = ()
-        if exact_model is not None and provider_id == exact_model[0]:
+        if exact_model_only and provider_id != exact_model[0]:
+            continue
+        if exact_model_only:
             exact_option = resolve_model_provider_option(
                 home=app_home,
                 plugin_source_roots=source_roots,
@@ -321,8 +314,36 @@ def _model_witnesses(
                 provider_id=provider_id,
                 model_id=exact_model[1],
             )
-            if all(option.model_id != exact_model[1] for option in raw_options):
-                raw_options = (*raw_options, exact_option)
+            raw_options = (exact_option,)
+        else:
+            result = list_model_provider_options_from_mounted_runtime(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                provider_id=provider_id,
+                max_options=(
+                    MODEL_PROVIDER_OPTIONS_MAX_OPTIONS - 1
+                    if exact_model is not None and provider_id == exact_model[0]
+                    else MODEL_PROVIDER_OPTIONS_MAX_OPTIONS
+                ),
+            )
+            raw_options = _validated_model_options_result(
+                result,
+                app_home=app_home,
+                provider=provider,
+            )
+            if raw_options is None:
+                raw_options = ()
+            if exact_model is not None and provider_id == exact_model[0]:
+                exact_option = resolve_model_provider_option(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    runtime_snapshot=runtime,
+                    provider_id=provider_id,
+                    model_id=exact_model[1],
+                )
+                if all(option.model_id != exact_model[1] for option in raw_options):
+                    raw_options = (*raw_options, exact_option)
         try:
             source = _agent_model_source_evidence(
                 app_home=app_home,

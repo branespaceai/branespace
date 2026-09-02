@@ -82,6 +82,7 @@ def inspect_sequential_agent_run_composition_preset_availability(
         memory_scope_candidates=candidates,
         exact_model_provider_id=preset.model_provider_id,
         exact_model_id=preset.model_id,
+        exact_model_only=True,
     )
     if result.state is not SequentialRunCompositionOptionsState.READY:
         return SequentialAgentRunCompositionPresetAvailabilityResult(

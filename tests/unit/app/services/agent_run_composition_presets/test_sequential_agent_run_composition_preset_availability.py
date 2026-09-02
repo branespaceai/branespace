@@ -98,6 +98,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
             memory_scope_candidates=(),
             exact_model_provider_id=preset.model_provider_id,
             exact_model_id=preset.model_id,
+            exact_model_only=True,
         )
 
     def test_bound_tool_becomes_unavailable_after_credential_disappears(self) -> None:

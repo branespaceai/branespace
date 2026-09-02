@@ -108,6 +108,61 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             )
             self.assertEqual(resolve.call_count, 1)
 
+    def test_exact_only_model_query_does_not_enumerate_provider_catalogs(self) -> None:
+        exact_model_id = "account-visible-exact-model"
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+                memory_mode="bound",
+            ) as fixture,
+        ):
+            listed = _model_options_result(
+                fixture,
+                requested_provider_id=MODEL_INFER_PROVIDER_ID,
+            ).options[0]
+            candidate = SequentialRunMemoryScopeCandidate(
+                memory_recall_provider_id=_provider_id(1, "recall"),
+                memory_observe_provider_id=_provider_id(1, "observe"),
+                memory_scope_id=_MEMORY_SCOPE_ID,
+            )
+            with (
+                patch(
+                    "branespace.app.services.agent_runs.sequential.composition_options."
+                    "list_model_provider_options_from_mounted_runtime",
+                    side_effect=AssertionError("exact availability must not enumerate models"),
+                ) as list_options,
+                patch(
+                    "branespace.app.services.agent_runs.sequential.composition_options."
+                    "resolve_model_provider_option",
+                    return_value=replace(listed, model_id=exact_model_id),
+                ) as resolve,
+            ):
+                result = _query(
+                    fixture,
+                    exact_model_provider_id=MODEL_INFER_PROVIDER_ID,
+                    exact_model_id=exact_model_id,
+                    exact_model_only=True,
+                    memory_scope_candidates=(candidate,),
+                )
+
+        self.assertIs(result.state, SequentialRunCompositionOptionsState.READY)
+        assert result.options is not None
+        self.assertEqual(
+            tuple(
+                (option.model_provider_id, option.model_id)
+                for option in result.options.model_options
+            ),
+            ((MODEL_INFER_PROVIDER_ID, exact_model_id),),
+        )
+        self.assertEqual(
+            tuple(option.memory_scope_id for option in result.options.memory_bound_options),
+            (_MEMORY_SCOPE_ID,),
+        )
+        list_options.assert_not_called()
+        resolve.assert_called_once()
+
     def test_projection_is_exact_safe_non_authorizing_and_candidate_scoped(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -333,6 +388,34 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             self.assertNotIn(_PRIVATE_MARKER, repr(failed))
             self.assertNotIn(_PRIVATE_MARKER, failed.reason or "")
 
+            with (
+                patch(
+                    "branespace.app.services.agent_runs.sequential.composition_options."
+                    "list_model_provider_options_from_mounted_runtime",
+                    side_effect=AssertionError("exact availability must not enumerate models"),
+                ),
+                patch(
+                    "branespace.app.services.agent_runs.sequential.composition_options."
+                    "resolve_model_provider_option",
+                    side_effect=RuntimeError(_PRIVATE_MARKER),
+                ),
+            ):
+                failed_exact = _query(
+                    fixture,
+                    exact_model_provider_id=MODEL_INFER_PROVIDER_ID,
+                    exact_model_id=RETENTION_MODEL_ID,
+                    exact_model_only=True,
+                )
+            self.assertIs(
+                failed_exact.state,
+                SequentialRunCompositionOptionsState.UNAVAILABLE,
+            )
+            self.assertEqual(
+                failed_exact.reason,
+                SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
+            )
+            self.assertNotIn(_PRIVATE_MARKER, repr(failed_exact))
+
     def test_empty_model_candidates_stay_empty_without_fallback(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -498,6 +581,7 @@ def _query(
     memory_scope_candidates: tuple[SequentialRunMemoryScopeCandidate, ...] = (),
     exact_model_provider_id: str | None = None,
     exact_model_id: str | None = None,
+    exact_model_only: bool = False,
 ):
     return query_sequential_run_composition_options(
         home=fixture.app_home,
@@ -507,6 +591,7 @@ def _query(
         memory_scope_candidates=memory_scope_candidates,
         exact_model_provider_id=exact_model_provider_id,
         exact_model_id=exact_model_id,
+        exact_model_only=exact_model_only,
     )
 
 
