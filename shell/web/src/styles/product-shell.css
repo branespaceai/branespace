@@ -99,12 +99,23 @@
   transition: opacity 160ms ease;
 }
 
+/* Solid's Portal contributes this otherwise anonymous flex item. Constrain it
+ * so the nested workspace tab list, rather than the product shell, owns
+ * horizontal overflow. */
+.product-toolbar-tabs > div {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 0;
+}
+
 .product-toolbar-tabs--muted {
   opacity: 0.58;
 }
 
 .product-toolbar__actions {
   display: flex;
+  flex: 0 0 auto;
   margin-left: auto;
   justify-content: flex-end;
   gap: 8px;

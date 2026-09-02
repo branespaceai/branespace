@@ -1833,11 +1833,27 @@ export function ShellCompositionWorkspace(
     const tab = tabElements.get(viewId);
     if (tab === undefined) return;
     if (focus) tab.focus({ preventScroll: true });
-    tab.scrollIntoView?.({
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
-      block: "nearest",
-      inline: "nearest",
-    });
+    const list = tabList;
+    if (list !== undefined) {
+      const listBounds = list.getBoundingClientRect();
+      const tabBounds = tab.getBoundingClientRect();
+      const left =
+        tabBounds.left < listBounds.left
+          ? tabBounds.left - listBounds.left
+          : tabBounds.right > listBounds.right
+            ? tabBounds.right - listBounds.right
+            : 0;
+      if (left !== 0) {
+        if (typeof list.scrollBy === "function") {
+          list.scrollBy({
+            left,
+            behavior: prefersReducedMotion() ? "auto" : "smooth",
+          });
+        } else {
+          list.scrollLeft += left;
+        }
+      }
+    }
     scheduleTabScrollStateUpdate();
   }
 

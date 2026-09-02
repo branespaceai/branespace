@@ -2050,7 +2050,7 @@ describe("Shell contribution workspace", () => {
     expect(field?.firstElementChild).toBe(canvas);
   });
 
-  test("keeps many product tabs scrollable and opens session actions outside the scrollport", async () => {
+  test("keeps many product tabs locally scrollable through active-session archive", async () => {
     const sessions = Array.from({ length: 8 }, (_, index) =>
       numberedAgentSession(index + 1),
     );
@@ -2136,18 +2136,24 @@ describe("Shell contribution workspace", () => {
     );
     const finalTab = tabs.at(-1);
     if (finalTab === undefined) throw new Error("Missing final workspace tab.");
-    const reveal = vi.fn();
+    tabList.getBoundingClientRect = () =>
+      ({ left: 0, right: 320 }) as DOMRect;
+    finalTab.getBoundingClientRect = () =>
+      ({ left: 1_000, right: 1_200 }) as DOMRect;
+    const unboundedReveal = vi.fn();
     Object.defineProperty(finalTab, "scrollIntoView", {
       configurable: true,
-      value: reveal,
+      value: unboundedReveal,
     });
+    scrollBy.mockClear();
     tabs[0]?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "End", bubbles: true }),
     );
     expect(finalTab.getAttribute("aria-selected")).toBe("true");
-    expect(reveal).toHaveBeenCalledWith(
-      expect.objectContaining({ block: "nearest", inline: "nearest" }),
+    expect(scrollBy).toHaveBeenCalledWith(
+      expect.objectContaining({ left: 880 }),
     );
+    expect(unboundedReveal).not.toHaveBeenCalled();
 
     const { trigger, panel } = openSessionOptions(tabsMount, 7);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
@@ -2178,6 +2184,45 @@ describe("Shell contribution workspace", () => {
     expect(document.body.contains(panel)).toBe(false);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger);
+
+    const fallbackTab = tabs.at(-2);
+    if (fallbackTab === undefined) {
+      throw new Error("Missing fallback workspace tab.");
+    }
+    fallbackTab.getBoundingClientRect = () =>
+      ({ left: 800, right: 1_020 }) as DOMRect;
+    scrollBy.mockClear();
+    const archivePanel = openSessionOptions(tabsMount, 7).panel;
+    const archive = Array.from(
+      archivePanel.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "Archive");
+    archive?.click();
+
+    await waitFor(
+      () => tabsMount.querySelectorAll("[role='tab']").length === 7,
+    );
+    const survivingTabs = Array.from(
+      tabsMount.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+    );
+    expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledOnce();
+    expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledWith({
+      sessionId: sessions[0]?.summary.sessionId,
+      signal: expect.any(AbortSignal),
+    });
+    expect(survivingTabs.at(-1)).toBe(fallbackTab);
+    expect(fallbackTab.getAttribute("aria-selected")).toBe("true");
+    expect(fallbackTab.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(fallbackTab);
+    expect(
+      host.querySelectorAll(".workspace-pane:not([hidden])"),
+    ).toHaveLength(1);
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      sessions[1]?.summary.sessionId,
+    );
+    await waitFor(() => scrollBy.mock.calls.length > 0);
+    expect(scrollBy).toHaveBeenCalledWith(
+      expect.objectContaining({ left: 700 }),
+    );
   });
 
   test("degrades retained semantic navigation on corpus-monitor loss and recovers only after a catalog fence", async () => {
@@ -2809,10 +2854,21 @@ describe("Shell contribution workspace", () => {
     foregroundTab.focus();
     foregroundTab.click();
     await waitFor(() => foregroundTab.getAttribute("aria-selected") === "true");
-    const revealPendingTab = vi.fn();
+    const tabList = host.querySelector<HTMLElement>(".workspace-tab-list");
+    if (tabList === null) throw new Error("Missing workspace tab scrollport.");
+    tabList.getBoundingClientRect = () =>
+      ({ left: 0, right: 500 }) as DOMRect;
+    runningTab.getBoundingClientRect = () =>
+      ({ left: -100, right: 120 }) as DOMRect;
+    const scrollToPendingTab = vi.fn();
+    Object.defineProperty(tabList, "scrollBy", {
+      configurable: true,
+      value: scrollToPendingTab,
+    });
+    const unboundedReveal = vi.fn();
     Object.defineProperty(runningTab, "scrollIntoView", {
       configurable: true,
-      value: revealPendingTab,
+      value: unboundedReveal,
     });
 
     approval.resolve({
@@ -2837,9 +2893,10 @@ describe("Shell contribution workspace", () => {
       .toBe("Approval");
     expect(runningTab.textContent).not.toContain("/usr/bin/env");
     expect(runningTab.getAttribute("aria-selected")).toBe("false");
-    expect(revealPendingTab).toHaveBeenCalledWith(
-      expect.objectContaining({ block: "nearest", inline: "nearest" }),
+    expect(scrollToPendingTab).toHaveBeenCalledWith(
+      expect.objectContaining({ left: -100 }),
     );
+    expect(unboundedReveal).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(foregroundTab);
 
     runningTab.click();
