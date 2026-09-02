@@ -19,6 +19,9 @@ from branespace.app.services.agent_runs.sequential.generated_artifact_handoff im
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalHttpSequentialRunPreparationReason,
+)
 from branespace.app.services.agent_runs.sequential.preparation_surface import (
     _local_http_surface,
     _resolve_presenter_session,
@@ -183,6 +186,9 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             registry=self.registry,
             clock=self.clock,
             active_session_id=first_successor.presenter_session_id,
+            preparation_reason=(
+                LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
+            ),
         )
         self.runner._challenge_custody = custody
         claimed = SimpleNamespace(
@@ -252,7 +258,10 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     activity_sink=lambda _kind, _payload: None,
                 )
 
-        self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
+        self.assertEqual(
+            result.reason_code,
+            "memory_active_generation_vector_space_mismatch",
+        )
         self.assertNotIn("attachments", custody.request.payload["request"])
         self.assertLess(
             len(canonical_json_bytes(custody.request.payload["request"])),
@@ -390,10 +399,12 @@ class _RotateAtPreparationBoundary:
         registry: InMemoryWebShellPresenterRegistry,
         clock: UtcClock,
         active_session_id: str,
+        preparation_reason: LocalHttpSequentialRunPreparationReason,
     ) -> None:
         self._registry = registry
         self._clock = clock
         self._active_session_id = active_session_id
+        self._preparation_reason = preparation_reason
         self.request = None
         self.successor = None
         self.presenter_binding = None
@@ -430,6 +441,7 @@ class _RotateAtPreparationBoundary:
         )
         return SimpleNamespace(
             state=SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            reason=self._preparation_reason,
             prepare_result=None,
         )
 

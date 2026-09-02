@@ -42,6 +42,9 @@ from branespace.app.services.agent_runs.sequential.http_command_projections impo
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalHttpSequentialRunPreparationReason,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
@@ -759,7 +762,8 @@ class _Custody:
     def prepare(self, request: object) -> SequentialHttpChallengePreparationResult:
         self.calls.append({"operation": "prepare", "thread_id": threading.get_ident()})
         return SequentialHttpChallengePreparationResult(
-            state=SequentialRunInitialChallengePreparationState.UNAVAILABLE
+            state=SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            reason=LocalHttpSequentialRunPreparationReason.UNAVAILABLE,
         )
 
     def decide_initial_approval(self, *, challenge_id: str, command: object) -> object:

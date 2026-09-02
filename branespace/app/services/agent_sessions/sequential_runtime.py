@@ -40,6 +40,9 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_persistence
     apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
     read_durable_sequential_run_challenge,
 )
+from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalHttpSequentialRunPreparationReason,
+)
 from branespace.app.services.agent_sessions.operation_workspace import (
     MAX_WORKSPACE_OUTPUT_AGGREGATE_BYTES,
     MAX_WORKSPACE_OUTPUT_FILE_BYTES,
@@ -351,9 +354,15 @@ class ProductionAgentSessionSequentialRunner:
             preparation.state is not SequentialRunInitialChallengePreparationState.PREPARED
             or preparation.prepare_result is None
         ):
+            reason_code = (
+                "memory_active_generation_vector_space_mismatch"
+                if preparation.reason
+                is LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
+                else "sequential_run_preparation_unavailable"
+            )
             return AgentSessionSequentialRunResult(
                 state="unavailable",
-                reason_code="sequential_run_preparation_unavailable",
+                reason_code=reason_code,
             )
         prepared = preparation.prepare_result
         challenge_id = prepared.challenge_packet.challenge_id

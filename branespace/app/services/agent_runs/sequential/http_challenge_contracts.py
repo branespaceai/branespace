@@ -12,6 +12,10 @@ from uuid import RFC_4122, UUID
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalHttpSequentialRunPreparationReason,
+    _preparation_reason_is_allowed,
+)
 from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
     SequentialRunResponseConstructionInitialChallengePreparationState,
 )
@@ -252,10 +256,16 @@ class SequentialHttpChallengePreparationResult:
     """One preparation response; only ``prepared`` carries the one response packet."""
 
     state: SequentialRunInitialChallengePreparationState
+    reason: LocalHttpSequentialRunPreparationReason
     prepare_result: SequentialRunPrepareResult | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        if type(self.state) is not SequentialRunInitialChallengePreparationState:
+        if (
+            type(self.state) is not SequentialRunInitialChallengePreparationState
+            or type(self.reason) is not LocalHttpSequentialRunPreparationReason
+        ):
+            raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        if not _preparation_reason_is_allowed(self.state, self.reason):
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         if self.state is SequentialRunInitialChallengePreparationState.PREPARED:
             if type(self.prepare_result) is not SequentialRunPrepareResult:
@@ -767,6 +777,7 @@ def revalidate_challenge_preparation(
         raise TypeError(HTTP_OWNER_UNAVAILABLE)
     snapshot = SequentialHttpChallengePreparationResult(
         state=value.state,
+        reason=value.reason,
         prepare_result=value.prepare_result,
     )
     if snapshot != value:

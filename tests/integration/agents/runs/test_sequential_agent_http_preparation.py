@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import branespace.app.services.agent_runs.sequential.http_initial_challenge as http_initial
 import branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval as cli_approval
+import branespace.app.services.agent_runs.sequential.preparation as preparation_module
 import branespace.app.services.local_access.web_shell_presenter.registry as web_registry
 from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
     abandon_prepared_local_http_sequential_run,
@@ -45,6 +46,12 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterBootstrap,
     WebShellPresenterProof,
     WebShellPresenterSession,
+)
+from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
+    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
+    _MemoryActiveGenerationPinUnavailable,
+    _MemoryActiveGenerationVectorSpaceMismatch,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -643,6 +650,55 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 self.assertIsNone(plan["presenter_session_id"])
             finally:
                 abandon_prepared_local_http_sequential_run(prepared=prepared)
+
+    def test_memory_vector_space_mismatch_has_closed_pre_dispatch_reason(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+                goal_text=_PRIVATE_GOAL,
+                memory_mode="bound",
+            ) as fixture,
+        ):
+            baseline = _durable_counts(fixture.app_home)
+            with patch.object(
+                preparation_module,
+                "_prepare_sequential_bound_memory",
+                side_effect=_MemoryActiveGenerationVectorSpaceMismatch(
+                    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON
+                ),
+            ):
+                mismatch = _prepare_bound(
+                    fixture,
+                    authority_scope=_authority_scope(fixture),
+                )
+
+            self.assertIs(
+                mismatch.state,
+                SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            )
+            self.assertIs(
+                mismatch.reason,
+                LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH,
+            )
+            self.assertIsNone(mismatch.prepared)
+            self.assertEqual(_durable_counts(fixture.app_home), baseline)
+
+            with patch.object(
+                preparation_module,
+                "_prepare_sequential_bound_memory",
+                side_effect=_MemoryActiveGenerationPinUnavailable(
+                    MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON
+                ),
+            ):
+                generic = _prepare_bound(
+                    fixture,
+                    authority_scope=_authority_scope(fixture),
+                )
+
+            _assert_unavailable(self, generic)
+            self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
 
 class _PacketApprovalTerminal:

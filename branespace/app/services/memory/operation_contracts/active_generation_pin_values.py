@@ -40,6 +40,9 @@ from branespace.kernel.domain.models.model_embedding import (
 
 MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID = MEMORY_ACTIVE_GENERATION_PIN_FACET_ID
 MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON = "Memory active-generation pin unavailable."
+MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON = (
+    "Memory active-generation vector space mismatch."
+)
 
 _ACTIVE_GENERATION_PIN_RESULT_FIELDS = frozenset(
     {
@@ -59,6 +62,10 @@ _MAX_TARGET_ID_UTF8_BYTES = 255
 
 class _MemoryActiveGenerationPinUnavailable(RuntimeError):
     """Fixed internal failure before final Memory binding or disclosure."""
+
+
+class _MemoryActiveGenerationVectorSpaceMismatch(_MemoryActiveGenerationPinUnavailable):
+    """The active generation does not match the current embedding vector space."""
 
 
 class _MemoryActiveGenerationPinState(StrEnum):
@@ -716,6 +723,12 @@ def _revoke_resolved_pin_no_raise(
 
 def _pin_unavailable() -> _MemoryActiveGenerationPinUnavailable:
     return _MemoryActiveGenerationPinUnavailable(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+
+def _active_generation_vector_space_mismatch() -> _MemoryActiveGenerationVectorSpaceMismatch:
+    return _MemoryActiveGenerationVectorSpaceMismatch(
+        MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON
+    )
 
 
 __all__: tuple[str, ...] = ()

@@ -41,6 +41,9 @@ from branespace.app.services.agent_runs.sequential.http_live_inspection import (
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalHttpSequentialRunPreparationReason,
+)
 from branespace.app.services.agent_runs.sequential.transient_activity import (
     _bind_sequential_agent_activity_sink,
 )
@@ -471,6 +474,7 @@ def _prepare_result(*, web: bool) -> SequentialRunPrepareResult:
 def _preparation(*, web: bool) -> SequentialHttpChallengePreparationResult:
     return SequentialHttpChallengePreparationResult(
         state=SequentialRunInitialChallengePreparationState.PREPARED,
+        reason=LocalHttpSequentialRunPreparationReason.PREPARED,
         prepare_result=_prepare_result(web=web),
     )
 

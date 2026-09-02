@@ -49,6 +49,9 @@ class LocalCliSequentialRunPreparationReason(StrEnum):
     RESOURCE_QUARANTINED = "computer_resource_quarantined"
     APPROVED_EXISTS = "approved_challenge_exists"
     ACTIVE_LIMIT_REACHED = "active_challenge_limit_reached"
+    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH = (
+        "memory_active_generation_vector_space_mismatch"
+    )
     UNAVAILABLE = "sequential_run_unavailable"
     OUTCOME_UNKNOWN = "sequential_run_preparation_outcome_unknown"
 
@@ -60,6 +63,9 @@ class LocalHttpSequentialRunPreparationReason(StrEnum):
     RESOURCE_QUARANTINED = "computer_resource_quarantined"
     APPROVED_EXISTS = "approved_challenge_exists"
     ACTIVE_LIMIT_REACHED = "active_challenge_limit_reached"
+    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH = (
+        "memory_active_generation_vector_space_mismatch"
+    )
     UNAVAILABLE = "sequential_run_unavailable"
     OUTCOME_UNKNOWN = "sequential_run_preparation_outcome_unknown"
 
@@ -89,6 +95,18 @@ _HTTP_REASON_BY_STATE = {
     state: LocalHttpSequentialRunPreparationReason(reason.value)
     for state, reason in _REASON_BY_STATE.items()
 }
+
+_ALLOWED_REASON_VALUES_BY_STATE = {
+    state: frozenset({reason.value}) for state, reason in _REASON_BY_STATE.items()
+}
+_ALLOWED_REASON_VALUES_BY_STATE[SequentialRunInitialChallengePreparationState.UNAVAILABLE] = (
+    frozenset(
+        {
+            LocalCliSequentialRunPreparationReason.UNAVAILABLE.value,
+            LocalCliSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH.value,
+        }
+    )
+)
 
 
 class PreparedLocalCliSequentialRun:
@@ -390,11 +408,9 @@ class LocalCliSequentialRunPreparationResult:
     prepared: PreparedLocalCliSequentialRun | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        expected_reason = _REASON_BY_STATE.get(self.state)
         if (
-            expected_reason is None
-            or type(self.reason) is not LocalCliSequentialRunPreparationReason
-            or self.reason is not expected_reason
+            type(self.reason) is not LocalCliSequentialRunPreparationReason
+            or not _preparation_reason_is_allowed(self.state, self.reason)
             or (
                 self.state is SequentialRunInitialChallengePreparationState.PREPARED
                 and type(self.prepared) is not PreparedLocalCliSequentialRun
@@ -416,11 +432,9 @@ class LocalHttpSequentialRunPreparationResult:
     prepared: PreparedLocalHttpSequentialRun | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        expected_reason = _HTTP_REASON_BY_STATE.get(self.state)
         if (
-            expected_reason is None
-            or type(self.reason) is not LocalHttpSequentialRunPreparationReason
-            or self.reason is not expected_reason
+            type(self.reason) is not LocalHttpSequentialRunPreparationReason
+            or not _preparation_reason_is_allowed(self.state, self.reason)
             or (
                 self.state is SequentialRunInitialChallengePreparationState.PREPARED
                 and type(self.prepared) is not PreparedLocalHttpSequentialRun
@@ -431,6 +445,21 @@ class LocalHttpSequentialRunPreparationResult:
             )
         ):
             raise ValueError("local HTTP sequential Run preparation result is invalid.")
+
+
+def _preparation_reason_is_allowed(
+    state: SequentialRunInitialChallengePreparationState,
+    reason: LocalCliSequentialRunPreparationReason | LocalHttpSequentialRunPreparationReason,
+) -> bool:
+    if type(state) is not SequentialRunInitialChallengePreparationState:
+        return False
+    if type(reason) not in {
+        LocalCliSequentialRunPreparationReason,
+        LocalHttpSequentialRunPreparationReason,
+    }:
+        return False
+    allowed = _ALLOWED_REASON_VALUES_BY_STATE.get(state)
+    return allowed is not None and reason.value in allowed
 
 
 def _preparation_reason(

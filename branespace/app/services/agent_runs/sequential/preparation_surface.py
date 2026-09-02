@@ -15,7 +15,9 @@ from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
 )
 from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalCliSequentialRunPreparationReason,
     LocalCliSequentialRunPreparationResult,
+    LocalHttpSequentialRunPreparationReason,
     LocalHttpSequentialRunPreparationResult,
     PreparedLocalCliSequentialRun,
     PreparedLocalHttpSequentialRun,
@@ -193,20 +195,25 @@ def _surface_result(
     state: SequentialRunInitialChallengePreparationState,
     *,
     prepared: PreparedLocalCliSequentialRun | PreparedLocalHttpSequentialRun | None = None,
+    reason: LocalCliSequentialRunPreparationReason | None = None,
 ) -> LocalCliSequentialRunPreparationResult | LocalHttpSequentialRunPreparationResult:
     if surface.command_origin == LOCAL_CLI_COMMAND_ORIGIN:
         if prepared is not None and type(prepared) is not PreparedLocalCliSequentialRun:
             raise TypeError("local CLI preparation result custody is invalid.")
         return LocalCliSequentialRunPreparationResult(
             state=state,
-            reason=_preparation_reason(state),
+            reason=_preparation_reason(state) if reason is None else reason,
             prepared=prepared,
         )
     if prepared is not None and type(prepared) is not PreparedLocalHttpSequentialRun:
         raise TypeError("local HTTP preparation result custody is invalid.")
     return LocalHttpSequentialRunPreparationResult(
         state=state,
-        reason=_http_preparation_reason(state),
+        reason=(
+            _http_preparation_reason(state)
+            if reason is None
+            else LocalHttpSequentialRunPreparationReason(reason.value)
+        ),
         prepared=prepared,
     )
 

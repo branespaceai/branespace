@@ -62,6 +62,7 @@ from branespace.app.services.agent_runs.sequential.native_tool_preparation impor
     prepare_sequential_native_tool,
 )
 from branespace.app.services.agent_runs.sequential.preparation_results import (
+    LocalCliSequentialRunPreparationReason,
     LocalCliSequentialRunPreparationResult,
     LocalHttpSequentialRunPreparationResult,
     PreparedLocalCliSequentialRun,
@@ -82,6 +83,9 @@ from branespace.app.services.computer_executions.queries import (
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterSessionBinding,
+)
+from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    _MemoryActiveGenerationVectorSpaceMismatch,
 )
 from branespace.app.services.models.inference.bound_invocations import (
     _preseal_model_inference_child,
@@ -649,6 +653,18 @@ def _prepare_sequential_run(
             surface,
             SequentialRunInitialChallengePreparationState.PREPARED,
             prepared=prepared,
+        )
+    except _MemoryActiveGenerationVectorSpaceMismatch:
+        logger.warning(
+            "Sequential Run preparation stopped because the active Memory generation "
+            "does not match the current embedding vector space."
+        )
+        return _surface_result(
+            surface,
+            SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            reason=(
+                LocalCliSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
+            ),
         )
     except Exception:
         logger.exception("Sequential Run preparation failed before challenge publication.")

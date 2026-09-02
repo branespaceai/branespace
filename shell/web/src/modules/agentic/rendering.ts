@@ -65,6 +65,8 @@ const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> =
 };
 const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
   "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
+const MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE =
+  "Run preparation stopped because this profile's Memory index no longer matches its current embedding provider. Core did not invoke the model or tools, and stored memories were unchanged. The old Memory scope remains preserved. In System → Settings → Profiles, select a profile with Memory Off or create one with a new Memory scope, then retry.";
 const MAX_SPATIAL_HISTORY_ITEMS = 50;
 const MAX_SPATIAL_PROJECTION_ITEMS = 64;
 
@@ -1466,6 +1468,14 @@ function formatMessageTime(timestamp: string): string {
 }
 
 function assistantFallback(turn: AgentSessionTurn): string {
+  if (
+    turn.state === "failed" &&
+    turn.reasonCode === "memory_active_generation_vector_space_mismatch"
+  ) {
+    // The closed code is sufficient for recovery guidance. Never echo older
+    // durable reasons that may be generic or contain internal diagnostics.
+    return MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE;
+  }
   if (
     turn.state === "failed" &&
     turn.reasonCode === "computer_operation_approval_expired"

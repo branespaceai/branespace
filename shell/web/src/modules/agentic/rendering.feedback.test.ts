@@ -252,6 +252,38 @@ describe("agentic conversation feedback", () => {
     expect(expiredApproval?.textContent).not.toContain(
       "The sequential Agent Run did not complete this turn",
     );
+
+    renderAgentSession(elements, {
+      ...session,
+      turns: [
+        {
+          ...session.turns[0]!,
+          reasonCode: "memory_active_generation_vector_space_mismatch",
+          reason:
+            "private generation pin and sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          providerFailureCode: null,
+          agentRunInvocationId: null,
+          jobId: null,
+          runId: null,
+          moveId: null,
+        },
+      ],
+    });
+    const memoryMismatch = elements.history.querySelector<HTMLElement>(
+      ".agentic-session-message--assistant .agentic-notice--error",
+    );
+    expect(memoryMismatch?.textContent).toContain(
+      "Core did not invoke the model or tools",
+    );
+    expect(memoryMismatch?.textContent).toContain("stored memories were unchanged");
+    expect(memoryMismatch?.textContent).toContain("old Memory scope remains preserved");
+    expect(memoryMismatch?.textContent).toContain(
+      "System → Settings → Profiles",
+    );
+    expect(memoryMismatch?.textContent).toContain("Memory Off");
+    expect(memoryMismatch?.textContent).toContain("new Memory scope");
+    expect(memoryMismatch?.textContent).not.toContain("private generation pin");
+    expect(memoryMismatch?.textContent).not.toContain("sha256:");
   });
 });
 

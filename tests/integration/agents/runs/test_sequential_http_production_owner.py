@@ -528,7 +528,9 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
         request = _prepare_request(web=True, memory_mode="bound")
         unavailable = LocalHttpSequentialRunPreparationResult(
             state=SequentialRunInitialChallengePreparationState.UNAVAILABLE,
-            reason=LocalHttpSequentialRunPreparationReason.UNAVAILABLE,
+            reason=(
+                LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
+            ),
             prepared=None,
         )
         with patch.object(
@@ -539,6 +541,10 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
             projected = owner.prepare(request)
         arguments = prepare.call_args.kwargs
         self.assertEqual(projected.state, SequentialRunInitialChallengePreparationState.UNAVAILABLE)
+        self.assertIs(
+            projected.reason,
+            LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH,
+        )
         self.assertIsNone(projected.prepare_result)
         self.assertEqual(arguments["memory_recall_provider_id"], "memory.recall.example")
         self.assertEqual(arguments["memory_observe_provider_id"], "memory.observe.example")

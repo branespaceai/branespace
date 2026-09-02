@@ -424,6 +424,7 @@ class ProductionSequentialHttpChallengeOwner:
             prepare_result = None
         return SequentialHttpChallengePreparationResult(
             state=raw.state,
+            reason=raw.reason,
             prepare_result=prepare_result,
         )
 

@@ -8,10 +8,12 @@ from pathlib import Path
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID,
     MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
+    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
     _MemoryActiveGenerationPinQuery,
     _MemoryActiveGenerationPinResolverContext,
     _MemoryActiveGenerationPinState,
     _MemoryActiveGenerationPinUnavailable,
+    _MemoryActiveGenerationVectorSpaceMismatch,
     _MemoryObservePrebindingSelection,
     _MemoryRecallPrebindingSelection,
     _ResolvedMemoryActiveGenerationPin,
@@ -232,15 +234,20 @@ class MemoryActiveGenerationPinResolutionTests(unittest.TestCase):
                 resolved,
                 vector_space_digest="sha256:" + ("b" * 64),
             )
-            self._assert_unavailable(
-                lambda: _resolve_active_embedding_binding(
+            with self.assertRaises(_MemoryActiveGenerationVectorSpaceMismatch) as raised:
+                _resolve_active_embedding_binding(
                     home=fixture.app_home,
                     plugin_source_roots=(fixture.source_root,),
                     runtime_snapshot=fixture.runtime,
                     evidence=evidence,
                     resolved=drifted,
                 )
+            self.assertEqual(
+                str(raised.exception),
+                MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
             )
+            self.assertNotIn(resolved.vector_space_digest, str(raised.exception))
+            self.assertNotIn(drifted.vector_space_digest, str(raised.exception))
             self.assertEqual(_model_call_count(model_call_log), 0)
 
     def _assert_unavailable(self, action) -> None:

@@ -1,5 +1,15 @@
 from __future__ import annotations
 
+from contextlib import closing
+
+from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
+    _MemoryActiveGenerationVectorSpaceMismatch,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
 from tests.integration.memory.profile_routing.profile_scoped_plan_admission_support import (
     _BOUNDED_LIMITS_ID,
     _GENERIC_FUNCTION_OWNERS,
@@ -51,6 +61,79 @@ from tests.integration.memory.profile_routing.profile_scoped_plan_admission_supp
 
 
 class MemoryProfileScopedPlanAdmissionEmbeddingCases:
+    def test_real_active_generation_vector_drift_is_specialized_and_inert(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            fixture = _build_profile_pin_fixture(root)
+            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+            pin_fixtures._insert_active_generation(fixture.pin)
+            drifted_digest = "sha256:" + ("f" * 64)
+            self.assertNotEqual(
+                drifted_digest,
+                fixture.pin.embedding_binding.vector_space_digest,
+            )
+            provider_database = pin_fixtures.connect_plugin_database(
+                pin_fixtures.plugin_database_path(
+                    fixture.pin.app_home,
+                    plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
+                )
+            )
+            try:
+                provider_database.execute(
+                    """
+                    UPDATE active_generations
+                    SET vector_space_digest = ?
+                    WHERE memory_scope_id = ?
+                    """,
+                    (drifted_digest, pin_fixtures.ACTIVE_SCOPE_ID),
+                )
+            finally:
+                provider_database.close()
+            provider_state_before = _provider_database_dump(fixture.pin.app_home)
+            durable_before = _durable_effect_counts(fixture.pin.app_home)
+            call_paths = (
+                fixture.pin.memory_handler_log,
+                fixture.pin.model_handler_log,
+            )
+            calls_before = tuple(
+                path.read_bytes() if path.exists() else None for path in call_paths
+            )
+
+            with (
+                patch.object(
+                    active_generation_participant_materialization,
+                    "_resolve_active_embedding_binding_profile",
+                    wraps=(
+                        active_generation_participant_materialization._resolve_active_embedding_binding_profile
+                    ),
+                ) as resolve_active_profile,
+                self.assertRaises(_MemoryActiveGenerationVectorSpaceMismatch) as raised,
+            ):
+                _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
+
+            resolve_active_profile.assert_called_once()
+            self.assertEqual(
+                resolve_active_profile.call_args.kwargs["resolved"].vector_space_digest,
+                drifted_digest,
+            )
+            self.assertEqual(
+                str(raised.exception),
+                MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
+            )
+            self.assertNotIn(drifted_digest, str(raised.exception))
+            self.assertEqual(
+                tuple(path.read_bytes() if path.exists() else None for path in call_paths),
+                calls_before,
+            )
+            self.assertEqual(
+                _durable_effect_counts(fixture.pin.app_home),
+                durable_before,
+            )
+            self.assertEqual(
+                _provider_database_dump(fixture.pin.app_home),
+                provider_state_before,
+            )
+
     def test_final_embedding_revalidation_cannot_leave_provider_handler_drift(
         self,
     ) -> None:
@@ -643,3 +726,32 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
             for name in _GENERIC_SOURCE_HASHES
         }
         self.assertEqual(actual, _GENERIC_SOURCE_HASHES)
+
+
+def _durable_effect_counts(app_home: Path) -> tuple[int, ...]:
+    with closing(connect_existing_database(database_path(app_home))) as connection:
+        return tuple(
+            connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in (
+                "jobs",
+                "runs",
+                "moves",
+                "branes",
+                "relations",
+                "events",
+                "agent_run_sequential_supervised_challenges",
+            )
+        )
+
+
+def _provider_database_dump(app_home: Path) -> str:
+    connection = pin_fixtures.connect_plugin_database(
+        pin_fixtures.plugin_database_path(
+            app_home,
+            plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
+        )
+    )
+    try:
+        return "\n".join(connection.iterdump())
+    finally:
+        connection.close()

@@ -132,6 +132,11 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
     "sequential_run_preparation_unavailable": (
         "The sequential Agent Run could not be prepared before dispatch."
     ),
+    "memory_active_generation_vector_space_mismatch": (
+        "Memory's active vector generation no longer matches its embedding provider. "
+        "Core stopped before dispatch; no model or tool ran, and stored memories remain "
+        "unchanged. Select Memory Off or create a profile with a new Memory scope, then retry."
+    ),
 }
 
 _WEB_PRESENTER_SUBMISSION_UNAVAILABLE = (

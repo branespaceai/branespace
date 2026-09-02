@@ -44,6 +44,7 @@ from branespace.app.services.conversations.contracts import (
 )
 from branespace.app.services.sequential_agent_run_composition_presets import (
     create_sequential_agent_run_composition_preset_v3,
+    create_sequential_agent_run_composition_preset_v4,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
@@ -1502,9 +1503,34 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
 class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_sequential_worker_records_preparation_failure_as_known(self) -> None:
+        self._assert_sequential_preparation_failure(
+            reason_code="sequential_run_preparation_unavailable",
+            expected_reason="The sequential Agent Run could not be prepared before dispatch.",
+            idempotency_suffix="generic",
+        )
+
+    def test_sequential_worker_records_memory_vector_space_mismatch_safely(self) -> None:
+        self._assert_sequential_preparation_failure(
+            reason_code="memory_active_generation_vector_space_mismatch",
+            expected_reason=(
+                "Memory's active vector generation no longer matches its embedding provider. "
+                "Core stopped before dispatch; no model or tool ran, and stored memories "
+                "remain unchanged. Select Memory Off or create a profile with a new Memory "
+                "scope, then retry."
+            ),
+            idempotency_suffix="memory-vector-space",
+        )
+
+    def _assert_sequential_preparation_failure(
+        self,
+        *,
+        reason_code: str,
+        expected_reason: str,
+        idempotency_suffix: str,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v4(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -1518,12 +1544,18 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
                 computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-preparation-failure-create",
+                idempotency_key=f"sequential-preparation-failure-create-{idempotency_suffix}",
             )
             submitted = service.submit_turn(
                 session_id=created.session.session_id,
@@ -1537,10 +1569,12 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 text_blocks=("Prompt with trailing space ",),
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-preparation-failure-submit",
+                idempotency_key=f"sequential-preparation-failure-submit-{idempotency_suffix}",
             ).turn
             one_move = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            sequential_runner = _PreparationUnavailableSequentialRunner()
+            sequential_runner = _PreparationUnavailableSequentialRunner(
+                reason_code=reason_code,
+            )
             worker = AgentSessionWorker(
                 service=service,
                 command=one_move,
@@ -1574,11 +1608,12 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(one_move.invocation_count, 0)
         self.assertEqual(sequential_runner.invocation_count, 1)
         self.assertEqual(reopened.state, AgentSessionTurnState.FAILED.value)
-        self.assertEqual(reopened.reason_code, "sequential_run_preparation_unavailable")
-        self.assertEqual(
-            reopened.reason,
-            "The sequential Agent Run could not be prepared before dispatch.",
-        )
+        self.assertEqual(reopened.reason_code, reason_code)
+        self.assertEqual(reopened.reason, expected_reason)
+        self.assertIsNone(reopened.agent_run_invocation_id)
+        self.assertIsNone(reopened.job_id)
+        self.assertIsNone(reopened.run_id)
+        self.assertIsNone(reopened.move_id)
 
     def test_sequential_worker_reports_a_safe_computer_approval_expiry(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -3746,8 +3781,9 @@ class _ExpiredComputerApprovalSequentialRunner:
 
 
 class _PreparationUnavailableSequentialRunner:
-    def __init__(self) -> None:
+    def __init__(self, *, reason_code: str = "sequential_run_preparation_unavailable") -> None:
         self.invocation_count = 0
+        self.reason_code = reason_code
 
     def revalidate_conversation_history_authority(self, **_kwargs) -> None:
         return None
@@ -3756,7 +3792,7 @@ class _PreparationUnavailableSequentialRunner:
         self.invocation_count += 1
         return AgentSessionSequentialRunResult(
             state="unavailable",
-            reason_code="sequential_run_preparation_unavailable",
+            reason_code=self.reason_code,
         )
 
 

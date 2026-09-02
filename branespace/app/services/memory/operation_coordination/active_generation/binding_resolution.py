@@ -12,6 +12,7 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryRecallProfilePlanAdmissionLease,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    _active_generation_vector_space_mismatch,
     _MemoryActiveGenerationPinQuery,
     _MemoryActiveGenerationPinResolverContext,
     _MemoryActiveGenerationPinState,
@@ -574,11 +575,10 @@ def _resolve_active_embedding_binding(
         provider_id=resolved.embedding_provider_id,
         model_id=resolved.embedding_model_id,
     )
-    if (
-        type(binding) is not ModelEmbeddingOperationBindingContext
-        or binding.vector_space_digest != resolved.vector_space_digest
-    ):
+    if type(binding) is not ModelEmbeddingOperationBindingContext:
         raise _pin_unavailable()
+    if binding.vector_space_digest != resolved.vector_space_digest:
+        raise _active_generation_vector_space_mismatch()
     return binding
 
 
@@ -610,11 +610,10 @@ def _resolve_active_embedding_binding_profile(
         model_id=resolved.embedding_model_id,
         host_revalidate=host_revalidate,
     )
-    if (
-        type(binding) is not ModelEmbeddingOperationBindingContext
-        or binding.vector_space_digest != resolved.vector_space_digest
-    ):
+    if type(binding) is not ModelEmbeddingOperationBindingContext:
         raise _pin_unavailable()
+    if binding.vector_space_digest != resolved.vector_space_digest:
+        raise _active_generation_vector_space_mismatch()
     return binding, seal
 
 
