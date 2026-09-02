@@ -196,10 +196,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             execution_profile=AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
             turn_id="30000000-0000-4000-8000-000000000001",
             conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=SimpleNamespace(
-                preset_id="preset_" + ("1" * 32),
-                preset_revision="rev_" + ("2" * 32),
-            ),
+            selection=_accepted_selection(),
             conversation_authority_agent_provider_id="agent.test",
             conversation_authority_agent_provider_plugin_id="plugin.agent.test",
             accepted_event_id="30000000-0000-4000-8000-000000000003",
@@ -295,6 +292,64 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             custody.successor.expires_at,
         )
 
+    def test_worker_prepares_accepted_model_override_with_preset_native_tools(self) -> None:
+        custody = _CapturePreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = SimpleNamespace(
+            web_presenter_session_id=PRESENTER_SESSION_ID,
+            execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            turn_id="30000000-0000-4000-8000-000000000001",
+            conversation_id="30000000-0000-4000-8000-000000000002",
+            selection=_accepted_selection(model_id="model-override"),
+            conversation_authority_agent_provider_id="agent.test",
+            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
+            accepted_event_id="30000000-0000-4000-8000-000000000003",
+            claimed_generation_id="30000000-0000-4000-8000-000000000004",
+        )
+        native_tool_selection = {
+            "image_generation_provider_id": "fixture.image",
+            "image_generation_provider_plugin_id": "plugin.image.test",
+            "image_generation_model_id": "fixture:image-model",
+            "web_search_provider_id": "fixture.web",
+            "web_search_provider_plugin_id": "plugin.web.test",
+            "web_search_model_id": "fixture:web-model",
+        }
+        preset = SimpleNamespace(
+            document=_preset_document_v4(**native_tool_selection),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            with patch.object(self.runner, "_current_preset", return_value=preset):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("Hello.",),
+                    artifact_blocks=(),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(
+            result.reason_code,
+            "memory_active_generation_vector_space_mismatch",
+        )
+        self.assertEqual(preset.document.model_id, "model-1")
+        self.assertEqual(custody.request.payload["agent_provider_id"], "agent.test")
+        self.assertEqual(custody.request.payload["model_provider_id"], "model.test")
+        self.assertEqual(custody.request.payload["model_id"], "model-override")
+        self.assertEqual(
+            {
+                field_name: custody.request.payload[field_name]
+                for field_name in native_tool_selection
+            },
+            native_tool_selection,
+        )
+
     def test_invalid_predispatch_envelope_is_a_known_failure(self) -> None:
         custody = _UnexpectedPreparationCustody()
         self.runner._challenge_custody = custody
@@ -303,10 +358,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
             turn_id="30000000-0000-4000-8000-000000000001",
             conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=SimpleNamespace(
-                preset_id="preset_" + ("1" * 32),
-                preset_revision="rev_" + ("2" * 32),
-            ),
+            selection=_accepted_selection(),
             conversation_authority_agent_provider_id="agent.test",
             conversation_authority_agent_provider_plugin_id="plugin.agent.test",
             accepted_event_id="30000000-0000-4000-8000-000000000003",
@@ -357,10 +409,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
             turn_id="30000000-0000-4000-8000-000000000001",
             conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=SimpleNamespace(
-                preset_id="preset_" + ("1" * 32),
-                preset_revision="rev_" + ("2" * 32),
-            ),
+            selection=_accepted_selection(),
             conversation_authority_agent_provider_id="agent.test",
             conversation_authority_agent_provider_plugin_id="plugin.agent.test",
             accepted_event_id="30000000-0000-4000-8000-000000000003",
@@ -456,6 +505,38 @@ class _UnexpectedPreparationCustody:
         raise AssertionError("invalid pre-dispatch envelope reached challenge custody")
 
 
+class _CapturePreparationCustody:
+    def __init__(self) -> None:
+        self.request = None
+
+    def prepare(self, request):
+        del request
+        raise AssertionError("session runner must not use the generic preparation route")
+
+    def prepare_conversation(self, request, *, artifact_inputs=()):
+        del artifact_inputs
+        self.request = request
+        return SimpleNamespace(
+            state=SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+            reason=(
+                LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
+            ),
+            prepare_result=None,
+        )
+
+
+def _accepted_selection(*, model_id: str = "model-1") -> SimpleNamespace:
+    return SimpleNamespace(
+        preset_id="preset_" + ("1" * 32),
+        preset_revision="rev_" + ("2" * 32),
+        agent_provider_id="agent.test",
+        agent_provider_plugin_id="plugin.agent.test",
+        model_provider_id="model.test",
+        model_provider_plugin_id="plugin.model.test",
+        model_id=model_id,
+    )
+
+
 def _preset_document_fields() -> dict[str, object]:
     return {
         "display_name": "Standard agent",
@@ -479,8 +560,12 @@ def _preset_document_fields() -> dict[str, object]:
     }
 
 
-def _preset_document_v4() -> SequentialAgentRunCompositionPresetDocumentV4:
-    return SequentialAgentRunCompositionPresetDocumentV4(**_preset_document_fields())
+def _preset_document_v4(
+    **overrides: object,
+) -> SequentialAgentRunCompositionPresetDocumentV4:
+    fields = _preset_document_fields()
+    fields.update(overrides)
+    return SequentialAgentRunCompositionPresetDocumentV4(**fields)
 
 
 def _workspace(root: Path) -> AgentSessionOperationWorkspace:

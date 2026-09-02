@@ -781,12 +781,13 @@ class AgentSessionService:
         session_id = validate_uuid("session_id", session_id)
         self._require_ready()
         self._require_source_contract()
-        requested_selection = self._selection_from_current_preset(
+        model_only_selection = self._selection_from_current_preset(
             preset_id=preset_id,
             preset_revision=preset_revision,
             model_id=model_id,
         )
-        selection = requested_selection
+        selection = model_only_selection
+        conversation_authority_selection = model_only_selection
         sequential_selected = sequential_preset_id is not None
         if sequential_selected != (sequential_preset_revision is not None):
             raise AgentSessionConflict("sequential run profile selection is incomplete.")
@@ -816,17 +817,14 @@ class AgentSessionService:
             selection, _ = self._selection_from_current_sequential_preset(
                 preset_id=sequential_preset_id,
                 preset_revision=sequential_preset_revision,
+                model_id=model_id,
             )
-            if (
-                selection.agent_provider_plugin_id != requested_selection.agent_provider_plugin_id
-                or selection.model_provider_id != requested_selection.model_provider_id
-                or selection.model_provider_plugin_id
-                != requested_selection.model_provider_plugin_id
-                or selection.model_id != requested_selection.model_id
-            ):
-                raise AgentSessionConflict(
-                    "sequential run profile does not match the selected Agent and model."
+            conversation_authority_selection = (
+                _conversation_authority_selection_for_sequential_turn(
+                    model_only_selection=model_only_selection,
+                    sequential_selection=selection,
                 )
+            )
         try:
             normalized_attachments = validate_agent_session_turn_attachments(
                 attachments,
@@ -872,9 +870,11 @@ class AgentSessionService:
                 "preset_revision": selection.preset_revision,
                 "agent_provider_id": selection.agent_provider_id,
                 "agent_provider_plugin_id": selection.agent_provider_plugin_id,
-                "conversation_authority_agent_provider_id": (requested_selection.agent_provider_id),
+                "conversation_authority_agent_provider_id": (
+                    conversation_authority_selection.agent_provider_id
+                ),
                 "conversation_authority_agent_provider_plugin_id": (
-                    requested_selection.agent_provider_plugin_id
+                    conversation_authority_selection.agent_provider_plugin_id
                 ),
                 "web_presenter_session_id": web_presenter_session_id,
                 "model_provider_id": selection.model_provider_id,
@@ -933,15 +933,32 @@ class AgentSessionService:
                                 "trusted Web Shell presenter preacceptance is unavailable."
                             ) from None
 
-                    current_preset = (
-                        SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
+                    if sequential_selected:
+                        current_companion_preset = SQLiteAgentRunCompositionPresetStore(
+                            connection
+                        ).get(model_only_selection.preset_id)
+                        if (
+                            current_companion_preset is None
+                            or current_companion_preset.status
+                            is not AgentRunCompositionPresetStatus.ACTIVE
+                            or current_companion_preset.revision
+                            != model_only_selection.preset_revision
+                            or _selection_from_record(
+                                current_companion_preset,
+                                model_id=model_id,
+                            )
+                            != model_only_selection
+                        ):
+                            raise AgentSessionConflict(
+                                "companion run profile changed before turn acceptance."
+                            )
+                        current_preset = SQLiteSequentialAgentRunCompositionPresetStore(
+                            connection
+                        ).get(selection.preset_id)
+                    else:
+                        current_preset = SQLiteAgentRunCompositionPresetStore(connection).get(
                             selection.preset_id
                         )
-                        if sequential_selected
-                        else SQLiteAgentRunCompositionPresetStore(connection).get(
-                            selection.preset_id
-                        )
-                    )
                     if (
                         current_preset is None
                         or current_preset.status is not AgentRunCompositionPresetStatus.ACTIVE
@@ -1042,10 +1059,10 @@ class AgentSessionService:
                                 "agent_provider_id": selection.agent_provider_id,
                                 "agent_provider_plugin_id": selection.agent_provider_plugin_id,
                                 "conversation_authority_agent_provider_id": (
-                                    requested_selection.agent_provider_id
+                                    conversation_authority_selection.agent_provider_id
                                 ),
                                 "conversation_authority_agent_provider_plugin_id": (
-                                    requested_selection.agent_provider_plugin_id
+                                    conversation_authority_selection.agent_provider_plugin_id
                                 ),
                                 "web_presenter_session_id": web_presenter_session_id,
                                 "model_provider_id": selection.model_provider_id,
@@ -1082,10 +1099,10 @@ class AgentSessionService:
                             attachments=normalized_attachments,
                             attachment_egress_confirmed=attachment_egress_confirmed,
                             conversation_authority_agent_provider_id=(
-                                requested_selection.agent_provider_id
+                                conversation_authority_selection.agent_provider_id
                             ),
                             conversation_authority_agent_provider_plugin_id=(
-                                requested_selection.agent_provider_plugin_id
+                                conversation_authority_selection.agent_provider_plugin_id
                             ),
                             web_presenter_session_id=web_presenter_session_id,
                         ),
@@ -2248,6 +2265,7 @@ class AgentSessionService:
         *,
         preset_id: str,
         preset_revision: str,
+        model_id: str | None,
     ) -> tuple[AgentSessionTurnSelection, str]:
         try:
             with closing(connect_readonly_database(database_path(self._app_home))) as connection:
@@ -2267,7 +2285,7 @@ class AgentSessionService:
             raise AgentSessionConflict(
                 "selected sequential run profile is retained for inspection only."
             )
-        return _selection_from_record(record, model_id=None), family
+        return _selection_from_record(record, model_id=model_id), family
 
     def _summary(self, record: AgentSessionRecord) -> AgentSessionSummary:
         return AgentSessionSummary(
@@ -2579,6 +2597,30 @@ def _selection_from_record(record, *, model_id: str | None) -> AgentSessionTurnS
         model_provider_id=document.model_provider_id,
         model_provider_plugin_id=document.model_provider_plugin_id,
         model_id=selected_model,
+    )
+
+
+def _conversation_authority_selection_for_sequential_turn(
+    *,
+    model_only_selection: AgentSessionTurnSelection,
+    sequential_selection: AgentSessionTurnSelection,
+) -> AgentSessionTurnSelection:
+    if (
+        model_only_selection.agent_provider_plugin_id
+        != sequential_selection.agent_provider_plugin_id
+    ):
+        raise AgentSessionConflict(
+            "sequential and companion Agent providers must share one Agent plugin."
+        )
+    return AgentSessionTurnSelection(
+        preset_id=model_only_selection.preset_id,
+        preset_revision=model_only_selection.preset_revision,
+        preset_display_name=model_only_selection.preset_display_name,
+        agent_provider_id=model_only_selection.agent_provider_id,
+        agent_provider_plugin_id=model_only_selection.agent_provider_plugin_id,
+        model_provider_id=sequential_selection.model_provider_id,
+        model_provider_plugin_id=sequential_selection.model_provider_plugin_id,
+        model_id=sequential_selection.model_id,
     )
 
 

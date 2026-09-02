@@ -954,6 +954,7 @@ describe("SystemSurface Core projection boundary", () => {
   });
 
   test("reconciles an ambiguous embedding-default write without replaying it", async () => {
+    const onRunProfilesChanged = vi.fn();
     const listEmbeddingTargetPresets = vi
       .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
       .mockResolvedValue(embeddingPresetList());
@@ -970,7 +971,14 @@ describe("SystemSurface Core projection boundary", () => {
       listEmbeddingTargetPresets,
       setDefaultEmbeddingTargetPreset,
     });
-    const { host } = renderSystem(undefined, undefined, operations);
+    const { host } = renderSystem(
+      undefined,
+      undefined,
+      operations,
+      undefined,
+      undefined,
+      onRunProfilesChanged,
+    );
 
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
@@ -986,6 +994,7 @@ describe("SystemSurface Core projection boundary", () => {
       expectedRevision: "rev_00000000000000000000000000000001",
       signal: expect.any(AbortSignal),
     });
+    expect(onRunProfilesChanged).not.toHaveBeenCalled();
     await Promise.resolve();
     expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
   });
@@ -1149,6 +1158,7 @@ describe("SystemSurface Core projection boundary", () => {
   });
 
   test("creates an Agentic profile and preserves a failed post-create refresh", async () => {
+    const onRunProfilesChanged = vi.fn();
     const refreshMessage = "Core could not refresh run profiles after creation.";
     const listCompositionPresets = vi
       .fn<OnboardingOperations["listCompositionPresets"]>()
@@ -1168,7 +1178,14 @@ describe("SystemSurface Core projection boundary", () => {
         .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
         .mockResolvedValue({ defaultPresetId: null, presets: [] }),
     });
-    const { host } = renderSystem(undefined, undefined, operations);
+    const { host } = renderSystem(
+      undefined,
+      undefined,
+      operations,
+      undefined,
+      undefined,
+      onRunProfilesChanged,
+    );
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
@@ -1224,10 +1241,12 @@ describe("SystemSurface Core projection boundary", () => {
     });
     expect(createCompositionPreset).toHaveBeenCalledTimes(1);
     expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
+    expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
     expect(nameInput.value).toBe("");
   });
 
   test("keeps a run-profile validation failure inside its open editor dialog", async () => {
+    const onRunProfilesChanged = vi.fn();
     const validationMessage = "That profile name is already in use.";
     const listCompositionPresets = vi
       .fn<OnboardingOperations["listCompositionPresets"]>()
@@ -1244,7 +1263,14 @@ describe("SystemSurface Core projection boundary", () => {
         .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
         .mockResolvedValue({ defaultPresetId: null, presets: [] }),
     });
-    const { host } = renderSystem(undefined, undefined, operations);
+    const { host } = renderSystem(
+      undefined,
+      undefined,
+      operations,
+      undefined,
+      undefined,
+      onRunProfilesChanged,
+    );
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
@@ -1278,63 +1304,100 @@ describe("SystemSurface Core projection boundary", () => {
       ),
     ).toEqual([alert]);
     expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+    expect(onRunProfilesChanged).not.toHaveBeenCalled();
   });
 
-  test("reconciles an ambiguous Agentic default write without replaying creation", async () => {
-    const created = compositionPreset();
-    const listCompositionPresets = vi
-      .fn<OnboardingOperations["listCompositionPresets"]>()
-      .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
-      .mockResolvedValueOnce({ defaultPresetId: null, presets: [created] });
-    const createCompositionPreset = vi
-      .fn<OnboardingOperations["createCompositionPreset"]>()
-      .mockResolvedValue(created);
-    const setDefaultCompositionPreset = vi
-      .fn<OnboardingOperations["setDefaultCompositionPreset"]>()
-      .mockRejectedValueOnce(
-        new ApiClientError(
-          "Composition preset default outcome is unknown; refetch before another command.",
-          "http",
-          503,
-        ),
+  test.each([
+    [
+      "definitive",
+      422,
+      "The created profile could not be selected as the default.",
+    ],
+    [
+      "ambiguous",
+      503,
+      "Composition preset default outcome is unknown; refetch before another command.",
+    ],
+  ] as const)(
+    "invalidates a confirmed Agentic creation after its %s default-write failure",
+    async (_outcome, status, failureMessage) => {
+      const onRunProfilesChanged = vi.fn();
+      const created = compositionPreset();
+      const reconciliationPending = deferred<
+        Awaited<ReturnType<OnboardingOperations["listCompositionPresets"]>>
+      >();
+      const listCompositionPresets = vi
+        .fn<OnboardingOperations["listCompositionPresets"]>()
+        .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
+        .mockImplementationOnce(() => reconciliationPending.promise);
+      const createCompositionPreset = vi
+        .fn<OnboardingOperations["createCompositionPreset"]>()
+        .mockResolvedValue(created);
+      const setDefaultCompositionPreset = vi
+        .fn<OnboardingOperations["setDefaultCompositionPreset"]>()
+        .mockRejectedValueOnce(
+          new ApiClientError(failureMessage, "http", status),
+        );
+      const operations = onboardingOperations({
+        listCompositionPresets,
+        createCompositionPreset,
+        setDefaultCompositionPreset,
+        listEmbeddingTargetPresets: vi
+          .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+          .mockResolvedValue({ defaultPresetId: null, presets: [] }),
+      });
+      const { host } = renderSystem(
+        undefined,
+        undefined,
+        operations,
+        undefined,
+        undefined,
+        onRunProfilesChanged,
       );
-    const operations = onboardingOperations({
-      listCompositionPresets,
-      createCompositionPreset,
-      setDefaultCompositionPreset,
-      listEmbeddingTargetPresets: vi
-        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
-        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
-    });
-    const { host } = renderSystem(undefined, undefined, operations);
 
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
-    clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
-    clickButton(host, "Create profile");
-    await waitForRunProviderSelection(host);
-    const modelInput = await waitForElement<HTMLInputElement>(
-      host,
-      'input[aria-label="Inference model ID"]',
-    );
-    setInputValue(modelInput, "gpt-5.5");
-    const nameInput = await waitForElement<HTMLInputElement>(
-      host,
-      'input[aria-label="Profile name"]',
-    );
-    setInputValue(nameInput, "OpenAI research");
-    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    clickButton(editor, "Create profile");
+      await waitFor(() => listCompositionPresets.mock.calls.length === 1);
+      clickButton(host, "Profiles");
+      await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+      clickButton(host, "Create profile");
+      await waitForRunProviderSelection(host);
+      const modelInput = await waitForElement<HTMLInputElement>(
+        host,
+        'input[aria-label="Inference model ID"]',
+      );
+      setInputValue(modelInput, "gpt-5.5");
+      const nameInput = await waitForElement<HTMLInputElement>(
+        host,
+        'input[aria-label="Profile name"]',
+      );
+      setInputValue(nameInput, "OpenAI research");
+      const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+      clickButton(editor, "Create profile");
 
-    await waitFor(() => listCompositionPresets.mock.calls.length === 2);
-    await waitFor(() => host.textContent?.includes("outcome is unknown"));
-    expect(host.textContent).toContain("OpenAI research");
-    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
-    expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
-    await Promise.resolve();
-    expect(createCompositionPreset).toHaveBeenCalledTimes(1);
-    expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
-  });
+      await waitFor(() => setDefaultCompositionPreset.mock.calls.length === 1);
+      await waitFor(() => listCompositionPresets.mock.calls.length === 2);
+      expect(onRunProfilesChanged).not.toHaveBeenCalled();
+      reconciliationPending.resolve({
+        defaultPresetId: null,
+        presets: [created],
+      });
+      await waitFor(() => onRunProfilesChanged.mock.calls.length === 1);
+      await waitFor(() => host.textContent?.includes(failureMessage));
+      expect(host.textContent).toContain("OpenAI research");
+      expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+      expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
+      expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
+      expect(onRunProfilesChanged.mock.invocationCallOrder[0]!).toBeGreaterThan(
+        setDefaultCompositionPreset.mock.invocationCallOrder[0]!,
+      );
+      expect(onRunProfilesChanged.mock.invocationCallOrder[0]!).toBeGreaterThan(
+        listCompositionPresets.mock.invocationCallOrder[1]!,
+      );
+      await Promise.resolve();
+      expect(createCompositionPreset).toHaveBeenCalledTimes(1);
+      expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
+      expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test("identifies and deletes only the selected broken run profile after confirmation", async () => {
     const healthy = compositionPreset();
@@ -1481,6 +1544,8 @@ describe("SystemSurface Core projection boundary", () => {
 
   test("creates a durable autonomous profile from Core-compatible capability options", async () => {
     const created = sequentialCompositionPreset();
+    const onRunProfilesChanged = vi.fn();
+    const defaultWritePending = deferred<void>();
     const refreshPending = deferred<
       Awaited<
         ReturnType<OnboardingOperations["listSequentialCompositionPresets"]>
@@ -1521,7 +1586,7 @@ describe("SystemSurface Core projection boundary", () => {
       .mockResolvedValue(created);
     const setDefaultSequentialCompositionPreset = vi
       .fn<OnboardingOperations["setDefaultSequentialCompositionPreset"]>()
-      .mockResolvedValue(undefined);
+      .mockImplementationOnce(() => defaultWritePending.promise);
     const operations = onboardingOperations({
       listCompositionPresets: vi.fn().mockResolvedValue({
         defaultPresetId: null,
@@ -1536,7 +1601,14 @@ describe("SystemSurface Core projection boundary", () => {
         presets: [],
       }),
     });
-    const { host } = renderSystem(undefined, undefined, operations);
+    const { host } = renderSystem(
+      undefined,
+      undefined,
+      operations,
+      undefined,
+      undefined,
+      onRunProfilesChanged,
+    );
 
     clickButton(host, "Profiles");
     await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
@@ -1565,7 +1637,15 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(editor, "Create profile");
 
     await waitFor(() => setDefaultSequentialCompositionPreset.mock.calls.length === 1);
+    expect(onRunProfilesChanged).not.toHaveBeenCalled();
+    expect(listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
+    defaultWritePending.resolve();
+    await waitFor(() => onRunProfilesChanged.mock.calls.length === 1);
     await waitFor(() => listSequentialCompositionPresets.mock.calls.length === 2);
+    expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
+    expect(onRunProfilesChanged.mock.invocationCallOrder[0]!).toBeGreaterThan(
+      setDefaultSequentialCompositionPreset.mock.invocationCallOrder[0]!,
+    );
     const indicator = editor.querySelector<HTMLElement>(
       '.ui-loading-indicator[role="status"]',
     );
@@ -1601,6 +1681,7 @@ describe("SystemSurface Core projection boundary", () => {
     });
     await waitFor(() => host.querySelector('[role="dialog"]') === null);
     expect(host.textContent).toContain("Research workstation");
+    expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
   });
 
   test("keeps current native-tool sequential presets read-only in the legacy editor", async () => {
@@ -1646,6 +1727,7 @@ function renderSystem(
   compositionPresets: OnboardingOperations | undefined = undefined,
   agenticHost: AgenticHostOperations | undefined = undefined,
   domainRecordAuthorities: DomainRecordAuthorityOperations | undefined = undefined,
+  onRunProfilesChanged: (() => void) | undefined = undefined,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -1657,6 +1739,7 @@ function renderSystem(
         domainRecordAuthorities={domainRecordAuthorities}
         pluginLifecycle={pluginLifecycle}
         pluginSettings={pluginSettings}
+        onRunProfilesChanged={onRunProfilesChanged}
       />
     ),
     host,

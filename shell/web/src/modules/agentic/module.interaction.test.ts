@@ -29,7 +29,10 @@ import type {
   ModelOnlyRunAuthority,
   ModelOptionCatalog,
 } from "../../contracts/agentic";
-import type { SequentialCompositionPresetList } from "../../contracts/onboarding";
+import type {
+  SequentialCompositionPresetList,
+  SequentialCompositionPresetV4,
+} from "../../contracts/onboarding";
 const pdfPreviewMocks = vi.hoisted(() => ({
   openLocalPdfPreview: vi.fn(),
 }));
@@ -53,9 +56,14 @@ const AGENT_PLUGIN = "ai.branespace.core.agentic_engine";
 const MODEL_PROVIDER = "ai.branespace.provider.openai.default";
 const MODEL_PLUGIN = "ai.branespace.provider.openai";
 const MODEL_ID = "gpt-5.6";
+const OLLAMA_MODEL_PROVIDER = "ai.branespace.provider.ollama.default";
+const OLLAMA_MODEL_PLUGIN = "ai.branespace.provider.ollama";
+const QWEN_MODEL_ID = "qwen3.8:27b-mxfp8";
 const PRESET_ID = `preset_${"a".repeat(32)}`;
 const SEQUENTIAL_PRESET_ID = `preset_${"d".repeat(32)}`;
 const SEQUENTIAL_PRESET_REVISION = `rev_${"e".repeat(32)}`;
+const QWEN_SEQUENTIAL_PRESET_ID = `preset_${"6".repeat(32)}`;
+const QWEN_SEQUENTIAL_PRESET_REVISION = `rev_${"6".repeat(32)}`;
 const SESSION_ID = "3aaaaaaa-0000-4000-8000-000000000003";
 const disposers: Disposable[] = [];
 
@@ -231,46 +239,102 @@ describe("Agentic workspace interaction boundary", () => {
       invalidate = listener;
       return { dispose: vi.fn() };
     });
-    const oldPreset = preset({
-      availability: "unavailable",
-      availabilityReason: "Old runtime binding is unavailable.",
-    });
-    const configuredPresetId = `preset_${"c".repeat(32)}`;
-    const configuredPreset = preset({
-      presetId: configuredPresetId,
-      displayName: "OpenAI inference — newly configured",
+    const existingProfile = sequentialPresetV4();
+    const configuredProfile = sequentialPresetV4({
+      presetId: QWEN_SEQUENTIAL_PRESET_ID,
+      revision: QWEN_SEQUENTIAL_PRESET_REVISION,
+      displayName: "local qwen3.8 27b mxfp8",
+      modelProviderId: OLLAMA_MODEL_PROVIDER,
+      modelProviderPluginId: OLLAMA_MODEL_PLUGIN,
+      modelId: QWEN_MODEL_ID,
     });
     const { host, operations } = await renderAgentic({
       subscribeCoreConfigurationInvalidation,
-      catalog: { defaultPresetId: PRESET_ID, presets: [oldPreset] },
+      sequentialCatalog: {
+        defaultPresetId: existingProfile.presetId,
+        presets: [existingProfile],
+      },
     });
     const listPresets = vi.mocked(operations.listModelOnlyCompositionPresets);
+    const listSequentialPresets = vi.mocked(
+      operations.listSequentialCompositionPresets!,
+    );
     expect(listPresets).toHaveBeenCalledTimes(1);
-    listPresets.mockResolvedValueOnce({
-      defaultPresetId: configuredPresetId,
-      presets: [oldPreset, configuredPreset],
+    expect(listSequentialPresets).toHaveBeenCalledTimes(1);
+    listPresets.mockResolvedValueOnce(defaultCatalog());
+    listSequentialPresets.mockResolvedValueOnce({
+      defaultPresetId: configuredProfile.presetId,
+      presets: [existingProfile, configuredProfile],
     });
 
-    invalidate?.(configuredPresetId);
+    invalidate?.(configuredProfile.presetId);
 
     await waitFor(() => listPresets.mock.calls.length === 2);
+    await waitFor(() => listSequentialPresets.mock.calls.length === 2);
     await waitFor(
       () =>
         host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
-          ?.value === configuredPresetId,
+          ?.value === configuredProfile.presetId,
     );
-    expect(host.textContent).toContain("OpenAI inference — newly configured");
-    expect(host.textContent).not.toContain("Old runtime binding is unavailable.");
+    expect(host.textContent).toContain("local qwen3.8 27b mxfp8");
     await waitFor(
       () =>
-        vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length === 1,
+        vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length === 2,
     );
-    expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledWith(
+    expect(operations.inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        selection: expect.objectContaining({ modelId: MODEL_ID }),
+        selection: expect.objectContaining({
+          modelProviderId: OLLAMA_MODEL_PROVIDER,
+          modelId: QWEN_MODEL_ID,
+        }),
       }),
     );
     expect(subscribeCoreConfigurationInvalidation).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not guess between autonomous variants for an ambiguous companion preference", async () => {
+    let invalidate: ((preferredPresetId?: string) => void) | undefined;
+    const subscribeCoreConfigurationInvalidation = vi.fn<
+      NonNullable<AgenticModuleBindings["subscribeCoreConfigurationInvalidation"]>
+    >((listener) => {
+      invalidate = listener;
+      return { dispose: vi.fn() };
+    });
+    const firstProfile = sequentialPresetV4({ displayName: "Initial profile" });
+    const secondProfile = sequentialPresetV4({
+      presetId: `preset_${"7".repeat(32)}`,
+      revision: `rev_${"7".repeat(32)}`,
+      displayName: "Memory-off variant",
+    });
+    const { host, operations } = await renderAgentic({
+      subscribeCoreConfigurationInvalidation,
+      sequentialCatalog: {
+        defaultPresetId: firstProfile.presetId,
+        presets: [firstProfile],
+      },
+    });
+    const listPresets = vi.mocked(operations.listModelOnlyCompositionPresets);
+    const listSequentialPresets = vi.mocked(
+      operations.listSequentialCompositionPresets!,
+    );
+    const inspectAuthority = vi.mocked(operations.inspectModelOnlyRunAuthority);
+    expect(inspectAuthority).toHaveBeenCalledTimes(1);
+    listPresets.mockResolvedValueOnce(defaultCatalog());
+    listSequentialPresets.mockResolvedValueOnce({
+      defaultPresetId: null,
+      presets: [firstProfile, secondProfile],
+    });
+
+    invalidate?.(PRESET_ID);
+
+    await waitFor(() => listSequentialPresets.mock.calls.length === 2);
+    await waitFor(
+      () =>
+        host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+          ?.value === "",
+    );
+    expect(inspectAuthority).toHaveBeenCalledTimes(1);
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
   });
 
   test("renders minimal messages and exposes exact copy and response-fork actions", async () => {
@@ -1121,7 +1185,9 @@ describe("Agentic workspace interaction boundary", () => {
       expect(
         vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.at(-1)?.[0]
           .selection.executionProfile,
-      ).toBe("agent.run.single_move.conversation_history.contextual.v1");
+      ).toBe(
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+      );
 
       exclude?.focus();
       exclude?.click();
@@ -1143,7 +1209,7 @@ describe("Agentic workspace interaction boundary", () => {
         () =>
           vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.at(-1)?.[0]
             .selection.executionProfile ===
-          "agent.run.single_move.conversation_history.model_only.v1",
+          "agent.run.sequential.conversation_tools_trusted_host.v4",
       );
       queryArtifactContextButton(host, "Use in next prompt")?.click();
       await waitFor(
@@ -3568,25 +3634,27 @@ describe("Agentic workspace interaction boundary", () => {
     ).toBe(42);
   });
 
-  test("uses the exact default saved profile and submits its gpt-5.6 composition", async () => {
+  test("uses the exact default autonomous profile and submits its saved model", async () => {
     const submitModelOnlyRun = vi
       .fn<AgenticViewOperations["submitModelOnlyRun"]>()
       .mockResolvedValue(completedSubmission());
     const { host } = await renderAgentic({ submitModelOnlyRun });
 
-    await waitFor(() => host.textContent?.includes("OpenAI inference — gpt-5.6"));
+    await waitFor(() => host.textContent?.includes("Standard agent — gpt-5.6"));
     const profile = await waitForElement<HTMLSelectElement>(
       host,
       ".agentic-field--profile select",
     );
-    expect(profile.value).toBe(PRESET_ID);
+    expect(profile.value).toBe(SEQUENTIAL_PRESET_ID);
     expect(Array.from(profile.options).map((option) => option.textContent)).toEqual([
       "Choose a saved run profile",
-      "OpenAI inference — gpt-5.6 · Default",
+      "Standard agent — gpt-5.6 · gpt-5.6 · Default",
+      "Standard agent — gpt-5.5 · gpt-5.5",
+      "Standard agent — gpt-4.1 · gpt-4.1",
     ]);
     expect(profile.options[1]?.textContent).not.toContain("ai.branespace");
     expect(host.textContent).toContain("Model gpt-5.6");
-    expect(host.textContent).toContain("saved default");
+    expect(host.textContent).toContain("saved profile");
     expect(host.querySelector<HTMLDetailsElement>("details")?.open).toBe(false);
 
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -3607,6 +3675,324 @@ describe("Agentic workspace interaction boundary", () => {
     });
     await waitFor(() => host.textContent?.includes("real model output"));
     expect(host.textContent).toContain("job-1");
+  });
+
+  test("shows and submits a newly created local Qwen autonomous profile exactly", async () => {
+    const openAiProfile = sequentialPresetV4({
+      displayName: "OpenAI tools",
+    });
+    const qwenProfile = sequentialPresetV4({
+      presetId: QWEN_SEQUENTIAL_PRESET_ID,
+      revision: QWEN_SEQUENTIAL_PRESET_REVISION,
+      displayName: "local qwen3.8 27b mxfp8",
+      modelProviderId: OLLAMA_MODEL_PROVIDER,
+      modelProviderPluginId: OLLAMA_MODEL_PLUGIN,
+      modelId: QWEN_MODEL_ID,
+      memoryMode: "disabled",
+      memoryPluginId: null,
+      memoryRecallProviderId: null,
+      memoryObserveProviderId: null,
+      memoryScopeId: null,
+    });
+    const inspectModelOnlyRunAuthority = vi.fn(
+      async ({ selection }: Parameters<AgenticViewOperations["inspectModelOnlyRunAuthority"]>[0]) =>
+        authority("inspect", "active", selection.modelId, selection.executionProfile),
+    );
+    const submitAgentSessionTurn = vi.fn<
+      NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>
+    >(async (submission) => ({
+      turn: completedSessionTurn(
+        submission.goalTextBlocks,
+        completedSubmission(),
+      ),
+      duplicate: false,
+    }));
+    const listModelOptions = vi.fn<AgenticViewOperations["listModelOptions"]>(
+      async (providerId) =>
+        providerId === OLLAMA_MODEL_PROVIDER
+          ? {
+              state: "ready",
+              reason: null,
+              requestedProviderId: OLLAMA_MODEL_PROVIDER,
+              providerId: OLLAMA_MODEL_PROVIDER,
+              providerPluginId: OLLAMA_MODEL_PLUGIN,
+              capabilityName: "model.infer",
+              providerClass: "local_process",
+              dataEgressClass: "local_machine",
+              connectionTypeId: "ai.branespace.provider.ollama.local",
+              providerArtifactDigest: `sha256:${"9".repeat(64)}`,
+              options: [{ modelId: QWEN_MODEL_ID, availability: "available" }],
+            }
+          : defaultModelOptions(),
+    );
+    const { host } = await renderAgentic({
+      sequentialCatalog: {
+        defaultPresetId: openAiProfile.presetId,
+        presets: [openAiProfile, qwenProfile],
+      },
+      inspectModelOnlyRunAuthority,
+      listModelOptions,
+      submitAgentSessionTurn,
+    });
+
+    const profile = await waitForElement<HTMLSelectElement>(
+      host,
+      ".agentic-field--profile select",
+    );
+    expect(Array.from(profile.options).map((item) => item.textContent)).toEqual([
+      "Choose a saved run profile",
+      "OpenAI tools · gpt-5.6 · Default",
+      "local qwen3.8 27b mxfp8 · qwen3.8:27b-mxfp8",
+    ]);
+
+    profile.value = qwenProfile.presetId;
+    profile.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
+    expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
+      selection: expect.objectContaining({
+        agentProviderId: qwenProfile.agentProviderId,
+        expectedAgentProviderPluginId: qwenProfile.agentProviderPluginId,
+        modelProviderId: OLLAMA_MODEL_PROVIDER,
+        expectedModelProviderPluginId: OLLAMA_MODEL_PLUGIN,
+        modelId: QWEN_MODEL_ID,
+        conversationAuthorityAgentProviderId: AGENT_PROVIDER,
+        expectedConversationAuthorityAgentProviderPluginId: AGENT_PLUGIN,
+      }),
+      signal: expect.any(AbortSignal),
+    });
+    const model = await waitForElement<HTMLSelectElement>(
+      host,
+      ".agentic-field--model select",
+    );
+    expect(model.value).toBe(QWEN_MODEL_ID);
+    expect(model.disabled).toBe(false);
+    expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
+      `${QWEN_MODEL_ID} · saved default`,
+    ]);
+    expect(listModelOptions).toHaveBeenLastCalledWith(
+      OLLAMA_MODEL_PROVIDER,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Check tomorrow's weather.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+
+    await waitFor(() => submitAgentSessionTurn.mock.calls.length === 1);
+    expect(submitAgentSessionTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetId: PRESET_ID,
+        presetRevision: defaultCatalog().presets[0]?.revision,
+        sequentialPresetId: QWEN_SEQUENTIAL_PRESET_ID,
+        sequentialPresetRevision: QWEN_SEQUENTIAL_PRESET_REVISION,
+        modelId: QWEN_MODEL_ID,
+      }),
+    );
+  });
+
+  test("keeps same-model autonomous variants distinct through selection and submission", async () => {
+    const standard = sequentialPresetV4({
+      displayName: "Standard autonomous",
+    });
+    const memoryOff = sequentialPresetV4({
+      presetId: `preset_${"7".repeat(32)}`,
+      revision: `rev_${"7".repeat(32)}`,
+      displayName: "Weather recovery - Memory off",
+      memoryMode: "disabled",
+      memoryPluginId: null,
+      memoryRecallProviderId: null,
+      memoryObserveProviderId: null,
+      memoryScopeId: null,
+    });
+    const submitAgentSessionTurn = vi.fn<
+      NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>
+    >(async (submission) => ({
+      turn: completedSessionTurn(
+        submission.goalTextBlocks,
+        completedSubmission(),
+      ),
+      duplicate: false,
+    }));
+    const { host } = await renderAgentic({
+      sequentialCatalog: {
+        defaultPresetId: standard.presetId,
+        presets: [standard, memoryOff],
+      },
+      submitAgentSessionTurn,
+    });
+    const profile = await waitForElement<HTMLSelectElement>(
+      host,
+      ".agentic-field--profile select",
+    );
+
+    expect(Array.from(profile.options).map((item) => item.value)).toEqual([
+      "",
+      standard.presetId,
+      memoryOff.presetId,
+    ]);
+    profile.value = memoryOff.presetId;
+    profile.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => profile.value === memoryOff.presetId);
+
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Use the exact Memory-off variant.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+
+    await waitFor(() => submitAgentSessionTurn.mock.calls.length === 1);
+    expect(submitAgentSessionTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sequentialPresetId: memoryOff.presetId,
+        sequentialPresetRevision: memoryOff.revision,
+        modelId: MODEL_ID,
+      }),
+    );
+  });
+
+  test("shows a sequential profile without a companion but never inspects or substitutes it", async () => {
+    const qwenProfile = sequentialPresetV4({
+      presetId: QWEN_SEQUENTIAL_PRESET_ID,
+      revision: QWEN_SEQUENTIAL_PRESET_REVISION,
+      displayName: "local qwen3.8 27b mxfp8",
+      modelProviderId: OLLAMA_MODEL_PROVIDER,
+      modelProviderPluginId: OLLAMA_MODEL_PLUGIN,
+      modelId: QWEN_MODEL_ID,
+    });
+    const inspectModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["inspectModelOnlyRunAuthority"]
+    >();
+    const submitAgentSessionTurn = vi.fn<
+      NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>
+    >();
+    const { host } = await renderAgentic({
+      catalog: {
+        defaultPresetId: PRESET_ID,
+        presets: [
+          preset({
+            displayName: "Unrelated internal companion",
+            agentProviderPluginId: "ai.branespace.other.agent",
+          }),
+        ],
+      },
+      sequentialCatalog: {
+        defaultPresetId: qwenProfile.presetId,
+        presets: [qwenProfile],
+      },
+      inspectModelOnlyRunAuthority,
+      submitAgentSessionTurn,
+    });
+
+    const profile = await waitForElement<HTMLSelectElement>(
+      host,
+      ".agentic-field--profile select",
+    );
+    expect(profile.value).toBe(qwenProfile.presetId);
+    expect(profile.options[1]?.textContent).toBe(
+      "local qwen3.8 27b mxfp8 · qwen3.8:27b-mxfp8 · Default · Unavailable",
+    );
+    expect(host.textContent).toContain(
+      "no unambiguous conversation-authority Agent companion",
+    );
+    expect(host.textContent).not.toContain("Unrelated internal companion");
+    expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(queryButton(host, "Authorize this profile")?.hidden).toBe(true);
+
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "This must remain local and fail closed.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    queryButton(host, "Send")?.click();
+    expect(submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("fails closed when same-plugin companion Agent identities are ambiguous", async () => {
+    const qwenProfile = sequentialPresetV4({
+      presetId: QWEN_SEQUENTIAL_PRESET_ID,
+      revision: QWEN_SEQUENTIAL_PRESET_REVISION,
+      displayName: "local qwen3.8 27b mxfp8",
+      modelProviderId: OLLAMA_MODEL_PROVIDER,
+      modelProviderPluginId: OLLAMA_MODEL_PLUGIN,
+      modelId: QWEN_MODEL_ID,
+    });
+    const inspectModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["inspectModelOnlyRunAuthority"]
+    >();
+    const { host } = await renderAgentic({
+      catalog: {
+        defaultPresetId: null,
+        presets: [
+          preset({
+            presetId: `preset_${"1".repeat(32)}`,
+            agentProviderId: "ai.branespace.core.agentic_engine.agent_run.first",
+          }),
+          preset({
+            presetId: `preset_${"2".repeat(32)}`,
+            revision: `rev_${"2".repeat(32)}`,
+            agentProviderId: "ai.branespace.core.agentic_engine.agent_run.second",
+          }),
+        ],
+      },
+      sequentialCatalog: {
+        defaultPresetId: qwenProfile.presetId,
+        presets: [qwenProfile],
+      },
+      inspectModelOnlyRunAuthority,
+    });
+
+    const profile = await waitForElement<HTMLSelectElement>(
+      host,
+      ".agentic-field--profile select",
+    );
+    expect(profile.value).toBe(qwenProfile.presetId);
+    expect(profile.options[1]?.textContent).toContain("Unavailable");
+    expect(host.textContent).toContain(
+      "no unambiguous conversation-authority Agent companion",
+    );
+    expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+  });
+
+  test("forces a retained v1 autonomous profile unavailable even if advertised available", async () => {
+    const current = sequentialPresetV4({
+      displayName: "Retained autonomous profile",
+    });
+    const retained = {
+      ...current,
+      family: "agent.run.composition_preset.sequential_trusted_host.v1" as const,
+      executionProfile: "agent.run.sequential.trusted_host.v1" as const,
+      imageGenerationProviderId: null,
+      imageGenerationProviderPluginId: null,
+      imageGenerationModelId: null,
+      webSearchProviderId: null,
+      webSearchProviderPluginId: null,
+      webSearchModelId: null,
+    };
+    const inspectModelOnlyRunAuthority = vi.fn<
+      AgenticViewOperations["inspectModelOnlyRunAuthority"]
+    >();
+    const { host } = await renderAgentic({
+      sequentialCatalog: {
+        defaultPresetId: retained.presetId,
+        presets: [retained],
+      },
+      inspectModelOnlyRunAuthority,
+    });
+
+    const profile = await waitForElement<HTMLSelectElement>(
+      host,
+      ".agentic-field--profile select",
+    );
+    expect(profile.value).toBe(retained.presetId);
+    expect(profile.options[1]?.textContent).toContain("Unavailable");
+    expect(host.textContent).toContain(
+      "retained autonomous-profile format can be inspected",
+    );
+    expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
   });
 
   test("submits with plain Enter while preserving modified Enter and the centered send icon", async () => {
@@ -4647,15 +5033,20 @@ describe("Agentic workspace interaction boundary", () => {
     expect(commands.bindAgenticView).not.toHaveBeenCalled();
   });
 
-  test("applies an advertised model override to one run without mutating the preset", async () => {
+  test("applies an advertised model override to one autonomous turn without mutating the profile", async () => {
     const submitModelOnlyRun = vi
       .fn<AgenticViewOperations["submitModelOnlyRun"]>()
       .mockResolvedValue(completedSubmission());
     const inspectModelOnlyRunAuthority = vi.fn(
       async ({ selection }: Parameters<AgenticViewOperations["inspectModelOnlyRunAuthority"]>[0]) =>
-        authority("inspect", "active", selection.modelId),
+        authority(
+          "inspect",
+          "active",
+          selection.modelId,
+          selection.executionProfile,
+        ),
     );
-    const { host } = await renderAgentic({
+    const { host, operations } = await renderAgentic({
       submitModelOnlyRun,
       inspectModelOnlyRunAuthority,
     });
@@ -4668,9 +5059,20 @@ describe("Agentic workspace interaction boundary", () => {
       "gpt-5.6 · saved default",
       "gpt-5.5",
     ]);
+    expect(model.value).toBe(MODEL_ID);
+    expect(model.disabled).toBe(false);
+    expect(operations.listModelOptions).toHaveBeenCalledTimes(1);
+    expect(operations.listProviderAccountModels).toHaveBeenCalledTimes(1);
+
     model.value = "gpt-5.5";
     model.dispatchEvent(new Event("change", { bubbles: true }));
-    await waitFor(() => host.textContent?.includes("Model gpt-5.5 · this run only"));
+    await waitFor(() =>
+      host.textContent?.includes("Model gpt-5.5 · this run only"),
+    );
+    expect(
+      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+        ?.value,
+    ).toBe(SEQUENTIAL_PRESET_ID);
 
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
     goal.value = "Use the temporary model choice.";
@@ -4681,62 +5083,70 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
     expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe("gpt-5.5");
     expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
-      selection: {
-        agentProviderId: AGENT_PROVIDER,
+      selection: expect.objectContaining({
+        agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
         expectedAgentProviderPluginId: AGENT_PLUGIN,
         modelProviderId: MODEL_PROVIDER,
         expectedModelProviderPluginId: MODEL_PLUGIN,
         modelId: "gpt-5.5",
         executionProfile:
-          "agent.run.single_move.conversation_history.model_only.v1",
-      },
+          "agent.run.sequential.conversation_tools_trusted_host.v4",
+        conversationAuthorityAgentProviderId: AGENT_PROVIDER,
+      }),
       signal: expect.any(AbortSignal),
     });
     expect(defaultCatalog().presets[0]?.modelId).toBe("gpt-5.6");
   });
 
-  test("prefers the live account catalog and disables models without adapter compatibility", async () => {
+  test("prefers the live account catalog and revalidates a one-run model override", async () => {
     const submitModelOnlyRun = vi
       .fn<AgenticViewOperations["submitModelOnlyRun"]>()
       .mockResolvedValue(completedSubmission());
     const listModelOptions = vi.fn<AgenticViewOperations["listModelOptions"]>();
+    const listProviderAccountModels = vi.fn(async () => ({
+      state: "ready" as const,
+      reason: null,
+      requestedProviderId: MODEL_PROVIDER,
+      providerId: MODEL_PROVIDER,
+      providerPluginId: MODEL_PLUGIN,
+      capabilityName: "model.infer",
+      providerClass: "cloud_api",
+      dataEgressClass: "external_provider",
+      connectionTypeId: "ai.branespace.provider.openai.connection.account",
+      providerArtifactDigest: `sha256:${"d".repeat(64)}`,
+      models: [
+        {
+          modelId: "gpt-5.6",
+          classification: "recommended" as const,
+          ownedBy: "openai",
+          createdAt: 3,
+        },
+        {
+          modelId: "gpt-4.1",
+          classification: "adapter_supported" as const,
+          ownedBy: "openai",
+          createdAt: 2,
+        },
+        {
+          modelId: "text-embedding-3-small",
+          classification: "account_available" as const,
+          ownedBy: "openai",
+          createdAt: 1,
+        },
+      ],
+    }));
     const { host } = await renderAgentic({
       submitModelOnlyRun,
       listModelOptions,
-      listProviderAccountModels: vi.fn(async () => ({
-        state: "ready" as const,
-        reason: null,
-        requestedProviderId: MODEL_PROVIDER,
-        providerId: MODEL_PROVIDER,
-        providerPluginId: MODEL_PLUGIN,
-        capabilityName: "model.infer",
-        providerClass: "cloud_api",
-        dataEgressClass: "external_provider",
-        connectionTypeId: "ai.branespace.provider.openai.connection.account",
-        providerArtifactDigest: `sha256:${"d".repeat(64)}`,
-        models: [
-          {
-            modelId: "gpt-5.6",
-            classification: "recommended" as const,
-            ownedBy: "openai",
-            createdAt: 3,
-          },
-          {
-            modelId: "gpt-4.1",
-            classification: "adapter_supported" as const,
-            ownedBy: "openai",
-            createdAt: 2,
-          },
-          {
-            modelId: "text-embedding-3-small",
-            classification: "account_available" as const,
-            ownedBy: "openai",
-            createdAt: 1,
-          },
-        ],
-      })),
+      listProviderAccountModels,
       inspectModelOnlyRunAuthority: vi.fn(
-        async ({ selection }) => authority("inspect", "active", selection.modelId),
+        async ({ selection }) =>
+          authority(
+            "inspect",
+            "active",
+            selection.modelId,
+            selection.executionProfile,
+          ),
       ),
     });
 
@@ -4750,7 +5160,9 @@ describe("Agentic workspace interaction boundary", () => {
       "text-embedding-3-small · account-visible · compatibility unconfirmed",
     ]);
     expect(model.options[2]?.disabled).toBe(true);
+    expect(model.disabled).toBe(false);
     expect(listModelOptions).not.toHaveBeenCalled();
+    expect(listProviderAccountModels).toHaveBeenCalledTimes(1);
 
     model.value = "gpt-4.1";
     model.dispatchEvent(new Event("change", { bubbles: true }));
@@ -4771,31 +5183,37 @@ describe("Agentic workspace interaction boundary", () => {
       .mockResolvedValue(completedSubmission());
     const inspectModelOnlyRunAuthority = vi.fn(
       async ({ selection }: Parameters<AgenticViewOperations["inspectModelOnlyRunAuthority"]>[0]) =>
-        authority("inspect", "active", selection.modelId),
+        authority(
+          "inspect",
+          "active",
+          selection.modelId,
+          selection.executionProfile,
+        ),
     );
+    const listProviderAccountModels = vi.fn(async () => ({
+      state: "ready" as const,
+      reason: null,
+      requestedProviderId: MODEL_PROVIDER,
+      providerId: MODEL_PROVIDER,
+      providerPluginId: MODEL_PLUGIN,
+      capabilityName: "model.infer",
+      providerClass: "cloud_api",
+      dataEgressClass: "external_provider",
+      connectionTypeId: "ai.branespace.provider.openai.connection.account",
+      providerArtifactDigest: `sha256:${"d".repeat(64)}`,
+      models: [
+        {
+          modelId: "gpt-5.5",
+          classification: "recommended" as const,
+          ownedBy: "openai",
+          createdAt: 3,
+        },
+      ],
+    }));
     const { host } = await renderAgentic({
       submitModelOnlyRun,
       inspectModelOnlyRunAuthority,
-      listProviderAccountModels: vi.fn(async () => ({
-        state: "ready" as const,
-        reason: null,
-        requestedProviderId: MODEL_PROVIDER,
-        providerId: MODEL_PROVIDER,
-        providerPluginId: MODEL_PLUGIN,
-        capabilityName: "model.infer",
-        providerClass: "cloud_api",
-        dataEgressClass: "external_provider",
-        connectionTypeId: "ai.branespace.provider.openai.connection.account",
-        providerArtifactDigest: `sha256:${"d".repeat(64)}`,
-        models: [
-          {
-            modelId: "gpt-5.5",
-            classification: "recommended" as const,
-            ownedBy: "openai",
-            createdAt: 3,
-          },
-        ],
-      })),
+      listProviderAccountModels,
     });
 
     const model = await waitForElement<HTMLSelectElement>(
@@ -4807,7 +5225,9 @@ describe("Agentic workspace interaction boundary", () => {
       "gpt-5.5 · recommended",
     ]);
     expect(model.options[0]?.disabled).toBe(true);
+    expect(model.disabled).toBe(false);
     expect(model.value).toBe("gpt-5.5");
+    expect(listProviderAccountModels).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain(
       "The saved model is unavailable to this account. gpt-5.5 was selected for this run",
     );
@@ -4826,34 +5246,33 @@ describe("Agentic workspace interaction boundary", () => {
     expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe("gpt-5.5");
   });
 
-  test("fails closed when the account catalog has no adapter-compatible inference model", async () => {
-    const submitModelOnlyRun = vi.fn<AgenticViewOperations["submitModelOnlyRun"]>();
-    const inspectModelOnlyRunAuthority = vi.fn<
-      AgenticViewOperations["inspectModelOnlyRunAuthority"]
-    >();
+  test("fails closed when the account catalog has no compatible inference model", async () => {
+    const submitModelOnlyRun = vi
+      .fn<AgenticViewOperations["submitModelOnlyRun"]>()
+      .mockResolvedValue(completedSubmission());
+    const listProviderAccountModels = vi.fn(async () => ({
+      state: "ready" as const,
+      reason: null,
+      requestedProviderId: MODEL_PROVIDER,
+      providerId: MODEL_PROVIDER,
+      providerPluginId: MODEL_PLUGIN,
+      capabilityName: "model.infer",
+      providerClass: "cloud_api",
+      dataEgressClass: "external_provider",
+      connectionTypeId: "ai.branespace.provider.openai.connection.account",
+      providerArtifactDigest: `sha256:${"d".repeat(64)}`,
+      models: [
+        {
+          modelId: "text-embedding-3-small",
+          classification: "account_available" as const,
+          ownedBy: "openai",
+          createdAt: 1,
+        },
+      ],
+    }));
     const { host } = await renderAgentic({
       submitModelOnlyRun,
-      inspectModelOnlyRunAuthority,
-      listProviderAccountModels: vi.fn(async () => ({
-        state: "ready" as const,
-        reason: null,
-        requestedProviderId: MODEL_PROVIDER,
-        providerId: MODEL_PROVIDER,
-        providerPluginId: MODEL_PLUGIN,
-        capabilityName: "model.infer",
-        providerClass: "cloud_api",
-        dataEgressClass: "external_provider",
-        connectionTypeId: "ai.branespace.provider.openai.connection.account",
-        providerArtifactDigest: `sha256:${"d".repeat(64)}`,
-        models: [
-          {
-            modelId: "text-embedding-3-small",
-            classification: "account_available" as const,
-            ownedBy: "openai",
-            createdAt: 1,
-          },
-        ],
-      })),
+      listProviderAccountModels,
     });
 
     const model = await waitForElement<HTMLSelectElement>(
@@ -4861,6 +5280,8 @@ describe("Agentic workspace interaction boundary", () => {
       ".agentic-field--model select",
     );
     expect(model.value).toBe("");
+    expect(model.disabled).toBe(false);
+    expect(listProviderAccountModels).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain(
       "The configured account exposes no inference model supported by this adapter.",
     );
@@ -4868,7 +5289,6 @@ describe("Agentic workspace interaction boundary", () => {
     goal.value = "This must not run.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     expect(queryButton(host, "Send")?.disabled).toBe(true);
-    expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
   });
 
@@ -4876,10 +5296,24 @@ describe("Agentic workspace interaction boundary", () => {
     const submitModelOnlyRun = vi.fn<AgenticViewOperations["submitModelOnlyRun"]>();
     const grantModelOnlyRunAuthority = vi
       .fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>()
-      .mockResolvedValue(authority("grant", "active"));
+      .mockImplementation(async ({ selection }) =>
+        authority(
+          "grant",
+          "active",
+          selection.modelId,
+          selection.executionProfile,
+        ),
+      );
     const { host } = await renderAgentic({
       submitModelOnlyRun,
-      inspectModelOnlyRunAuthority: vi.fn(async () => authority("inspect", "missing")),
+      inspectModelOnlyRunAuthority: vi.fn(async ({ selection }) =>
+        authority(
+          "inspect",
+          "missing",
+          selection.modelId,
+          selection.executionProfile,
+        ),
+      ),
       grantModelOnlyRunAuthority,
     });
 
@@ -4921,13 +5355,10 @@ describe("Agentic workspace interaction boundary", () => {
       "Authorization required",
     );
     expect(authorityPrompt.textContent).toContain(
-      "bounded prior conversation text and selected files to be sent to the exact selected provider",
+      "complete exact set required by the selected sequential profile",
     );
     expect(authorityPrompt.textContent).toContain(
-      "Eligible completed conversation files are included by default",
-    );
-    expect(authorityPrompt.textContent).toContain(
-      "conversation-context grant persists until revoked",
+      "Each grant persists independently until revoked",
     );
     expect(host.textContent).not.toContain("Profile & authorization");
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -4940,7 +5371,9 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 1);
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Authorized for this exact profile");
+    expect(host.textContent).toContain(
+      "Every grant required by this exact sequential profile is active",
+    );
     expect(authorityPrompt.hidden).toBe(true);
     expect(authorityPrompt.open).toBe(false);
     expect(manageAuthority.hidden).toBe(false);
@@ -4950,13 +5383,12 @@ describe("Agentic workspace interaction boundary", () => {
     manageAuthority.click();
     expect(authorityDialog.open).toBe(true);
     expect(
-      queryButton(host, "Revoke conversation-context access")?.hidden,
+      host.querySelector<HTMLButtonElement>(
+        'button[data-authority-grant-kind="conversation_history"]',
+      )?.hidden,
     ).toBe(false);
-    expect(host.textContent).toContain(
-      "leaves the separate leaf-model authorization active",
-    );
     expect(authorityDialog.textContent).toContain(
-      "exact profile and model currently selected in the composer",
+      "Each grant is independent. Revoking one leaves the other grants active.",
     );
   });
 
@@ -4964,7 +5396,12 @@ describe("Agentic workspace interaction boundary", () => {
     const submitModelOnlyRun = vi.fn<AgenticViewOperations["submitModelOnlyRun"]>();
     const revokeModelOnlyRunAuthority = vi
       .fn<AgenticViewOperations["revokeModelOnlyRunAuthority"]>()
-      .mockResolvedValue(historyRevokedAuthority());
+      .mockImplementation(async ({ selection }) =>
+        historyRevokedAuthority(
+          selection.modelId,
+          selection.executionProfile,
+        ),
+      );
     const { host } = await renderAgentic({
       submitModelOnlyRun,
       revokeModelOnlyRunAuthority,
@@ -4972,7 +5409,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     const revoke = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-history-authority-revoke",
+      'button[data-authority-grant-kind="conversation_history"]',
     );
     const manageAuthority = await waitForElement<HTMLButtonElement>(
       host,
@@ -4990,12 +5427,16 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => revokeModelOnlyRunAuthority.mock.calls.length === 1);
     expect(
       revokeModelOnlyRunAuthority.mock.calls[0]?.[0].selection.executionProfile,
-    ).toBe("agent.run.single_move.conversation_history.model_only.v1");
+    ).toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
     await waitFor(
       () => queryButton(host, "Authorize this profile")?.hidden === false,
     );
-    expect(revoke.hidden).toBe(true);
-    expect(manageAuthority.hidden).toBe(true);
+    expect(
+      host.querySelector(
+        'button[data-authority-grant-kind="conversation_history"]',
+      ),
+    ).toBeNull();
+    expect(manageAuthority.hidden).toBe(false);
     expect(authorityDialog.open).toBe(false);
     expect(
       host.querySelector<HTMLDetailsElement>(".agentic-run-details")?.open,
@@ -5003,9 +5444,9 @@ describe("Agentic workspace interaction boundary", () => {
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Authorization required");
-    expect(host.textContent).toContain("Leaf-model authorization is active");
+    expect(host.textContent).toContain("Leaf model is active");
     expect(host.textContent).toContain(
-      "Conversation-context authorization is revoked",
+      "Conversation context is revoked",
     );
   });
 
@@ -5273,8 +5714,20 @@ describe("Agentic workspace interaction boundary", () => {
       .mockRejectedValueOnce(new ApiClientError(privateFailureText, "network"));
     const inspectModelOnlyRunAuthority = vi
       .fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>()
-      .mockResolvedValueOnce(authority("inspect", "active"))
-      .mockResolvedValueOnce(historyRevokedAuthority());
+      .mockImplementationOnce(async ({ selection }) =>
+        authority(
+          "inspect",
+          "active",
+          selection.modelId,
+          selection.executionProfile,
+        ),
+      )
+      .mockImplementationOnce(async ({ selection }) =>
+        historyRevokedAuthority(
+          selection.modelId,
+          selection.executionProfile,
+        ),
+      );
     const { host } = await renderAgentic({
       inspectModelOnlyRunAuthority,
       revokeModelOnlyRunAuthority,
@@ -5282,7 +5735,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     const revoke = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-history-authority-revoke",
+      'button[data-authority-grant-kind="conversation_history"]',
     );
     await waitFor(() => revoke.hidden === false);
     revoke.click();
@@ -5305,7 +5758,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     const revoke = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-history-authority-revoke",
+      'button[data-authority-grant-kind="conversation_history"]',
     );
     await waitFor(() => revoke.hidden === false);
     revoke.click();
@@ -5354,14 +5807,10 @@ describe("Agentic workspace interaction boundary", () => {
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
     expect(inspectModelOnlyRunAuthority.mock.calls[0]?.[0].selection.executionProfile)
-      .toBe("agent.run.single_move.conversation_history.model_only.v1");
+      .toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
     expect(host.textContent).toContain(
-      "bounded prior conversation text and selected files to be sent to the exact selected provider",
+      "complete exact set required by the selected sequential profile",
     );
-    expect(host.textContent).toContain(
-      "Eligible completed conversation files are included by default",
-    );
-    expect(host.textContent).toContain("conversation-context grant persists until revoked");
     expect(queryButton(host, "Send")?.disabled).toBe(true);
 
     queryButton(host, "Authorize this profile")?.click();
@@ -5379,24 +5828,21 @@ describe("Agentic workspace interaction boundary", () => {
     attachments.dispatchEvent(new Event("change", { bubbles: true }));
 
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
-    expect(inspectModelOnlyRunAuthority.mock.calls[1]?.[0].selection).toEqual({
-      agentProviderId: AGENT_PROVIDER,
+    expect(inspectModelOnlyRunAuthority.mock.calls[1]?.[0].selection).toMatchObject({
+      agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
       expectedAgentProviderPluginId: AGENT_PLUGIN,
       modelProviderId: MODEL_PROVIDER,
       expectedModelProviderPluginId: MODEL_PLUGIN,
       modelId: MODEL_ID,
       executionProfile:
-        "agent.run.single_move.conversation_history.contextual.v1",
+        "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+      conversationAuthorityAgentProviderId: AGENT_PROVIDER,
     });
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
     expect(host.textContent).toContain(
-      "bounded prior conversation text and selected files to be sent to the exact selected provider",
+      "complete exact set required by the selected sequential profile",
     );
-    expect(host.textContent).toContain(
-      "Eligible completed conversation files are included by default",
-    );
-    expect(host.textContent).toContain("conversation-context grant persists until revoked");
 
     queryButton(host, "Authorize this profile")?.click();
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 2);
@@ -5405,7 +5851,7 @@ describe("Agentic workspace interaction boundary", () => {
     host.querySelector<HTMLButtonElement>(".agentic-attachment-remove")?.click();
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 3);
     expect(inspectModelOnlyRunAuthority.mock.calls[2]?.[0].selection.executionProfile)
-      .toBe("agent.run.single_move.conversation_history.model_only.v1");
+      .toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
   });
@@ -5414,6 +5860,10 @@ describe("Agentic workspace interaction boundary", () => {
     const inspect = vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>();
     const { host } = await renderAgentic({
       catalog: { defaultPresetId: null, presets: [preset()] },
+      sequentialCatalog: {
+        ...defaultSequentialCatalog(),
+        defaultPresetId: null,
+      },
       inspectModelOnlyRunAuthority: inspect,
     });
 
@@ -5444,12 +5894,17 @@ describe("Agentic workspace interaction boundary", () => {
 
   test("preserves an unavailable default and explains why without substituting", async () => {
     const inspect = vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>();
-    const unavailable = preset({
+    const defaultSequential = defaultSequentialCatalog().presets[0]!;
+    const unavailable = {
+      ...defaultSequential,
       availability: "unavailable",
       availabilityReason: "Configured model is not currently advertised.",
-    });
+    } as const;
     const { host } = await renderAgentic({
-      catalog: { defaultPresetId: PRESET_ID, presets: [unavailable] },
+      sequentialCatalog: {
+        defaultPresetId: SEQUENTIAL_PRESET_ID,
+        presets: [unavailable],
+      },
       inspectModelOnlyRunAuthority: inspect,
     });
 
@@ -5458,7 +5913,14 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(
       host.querySelector<HTMLSelectElement>(".agentic-field--profile select")?.value,
-    ).toBe(PRESET_ID);
+    ).toBe(SEQUENTIAL_PRESET_ID);
+    const model = host.querySelector<HTMLSelectElement>(
+      ".agentic-field--model select",
+    );
+    expect(model?.disabled).toBe(true);
+    expect(Array.from(model?.options ?? []).map((item) => item.value)).toEqual([
+      MODEL_ID,
+    ]);
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(inspect).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Profile unavailable");
@@ -5501,7 +5963,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
   });
 
-  test("keeps the saved model visible and revalidates a per-run override when the saved model is unavailable", async () => {
+  test("uses an unavailable model-only preset solely as the authority companion identity", async () => {
     const inspectModelOnlyRunAuthority = vi.fn(
       async ({ selection }: Parameters<AgenticViewOperations["inspectModelOnlyRunAuthority"]>[0]) =>
         authority("inspect", "active", selection.modelId),
@@ -5513,33 +5975,27 @@ describe("Agentic workspace interaction boundary", () => {
     const { host } = await renderAgentic({
       catalog: { defaultPresetId: PRESET_ID, presets: [unavailable] },
       inspectModelOnlyRunAuthority,
-      listModelOptions: vi.fn(async () => ({
-        ...defaultModelOptions(),
-        options: [{ modelId: "gpt-5.5", availability: "available" }],
-      })),
     });
 
     const model = await waitForElement<HTMLSelectElement>(
       host,
       ".agentic-field--model select",
     );
-    await waitFor(() => model.options.length === 2);
     expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
       "gpt-5.6 · saved default",
       "gpt-5.5",
     ]);
     expect(model.value).toBe("gpt-5.6");
     expect(model.disabled).toBe(false);
-
-    model.value = "gpt-5.5";
-    model.dispatchEvent(new Event("change", { bubbles: true }));
-
-    await waitFor(() =>
-      host.textContent?.includes("Model gpt-5.5 · this run only"),
+    expect(host.textContent).not.toContain(
+      "The selected model is unavailable from the exact provider.",
     );
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 1);
     expect(inspectModelOnlyRunAuthority).toHaveBeenCalledWith({
-      selection: expect.objectContaining({ modelId: "gpt-5.5" }),
+      selection: expect.objectContaining({
+        conversationAuthorityAgentProviderId: AGENT_PROVIDER,
+        modelId: MODEL_ID,
+      }),
       signal: expect.any(AbortSignal),
     });
   });
@@ -6696,7 +7152,6 @@ async function renderAgentic(options: RenderOptions = {}) {
   if (options.awaitReady !== false) {
     await waitFor(
       () =>
-        host.textContent?.includes("OpenAI inference — gpt-5.6") === true &&
         host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden ===
           true,
     );
@@ -6748,8 +7203,9 @@ function defaultSequentialCatalog(): SequentialCompositionPresetList {
     revision: string,
     modelId: string,
   ) => ({
-    family: "agent.run.composition_preset.sequential_trusted_host.v1" as const,
-    executionProfile: "agent.run.sequential.trusted_host.v1" as const,
+    family: "agent.run.composition_preset.sequential_trusted_host.v4" as const,
+    executionProfile:
+      "agent.run.sequential.conversation_tools_trusted_host.v4" as const,
     presetId,
     displayName: `Standard agent — ${modelId}`,
     agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
@@ -6757,11 +7213,11 @@ function defaultSequentialCatalog(): SequentialCompositionPresetList {
     modelProviderId: MODEL_PROVIDER,
     modelProviderPluginId: MODEL_PLUGIN,
     modelId,
-    memoryMode: "bound" as const,
-    memoryPluginId: "ai.branespace.memory",
-    memoryRecallProviderId: "ai.branespace.memory.recall",
-    memoryObserveProviderId: "ai.branespace.memory.observe",
-    memoryScopeId: "default",
+    memoryMode: "disabled" as const,
+    memoryPluginId: null,
+    memoryRecallProviderId: null,
+    memoryObserveProviderId: null,
+    memoryScopeId: null,
     computerResourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
     imageGenerationProviderId: null,
     imageGenerationProviderPluginId: null,
@@ -6784,23 +7240,41 @@ function defaultSequentialCatalog(): SequentialCompositionPresetList {
 }
 
 function toolSequentialCatalog(): SequentialCompositionPresetList {
+  const candidate = sequentialPresetV4({
+    memoryMode: "bound",
+    memoryPluginId: "ai.branespace.memory",
+    memoryRecallProviderId: "ai.branespace.memory.recall",
+    memoryObserveProviderId: "ai.branespace.memory.observe",
+    memoryScopeId: "default",
+    imageGenerationProviderId: "ai.branespace.provider.openai.image",
+    imageGenerationProviderPluginId: MODEL_PLUGIN,
+    imageGenerationModelId: "gpt-image-1",
+    webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    webSearchProviderPluginId: MODEL_PLUGIN,
+    webSearchModelId: "gpt-5.6",
+  });
+  return {
+    defaultPresetId: candidate.presetId,
+    presets: [candidate],
+  };
+}
+
+function sequentialPresetV4(
+  overrides: Partial<SequentialCompositionPresetV4> = {},
+): SequentialCompositionPresetV4 {
   const legacy = defaultSequentialCatalog().presets[0]!;
   return {
-    defaultPresetId: legacy.presetId,
-    presets: [
-      {
-        ...legacy,
-        family: "agent.run.composition_preset.sequential_trusted_host.v4",
-        executionProfile:
-          "agent.run.sequential.conversation_tools_trusted_host.v4",
-        imageGenerationProviderId: "ai.branespace.provider.openai.image",
-        imageGenerationProviderPluginId: MODEL_PLUGIN,
-        imageGenerationModelId: "gpt-image-1",
-        webSearchProviderId: "ai.branespace.provider.openai.web_search",
-        webSearchProviderPluginId: MODEL_PLUGIN,
-        webSearchModelId: "gpt-5.6",
-      },
-    ],
+    ...legacy,
+    family: "agent.run.composition_preset.sequential_trusted_host.v4",
+    executionProfile:
+      "agent.run.sequential.conversation_tools_trusted_host.v4",
+    imageGenerationProviderId: null,
+    imageGenerationProviderPluginId: null,
+    imageGenerationModelId: null,
+    webSearchProviderId: null,
+    webSearchProviderPluginId: null,
+    webSearchModelId: null,
+    ...overrides,
   };
 }
 

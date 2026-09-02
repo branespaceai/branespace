@@ -357,6 +357,13 @@ interface BoundedRequest {
   finish(): void;
 }
 
+interface SelectableSequentialProfile {
+  readonly preset: SequentialCompositionPreset;
+  readonly companion: ModelOnlyCompositionPreset | undefined;
+  readonly availability: "available" | "unavailable" | "indeterminate";
+  readonly availabilityReason: string | null;
+}
+
 class AgenticWorkspaceController implements FrontendViewController {
   readonly kind = "dom" as const;
   readonly #lifecycle = new AbortController();
@@ -399,9 +406,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   #spatialNeighborhoodRequest: BoundedRequest | undefined;
   #elements: WorkspaceElements | undefined;
   #tooltipBinding: UiTooltipBinding | undefined;
-  #catalog: ModelOnlyCompositionPresetCatalog | undefined;
-  #sequentialCatalog: SequentialCompositionPresetList | undefined;
-  #selectedPreset: ModelOnlyCompositionPreset | undefined;
+  #profileChoices: readonly SelectableSequentialProfile[] = [];
+  #selectedProfile: SelectableSequentialProfile | undefined;
   #selectedModelId: string | undefined;
   #authority: ModelOnlyRunAuthority | undefined;
   #authorityProfileRepairRequired = false;
@@ -2829,18 +2835,52 @@ class AgenticWorkspaceController implements FrontendViewController {
       if (sequence !== this.#presetSequence || this.#disposed) {
         return;
       }
-      this.#catalog = catalog;
-      this.#sequentialCatalog = sequentialCatalog;
-      const previousId = this.#selectedPreset?.presetId;
-      const selectedId =
+      this.#profileChoices = selectableSequentialProfiles(catalog, sequentialCatalog);
+      const previousId = this.#selectedProfile?.preset.presetId;
+      const exactPreferredChoice = this.#profileChoices.find(
+        (choice) => choice.preset.presetId === preferredPresetId,
+      );
+      const preferredCompanionChoices =
+        preferredPresetId === undefined
+          ? []
+          : this.#profileChoices.filter(
+              (choice) => choice.companion?.presetId === preferredPresetId,
+            );
+      const preferredDefaultChoice = preferredCompanionChoices.find(
+        (choice) => choice.preset.presetId === sequentialCatalog.defaultPresetId,
+      );
+      const preferredChoice =
+        exactPreferredChoice ??
+        preferredDefaultChoice ??
+        (preferredCompanionChoices.length === 1
+          ? preferredCompanionChoices[0]
+          : undefined);
+      const preferredCompanionIsAmbiguous =
         preferredPresetId !== undefined &&
-        catalog.presets.some((preset) => preset.presetId === preferredPresetId)
-          ? preferredPresetId
-          : previousId !== undefined &&
-              catalog.presets.some((preset) => preset.presetId === previousId)
-            ? previousId
-            : catalog.defaultPresetId;
-      renderPresetCatalog(elements, catalog, selectedId);
+        exactPreferredChoice === undefined &&
+        preferredDefaultChoice === undefined &&
+        preferredCompanionChoices.length > 1;
+      let selectedId: string | null | undefined;
+      if (preferredCompanionIsAmbiguous) {
+        selectedId = null;
+      } else if (preferredChoice !== undefined) {
+        selectedId = preferredChoice.preset.presetId;
+      } else if (
+        previousId !== undefined &&
+        this.#profileChoices.some(
+          (choice) => choice.preset.presetId === previousId,
+        )
+      ) {
+        selectedId = previousId;
+      } else {
+        selectedId = sequentialCatalog.defaultPresetId;
+      }
+      renderPresetCatalog(
+        elements,
+        this.#profileChoices,
+        sequentialCatalog.defaultPresetId,
+        selectedId,
+      );
       await this.selectProfile(selectedId ?? "", loadingSequence);
       if (
         sequence === this.#presetSequence &&
@@ -2851,9 +2891,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       }
     } catch (error) {
       if (sequence === this.#presetSequence && !this.#disposed) {
-        this.#catalog = undefined;
-        this.#sequentialCatalog = undefined;
-        this.#selectedPreset = undefined;
+        this.#profileChoices = [];
+        this.#selectedProfile = undefined;
         this.#selectedModelId = undefined;
         this.#authority = undefined;
         elements.status.textContent = "Unavailable";
@@ -2885,23 +2924,34 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#modelSequence += 1;
       this.#authority = undefined;
       this.#authorityProfileRepairRequired = false;
-      this.#selectedPreset = this.#catalog?.presets.find(
-        (preset) => preset.presetId === presetId,
+      this.#selectedProfile = this.#profileChoices.find(
+        (choice) => choice.preset.presetId === presetId,
       );
-      this.#selectedModelId = this.#selectedPreset?.modelId;
+      this.#selectedModelId = this.#selectedProfile?.preset.modelId;
       renderSelectedProfile(
         elements,
-        this.#selectedPreset,
+        this.#selectedProfile,
         this.#selectedModelId,
       );
-      if (this.#selectedPreset?.availability === "available") {
+      if (this.#selectedProfile?.availability === "available") {
         renderAuthorityPending(
           elements,
           "Loading this profile’s exact model and authorization state…",
         );
+      } else if (
+        this.#selectedProfile !== undefined &&
+        !profileSupportsModelSelection(this.#selectedProfile)
+      ) {
+        renderUnavailableProfileModel(
+          elements,
+          this.#selectedProfile.preset.modelId,
+        );
       }
       this.updateCommandAvailability();
-      if (this.#selectedPreset !== undefined) {
+      if (
+        this.#selectedProfile !== undefined &&
+        profileSupportsModelSelection(this.#selectedProfile)
+      ) {
         await this.refreshModels(loadingSequence);
       }
     } finally {
@@ -2912,18 +2962,21 @@ class AgenticWorkspaceController implements FrontendViewController {
   private async refreshModels(loadingSequence: number): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
-    const preset = this.#selectedPreset;
+    const profile = this.#selectedProfile;
     if (
       elements === undefined ||
       operations === undefined ||
-      preset === undefined ||
+      profile === undefined ||
+      !profileSupportsModelSelection(profile) ||
       this.#disposed
     ) {
       return;
     }
+    const preset = profile.preset;
     const sequence = ++this.#modelSequence;
     const request = this.request(MODEL_CATALOG_DEADLINE_MS);
     this.updateProfileLoading(loadingSequence, "Fetching available models…");
+    this.#selectedModelId = preset.modelId;
     renderModelPending(elements, preset.modelId);
     this.updateCommandAvailability();
     try {
@@ -2941,7 +2994,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       }
       if (
         sequence !== this.#modelSequence ||
-        this.#selectedPreset?.presetId !== preset.presetId ||
+        !this.selectedProfileMatches(profile) ||
         this.#disposed
       ) {
         return;
@@ -2958,7 +3011,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         });
         if (
           sequence !== this.#modelSequence ||
-          this.#selectedPreset?.presetId !== preset.presetId ||
+          !this.selectedProfileMatches(profile) ||
           this.#disposed
         ) {
           return;
@@ -2966,28 +3019,27 @@ class AgenticWorkspaceController implements FrontendViewController {
         renderModelCatalog(elements, catalog.options, preset.modelId);
         this.#selectedModelId = elements.model.value || preset.modelId;
       }
-      renderSelectedProfile(elements, preset, this.#selectedModelId);
+      renderSelectedProfile(elements, profile, this.#selectedModelId);
     } catch {
       if (
         sequence === this.#modelSequence &&
-        this.#selectedPreset?.presetId === preset.presetId &&
+        this.selectedProfileMatches(profile) &&
         !this.#disposed
       ) {
         renderModelFallback(elements, preset.modelId);
         this.#selectedModelId = preset.modelId;
-        renderSelectedProfile(elements, preset, this.#selectedModelId);
+        renderSelectedProfile(elements, profile, this.#selectedModelId);
       }
     } finally {
       request.finish();
       if (
         sequence === this.#modelSequence &&
-        this.#selectedPreset?.presetId === preset.presetId &&
+        this.selectedProfileMatches(profile) &&
         !this.#disposed
       ) {
         if (
           this.#selectedModelId !== undefined &&
-          (preset.availability === "available" ||
-            this.#selectedModelId !== preset.modelId)
+          profileSupportsModelSelection(profile)
         ) {
           await this.refreshAuthority(loadingSequence);
         } else {
@@ -2999,10 +3051,11 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   private async selectModel(modelId: string): Promise<void> {
     const elements = this.#elements;
-    const preset = this.#selectedPreset;
+    const profile = this.#selectedProfile;
     if (
       elements === undefined ||
-      preset === undefined ||
+      profile === undefined ||
+      !profileSupportsModelSelection(profile) ||
       !modelId ||
       this.#disposed
     ) {
@@ -3016,7 +3069,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#authority = undefined;
       this.#authorityProfileRepairRequired = false;
       this.#selectedModelId = modelId;
-      renderSelectedProfile(elements, preset, modelId);
+      renderSelectedProfile(elements, profile, modelId);
       renderAuthorityPending(
         elements,
         "Checking this model’s exact authorization…",
@@ -3033,28 +3086,31 @@ class AgenticWorkspaceController implements FrontendViewController {
   ): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
-    const preset = this.#selectedPreset;
+    const profile = this.#selectedProfile;
+    const companion = profile?.companion;
     const modelId = this.#selectedModelId;
-    const sequentialPreset = this.selectedSequentialPreset();
     if (
       elements === undefined ||
       operations === undefined ||
-      preset === undefined ||
+      profile === undefined ||
+      companion === undefined ||
       modelId === undefined ||
-      sequentialPreset === undefined ||
+      !profileSupportsModelSelection(profile) ||
       this.#disposed
     ) {
       return;
     }
+    const sequentialPreset = profile.preset;
     const ownsLoading = inheritedLoadingSequence === undefined;
     const loadingSequence =
       inheritedLoadingSequence ??
       this.beginProfileLoading("Checking profile authorization…");
     const attachmentCount = this.submissionAttachmentCount();
     const selection = authoritySelection(
-      preset,
+      companion,
       sequentialPreset,
       attachmentCount,
+      modelId,
     );
     const sequence = ++this.#authoritySequence;
     this.#authorityProfileRepairRequired = false;
@@ -3075,10 +3131,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       });
       if (
         sequence !== this.#authoritySequence ||
-        this.#selectedPreset?.presetId !== preset.presetId ||
+        !this.selectedProfileMatches(profile) ||
         this.#selectedModelId !== modelId ||
-        this.selectedSequentialPreset()?.presetId !== sequentialPreset.presetId ||
-        this.selectedSequentialPreset()?.revision !== sequentialPreset.revision ||
         this.submissionAttachmentCount() !== attachmentCount ||
         this.#disposed
       ) {
@@ -3086,7 +3140,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       }
       this.#authority = authority;
       this.#authorityProfileRepairRequired = false;
-      renderAuthority(elements, preset, authority);
+      renderAuthority(elements, sequentialPreset, authority);
     } catch (error) {
       if (sequence === this.#authoritySequence && !this.#disposed) {
         this.#authority = undefined;
@@ -3111,27 +3165,29 @@ class AgenticWorkspaceController implements FrontendViewController {
   ): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
-    const preset = this.#selectedPreset;
+    const profile = this.#selectedProfile;
+    const companion = profile?.companion;
     const modelId = this.#selectedModelId;
-    const sequentialPreset = this.selectedSequentialPreset();
     if (
       elements === undefined ||
       operations === undefined ||
-      preset === undefined ||
+      profile === undefined ||
+      companion === undefined ||
       modelId === undefined ||
-      sequentialPreset === undefined ||
-      preset.availability !== "available" ||
+      !profileSupportsModelSelection(profile) ||
       this.#authorityChanging ||
       this.#running ||
       this.#uncertainLock
     ) {
       return;
     }
+    const sequentialPreset = profile.preset;
     const attachmentCount = this.submissionAttachmentCount();
     const selection = authoritySelection(
-      preset,
+      companion,
       sequentialPreset,
       attachmentCount,
+      modelId,
     );
     if (
       operation === "revoke" &&
@@ -3161,28 +3217,26 @@ class AgenticWorkspaceController implements FrontendViewController {
             signal: request.signal,
           }));
       if (
-        this.#selectedPreset?.presetId !== preset.presetId ||
+        !this.selectedProfileMatches(profile) ||
         this.#selectedModelId !== modelId ||
-        this.selectedSequentialPreset()?.presetId !== sequentialPreset.presetId ||
-        this.selectedSequentialPreset()?.revision !== sequentialPreset.revision ||
         this.submissionAttachmentCount() !== attachmentCount ||
         this.#disposed
       ) {
         return;
       }
       this.#authority = authority;
-      renderAuthority(elements, preset, authority);
+      renderAuthority(elements, sequentialPreset, authority);
     } catch (error) {
-      if (!this.#disposed && this.#selectedPreset?.presetId === preset.presetId) {
+      if (!this.#disposed && this.selectedProfileMatches(profile)) {
         if (mutationOutcomeMayBeUnknown(error)) {
           renderAuthorityPending(
             elements,
             "The command response was uncertain. Reconciling current state from Core…",
           );
           await this.reconcileAuthorityAfterMutation(
-            preset,
+            profile,
+            companion,
             modelId,
-            sequentialPreset,
             attachmentCount,
           );
         } else {
@@ -3197,9 +3251,9 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private async reconcileAuthorityAfterMutation(
-    preset: ModelOnlyCompositionPreset,
+    profile: SelectableSequentialProfile,
+    companion: ModelOnlyCompositionPreset,
     modelId: string,
-    sequentialPreset: SequentialCompositionPreset,
     attachmentCount: number,
   ): Promise<void> {
     const elements = this.#elements;
@@ -3211,22 +3265,21 @@ class AgenticWorkspaceController implements FrontendViewController {
     try {
       const authority = await operations.inspectModelOnlyRunAuthority({
         selection: authoritySelection(
-          preset,
-          sequentialPreset,
+          companion,
+          profile.preset,
           attachmentCount,
+          modelId,
         ),
         signal: request.signal,
       });
       if (
-        this.#selectedPreset?.presetId === preset.presetId &&
+        this.selectedProfileMatches(profile) &&
         this.#selectedModelId === modelId &&
-        this.selectedSequentialPreset()?.presetId === sequentialPreset.presetId &&
-        this.selectedSequentialPreset()?.revision === sequentialPreset.revision &&
         this.submissionAttachmentCount() === attachmentCount &&
         !this.#disposed
       ) {
         this.#authority = authority;
-        renderAuthority(elements, preset, authority);
+        renderAuthority(elements, profile.preset, authority);
         elements.authorityStatus.prepend(
           "The current state was reconciled after an uncertain response. ",
         );
@@ -3247,16 +3300,16 @@ class AgenticWorkspaceController implements FrontendViewController {
   private async submit(): Promise<void> {
     const elements = this.#elements;
     const operations = durableSessionOperations(this.#operations);
-    const preset = this.#selectedPreset;
+    const profile = this.#selectedProfile;
+    const companion = profile?.companion;
     const modelId = this.#selectedModelId;
-    const sequentialPreset = this.selectedSequentialPreset();
     if (
       elements === undefined ||
       operations === undefined ||
-      preset === undefined ||
+      profile === undefined ||
+      companion === undefined ||
       modelId === undefined ||
-      sequentialPreset === undefined ||
-      preset.availability !== "available" ||
+      !profileSupportsModelSelection(profile) ||
       !this.currentAuthorityIsActive() ||
       this.#running ||
       this.#authorityChanging ||
@@ -3265,6 +3318,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     ) {
       return;
     }
+    const sequentialPreset = profile.preset;
     const goal = elements.goal.value;
     if (goal.trim().length === 0) {
       renderNotice(elements.result, "Enter a message for this session.", "error");
@@ -3294,7 +3348,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     setRunActionLabel(elements.run, "Sending…");
     renderNotice(
       elements.result,
-      `Sending with ${preset.displayName}…`,
+      `Sending with ${sequentialPreset.displayName}…`,
       "working",
     );
     clearNode(elements.resultFacts);
@@ -3304,8 +3358,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     try {
       const submission = await operations.submitAgentSessionTurn({
         sessionId: session.summary.sessionId,
-        presetId: preset.presetId,
-        presetRevision: preset.revision,
+        presetId: companion.presetId,
+        presetRevision: companion.revision,
         sequentialPresetId: sequentialPreset.presetId,
         sequentialPresetRevision: sequentialPreset.revision,
         modelId,
@@ -3588,8 +3642,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.updateCommandAvailability();
     if (
       !this.#disposed &&
-      this.#selectedPreset !== undefined &&
-      this.#selectedModelId !== undefined
+      this.#selectedProfile !== undefined &&
+      this.#selectedModelId !== undefined &&
+      profileSupportsModelSelection(this.#selectedProfile)
     ) {
       void this.refreshAuthority();
     }
@@ -3608,27 +3663,20 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private selectedSequentialPreset(): SequentialCompositionPreset | undefined {
-    const preset = this.#selectedPreset;
-    const modelId = this.#selectedModelId;
-    const catalog = this.#sequentialCatalog;
-    if (preset === undefined || modelId === undefined || catalog === undefined) {
-      return undefined;
-    }
-    const compatible = (candidate: SequentialCompositionPreset) =>
-      candidate.availability === "available" &&
-      candidate.family !==
-        "agent.run.composition_preset.sequential_trusted_host.v2" &&
-      candidate.family !==
-        "agent.run.composition_preset.sequential_trusted_host.v3" &&
-      candidate.agentProviderPluginId === preset.agentProviderPluginId &&
-      candidate.modelProviderId === preset.modelProviderId &&
-      candidate.modelProviderPluginId === preset.modelProviderPluginId &&
-      candidate.modelId === modelId;
-    const configuredDefault = catalog.presets.find(
-      (candidate) =>
-        candidate.presetId === catalog.defaultPresetId && compatible(candidate),
+    const profile = this.#selectedProfile;
+    return profile !== undefined && profileSupportsModelSelection(profile)
+      ? profile.preset
+      : undefined;
+  }
+
+  private selectedProfileMatches(expected: SelectableSequentialProfile): boolean {
+    const current = this.#selectedProfile;
+    return (
+      current?.preset.presetId === expected.preset.presetId &&
+      current.preset.revision === expected.preset.revision &&
+      current.companion?.presetId === expected.companion?.presetId &&
+      current.companion?.revision === expected.companion?.revision
     );
-    return configuredDefault ?? catalog.presets.find(compatible);
   }
 
   private updateCommandAvailability(): void {
@@ -3639,7 +3687,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     const authorityAvailable = this.#operations !== undefined;
     const sessionsAvailable =
       durableSessionOperations(this.#operations) !== undefined;
-    const presetSelected = this.#selectedPreset !== undefined;
+    const presetSelected = this.#selectedProfile !== undefined;
     const modelSelected = this.#selectedModelId !== undefined;
     const authorityActive = this.currentAuthorityIsActive();
     const authorityHasActiveGrant = authorityHasAnyActiveGrant(this.#authority);
@@ -3653,8 +3701,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#uncertainLock;
     const sessionActive = this.#selectedSession?.summary.activeTurnId != null;
     elements.profile.disabled = locked || !authorityAvailable;
-    elements.model.disabled =
-      locked || !authorityAvailable || !presetSelected || !modelSelected;
+    elements.model.disabled = locked || !authorityAvailable || !sequentialReady;
     elements.authorize.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
     elements.revoke.disabled = locked || !authorityAvailable || !authorityActive;
@@ -3691,7 +3738,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable
       ? "Trusted Shell session unavailable"
       : !presetSelected || !modelSelected
-        ? "Choose a run profile and model"
+        ? "Choose a run profile"
         : !sequentialReady
           ? "No compatible sequential run profile is currently available"
           : this.#authorityProfileRepairRequired
@@ -4454,27 +4501,141 @@ function boundedSpatialMediaCandidates(
   return candidates;
 }
 
+const RETAINED_SEQUENTIAL_PROFILE_REASON =
+  "This retained autonomous-profile format can be inspected but cannot start a new conversation turn.";
+const MISSING_CONVERSATION_AUTHORITY_COMPANION_REASON =
+  "This autonomous profile has no unambiguous conversation-authority Agent companion in the current quick-profile family.";
+
+function profileSupportsModelSelection(
+  profile: SelectableSequentialProfile,
+): boolean {
+  return (
+    profile.preset.family ===
+      "agent.run.composition_preset.sequential_trusted_host.v4" &&
+    profile.companion !== undefined &&
+    profile.availability === "available"
+  );
+}
+
+function selectableSequentialProfiles(
+  companionCatalog: ModelOnlyCompositionPresetCatalog,
+  sequentialCatalog: SequentialCompositionPresetList,
+): readonly SelectableSequentialProfile[] {
+  return sequentialCatalog.presets.map((preset) => {
+    const companion = resolveConversationAuthorityCompanion(
+      companionCatalog,
+      preset,
+    );
+    if (
+      preset.family !==
+      "agent.run.composition_preset.sequential_trusted_host.v4"
+    ) {
+      return {
+        preset,
+        companion,
+        availability: "unavailable",
+        availabilityReason: RETAINED_SEQUENTIAL_PROFILE_REASON,
+      };
+    }
+    if (preset.availability !== "available") {
+      return {
+        preset,
+        companion,
+        availability: preset.availability,
+        availabilityReason:
+          preset.availabilityReason ??
+          "This saved autonomous profile is currently unavailable.",
+      };
+    }
+    if (companion === undefined) {
+      return {
+        preset,
+        companion,
+        availability: "unavailable",
+        availabilityReason: MISSING_CONVERSATION_AUTHORITY_COMPANION_REASON,
+      };
+    }
+    return {
+      preset,
+      companion,
+      availability: "available",
+      availabilityReason: null,
+    };
+  });
+}
+
+function resolveConversationAuthorityCompanion(
+  catalog: ModelOnlyCompositionPresetCatalog,
+  sequentialPreset: SequentialCompositionPreset,
+): ModelOnlyCompositionPreset | undefined {
+  const sameAgentPlugin = catalog.presets.filter(
+    (candidate) =>
+      candidate.agentProviderPluginId ===
+      sequentialPreset.agentProviderPluginId,
+  );
+  const exactProviderAndModel = sameAgentPlugin.filter(
+    (candidate) =>
+      candidate.modelProviderId === sequentialPreset.modelProviderId &&
+      candidate.modelProviderPluginId ===
+        sequentialPreset.modelProviderPluginId &&
+      candidate.modelId === sequentialPreset.modelId,
+  );
+  const exactDefault = exactProviderAndModel.find(
+    (candidate) => candidate.presetId === catalog.defaultPresetId,
+  );
+  if (exactDefault !== undefined) return exactDefault;
+  const exactCompanion = companionWithOneAgentProviderIdentity(
+    exactProviderAndModel,
+  );
+  if (exactCompanion !== undefined) return exactCompanion;
+
+  const familyDefault = sameAgentPlugin.find(
+    (candidate) => candidate.presetId === catalog.defaultPresetId,
+  );
+  if (familyDefault !== undefined) return familyDefault;
+  return companionWithOneAgentProviderIdentity(sameAgentPlugin);
+}
+
+function companionWithOneAgentProviderIdentity(
+  candidates: readonly ModelOnlyCompositionPreset[],
+): ModelOnlyCompositionPreset | undefined {
+  if (candidates.length === 0) return undefined;
+  if (
+    new Set(candidates.map((candidate) => candidate.agentProviderId)).size !== 1
+  ) {
+    return undefined;
+  }
+  return [...candidates].sort((left, right) => {
+    if (left.presetId < right.presetId) return -1;
+    if (left.presetId > right.presetId) return 1;
+    return 0;
+  })[0];
+}
+
 function renderPresetCatalog(
   elements: WorkspaceElements,
-  catalog: ModelOnlyCompositionPresetCatalog,
+  profiles: readonly SelectableSequentialProfile[],
+  defaultPresetId: string | null,
   selectedPresetId: string | null,
 ): void {
   clearNode(elements.profile);
   elements.profile.append(option("", "Choose a saved run profile"));
-  for (const preset of catalog.presets) {
+  for (const profile of profiles) {
+    const preset = profile.preset;
     const suffix = [
-      preset.presetId === catalog.defaultPresetId ? "Default" : null,
-      preset.availability === "available" ? null : "Unavailable",
+      preset.presetId === defaultPresetId ? "Default" : null,
+      profile.availability === "available" ? null : "Unavailable",
     ]
       .filter((value): value is string => value !== null)
       .join(" · ");
+    const label = `${preset.displayName} · ${preset.modelId}`;
     elements.profile.append(
-      option(preset.presetId, suffix ? `${preset.displayName} · ${suffix}` : preset.displayName),
+      option(preset.presetId, suffix ? `${label} · ${suffix}` : label),
     );
   }
   elements.profile.value =
     selectedPresetId !== null &&
-    catalog.presets.some((preset) => preset.presetId === selectedPresetId)
+    profiles.some((profile) => profile.preset.presetId === selectedPresetId)
       ? selectedPresetId
       : "";
 }
@@ -4988,14 +5149,14 @@ function truncateActivityMessage(value: string): string {
 
 function renderSelectedProfile(
   elements: WorkspaceElements,
-  preset: ModelOnlyCompositionPreset | undefined,
+  profile: SelectableSequentialProfile | undefined,
   modelId: string | undefined = undefined,
 ): void {
   clearNode(elements.technicalFacts);
   elements.technicalDetails.open = false;
   renderAuthorityDormant(elements);
   elements.runDetailsSummary.textContent = "Authorization required";
-  if (preset === undefined) {
+  if (profile === undefined) {
     elements.profileMessage.textContent = "Choose a profile.";
     elements.profileName.textContent = "No run profile selected";
     elements.modelSummary.textContent = "Model will come from the saved profile.";
@@ -5010,35 +5171,54 @@ function renderSelectedProfile(
     elements.revoke.hidden = true;
     return;
   }
+  const preset = profile.preset;
   const exactModelId = modelId ?? preset.modelId;
   const hasRunOverride = exactModelId !== preset.modelId;
   elements.profileMessage.textContent =
-    preset.availability === "available"
+    profile.availability === "available"
       ? "Profile ready."
-      : hasRunOverride
-        ? `${preset.availabilityReason ?? "The saved model is currently unavailable."} ` +
-          "This run's explicit model override is revalidated independently."
-        : preset.availabilityReason ?? "This saved profile is currently unavailable.";
+      : profile.availabilityReason ??
+        "This saved autonomous profile is currently unavailable.";
   elements.profileName.textContent = preset.displayName;
-  elements.modelSummary.textContent =
-    exactModelId === preset.modelId
-      ? `Model ${exactModelId} · saved default`
-      : `Model ${exactModelId} · this run only`;
+  elements.modelSummary.textContent = hasRunOverride
+    ? `Model ${exactModelId} · this run only`
+    : `Model ${exactModelId} · saved default`;
   elements.egress.textContent =
-    preset.availability === "available" ? "Data use: checking" : "Data use: unavailable";
+    profile.availability === "available"
+      ? "Data use: checking"
+      : "Data use: unavailable";
   elements.technicalDetails.hidden = false;
   appendTechnicalFact(elements.technicalFacts, "Agent provider", preset.agentProviderId);
   appendTechnicalFact(elements.technicalFacts, "Agent plugin", preset.agentProviderPluginId);
   appendTechnicalFact(elements.technicalFacts, "Model provider", preset.modelProviderId);
   appendTechnicalFact(elements.technicalFacts, "Model plugin", preset.modelProviderPluginId);
   appendTechnicalFact(elements.technicalFacts, "Selected model", exactModelId);
-  appendTechnicalFact(elements.technicalFacts, "Preset", preset.presetId);
-  if (preset.availability !== "available") {
-    renderProfileUnavailable(
-      elements,
-      preset.availabilityReason ?? "This saved profile is currently unavailable.",
+  appendTechnicalFact(elements.technicalFacts, "Autonomous profile", preset.presetId);
+  if (profile.companion !== undefined) {
+    appendTechnicalFact(
+      elements.technicalFacts,
+      "Conversation authority provider",
+      profile.companion.agentProviderId,
     );
   }
+  if (profile.availability !== "available") {
+    renderProfileUnavailable(
+      elements,
+      profile.availabilityReason ??
+        "This saved autonomous profile is currently unavailable.",
+    );
+  }
+}
+
+function renderUnavailableProfileModel(
+  elements: WorkspaceElements,
+  modelId: string,
+): void {
+  clearNode(elements.model);
+  elements.model.append(option(modelId, `${modelId} · saved default`));
+  elements.model.value = modelId;
+  elements.modelMessage.textContent =
+    "Model choices are unavailable while this profile is unavailable.";
 }
 
 function setAttachmentStatus(

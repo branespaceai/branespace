@@ -126,6 +126,13 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   let removePopupMenuListeners: () => void = () => {};
   let removeSystemThemeListener: () => void = () => {};
 
+  const publishCoreConfigurationChange = (
+    nextPreferredInferencePresetId?: string,
+  ) => {
+    setPreferredInferencePresetId(nextPreferredInferencePresetId);
+    setCoreConfigurationRevision((revision) => revision + 1);
+  };
+
   onMount(() => {
     if (shellRoot !== undefined) {
       removePopupMenuListeners = installPopupMenuBehavior(shellRoot);
@@ -489,8 +496,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           registryOperations={props.pluginRegistries}
           openRequest={onboardingRequest()}
           onConfigured={(result: OnboardingApplyResult) => {
-            setPreferredInferencePresetId(result.inferencePresetId);
-            setCoreConfigurationRevision((revision) => revision + 1);
+            publishCoreConfigurationChange(result.inferencePresetId);
           }}
         />
       </div>
@@ -530,6 +536,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           domainRecordAuthorities={props.domainRecordAuthorities}
           sectionRequest={systemSectionRequest()}
           onInventoryStateChange={setModuleInventoryState}
+          onRunProfilesChanged={() => publishCoreConfigurationChange()}
         />
       </dialog>
     </div>

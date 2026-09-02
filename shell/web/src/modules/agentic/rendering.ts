@@ -190,7 +190,7 @@ export function renderAuthorityPending(
 
 export function renderAuthority(
   elements: WorkspaceElements,
-  preset: ModelOnlyCompositionPreset,
+  preset: Pick<ModelOnlyCompositionPreset, "displayName">,
   authority: ModelOnlyRunAuthority,
 ): void {
   const toolAware = isToolExecutionProfile(authority.executionProfile);
@@ -441,6 +441,7 @@ export function authoritySelection(
   basePreset: ModelOnlyCompositionPreset,
   preset: SequentialCompositionPreset,
   attachmentCount: number,
+  modelId: string = preset.modelId,
 ): ModelOnlyRunAuthorityInput {
   if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v1") {
     return {
@@ -448,7 +449,7 @@ export function authoritySelection(
       expectedAgentProviderPluginId: basePreset.agentProviderPluginId,
       modelProviderId: basePreset.modelProviderId,
       expectedModelProviderPluginId: basePreset.modelProviderPluginId,
-      modelId: preset.modelId,
+      modelId,
       executionProfile:
         attachmentCount > 0
           ? "agent.run.single_move.conversation_history.contextual.v1"
@@ -468,7 +469,7 @@ export function authoritySelection(
     expectedAgentProviderPluginId: preset.agentProviderPluginId,
     modelProviderId: preset.modelProviderId,
     expectedModelProviderPluginId: preset.modelProviderPluginId,
-    modelId: preset.modelId,
+    modelId,
     executionProfile:
       attachmentCount > 0
         ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"

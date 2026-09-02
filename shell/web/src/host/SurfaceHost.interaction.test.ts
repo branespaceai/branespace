@@ -333,7 +333,7 @@ describe("Shell application surface composition", () => {
     expect(document.documentElement.dataset.theme).toBe("host-owned-theme");
   });
 
-  test("propagates the exact configured inference preset to the workspace", async () => {
+  test("invalidates run-profile catalogs without reusing an onboarding inference preference", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     activeDisposers.push(
@@ -360,6 +360,15 @@ describe("Shell application surface composition", () => {
       result.inferencePresetId,
     );
     expect(captured.systemProps?.coreConfigurationRevision).toBe(1);
+
+    const onRunProfilesChanged = captured.systemProps?.onRunProfilesChanged;
+    expect(onRunProfilesChanged).toBeTypeOf("function");
+    (onRunProfilesChanged as () => void)();
+    await Promise.resolve();
+
+    expect(captured.workspaceProps?.coreConfigurationRevision).toBe(2);
+    expect(captured.workspaceProps?.preferredInferencePresetId).toBeUndefined();
+    expect(captured.systemProps?.coreConfigurationRevision).toBe(2);
   });
 
   test("light-dismisses popup menus and keeps only one open", async () => {

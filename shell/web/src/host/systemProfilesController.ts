@@ -6,6 +6,7 @@ import {
   untrack,
 } from "solid-js";
 
+import { ApiClientError } from "../bridge/apiClient";
 import { agenticRuntimeOperations } from "../bridge/agenticClient";
 import type {
   AgenticHostOperations,
@@ -31,6 +32,7 @@ export interface SystemProfilesControllerProps {
   loading: boolean;
   operations: OnboardingOperations | undefined;
   agenticHost: AgenticHostOperations | undefined;
+  onRunProfilesChanged?: () => void;
 }
 
 export function createSystemProfilesController(
@@ -468,7 +470,7 @@ export function createSystemProfilesController(
       operations,
       "sequential",
       "sequential-create",
-      async (signal) => {
+      async (signal, confirmPartialMutation) => {
         const preset = await operations.createSequentialCompositionPreset({
           displayName:
             compositionDisplayName().trim() || "Autonomous workspace",
@@ -485,6 +487,7 @@ export function createSystemProfilesController(
           computerResourceReference: computer.resourceReference,
           signal,
         });
+        confirmPartialMutation();
         if (makeDefault) {
           await operations.setDefaultSequentialCompositionPreset({
             presetId: preset.presetId,
@@ -679,7 +682,7 @@ export function createSystemProfilesController(
       operations,
       "composition",
       "composition-create",
-      async (signal) => {
+      async (signal, confirmPartialMutation) => {
         const preset = await operations.createCompositionPreset({
           displayName: compositionDisplayName().trim() || "Agentic composition preset",
           agentProviderId: agentProvider.providerId,
@@ -689,6 +692,7 @@ export function createSystemProfilesController(
           modelId: selectedModelId,
           signal,
         });
+        confirmPartialMutation();
         if (makeDefault) {
           await operations.setDefaultCompositionPreset({
             presetId: preset.presetId,
@@ -1001,9 +1005,25 @@ export function createSystemProfilesController(
     operations: OnboardingOperations,
     family: "composition" | "sequential" | "embedding",
     busyId: string,
-    operation: (signal: AbortSignal) => Promise<unknown>,
+    operation: (
+      signal: AbortSignal,
+      confirmPartialMutation: () => void,
+    ) => Promise<unknown>,
   ): Promise<boolean> {
     if (busyPresetId() !== undefined) return false;
+    let confirmedPartialMutation = false;
+    let runProfilesInvalidated = false;
+    const invalidateRunProfiles = () => {
+      if (
+        family === "embedding" ||
+        disposed ||
+        runProfilesInvalidated
+      ) {
+        return;
+      }
+      runProfilesInvalidated = true;
+      props.onRunProfilesChanged?.();
+    };
     setBusyPresetId(busyId);
     if (family === "embedding") {
       setEmbeddingPresetError(undefined);
@@ -1020,12 +1040,23 @@ export function createSystemProfilesController(
       QUERY_DEADLINE_MS,
     );
     try {
-      await operation(controller.signal);
+      await operation(controller.signal, () => {
+        confirmedPartialMutation = true;
+      });
+      invalidateRunProfiles();
       await refreshPresets(operations);
       return !disposed;
     } catch (error) {
       if (!disposed) {
-        await reconcilePresetFailure(operations, family, error);
+        const shouldInvalidateRunProfiles =
+          confirmedPartialMutation || presetMutationMayHaveChangedState(error);
+        try {
+          await reconcilePresetFailure(operations, family, error);
+        } finally {
+          if (shouldInvalidateRunProfiles) {
+            invalidateRunProfiles();
+          }
+        }
       }
       return false;
     } finally {
@@ -1132,6 +1163,18 @@ export function createSystemProfilesController(
       setSequentialOptions(undefined);
     },
   };
+}
+
+function presetMutationMayHaveChangedState(error: unknown): boolean {
+  if (error instanceof ApiClientError && error.kind === "invalid_request") {
+    return false;
+  }
+  return !(
+    error instanceof ApiClientError &&
+    error.kind === "http" &&
+    error.status !== undefined &&
+    error.status < 500
+  );
 }
 
 export type SystemProfilesController = ReturnType<

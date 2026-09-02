@@ -102,6 +102,7 @@ interface SystemSurfaceProps {
   coreConfigurationRevision?: number;
   onClose?: () => void;
   onInventoryStateChange?: (state: SystemInventoryState) => void;
+  onRunProfilesChanged?: () => void;
 }
 
 export function SystemSurface(props: SystemSurfaceProps) {
@@ -688,6 +689,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           loading={systemLoading()}
           operations={props.compositionPresets}
           agenticHost={props.agenticHost}
+          onRunProfilesChanged={props.onRunProfilesChanged}
         />
       </SystemPanel>
     </section>

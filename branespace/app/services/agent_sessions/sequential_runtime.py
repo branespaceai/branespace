@@ -312,9 +312,9 @@ class ProductionAgentSessionSequentialRunner:
                     else SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID
                 ),
                 "schema_version": 1,
-                "agent_provider_id": preset.document.agent_provider_id,
-                "model_provider_id": preset.document.model_provider_id,
-                "model_id": preset.document.model_id,
+                "agent_provider_id": claimed.selection.agent_provider_id,
+                "model_provider_id": claimed.selection.model_provider_id,
+                "model_id": claimed.selection.model_id,
                 "presenter_session_id": web_presenter_session_id,
                 "memory_mode": preset.document.memory_mode.value,
                 "memory_recall_provider_id": preset.document.memory_recall_provider_id,
@@ -539,6 +539,12 @@ class ProductionAgentSessionSequentialRunner:
             preset is None
             or preset.status is not AgentRunCompositionPresetStatus.ACTIVE
             or preset.revision != claimed.selection.preset_revision
+            or preset.document.agent_provider_id != claimed.selection.agent_provider_id
+            or preset.document.agent_provider_plugin_id
+            != claimed.selection.agent_provider_plugin_id
+            or preset.document.model_provider_id != claimed.selection.model_provider_id
+            or preset.document.model_provider_plugin_id
+            != claimed.selection.model_provider_plugin_id
         ):
             raise RuntimeError("sealed sequential preset is unavailable")
         return preset
@@ -567,6 +573,9 @@ class ProductionAgentSessionSequentialRunner:
             or preset is None
             or preset.status is not AgentRunCompositionPresetStatus.ACTIVE
             or preset.revision != claimed.selection.preset_revision
+            or prepare_request.payload["agent_provider_id"] != claimed.selection.agent_provider_id
+            or prepare_request.payload["model_provider_id"] != claimed.selection.model_provider_id
+            or prepare_request.payload["model_id"] != claimed.selection.model_id
             or (
                 prepare_request.payload["schema_id"] == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
                 and {
