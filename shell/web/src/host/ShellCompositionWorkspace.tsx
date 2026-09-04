@@ -2351,6 +2351,12 @@ export function ShellCompositionWorkspace(
               const approvalPending = () =>
                 pluginInstance() === undefined &&
                 computerOperationApprovalAttention().has(viewId);
+              const agenticActivityLabel = () =>
+                pluginInstance() === undefined
+                  ? activeSessionStateLabel(
+                      sessionSummaryForView(snapshot(), sessionSummaries()),
+                    )
+                  : undefined;
               const pluginStateLabel = () => {
                 const state = pluginInstance()?.state;
                 if (state === "consent") return "Authorize";
@@ -2441,6 +2447,10 @@ export function ShellCompositionWorkspace(
                     aria-selected={active()}
                     aria-controls={panelId}
                     aria-label={`${title()}${
+                      agenticActivityLabel() === undefined
+                        ? ""
+                        : `, ${agenticActivityLabel()}`
+                    }${
                       approvalPending()
                         ? `, ${COMPUTER_OPERATION_ATTENTION_LABEL.toLowerCase()} needed`
                         : ""
@@ -2449,6 +2459,16 @@ export function ShellCompositionWorkspace(
                     onClick={() => activateWorkspaceView(viewId, true)}
                     onKeyDown={(event) => handleTabKey(event, viewId)}
                   >
+                    <Show when={agenticActivityLabel() !== undefined}>
+                      <span
+                        class="ui-loading-indicator ui-loading-indicator--circular workspace-tab__activity"
+                        aria-hidden="true"
+                      >
+                        <span class="ui-loading-indicator__graphic">
+                          <span class="ui-loading-indicator__bar" />
+                        </span>
+                      </span>
+                    </Show>
                     <span class="workspace-tab__label">
                       {title()}
                     </span>
@@ -2976,6 +2996,15 @@ function humanSessionState(summary: AgentSessionSummary | undefined): string {
     return "Stopping when safe";
   }
   return `${summary.turnCount} durable ${summary.turnCount === 1 ? "turn" : "turns"}`;
+}
+
+function activeSessionStateLabel(
+  summary: AgentSessionSummary | undefined,
+): string | undefined {
+  return summary?.activeTurnState === null ||
+    summary?.activeTurnState === undefined
+    ? undefined
+    : humanSessionState(summary);
 }
 
 function archivedSessionIdentity(

@@ -348,6 +348,97 @@ describe("Shell contribution workspace", () => {
     expect(host.textContent).toContain("Spatial: unloaded");
   });
 
+  test("marks only the tab whose durable conversation is still working", async () => {
+    const base = spatialAgentSession();
+    const runningTurn: AgentSessionTurn = {
+      ...base.turns[0]!,
+      state: "running",
+      revision: 4,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    const runningSession: AgentSessionView = {
+      ...base,
+      summary: {
+        ...base.summary,
+        latestTurnState: "running",
+        activeTurnId: runningTurn.turnId,
+        activeTurnState: "running",
+        revision: 2,
+      },
+      turns: [runningTurn],
+    };
+    const settledSession: AgentSessionView = {
+      ...base,
+      summary: {
+        ...base.summary,
+        revision: 3,
+      },
+      turns: [
+        {
+          ...base.turns[0]!,
+          revision: 5,
+        },
+      ],
+    };
+    const completedSession = secondaryAgentSession();
+    const runningRefresh = deferred<AgentSessionView>();
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [runningSession.summary, completedSession.summary],
+    }));
+    const operations = agenticViewOperationsForSessions([
+      runningSession,
+      completedSession,
+    ]);
+    operations.getAgentSession = vi.fn(({ sessionId }) =>
+      sessionId === runningSession.summary.sessionId
+        ? runningRefresh.promise
+        : Promise.resolve(completedSession),
+    );
+    bindAgenticView.mockImplementation(() => operations);
+
+    const { host } = renderWorkspace(agenticHost());
+
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    const tabs = Array.from(
+      host.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+    );
+    const runningTab = tabs.find((tab) =>
+      tab.textContent?.includes(runningSession.summary.title),
+    );
+    const completedTab = tabs.find((tab) =>
+      tab.textContent?.includes(completedSession.summary.title),
+    );
+    if (runningTab === undefined || completedTab === undefined) {
+      throw new Error("Expected both durable conversation tabs.");
+    }
+
+    const activity = await waitForElement<HTMLElement>(
+      runningTab,
+      ".workspace-tab__activity",
+    );
+    expect(activity.classList.contains("ui-loading-indicator--circular")).toBe(
+      true,
+    );
+    expect(activity.getAttribute("aria-hidden")).toBe("true");
+    expect(runningTab.getAttribute("aria-label")).toContain("Working in Core");
+    expect(completedTab.querySelector(".workspace-tab__activity")).toBeNull();
+    expect(completedTab.getAttribute("aria-label")).not.toContain(
+      "Working in Core",
+    );
+
+    runningRefresh.resolve(settledSession);
+    await waitFor(
+      () => runningTab.querySelector(".workspace-tab__activity") === null,
+    );
+    expect(runningTab.getAttribute("aria-label")).not.toContain(
+      "Working in Core",
+    );
+  });
+
   test("archives durable history explicitly and restores the exact session", async () => {
     const active = spatialAgentSession().summary;
     let catalog: AgentSessionSummary[] = [active];

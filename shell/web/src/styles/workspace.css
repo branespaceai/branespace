@@ -605,6 +605,19 @@
   white-space: nowrap;
 }
 
+.workspace-tab__activity.ui-loading-indicator {
+  grid-template-columns: auto;
+  flex: 0 0 auto;
+  gap: 0;
+}
+
+.workspace-tab__activity.ui-loading-indicator--circular
+  .ui-loading-indicator__graphic {
+  width: 12px;
+  height: 12px;
+  border-width: 1.5px;
+}
+
 .workspace-tab--active {
   color: var(--workspace-text);
 }
