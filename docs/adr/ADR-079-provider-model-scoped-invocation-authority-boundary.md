@@ -38,6 +38,11 @@ ADR-148's 2026-08-29 in-place correction preserves the image v1 scope for
 historical bindings and requires exact `image.generate.authority_scope.v2` for
 current image v2 bindings. Neither image scope substitutes for the other.
 
+Amended by ADR-157 on 2026-09-04 to require an independent exact
+`model.embed.multimodal.authority_scope.v1` grant for text-and-raster embedding.
+It does not widen or substitute for text-only `model.embed` authority, relevance
+query disclosure authority, inference authority, or a data connection.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad

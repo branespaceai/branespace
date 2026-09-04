@@ -301,7 +301,7 @@ class ExternalDomainRecordAuthorityCapabilityContractTests(unittest.TestCase):
         )
         self.assertIs(DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS, RiskClass.HIGH)
 
-    def test_steward_publishes_one_literal_inert_contract_package(self) -> None:
+    def test_steward_keeps_the_external_package_exact_after_additive_release(self) -> None:
         self.assertTrue(self.contract_catalog.structurally_valid())
         self.assertEqual(
             self.package.declared_steward_plugin_id,
@@ -348,11 +348,14 @@ class ExternalDomainRecordAuthorityCapabilityContractTests(unittest.TestCase):
                 if package.declared_steward_plugin_id
                 == DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID
             },
-            {DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID},
+            {
+                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID,
+                "domain.records.plugin_local_authority.v1",
+            },
         )
 
         providers = CapabilityCatalog.from_manifests([self.manifest])
-        self.assertEqual(self.manifest.version, "0.1.0")
+        self.assertEqual(self.manifest.version, "0.1.1")
         self.assertEqual(self.manifest.entrypoints, {})
         self.assertEqual(self.manifest.capabilities.provides, ())
         self.assertEqual(self.manifest.capabilities.requires, ())

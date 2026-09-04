@@ -44,6 +44,9 @@ from branespace.kernel.domain.construction_flows.primitives import (
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.domain_records.plugin_local_authority import (
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.memory.memory_management import (
     MEMORY_ITEM_FORGET_CAPABILITY_NAME,
     MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
@@ -54,6 +57,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
 from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
@@ -77,11 +81,13 @@ _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
         COMPUTER_EXECUTE_CAPABILITY_NAME,
         CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
         DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+        DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,
         MEMORY_REVECTORIZE_CAPABILITY_NAME,
         MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
         MEMORY_ITEM_FORGET_CAPABILITY_NAME,
+        RELEVANCE_QUERY_CAPABILITY_NAME,
         IMAGE_GENERATE_CAPABILITY_NAME,
         WEB_SEARCH_CAPABILITY_NAME,
     )

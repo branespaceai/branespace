@@ -63,6 +63,32 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
         self.assertEqual(resolved.mode.provider_id, "example.provider")
         self.assertEqual(resolved.settings_revision, "settings-revision-7")
 
+    def test_plugin_local_default_is_local_but_not_core_local_or_external(self) -> None:
+        authority = DomainRecordAuthorityDeclaration(
+            selector_setting="/storage_mode",
+            default_mode="plugin.local",
+            modes=(
+                DomainRecordAuthorityModeDeclaration(
+                    id="plugin.local",
+                    kind=DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+                    provider_id="example.plugin_local_provider",
+                ),
+            ),
+        )
+        with patch(
+            "branespace.app.services.domain_records.authority.get_plugin_settings",
+            side_effect=PluginSettingsNotFoundError("missing"),
+        ):
+            resolved = resolve_domain_record_authority(
+                app_home=SimpleNamespace(),
+                activated=_activated(authority=authority),
+            )
+
+        self.assertTrue(resolved.is_local)
+        self.assertTrue(resolved.is_plugin_local)
+        self.assertFalse(resolved.is_core_local)
+        self.assertFalse(resolved.is_external)
+
     def test_stale_settings_release_fails_closed(self) -> None:
         inspected = SimpleNamespace(
             snapshot=SimpleNamespace(

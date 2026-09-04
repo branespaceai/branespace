@@ -96,6 +96,56 @@ describe("trusted Web Shell session expiry", () => {
       search: "local",
     });
   });
+
+  test("routes the Spatial record lane only through the relevance federation", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({ detail: "Relevance-federation query permission is needed." }),
+        {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+    const session = await trustedSession(fetchImpl);
+
+    await expect(
+      session.commands.queryPagedSpatialSemanticRecordNeighborhood({
+        focusSessionId: "11111111-1111-4111-8111-111111111111",
+        pageSize: 24,
+      }),
+    ).rejects.toMatchObject({ outcome: "permission_needed" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/api/v1/relevance-federations/query");
+    expect(String(url)).not.toContain("semantic-record-neighborhood");
+  });
+
+  test("exposes the exact relevance-authorization inspection route", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ routes: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const session = await trustedSession(fetchImpl);
+    const focus = {
+      sessionId: "11111111-1111-4111-8111-111111111111",
+    } as const;
+
+    await expect(
+      session.commands.inspectRelevanceAuthorizations({ focus }),
+    ).resolves.toEqual({ routes: [] });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toContain(
+      `/api/v1/relevance-federations/authorizations?focus_session_id=${focus.sessionId}`,
+    );
+    expect(init?.method).toBeUndefined();
+    expect(init?.headers).toMatchObject({
+      Authorization: "Bearer opaque-authority-token",
+    });
+  });
 });
 
 async function trustedSession(fetchImpl: typeof fetch) {

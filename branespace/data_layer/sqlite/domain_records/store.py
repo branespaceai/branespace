@@ -5,6 +5,10 @@ import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
 
+from branespace.kernel.domain.extensions.domain_records import (
+    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
+)
+
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SHA256_OBJECT_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
@@ -398,6 +402,73 @@ class SQLiteDomainRecordProjectionStore:
         ).fetchall()
         return tuple(_row_from_sqlite(row) for row in rows)
 
+    def count_active_records_for_declarations(
+        self,
+        *,
+        declaring_plugin_id: str,
+        declaration_identities: tuple[tuple[str, str], ...],
+        expected_corpus_revision: int,
+    ) -> tuple[int, ...]:
+        """Count exact active declaration lanes at one corpus revision snapshot."""
+
+        declaring_plugin_id = _require_unpadded(
+            "declaring_plugin_id",
+            declaring_plugin_id,
+        )
+        if (
+            type(declaration_identities) is not tuple
+            or not 1 <= len(declaration_identities) <= MAX_ACTIVATED_DOMAIN_RECORD_TYPES
+            or type(expected_corpus_revision) is not int
+            or expected_corpus_revision < 0
+        ):
+            raise ValueError("active declaration count inputs are invalid.")
+        normalized: list[tuple[str, str]] = []
+        for identity in declaration_identities:
+            if type(identity) is not tuple or len(identity) != 2:
+                raise ValueError("active declaration count identity is invalid.")
+            record_type_id = _require_unpadded("record_type_id", identity[0])
+            declaration_digest = identity[1]
+            if (
+                type(declaration_digest) is not str
+                or _SHA256_DIGEST_PATTERN.fullmatch(declaration_digest) is None
+            ):
+                raise ValueError("declaration_digest must be a sha256 digest.")
+            normalized.append((record_type_id, declaration_digest))
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("active declaration count identities must be unique.")
+
+        requested_rows = ", ".join("(?, ?, ?)" for _identity in normalized)
+        requested_values = tuple(
+            value for ordinal, identity in enumerate(normalized) for value in (ordinal, *identity)
+        )
+        rows = self._connection.execute(
+            f"""
+            WITH requested(ordinal, record_type_id, declaration_digest) AS (
+                VALUES {requested_rows}
+            )
+            SELECT requested.ordinal, COUNT(current.record_id) AS active_count
+            FROM requested
+            JOIN plugin_domain_record_corpus_revision AS corpus
+              ON corpus.singleton = 1
+             AND corpus.revision = ?
+            LEFT JOIN plugin_domain_record_current AS current
+              ON current.declaring_plugin_id = ?
+             AND current.record_type_id = requested.record_type_id
+             AND current.declaration_digest = requested.declaration_digest
+             AND current.lifecycle_state = 'active'
+            GROUP BY requested.ordinal
+            ORDER BY requested.ordinal
+            """,
+            (*requested_values, expected_corpus_revision, declaring_plugin_id),
+        ).fetchall()
+        if len(rows) != len(normalized) or tuple(int(row["ordinal"]) for row in rows) != tuple(
+            range(len(normalized))
+        ):
+            raise DomainRecordProjectionConflict(
+                "domain record corpus revision changed before declaration count."
+            )
+        return tuple(int(row["active_count"]) for row in rows)
+
     def advance_corpus_revision(self, *, source_event_sequence: int) -> int:
         if type(source_event_sequence) is not int or source_event_sequence < 1:
             raise ValueError("source_event_sequence must be positive.")
@@ -416,7 +487,17 @@ class SQLiteDomainRecordProjectionStore:
             raise DomainRecordProjectionConflict(
                 "domain record corpus revision is no longer current."
             )
-        return int(row["revision"])
+        revision = int(row["revision"])
+        self._connection.execute(
+            """
+            INSERT INTO plugin_domain_record_corpus_events (
+                corpus_revision,
+                source_event_sequence
+            ) VALUES (?, ?)
+            """,
+            (revision, source_event_sequence),
+        )
+        return revision
 
     def corpus_revision(self) -> tuple[int, int]:
         row = self._connection.execute(

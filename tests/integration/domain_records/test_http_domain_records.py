@@ -15,6 +15,7 @@ from branespace.surfaces.http.features.domain_records.contracts import (
     DomainRecordEndpointOutcomeUnknown,
     DomainRecordMutationProjection,
     DomainRecordPageProjection,
+    DomainRecordReadProjection,
     DomainRecordTypeCatalogProjection,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
@@ -103,6 +104,23 @@ class HttpDomainRecordTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("next_cursor", response.json())
         self.assertEqual(response.json()["records"][0]["record_id"], endpoint.record_id)
+
+    def test_read_response_exposes_the_canonical_current_version_brane(self) -> None:
+        endpoint = _Endpoint()
+        response = TestClient(_route_app(endpoint)).post(
+            "/api/v1/domain-records/read",
+            headers=AUTHORIZATION,
+            json={
+                "declaring_plugin_id": "ai.example.item",
+                "record_type_id": "example.item.v1",
+                "declaration_digest": "sha256:" + "a" * 64,
+                "record_id": endpoint.record_id,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json()["version_brane_id"], endpoint.version_brane_id)
 
     def test_mutation_rejects_header_action_mismatch_without_dispatch(self) -> None:
         endpoint = _Endpoint()
@@ -315,6 +333,7 @@ def _route_app(endpoint: object, *, allowed: bool = True) -> object:
 class _Endpoint:
     def __init__(self) -> None:
         self.record_id = str(uuid.uuid4())
+        self.version_brane_id = str(uuid.uuid4())
         self.create_calls: list[dict[str, object]] = []
         self.inspect_calls: list[dict[str, object]] = []
         self.outcome_unknown = False
@@ -362,6 +381,17 @@ class _Endpoint:
             corpus_revision=1,
             records=(self._display(),),
             next_cursor=None,
+        )
+
+    def read(self, **values: object) -> DomainRecordReadProjection:
+        return DomainRecordReadProjection(
+            declaring_plugin_id=str(values["declaring_plugin_id"]),
+            record_type_id=str(values["record_type_id"]),
+            declaration_digest=str(values["declaration_digest"]),
+            corpus_revision=1,
+            version_brane_id=self.version_brane_id,
+            record=self._display(),
+            document={"title": "Item"},
         )
 
     def create(self, **values: object) -> DomainRecordMutationProjection:

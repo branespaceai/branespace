@@ -149,6 +149,44 @@ describe("System data-authority panel", () => {
     );
   });
 
+  test("renders plugin-local authority as same-host and connectionless", async () => {
+    const pluginLocal = pluginLocalAuthority();
+    const selectExternalDomainRecordAuthority = vi.fn();
+    const host = mount(
+      operations({
+        listDomainRecordAuthorities: vi.fn().mockResolvedValue({
+          authorities: [pluginLocal],
+        }),
+        selectExternalDomainRecordAuthority,
+      }),
+    );
+
+    await waitFor(() => host.textContent?.includes(PLUGIN_ID));
+    expect(
+      host.querySelector(".domain-authority-card__current")?.textContent,
+    ).toBe("Plugin-local records");
+    openDetails(host);
+    const mode = requiredElement<HTMLElement>(
+      host,
+      '[data-kind="plugin_local_provider"]',
+    );
+    expect(mode.textContent).toContain("Plugin-local records");
+    expect(mode.textContent).toContain("same-host, connectionless mode");
+    expect(mode.textContent).toContain("private local database");
+    expect(mode.textContent).toContain(
+      "grants no network or remote-disclosure authority",
+    );
+    expect(mode.textContent).toContain("not ready on this host");
+    expect(mode.textContent).toContain(
+      "exact plugin-local runtime is unavailable",
+    );
+    expect(mode.textContent).not.toContain("remote mode owns");
+    expect(mode.textContent).not.toContain("Record data leaves this device");
+    expect(mode.querySelector(".domain-authority-consent")).toBeNull();
+    expect(mode.querySelector("button")).toBeNull();
+    expect(selectExternalDomainRecordAuthority).not.toHaveBeenCalled();
+  });
+
   test("keeps an uncertain outcome visible through dialog close and reopen", async () => {
     const outcomeMessage =
       "The data-authority selection outcome is unknown. Refresh before deciding whether to try again.";
@@ -389,6 +427,21 @@ function authority(options: {
           ]
         : []),
     ],
+  };
+}
+
+function pluginLocalAuthority(): DomainRecordAuthority {
+  return {
+    ...authority(),
+    settingsRevision: null,
+    selectedModeId: "plugin.local",
+    modes: [{
+      modeId: "plugin.local",
+      kind: "plugin_local_provider",
+      selected: true,
+      ready: false,
+      blockerCodes: ["runtime_unavailable"],
+    }],
   };
 }
 

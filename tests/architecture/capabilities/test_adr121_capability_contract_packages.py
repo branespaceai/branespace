@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import unittest
 from copy import deepcopy
 from typing import Any
@@ -81,6 +83,12 @@ EXPECTED_PACKAGE_IDENTITIES = {
         "memory.revectorize.request.v1",
         "memory.revectorize.response.v1",
     ),
+    (CORE_MODELS_PLUGIN_ID, "model.embed.multimodal.v1"): (
+        "model.embed",
+        "model.embed.semantics.multimodal.v1",
+        "model.embed.request.multimodal.v1",
+        "model.embed.response.multimodal.v1",
+    ),
     (CORE_MODELS_PLUGIN_ID, "model.embed.v1"): (
         "model.embed",
         "model.embed.semantics.v1",
@@ -122,6 +130,12 @@ EXPECTED_NEW_PACKAGE_DIGESTS = {
         "request_schema": "sha256:91ba9aa6cfd50ad48b65cf76bc383d19c7344261c4d5b98b70a04740091de509",
         "response_schema": "sha256:d7f1841c59078345279b53c0e09fba1379973d5e1fd29f98c442f599a0bf9236",
         "package": "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfccf9ec02b948c89a9776a1cc33",
+    },
+    "model.embed.multimodal.v1": {
+        "semantic_profile": "sha256:6e9485d285995114857c7ba33dc4d12739bb1b2d0d30e33ea6d6e7c4a40283a9",
+        "request_schema": "sha256:fe6edd5d51e3b82b837a1aa2fe68e82f17e4fc52873d5bdec6385a09dfed7503",
+        "response_schema": "sha256:8c8788f8b0170956c4d420fcece25129b459ebd0b64c039f1b8e5e9d3df93854",
+        "package": "sha256:0d0e524be9811adab9319ec9f0f7623afc15563aca24199e486edfb12aabe0cb",
     },
     "memory.observe.v1": {
         "semantic_profile": "sha256:dc04b0100406b8bfeb0699c540dc10fb36b550a9296b3717626067323c4c9f36",
@@ -188,6 +202,55 @@ def _model_embed_response() -> dict[str, Any]:
     }
 
 
+def _model_embed_multimodal_request() -> dict[str, Any]:
+    content = b"image"
+    return {
+        "schema_version": 1,
+        "input": [
+            _text_block("find the matching image"),
+            {
+                "type": "raster_image",
+                "media_type": "image/png",
+                "encoding": "base64_chunks",
+                "data_base64_chunks": [base64.b64encode(content).decode("ascii")],
+                "size_bytes": len(content),
+                "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+                "width_pixels": 1,
+                "height_pixels": 1,
+            },
+        ],
+        "purpose": "retrieval_document",
+        "model": {"requested_model_id": "joint-embedding-model.one"},
+        "metadata": {},
+    }
+
+
+def _model_embed_multimodal_response() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "vectors": [{"data": "AACAPwAAgD8="}, {"data": "AACAPwAAgD8="}],
+        "vector_space": {
+            "schema_id": "model.embed.multimodal.vector_space.v1",
+            "provider_id": "provider.embedding.one",
+            "provider_plugin_id": "ai.branespace.provider.embedding_one",
+            "provider_artifact_digest": "sha256:" + "a" * 64,
+            "model_id": "joint-embedding-model.one",
+            "revision_kind": "immutable",
+            "revision_id": "sha256:" + "b" * 64,
+            "dimensions": 2,
+            "aligned_modalities": ["text", "raster_image"],
+            "retrieval_pairings": ["text:raster_image"],
+            "text_query_preprocessing_id": "identity.text.query.v1",
+            "text_document_preprocessing_id": "identity.text.document.v1",
+            "raster_query_preprocessing_id": "identity.raster.query.v1",
+            "raster_document_preprocessing_id": "identity.raster.document.v1",
+            "encoding": "base64-f32le",
+            "normalization": "none",
+            "distance_metric": "cosine",
+        },
+    }
+
+
 def _memory_observe_request() -> dict[str, Any]:
     return {"schema_version": 1, "input": [_text_block()]}
 
@@ -247,6 +310,10 @@ def _memory_item_forget_response() -> dict[str, Any]:
 
 VALID_EXCHANGE_FACTORIES = {
     "model.embed.v1": (_model_embed_request, _model_embed_response),
+    "model.embed.multimodal.v1": (
+        _model_embed_multimodal_request,
+        _model_embed_multimodal_response,
+    ),
     "memory.observe.v1": (_memory_observe_request, _memory_observe_response),
     "memory.recall.v1": (_memory_recall_request, _memory_recall_response),
     "memory.revectorize.v1": (
@@ -266,6 +333,16 @@ VALID_EXCHANGE_FACTORIES = {
 
 EXPECTED_TOP_LEVEL_FIELDS = {
     "model.embed.v1": {
+        "request": (
+            {"schema_version", "input", "purpose", "model", "metadata"},
+            {"schema_version", "input", "purpose", "model"},
+        ),
+        "response": (
+            {"schema_version", "vectors", "vector_space"},
+            {"schema_version", "vectors", "vector_space"},
+        ),
+    },
+    "model.embed.multimodal.v1": {
         "request": (
             {"schema_version", "input", "purpose", "model", "metadata"},
             {"schema_version", "input", "purpose", "model"},
@@ -353,7 +430,10 @@ def _invalid_payloads(
     ]
 
     contract_role = (contract_id, role)
-    if contract_role == ("model.embed.v1", "request"):
+    if contract_role in {
+        ("model.embed.v1", "request"),
+        ("model.embed.multimodal.v1", "request"),
+    }:
         empty_input = deepcopy(valid_payload)
         empty_input["input"] = []
         unsupported_purpose = deepcopy(valid_payload)
@@ -364,7 +444,10 @@ def _invalid_payloads(
                 ("unsupported embedding purpose", unsupported_purpose),
             )
         )
-    elif contract_role == ("model.embed.v1", "response"):
+    elif contract_role in {
+        ("model.embed.v1", "response"),
+        ("model.embed.multimodal.v1", "response"),
+    }:
         no_vectors = deepcopy(valid_payload)
         no_vectors["vectors"] = []
         zero_dimensions = deepcopy(valid_payload)
@@ -455,7 +538,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         core_models = self.records_by_id[CORE_MODELS_PLUGIN_ID].manifest
 
         self.assertEqual(core_memory.version, "0.1.2")
-        self.assertEqual(core_models.version, "0.1.3")
+        self.assertEqual(core_models.version, "0.1.4")
         self.assertEqual(
             tuple(package.contract_id for package in core_memory.capabilities.contracts),
             (
@@ -468,7 +551,12 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(package.contract_id for package in core_models.capabilities.contracts),
-            ("model.infer.v1", "model.infer.contextual.v1", "model.embed.v1"),
+            (
+                "model.infer.v1",
+                "model.infer.contextual.v1",
+                "model.embed.v1",
+                "model.embed.multimodal.v1",
+            ),
         )
 
     def test_packages_use_exact_public_component_identities_and_schema_language(
@@ -508,6 +596,15 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
                 "const"
             ],
             "model.embed.vector_space.v1",
+        )
+        multimodal_package = self.packages_by_identity[
+            (CORE_MODELS_PLUGIN_ID, "model.embed.multimodal.v1")
+        ]
+        self.assertEqual(
+            multimodal_package.response_schema["properties"]["vector_space"]["properties"][
+                "schema_id"
+            ]["const"],
+            "model.embed.multimodal.vector_space.v1",
         )
 
     def test_new_packages_pin_literal_component_and_package_digests(self) -> None:

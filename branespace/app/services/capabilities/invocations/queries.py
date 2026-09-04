@@ -43,6 +43,8 @@ from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.governance.commands import (
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
@@ -75,6 +77,7 @@ from .dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
+from .handler_selection import selected_provider_handler
 from .results import (
     HANDLER_MISSING_AT_INVOCATION_REASON,
     _close_escaped_provider_return,
@@ -657,6 +660,7 @@ def _invoke_typed_model_embedding_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
     expected_command_origin: str,
+    operation_authority_guard: Callable[[], bool] | None = None,
 ) -> CapabilityProviderInvocationResult:
     """Invoke one fully bound embedding provider through the shared membrane.
 
@@ -682,7 +686,13 @@ def _invoke_typed_model_embedding_provider(
         typed_request = ModelEmbeddingRequest.from_payload(request_envelope.payload)
         if (
             type(expected_command_origin) is not str
-            or expected_command_origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+            or expected_command_origin
+            not in (
+                LOCAL_CLI_COMMAND_ORIGIN,
+                LOCAL_HTTP_COMMAND_ORIGIN,
+                INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
+                INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+            )
             or request_envelope.command_name != MODEL_EMBED_INVOKE_COMMAND_NAME
             or getattr(preparation, "command_name", None) != MODEL_EMBED_INVOKE_COMMAND_NAME
             or request_envelope.command_origin != expected_command_origin
@@ -739,6 +749,7 @@ def _invoke_typed_model_embedding_provider(
         enforce_bound_connection_type=True,
         bound_connection_type_id=binding.connection_type_id,
         provider_exception_is_outcome_unknown=True,
+        operation_authority_guard=operation_authority_guard,
     )
 
 
@@ -829,6 +840,7 @@ def _invoke_provider_handler_membrane(
     provider_exception_is_outcome_unknown: bool = False,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     pre_handler_check: Callable[[], str | None] | None = None,
+    operation_authority_guard: Callable[[], bool] | None = None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -862,6 +874,7 @@ def _invoke_provider_handler_membrane(
                 enforce_bound_connection_type=enforce_bound_connection_type,
                 bound_connection_type_id=bound_connection_type_id,
                 activity_sink=activity_guard.activity_sink,
+                operation_authority_guard=operation_authority_guard,
             )
             try:
                 pre_handler_result = _pre_handler_revalidation_result(
@@ -976,18 +989,3 @@ def _provider_failure_result(
         provider_error_reason=provider_failure_code,
         response_error=None,
     )
-
-
-def selected_provider_handler(
-    provider_handlers: Iterable[ProviderHandlerReference],
-    *,
-    request_envelope: CapabilityInvocationRequestEnvelope,
-) -> ProviderHandlerReference | None:
-    for handler_ref in provider_handlers:
-        if (
-            handler_ref.provider_id == request_envelope.selected_provider_id
-            and handler_ref.provider_plugin_id == request_envelope.selected_provider_plugin_id
-            and handler_ref.capability_name == request_envelope.selected_capability_name
-        ):
-            return handler_ref
-    return None

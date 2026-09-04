@@ -309,6 +309,10 @@ class DomainRecordAuthorityCeremony:
         snapshot = self._settings(anchor)
         current = resolve_domain_record_authority(app_home=self._app_home, activated=anchor)
         local = _local_mode(anchor)
+        if local.kind is not DomainRecordAuthorityKind.CORE_LOCAL:
+            raise DomainRecordAuthorityCeremonyUnavailable(
+                "The selected local domain-record authority is unavailable."
+            )
         current_revision = None if snapshot is None else snapshot.revision
         if current_revision != expected_settings_revision:
             raise DomainRecordAuthorityCeremonyConflict(
@@ -528,6 +532,17 @@ class DomainRecordAuthorityCeremony:
                         selected=selected,
                         ready=True,
                         blocker_codes=(),
+                    )
+                )
+                continue
+            if mode.kind is DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER:
+                modes.append(
+                    DomainRecordAuthorityModeInspection(
+                        mode_id=mode.id,
+                        kind=mode.kind.value,
+                        selected=selected,
+                        ready=False,
+                        blocker_codes=("runtime_unavailable",),
                     )
                 )
                 continue
@@ -779,7 +794,13 @@ def _mode(
 
 def _local_mode(anchor: ActivatedDomainRecordType) -> DomainRecordAuthorityModeDeclaration:
     matches = tuple(
-        mode for mode in anchor.authority.modes if mode.kind is DomainRecordAuthorityKind.CORE_LOCAL
+        mode
+        for mode in anchor.authority.modes
+        if mode.kind
+        in {
+            DomainRecordAuthorityKind.CORE_LOCAL,
+            DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+        }
     )
     if len(matches) != 1:
         raise DomainRecordAuthorityCeremonyUnavailable(

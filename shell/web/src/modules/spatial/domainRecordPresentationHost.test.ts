@@ -417,6 +417,9 @@ function recordType(): DomainRecordType {
     recordTypeId: "example.record.v1",
     declarationDigest:
       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    stableBraneType: "example.record",
+    versionBraneType: "example.record.version",
+    hasVersionRelationType: "example.record.has_version",
     recordSchemaId: "example.record.schema.v1",
     references: [],
     fields: [
@@ -485,6 +488,9 @@ function relationalAccountType(): DomainRecordType {
     recordTypeId: "example.account.v1",
     declarationDigest:
       "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    stableBraneType: "example.account",
+    versionBraneType: "example.account.version",
+    hasVersionRelationType: "example.account.has_version",
     recordSchemaId: "example.account.schema.v1",
     references: [],
     fields: [
@@ -500,6 +506,9 @@ function relationalContactType(): DomainRecordType {
     recordTypeId: "example.contact.v1",
     declarationDigest:
       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    stableBraneType: "example.contact",
+    versionBraneType: "example.contact.version",
+    hasVersionRelationType: "example.contact.has_version",
     recordSchemaId: "example.contact.schema.v1",
     references: [{
       fieldId: "account_id",
@@ -560,6 +569,7 @@ function relationalContact(): DomainRecord {
     declarationDigest:
       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     recordId: RECORD_ID,
+    versionBraneId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     revision: 1,
     lifecycleState: "active",
     label: "Ada Lovelace",
@@ -584,6 +594,7 @@ function record(): DomainRecord {
     declarationDigest:
       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     recordId: RECORD_ID,
+    versionBraneId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     revision: 7,
     lifecycleState: "active",
     label: "Example",

@@ -129,6 +129,68 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertEqual(bound_calls, [{"schema_version": 1}])
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
 
+    def test_operation_authority_guard_fences_every_retained_host_callback(self) -> None:
+        authorized = [True]
+        bound_calls: list[object] = []
+        activity_calls: list[object] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            create_openai_default_connection(app_home)
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=vault,
+                bound_model_inference_invoker=lambda payload: bound_calls.append(payload),
+                activity_sink=lambda kind, payload: activity_calls.append((kind, payload)),
+                operation_authority_guard=lambda: authorized[0],
+            )
+            connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+            authorized[0] = False
+
+            for effect in (
+                lambda: context.require_default_connection(OPENAI_CONNECTION_TYPE_ID),
+                lambda: connection.require_secret("api_key"),
+                lambda: context.invoke_bound_model_inference({"attempt": 1}),
+                lambda: context.emit_activity("progress", {"value": 1}),
+            ):
+                with (
+                    self.subTest(effect=effect),
+                    self.assertRaises(RuntimeConnectionResolutionError),
+                ):
+                    effect()
+
+        self.assertEqual(vault.read_refs, [])
+        self.assertEqual(bound_calls, [])
+        self.assertEqual(activity_calls, [])
+
+    def test_operation_authority_guard_exceptions_and_non_booleans_fail_closed(self) -> None:
+        def raises() -> bool:
+            raise RuntimeError("private authority detail")
+
+        for guard in (raises, lambda: 1):
+            with self.subTest(guard=guard), tempfile.TemporaryDirectory() as tmpdir:
+                calls: list[object] = []
+                context = ProviderInvocationContext(
+                    app_home=initialized_home(tmpdir),
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                    vault=RecordingReadableVault({}),
+                    bound_model_inference_invoker=lambda payload, current=calls: current.append(
+                        payload
+                    ),
+                    operation_authority_guard=guard,
+                )
+
+                with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                    context.invoke_bound_model_inference({"attempt": 1})
+
+                self.assertEqual(str(error.exception), "bound model inference unavailable")
+                self.assertIsNone(error.exception.__cause__)
+                self.assertEqual(calls, [])
+
     def test_invalidation_revokes_retained_provider_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)

@@ -98,6 +98,10 @@ from branespace.app.server.features.plugin_runtime.composition import (
     AppPluginRuntimeObservationRecorder,
 )
 from branespace.app.server.features.plugin_views.composition import AppPluginViewEndpoint
+from branespace.app.server.features.relevance_federation import (
+    AppRelevanceFederationEndpoint,
+    RelevanceFederationQueryService,
+)
 from branespace.app.server.features.secrets.composition import AppSecretCommand
 from branespace.app.server.features.sequential_agent_run_composition_presets import (
     AppSequentialAgentRunCompositionPresetEndpoint,
@@ -192,6 +196,10 @@ from branespace.app.services.plugin_runtime import (
     current_runtime_loading_result,
     load_and_mount_plugin_runtime,
 )
+from branespace.app.services.relevance.production import (
+    create_production_relevance_composition,
+)
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -233,6 +241,7 @@ def create_server_app(
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
     request_drain_signal: asyncio.Event | None = None,
     reconcile_standard_agentic_foundation_on_start: bool = False,
+    relevance_federation_query_service: RelevanceFederationQueryService | None = None,
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
@@ -259,17 +268,26 @@ def create_server_app(
         process_gates=computer_execution_process_gates,
     )
     database_inspection = inspect_database(database_path(app_home))
-    if (
+    database_is_current = (
         database_inspection.exists
         and database_inspection.reachable
         and database_inspection.migration_problem is None
-    ):
-        memory_wake_worker = memory_revectorization_wake_worker
-    else:
-        # Keep diagnostics available for an uninitialized, unreachable, or
-        # migration-incompatible node without pretending that the optional
-        # operation-specific wake lane is running.
-        memory_wake_worker = None
+    )
+    secret_vault = default_secret_vault_registry()
+    production_relevance = (
+        create_production_relevance_composition(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            vault=secret_vault,
+        )
+        if database_is_current and relevance_federation_query_service is None
+        else None
+    )
+    # Keep diagnostics available for an uninitialized, unreachable, or
+    # migration-incompatible node without pretending that the optional
+    # operation-specific wake lane is running.
+    memory_wake_worker = memory_revectorization_wake_worker if database_is_current else None
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.application.services import HttpServices
 
@@ -436,11 +454,7 @@ def create_server_app(
             generation_id=mounted_runtime.computer_resources.host_generation_id,
             activity_hub=agent_session_activity_hub,
         )
-        if (
-            database_inspection.exists
-            and database_inspection.reachable
-            and database_inspection.migration_problem is None
-        )
+        if database_is_current
         else None
     )
     agent_session_endpoint = AppAgentSessionEndpoint(
@@ -457,6 +471,9 @@ def create_server_app(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
         memory_wake_worker=memory_wake_worker,
+        relevance_maintenance_worker=(
+            None if production_relevance is None else production_relevance.maintenance_runtime
+        ),
         agent_session_worker=agent_session_worker,
         web_shell_reattachment_registry=shell_session_reattachment_registry,
         web_shell_presenter_registry=web_shell_presenter_registry,
@@ -555,15 +572,34 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+            vault=secret_vault,
         ),
         domain_record_authority_endpoint=AppDomainRecordAuthorityEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+            vault=secret_vault,
         ),
         plugin_view_endpoint=AppPluginViewEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
+        ),
+        relevance_federation_endpoint=AppRelevanceFederationEndpoint(
+            query_service=(
+                relevance_federation_query_service
+                if production_relevance is None
+                else production_relevance.query_service
+            ),
+            authorization_ceremony=(
+                None
+                if production_relevance is None
+                else production_relevance.authorization_ceremony
+            ),
+            maintenance_authorization_ceremony=(
+                None
+                if production_relevance is None
+                else production_relevance.maintenance_authorization_ceremony
+            ),
         ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         memory_aware_agent_run_command=AppMemoryAwareAgentRunCommand(
@@ -658,6 +694,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+            vault=secret_vault,
         ),
         sequential_agent_runs_http_endpoint=sequential_http_endpoint,
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),

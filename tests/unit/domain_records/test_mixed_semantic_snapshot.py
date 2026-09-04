@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from branespace.app.services.domain_records.authority import (
     ResolvedDomainRecordAuthority,
@@ -215,6 +216,41 @@ class MixedDomainRecordSemanticSnapshotTests(unittest.TestCase):
                     ),
                 )
 
+    def test_plugin_local_authority_rejects_without_reading_core_or_external_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            activated = replace(
+                _activated(_LOCAL_PLUGIN),
+                authority=_plugin_local_authority(),
+                authority_digest="sha256:" + "9" * 64,
+            )
+            local_reader = MagicMock()
+            route_inspector = MagicMock()
+            external_invoker = MagicMock()
+
+            with self.assertRaisesRegex(
+                DomainRecordQueryUnavailable,
+                "semantic snapshot is unavailable",
+            ):
+                read_domain_record_semantic_authority_snapshot(
+                    app_home=home,
+                    plugin_source_roots=(home,),
+                    mounted_runtime=None,
+                    vault=None,
+                    catalog_reader=lambda **_: (activated,),
+                    authority_resolver=lambda **_: ResolvedDomainRecordAuthority(
+                        mode=activated.authority.modes[0],
+                        settings_revision=None,
+                    ),
+                    local_partition_reader=local_reader,
+                    external_route_inspector=route_inspector,
+                    external_invoker=external_invoker,
+                )
+
+        local_reader.assert_not_called()
+        route_inspector.assert_not_called()
+        external_invoker.assert_not_called()
+
     def test_dispatch_scope_drift_rejects_external_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
@@ -409,6 +445,20 @@ def _authority() -> DomainRecordAuthorityDeclaration:
                 kind=DomainRecordAuthorityKind.EXTERNAL_PROVIDER,
                 provider_id="example.remote_provider",
                 connection_type_id="example.remote_database",
+            ),
+        ),
+    )
+
+
+def _plugin_local_authority() -> DomainRecordAuthorityDeclaration:
+    return DomainRecordAuthorityDeclaration(
+        selector_setting="/storage_mode",
+        default_mode="plugin.local",
+        modes=(
+            DomainRecordAuthorityModeDeclaration(
+                id="plugin.local",
+                kind=DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+                provider_id="example.plugin_local_provider",
             ),
         ),
     )

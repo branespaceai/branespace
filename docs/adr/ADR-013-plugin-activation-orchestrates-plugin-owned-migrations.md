@@ -19,6 +19,16 @@ Remote schema provisioning is not admitted as a plugin-owned migration, and
 the local migration context gains no network, remote SQL, or shared-record
 authority.
 
+Amended by ADR-158 on 2026-09-04 to admit one second bounded private-database
+exception. An exact same-plugin domain-record provider may make its append-only
+brane lifecycle ledger canonical only through the closed plugin-local contract
+and operation-scoped migration-current database facet; no common DDL, raw
+connection, ambient SQL, or cross-plugin storage authority is admitted.
+
+Amended by ADR-161 on 2026-09-04 to admit exact operation-scoped relevance
+maintenance transactions for a selected provider's derived private projection,
+without granting a generic worker, database, SQL, or cross-plugin boundary.
+
 ## Context
 
 Activation should be the single user operation that makes an admitted plugin
@@ -138,6 +148,16 @@ resolver receives no raw path/connection or generic SQL service, may not write
 or retain the transaction, and the exception ends before the bound operation
 context begins. It is never a placeholder or fabricated final Memory operation
 binding, Job authorization, or worker lease.
+
+ADR-158 separately admits canonical domain records only inside the selected
+same-plugin provider's typed contract and host-custodied transaction facet.
+They remain shared brane truth through that mediated contract, never common
+plugin DDL or an ambient database surface.
+
+ADR-161 separately admits only derived relevance indexes, idempotency receipts,
+and durable work state through exact host-local or plugin-local maintenance
+facets. Host-local Core Job authority and authority-local provider-owned work
+remain distinct; neither facet exposes an ambient database or scheduler.
 
 All other plugin-owned tables remain implementation storage or caches. Shared
 chat, artifacts, files, runs, explicitly published Memory, and other

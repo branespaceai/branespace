@@ -13,6 +13,8 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_BUSY_TIMEOUT_MS,
     DEFAULT_DB_FILENAME,
+    DatabaseSessionError,
+    SQLiteDatabaseSessionFactory,
     configure_writable_database_connection,
     connect_database,
     connect_existing_database,
@@ -22,6 +24,32 @@ from branespace.data_layer.sqlite.database.manager import (
 
 
 class DatabaseInitializationTests(unittest.TestCase):
+    def test_session_factory_translates_open_and_use_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "session.sqlite3"
+            sessions = SQLiteDatabaseSessionFactory(db_path)
+
+            with self.assertRaises(DatabaseSessionError), sessions.existing():
+                self.fail("a missing database must not yield a session")
+
+            with closing(connect_database(db_path)) as connection:
+                connection.execute("CREATE TABLE records (value TEXT NOT NULL)")
+            with self.assertRaises(DatabaseSessionError), sessions.readonly() as connection:
+                connection.execute("SELECT value FROM missing_records").fetchall()
+
+    def test_session_factory_closes_the_owned_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "session.sqlite3"
+            with closing(connect_database(db_path)):
+                pass
+            sessions = SQLiteDatabaseSessionFactory(db_path)
+
+            with sessions.readonly() as connection:
+                connection.execute("SELECT 1").fetchone()
+
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1").fetchone()
+
     def test_initialize_database_creates_sqlite_file_with_pragmas(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

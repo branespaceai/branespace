@@ -109,7 +109,7 @@ class AppDomainRecordEndpoint:
             record_type_id=record_type_id,
             declaration_digest=declaration_digest,
         )
-        if not authority.is_local:
+        if authority.is_external:
             payload: dict[str, Any] = {
                 "schema_version": 1,
                 "operation": "query",
@@ -132,6 +132,10 @@ class AppDomainRecordEndpoint:
                 corpus_revision=response.payload["corpus_revision"],
                 records=tuple(_external_display_projection(item) for item in result.projections),
                 next_cursor=response.payload.get("cursor"),
+            )
+        if not authority.is_core_local:
+            raise DomainRecordEndpointUnavailable(
+                "The selected domain-record authority is unavailable."
             )
         try:
             result = query_domain_records(
@@ -169,7 +173,7 @@ class AppDomainRecordEndpoint:
             record_type_id=record_type_id,
             declaration_digest=declaration_digest,
         )
-        if not authority.is_local:
+        if authority.is_external:
             result = self._external(
                 activated=activated,
                 authority=authority,
@@ -196,8 +200,13 @@ class AppDomainRecordEndpoint:
                 record_type_id=record_type_id,
                 declaration_digest=declaration_digest,
                 corpus_revision=response.payload["corpus_revision"],
+                version_brane_id=record.version_brane_id,
                 record=_external_display_projection(record),
                 document=record.document,
+            )
+        if not authority.is_core_local:
+            raise DomainRecordEndpointUnavailable(
+                "The selected domain-record authority is unavailable."
             )
         try:
             result = read_domain_record(
@@ -225,6 +234,7 @@ class AppDomainRecordEndpoint:
             record_type_id=result.record.record_type_id,
             declaration_digest=result.record.declaration_digest,
             corpus_revision=result.corpus_revision,
+            version_brane_id=result.version_brane_id,
             record=_display_projection(result.record),
             document=document,
         )
@@ -362,7 +372,7 @@ class AppDomainRecordEndpoint:
         activated, authority = self._declaring_plugin_authority_route(
             declaring_plugin_id=declaring_plugin_id,
         )
-        if authority.is_local:
+        if not authority.is_external:
             raise DomainRecordEndpointUnavailable(
                 "External domain-record action inspection is unavailable."
             )
@@ -480,8 +490,12 @@ class AppDomainRecordEndpoint:
             record_type_id=record_type_id,
             declaration_digest=declaration_digest,
         )
-        if authority.is_local:
+        if authority.is_core_local:
             return None
+        if not authority.is_external:
+            raise DomainRecordEndpointUnavailable(
+                "The selected domain-record authority is unavailable."
+            )
         if idempotency_key != action_id:
             raise DomainRecordEndpointInvalid(
                 "Domain-record action and idempotency identities do not match."
@@ -550,7 +564,7 @@ class AppDomainRecordEndpoint:
         request: DomainRecordExternalAuthorityRequest,
         expected_authority_scope_digest: str | None = None,
     ) -> ExternalDomainRecordInvocationResult:
-        if self._mounted_runtime is None or authority.is_local:
+        if self._mounted_runtime is None or not authority.is_external:
             raise DomainRecordEndpointUnavailable(
                 "External domain-record authority is unavailable."
             )

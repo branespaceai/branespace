@@ -174,7 +174,7 @@ class AgentRunMemoryAwareRuntimeRequirementTests(unittest.TestCase):
 
         loaded = load_contribution(register=register)
 
-        self.assertEqual(len(loaded), 15)
+        self.assertEqual(len(loaded), 16)
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(len(loaded[8]), 1)
         self.assertEqual(loaded[8][0].digest, EXPECTED_MODEL_ONLY_REQUIREMENT_DIGEST)
@@ -499,8 +499,8 @@ def assert_failed_provider_validation(loaded, expected_detail: str) -> None:
         raise AssertionError(
             f"expected {expected_detail!r} in provider validation detail {plugin_result.detail!r}"
         )
-    if len(loaded) != 15:
-        raise AssertionError(f"expected appended 15-item loader tuple, got {len(loaded)}")
+    if len(loaded) != 16:
+        raise AssertionError(f"expected appended 16-item loader tuple, got {len(loaded)}")
     if loaded[1] is not None or any(value != () for value in loaded[2:]):
         raise AssertionError("failed plugin contribution was not discarded atomically")
 

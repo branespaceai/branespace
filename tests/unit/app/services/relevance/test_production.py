@@ -1,0 +1,391 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.relevance.host_projection_contracts import (
+    PreparedRelevanceHostProjectionRecovery,
+    RelevanceHostProjectionMaintenanceUnavailable,
+)
+from branespace.app.services.relevance.host_projection_planning import (
+    RelevanceHostProjectionPlanner,
+)
+from branespace.app.services.relevance.production import (
+    _ProductionRelevanceResolver,
+    create_production_relevance_composition,
+)
+from branespace.app.services.relevance.source_coordinates import (
+    CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
+    CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
+    RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
+    RelevanceHostLocalSourceCoordinate,
+)
+from branespace.kernel.domain.extensions.domain_records import (
+    DomainRecordDisplayDeclaration,
+    DomainRecordTypeDeclaration,
+    domain_record_declaration_digest,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionFacetDeclaration,
+    RelevanceHostProjectionFacetSet,
+)
+from tests.unit.app.services.relevance._route_fixtures import (
+    facets,
+    mounted_runtime,
+    source,
+)
+
+
+def _digest(character: str) -> str:
+    return "sha256:" + (character * 64)
+
+
+class ProductionRelevanceCompositionTests(unittest.TestCase):
+    def test_factory_shares_one_exact_resolver_across_query_and_maintenance(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            runtime = mounted_runtime(app_home=home, source_roots=(home,))
+
+            composition = create_production_relevance_composition(
+                app_home=home,
+                plugin_source_roots=(home,),
+                mounted_runtime=runtime,
+            )
+
+        query_resolver = composition.query_service._resolve_host_local_execution_binding
+        maintenance_preplan = (
+            composition.maintenance_runtime.service._planner._resolve_embedding_preplan
+        )
+        maintenance_completion = (
+            composition.maintenance_runtime.service._planner._complete_provider_plan
+        )
+        database_sessions = composition.query_service._database_sessions
+        self.assertIs(composition.authorization_ceremony._inspector, composition.query_service)
+        self.assertIs(composition.authorization_ceremony._database_sessions, database_sessions)
+        self.assertIs(
+            composition.maintenance_authorization_ceremony._database_sessions,
+            database_sessions,
+        )
+        self.assertIs(composition.maintenance_runtime.service._database_sessions, database_sessions)
+        self.assertIs(
+            composition.maintenance_runtime.service._planner._database_sessions,
+            database_sessions,
+        )
+        self.assertIs(
+            composition.maintenance_runtime.service._worker_invoker._database_sessions,
+            database_sessions,
+        )
+        self.assertIs(
+            composition.maintenance_runtime.service._job_custody._database_sessions,
+            database_sessions,
+        )
+        self.assertIs(query_resolver.__self__, maintenance_preplan.__self__)
+        self.assertIs(maintenance_completion.__self__, maintenance_preplan.__self__)
+        self.assertIs(
+            composition.maintenance_authorization_ceremony._planner._resolve_embedding_preplan.__self__,
+            maintenance_preplan.__self__,
+        )
+        self.assertIs(
+            composition.maintenance_authorization_ceremony._planner._complete_provider_plan.__self__,
+            maintenance_preplan.__self__,
+        )
+
+    def test_projection_item_bound_counts_each_live_record_per_matching_facet(
+        self,
+    ) -> None:
+        first_facet = replace(
+            facets()[0],
+            material_selector="/name",
+            presentable_source_relation_type="example.record.has_version",
+        )
+        second_facet = replace(
+            first_facet,
+            facet_id="example.record.summary",
+            material_selector="/summary",
+        )
+        activated_source = source(semantic_facets=(first_facet, second_facet))
+        activated_record = _activated_record()
+        coordinate = _coordinate(activated_source)
+        resolver = object.__new__(_ProductionRelevanceResolver)
+        resolver._app_home = Path("/tmp/production-relevance-cardinality-test")
+        connection = MagicMock()
+        resolver._database_sessions = MagicMock()
+        resolver._database_sessions.readonly.return_value.__enter__.return_value = connection
+
+        with patch(
+            "branespace.app.services.relevance.production.SQLiteDomainRecordProjectionStore",
+            autospec=True,
+        ) as store_type:
+            store_type.return_value.count_active_records_for_declarations.return_value = (3000,)
+            item_bound = resolver._source_item_upper_bound(
+                source=activated_source,
+                activated_records=(activated_record,),
+                source_coordinate=coordinate,
+            )
+
+        self.assertEqual(item_bound, 6000)
+        self.assertGreater(item_bound, 4096)
+        store_type.return_value.count_active_records_for_declarations.assert_called_once_with(
+            declaring_plugin_id="example.records",
+            declaration_identities=(
+                (
+                    activated_record.declaration.record_type_id,
+                    activated_record.declaration_digest,
+                ),
+            ),
+            expected_corpus_revision=12,
+        )
+
+    def test_recovery_preparation_never_resolves_provider_or_embedding_plan(self) -> None:
+        planner = object.__new__(RelevanceHostProjectionPlanner)
+        source_value = MagicMock(source_plugin_id="example.records")
+        selected = MagicMock()
+        sealed_route = MagicMock()
+        coordinate = MagicMock()
+        activated_provider = MagicMock()
+        worker = MagicMock()
+        record = MagicMock()
+        record.authorization.payload = {"source_plugin_id": "example.records"}
+        planner.source_catalogs = MagicMock(
+            return_value=((source_value,), {"example.records": (MagicMock(),)})
+        )
+        planner._prepare_route_identity = MagicMock(
+            return_value=(selected, sealed_route, coordinate)
+        )
+        planner._activated_provider_for_route = MagicMock(return_value=activated_provider)
+        planner._worker_for_route = MagicMock(return_value=worker)
+        planner._resolve_embedding_preplan = MagicMock(
+            side_effect=AssertionError("provider/model plan must not run during recovery")
+        )
+        planner._complete_provider_plan = MagicMock(
+            side_effect=AssertionError("provider/model plan must not run during recovery")
+        )
+
+        with patch(
+            "branespace.app.services.relevance.host_projection_planning.record_matches_recovery",
+            return_value=True,
+        ):
+            result = planner.prepare_recovery_for_record(record)
+
+        self.assertIsInstance(result, PreparedRelevanceHostProjectionRecovery)
+        self.assertIs(result.activated_provider, activated_provider)
+        self.assertIs(result.worker, worker)
+        planner._resolve_embedding_preplan.assert_not_called()
+        planner._complete_provider_plan.assert_not_called()
+
+    def test_missing_maintenance_grant_stops_before_source_count_or_ranking(self) -> None:
+        resolver = object.__new__(_ProductionRelevanceResolver)
+        selected = MagicMock()
+        resolver._revalidate_embedding_preplan = MagicMock(return_value=selected)
+        resolver._source_item_upper_bound = MagicMock(
+            side_effect=AssertionError("source rows must not be counted without authority")
+        )
+        resolver._ranking_request = MagicMock(
+            side_effect=AssertionError("ranking must not run without authority")
+        )
+        resolver._invoke_planner = MagicMock(
+            side_effect=AssertionError("provider must not run without authority")
+        )
+
+        def deny() -> None:
+            raise RelevanceHostProjectionMaintenanceUnavailable("maintenance permission is needed")
+
+        source_value = MagicMock(source_plugin_id="example.records")
+        sealed_route = MagicMock()
+        sealed_route.dataset.source_plugin_id = "example.records"
+        with self.assertRaisesRegex(
+            RelevanceHostProjectionMaintenanceUnavailable,
+            "maintenance permission is needed",
+        ):
+            resolver.complete_provider_plan(
+                source=source_value,
+                activated_records=(),
+                sealed_route=sealed_route,
+                source_coordinate=MagicMock(),
+                generation=1,
+                embedding_preplan=MagicMock(),
+                require_maintenance_authorization=deny,
+            )
+
+        resolver._source_item_upper_bound.assert_not_called()
+        resolver._ranking_request.assert_not_called()
+        resolver._invoke_planner.assert_not_called()
+
+    def test_ranking_revalidation_rejects_same_space_target_or_binding_drift(
+        self,
+    ) -> None:
+        resolver = object.__new__(_ProductionRelevanceResolver)
+        expected_descriptor = MagicMock()
+        selected = MagicMock()
+        selected.target.digest = _digest("1")
+        selected.binding.digest = _digest("2")
+        resolver._select_embedding = MagicMock(return_value=selected)
+        resolver._ranking_request = MagicMock()
+        resolver._invoke_planner = MagicMock()
+
+        for field_name, target_digest, binding_digest in (
+            ("embedding target", _digest("3"), _digest("2")),
+            ("embedding binding", _digest("1"), _digest("4")),
+        ):
+            with (
+                self.subTest(field_name=field_name),
+                self.assertRaisesRegex(
+                    RuntimeError,
+                    "embedding target is no longer current",
+                ),
+            ):
+                resolver._revalidate_ranking(
+                    sealed_route=MagicMock(),
+                    source_coordinate=MagicMock(),
+                    generation=1,
+                    expected_descriptor=expected_descriptor,
+                    expected_target_digest=target_digest,
+                    expected_binding_digest=binding_digest,
+                )
+        resolver._ranking_request.assert_not_called()
+        resolver._invoke_planner.assert_not_called()
+
+    def test_query_binding_requires_maintenance_grant_at_open_and_release(self) -> None:
+        resolver = object.__new__(_ProductionRelevanceResolver)
+        resolver._app_home = Path("/tmp/production-relevance-query-authority-test")
+        resolver._plugin_source_roots = ()
+        resolver._vault = None
+        selected = MagicMock()
+        selected.target.digest = _digest("1")
+        selected.binding.digest = _digest("2")
+        selected.binding.payload = {"binding": "exact"}
+        selected.authority_scope = MagicMock()
+        resolver._revalidate_ranking = MagicMock(return_value=selected)
+        promoted = MagicMock()
+        promoted.authorization.target_generation.generation = 2
+        promoted.authorization.payload = {
+            "embedding_target_digest": _digest("1"),
+            "embedding_binding_digest": _digest("2"),
+        }
+        scope = MagicMock()
+        scope.digest = _digest("3")
+        scope.payload = {"scope": "exact"}
+        binding = MagicMock()
+
+        with (
+            patch.object(resolver, "_embedding_preplan", return_value=MagicMock()),
+            patch(
+                "branespace.app.services.relevance.production._PresealedModelEmbeddingChild",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "branespace.app.services.relevance.production."
+                "build_relevance_host_projection_maintenance_authority_scope",
+                return_value=scope,
+            ),
+            patch(
+                "branespace.app.services.relevance.production."
+                "require_relevance_host_projection_maintenance_authorization",
+            ) as require_authorization,
+            patch(
+                "branespace.app.services.relevance.production."
+                "prepare_relevance_host_local_query_execution_binding",
+                return_value=binding,
+            ) as prepare_binding,
+        ):
+            result = resolver.resolve_query_binding(
+                sealed_route=MagicMock(),
+                source_coordinate=_coordinate(source()),
+                promoted_record=promoted,
+            )
+            self.assertIs(result, binding)
+            self.assertEqual(require_authorization.call_count, 1)
+
+            revalidate_operation_authority = prepare_binding.call_args.kwargs[
+                "revalidate_operation_authority"
+            ]
+            revalidate_release_currentness = prepare_binding.call_args.kwargs[
+                "revalidate_release_currentness"
+            ]
+            revalidate_operation_authority()
+            self.assertEqual(require_authorization.call_count, 2)
+            self.assertEqual(resolver._revalidate_ranking.call_count, 1)
+            revalidate_release_currentness()
+            self.assertEqual(require_authorization.call_count, 3)
+            self.assertEqual(resolver._revalidate_ranking.call_count, 2)
+            require_authorization.side_effect = RelevanceHostProjectionMaintenanceUnavailable(
+                "maintenance permission revoked"
+            )
+            with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
+                revalidate_operation_authority()
+            with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
+                revalidate_release_currentness()
+
+        resolver._revalidate_ranking.assert_called()
+
+
+def _activated_record() -> ActivatedDomainRecordType:
+    declaration = DomainRecordTypeDeclaration(
+        record_type_id="example.record.v1",
+        stable_brane_type="example.record",
+        version_brane_type="example.record.version",
+        has_version_relation_type="example.record.has_version",
+        version_content_relation_type="example.record.has_content",
+        created_event_type="example.record.created",
+        replaced_event_type="example.record.replaced",
+        tombstoned_event_type="example.record.tombstoned",
+        record_schema_id="example.record.schema.v1",
+        record_schema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1},
+                "summary": {"type": "string"},
+            },
+            "required": ["name", "summary"],
+            "additionalProperties": False,
+        },
+        display=DomainRecordDisplayDeclaration(
+            label_field="/name",
+            summary_fields=("/summary",),
+        ),
+        semantic_fields=("/name", "/summary"),
+    )
+    return ActivatedDomainRecordType(
+        declaring_plugin_id="example.records",
+        declaration_digest=domain_record_declaration_digest(
+            "example.records",
+            declaration,
+        ),
+        declaration=declaration,
+        presentations=(),
+    )
+
+
+def _coordinate(activated_source) -> RelevanceHostLocalSourceCoordinate:
+    facet_set = RelevanceHostProjectionFacetSet.from_declarations(
+        source_plugin_id=activated_source.source_plugin_id,
+        declarations=tuple(
+            RelevanceHostProjectionFacetDeclaration(
+                facet_id=facet.facet_id,
+                facet_declaration_digest=_digest(str(index)),
+            )
+            for index, facet in enumerate(activated_source.semantic_facets, start=1)
+        ),
+    )
+    return RelevanceHostLocalSourceCoordinate(
+        schema_id=RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
+        schema_version=1,
+        source_authority_id=CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
+        source_corpus_id=CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
+        privacy_scope_digest=_digest("3"),
+        tenant_scope_digest=_digest("4"),
+        corpus_revision=12,
+        maintenance_authority_scope_digest=_digest("5"),
+        authority_binding_digest=_digest("6"),
+        facet_set=facet_set,
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,7 @@
-export type DomainRecordAuthorityKind = "core_local" | "external_provider";
+export type DomainRecordAuthorityKind =
+  | "core_local"
+  | "plugin_local_provider"
+  | "external_provider";
 
 export type DomainRecordAuthorityDisclosureCode =
   | "remote_canonical_ownership"

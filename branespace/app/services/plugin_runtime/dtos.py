@@ -9,6 +9,20 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.memory_aware_requirements import (
+    AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.models.model_inference_composites import (
+    ModelInferenceDownstreamProviderRequirementDescriptor,
+)
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActivePluginDescriptor,
+)
+
 APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
 PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
 PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE = "kernel.plugins.runtime"
@@ -415,6 +429,26 @@ class PluginRuntimeLoadResult:
         repr=False,
         compare=False,
     )
+    _relevance_provider_runtime_facets: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
+    _relevance_host_projection_planner_runtime_facets: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
+    _relevance_projection_worker_runtime_facets: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
+    _relevance_authority_local_readiness_runtime_facets: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
 
     @property
     def agent_run_sequential_worker_facets(self) -> tuple[Any, ...]:
@@ -440,6 +474,66 @@ class PluginRuntimeLoadResult:
     @property
     def domain_record_external_authorities(self) -> tuple[Any, ...]:
         return self._domain_record_external_authorities
+
+    @property
+    def relevance_provider_runtime_facets(self) -> tuple[Any, ...]:
+        """Private process-local relevance proof; inspection projections clear it."""
+
+        return self._relevance_provider_runtime_facets
+
+    @property
+    def relevance_host_projection_planner_runtime_facets(self) -> tuple[Any, ...]:
+        """Private process-local planning authority; inspection clears it."""
+
+        return self._relevance_host_projection_planner_runtime_facets
+
+    @property
+    def relevance_projection_worker_runtime_facets(self) -> tuple[Any, ...]:
+        """Private process-local maintenance authority; inspection clears it."""
+
+        return self._relevance_projection_worker_runtime_facets
+
+    @property
+    def relevance_authority_local_readiness_runtime_facets(self) -> tuple[Any, ...]:
+        """Private process-local readiness authority; inspection clears it."""
+
+        return self._relevance_authority_local_readiness_runtime_facets
+
+
+@dataclass(frozen=True)
+class RuntimeContribution:
+    """One callback-rich load result retained only through runtime publication."""
+
+    plugin_result: PluginRuntimeLoadResult
+    active_plugin: ActivePluginDescriptor
+    provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
+    provider_handlers: tuple[ProviderHandlerReference, ...]
+    model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...]
+    model_inference_downstream_requirements: tuple[
+        ModelInferenceDownstreamProviderRequirementDescriptor, ...
+    ]
+    app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
+    app_lifecycle_hook_handlers: tuple[Any, ...]
+    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
+    agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
+    model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
+    model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
+    model_provider_account_catalog_resolvers: tuple[
+        ModelProviderAccountCatalogResolverReference, ...
+    ] = ()
+    memory_active_generation_pin_resolvers: tuple[
+        MemoryActiveGenerationPinResolverReference, ...
+    ] = ()
+    agent_run_memory_aware_requirements: tuple[
+        AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
+    ] = ()
+    computer_provider_runtime_facets: tuple[Any, ...] = ()
+    agent_run_sequential_worker_facets: tuple[Any, ...] = ()
+    model_embedding_runtime_artifact_facets: tuple[Any, ...] = ()
+    relevance_provider_runtime_facets: tuple[Any, ...] = ()
+    relevance_host_projection_planner_runtime_facets: tuple[Any, ...] = ()
+    relevance_projection_worker_runtime_facets: tuple[Any, ...] = ()
+    relevance_authority_local_readiness_runtime_facets: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True)

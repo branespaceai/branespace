@@ -27,6 +27,8 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import (
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
@@ -205,6 +207,45 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 self.assertNotIn("alpha", repr(result))
                 self.assertNotIn("longer input", repr(result))
 
+    def test_exact_children_preserve_internal_relevance_parent_origins(self) -> None:
+        cases = (
+            (INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN, MODEL_EMBED_QUERY_PURPOSE),
+            (
+                INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+                MODEL_EMBED_DOCUMENT_PURPOSE,
+            ),
+        )
+        for command_origin, purpose in cases:
+            with (
+                self.subTest(command_origin=command_origin),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                fixture = build_model_embedding_fixture(Path(tmpdir))
+                grant_embedding_authority(fixture)
+
+                result = _invoke(
+                    fixture,
+                    child=_child(fixture, purpose=purpose),
+                    text_inputs=("sealed parent operation",),
+                    command_origin=command_origin,
+                )
+
+                self.assertEqual(result.invocation_state, "succeeded")
+                embedding_events = tuple(
+                    event
+                    for event in all_events(fixture)
+                    if event.event_type
+                    in (
+                        MODEL_EMBEDDING_STARTED_EVENT_TYPE,
+                        MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
+                    )
+                )
+                self.assertEqual(len(embedding_events), 2)
+                self.assertEqual(
+                    embedding_events[0].payload["command_origin"],
+                    command_origin,
+                )
+
     def test_document_child_injects_its_exact_purpose_without_plugin_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))
@@ -363,6 +404,75 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     MODEL_EMBEDDING_FAILED_EVENT_TYPE,
                 ),
             )
+
+    def test_outer_revalidation_is_retained_by_the_typed_provider_membrane(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+            current = [True]
+            guard_results: list[bool] = []
+
+            def typed_sink(
+                _prepared: object,
+                *,
+                expected_command_origin: str,
+                operation_authority_guard,
+            ) -> object:
+                self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
+                current[0] = False
+                guard_results.append(operation_authority_guard())
+                raise RuntimeError("stop before provider dispatch")
+
+            with patch.object(
+                bound_invocations,
+                "_invoke_typed_model_embedding_provider",
+                side_effect=typed_sink,
+            ):
+                result = _invoke(
+                    fixture,
+                    child=child,
+                    text_inputs=("not disclosed",),
+                    pre_provider_revalidation=lambda: None if current[0] else "unavailable",
+                )
+
+            self.assertEqual(guard_results, [False])
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertEqual(fixture.provider_call_count, 0)
+
+    def test_typed_provider_guard_rechecks_retained_child_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+            guard_results: list[bool] = []
+
+            def typed_sink(
+                _prepared: object,
+                *,
+                expected_command_origin: str,
+                operation_authority_guard,
+            ) -> object:
+                self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
+                guard_results.append(operation_authority_guard())
+                revoke_embedding_authority(fixture)
+                guard_results.append(operation_authority_guard())
+                raise RuntimeError("stop before retained provider effect")
+
+            with patch.object(
+                bound_invocations,
+                "_invoke_typed_model_embedding_provider",
+                side_effect=typed_sink,
+            ):
+                result = _invoke(
+                    fixture,
+                    child=child,
+                    text_inputs=("not disclosed",),
+                )
+
+            self.assertEqual(guard_results, [True, False])
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertEqual(fixture.provider_call_count, 0)
 
     def test_runtime_drift_after_started_fails_before_callback_or_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

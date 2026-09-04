@@ -67,6 +67,10 @@ export interface DomainRecordType {
   readonly declaringPluginId: string;
   readonly recordTypeId: string;
   readonly declarationDigest: string;
+  /** Exact durable identities retained from Core's cross-validated catalog. */
+  readonly stableBraneType: string;
+  readonly versionBraneType: string;
+  readonly hasVersionRelationType: string;
   readonly recordSchemaId: string;
   readonly fields: readonly DomainRecordTypeField[];
   readonly references: readonly DomainRecordReference[];
@@ -85,6 +89,7 @@ export interface DomainRecord {
   readonly recordTypeId: string;
   readonly declarationDigest: string;
   readonly recordId: string;
+  readonly versionBraneId: string;
   readonly revision: number;
   readonly lifecycleState: DomainRecordLifecycleState;
   readonly label: string;

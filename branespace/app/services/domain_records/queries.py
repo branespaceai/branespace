@@ -16,6 +16,7 @@ from branespace.app.services.domain_records.dtos import (
     DomainRecordDisplayResult,
     DomainRecordPageResult,
     DomainRecordReadResult,
+    DomainRecordRelevanceSource,
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
@@ -140,8 +141,86 @@ def read_domain_record(
     document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
     return DomainRecordReadResult(
         record=_display_result(row),
+        version_brane_id=row.current_version_brane_id,
         document=document,
         corpus_revision=corpus_revision,
+    )
+
+
+def read_domain_record_relevance_source(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+    record_id: str,
+) -> DomainRecordRelevanceSource | None:
+    """Read the exact current canonical version for projection maintenance.
+
+    This is deliberately separate from ``read_domain_record`` because
+    projection maintenance needs one flat DTO containing the exact durable
+    version plus its materialization and event-currentness inputs.
+    """
+
+    source_roots = tuple(plugin_source_roots)
+    activated = resolve_activated_domain_record_type(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+    )
+    reference_target_types = _reference_target_brane_types(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        activated=activated,
+    )
+    validate_domain_record_uuid("record_id", record_id)
+    connection = connect_readonly_database(database_path(app_home))
+    exact_document: Mapping[str, Any] | None = None
+    try:
+        store = SQLiteDomainRecordProjectionStore(connection)
+        row = store.get(
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            record_id=record_id,
+        )
+        corpus_revision, _ = store.corpus_revision()
+        if row is not None:
+            _require_row_matches_declaration(row, activated)
+            exact_document = _read_exact_document(
+                app_home,
+                row=row,
+                activated=activated,
+            )
+            _require_graph_matches_declaration(
+                connection,
+                row=row,
+                activated=activated,
+                document=exact_document,
+                reference_target_types=reference_target_types,
+            )
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    if exact_document is None:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record content could not be proven current and valid."
+        )
+    document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
+    return DomainRecordRelevanceSource(
+        declaring_plugin_id=row.declaring_plugin_id,
+        record_type_id=row.record_type_id,
+        declaration_digest=row.declaration_digest,
+        record_id=row.record_id,
+        revision=row.revision,
+        current_version_brane_id=row.current_version_brane_id,
+        lifecycle_state=row.lifecycle_state.value,
+        document=document,
+        corpus_revision=corpus_revision,
+        changed_event_sequence=row.changed_event_sequence,
     )
 
 

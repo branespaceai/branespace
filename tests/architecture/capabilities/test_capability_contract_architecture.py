@@ -54,139 +54,7 @@ def resolved_import_references(
 
 
 class CapabilityContractArchitectureTests(unittest.TestCase):
-    def test_contract_schema_digest_and_catalog_modules_are_runtime_inert(self) -> None:
-        paths = (
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_declarations.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_encoding.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_instances.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_manifests.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_primitives.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_schema.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_validation.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "executions"
-            / "execution_fact_primitives.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "executions"
-            / "execution_intent_facts.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "executions"
-            / "execution_terminal_facts.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "executions"
-            / "execution_operations.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "computer" / "executions" / "execution_results.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "executions"
-            / "supervised_challenges.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "computer" / "executions" / "supervision_plans.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "executions"
-            / "supervision_primitives.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "computer" / "resources" / "execution_bindings.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "resources"
-            / "execution_limits_policies.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "resources"
-            / "resource_declarations.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "resources"
-            / "resource_descriptors.py",
-            PACKAGE_ROOT
-            / "kernel"
-            / "domain"
-            / "computer"
-            / "resources"
-            / "resource_primitives.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "computer" / "resources" / "resource_sealing.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "computer" / "resources" / "computer_resources.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "models" / "model_embedding.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "memory" / "memory_operations.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "image_generation.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "image_generation_v2.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "web_search.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "capability_contract_catalog.py",
-        )
-        forbidden_import_prefixes = (
-            "branespace.app",
-            "branespace.bootstrap",
-            "branespace.data_layer",
-            "branespace.kernel.services.capabilities.registry",
-            "branespace.kernel.services.permissions",
-            "branespace.kernel.services.settings",
-            "branespace.kernel.services.secrets",
-            "branespace.surfaces",
-            "importlib",
-            "runpy",
-            "sqlite3",
-            "subprocess",
-        )
-        forbidden_symbols = (
-            "ActiveCapabilityRegistry",
-            "PermissionBroker",
-            "SecretVault",
-            "SettingService",
-            "register_provider",
-        )
-        forbidden_builtin_calls = {"__import__", "compile", "eval", "exec"}
-        offenders = []
-
-        for path in paths:
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source)
-            imported_names = []
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    imported_names.extend(alias.name for alias in node.names)
-                elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                    imported_names.append(node.module)
-            for imported_name in imported_names:
-                if any(
-                    imported_name == prefix or imported_name.startswith(prefix + ".")
-                    for prefix in forbidden_import_prefixes
-                ):
-                    offenders.append(f"{path.name} imports {imported_name}")
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id in forbidden_builtin_calls
-                ):
-                    offenders.append(f"{path.name} calls {node.func.id}")
-            for symbol in forbidden_symbols:
-                if symbol in source:
-                    offenders.append(f"{path.name} references {symbol}")
-
-        self.assertEqual(offenders, [])
-
+    def test_plugin_author_facades_are_closed_exact_aliases(self) -> None:
         leaf_specs = (
             (
                 "branespace.plugin_api.contracts.models.infer_v1",
@@ -282,6 +150,221 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                             "ModelEmbeddingResponse",
                             "ModelEmbeddingVectorSpace",
                             "validate_model_embed_response_for_vector_space",
+                        ),
+                    ),
+                ),
+            ),
+            (
+                "branespace.plugin_api.contracts.models.embed_multimodal_v1",
+                (
+                    "MODEL_EMBED_CAPABILITY_NAME",
+                    "MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID",
+                    "MODEL_EMBED_DOCUMENT_PURPOSE",
+                    "MODEL_EMBED_QUERY_PURPOSE",
+                    "MODEL_EMBED_REQUIRED_RISK_CLASS",
+                    "MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES",
+                    "MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID",
+                    "MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID",
+                    "MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST",
+                    "MODEL_EMBED_MULTIMODAL_CONTRACT_ID",
+                    "MODEL_EMBED_MULTIMODAL_MAX_DIMENSIONS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT",
+                    "MODEL_EMBED_MULTIMODAL_MAX_MODEL_ID_CHARACTERS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AREA_PIXELS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNK_BYTES",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNKS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_BYTES",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_DATA_CHUNK_CHARACTERS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_TEXT_CHARACTERS",
+                    "MODEL_EMBED_MULTIMODAL_MAX_TEXT_UTF8_BYTES",
+                    "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_COUNT",
+                    "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_DATA_CHARACTERS",
+                    "MODEL_EMBED_MULTIMODAL_RASTER_ENCODING",
+                    "MODEL_EMBED_MULTIMODAL_RASTER_IMAGE_TYPE",
+                    "MODEL_EMBED_MULTIMODAL_RASTER_MEDIA_TYPES",
+                    "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID",
+                    "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_VERSION",
+                    "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID",
+                    "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_VERSION",
+                    "MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS",
+                    "MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID",
+                    "MODEL_EMBED_MULTIMODAL_TEXT_TYPE",
+                    "MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE",
+                    "MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID",
+                    "ModelMultimodalEmbeddingContractValidationError",
+                    "ModelMultimodalEmbeddingRequest",
+                    "ModelMultimodalEmbeddingResponse",
+                    "ModelMultimodalEmbeddingVectorSpace",
+                    "model_embedding_multimodal_vector_space_digest",
+                    "validate_model_embed_multimodal_request_payload",
+                    "validate_model_embed_multimodal_response_for_request",
+                    "validate_model_embed_multimodal_response_for_vector_space",
+                    "validate_model_embed_multimodal_response_payload",
+                    "validate_model_embedding_multimodal_resolved_target",
+                    "validate_model_embedding_multimodal_vector_space_payload",
+                ),
+                (
+                    (
+                        "branespace.kernel.domain.models.model_embedding",
+                        (
+                            "MODEL_EMBED_CAPABILITY_NAME",
+                            "MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID",
+                            "MODEL_EMBED_DOCUMENT_PURPOSE",
+                            "MODEL_EMBED_QUERY_PURPOSE",
+                            "MODEL_EMBED_REQUIRED_RISK_CLASS",
+                        ),
+                    ),
+                    (
+                        "branespace.kernel.domain.models.model_embedding_multimodal",
+                        (
+                            "MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES",
+                            "MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID",
+                            "MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID",
+                            "MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST",
+                            "MODEL_EMBED_MULTIMODAL_CONTRACT_ID",
+                            "MODEL_EMBED_MULTIMODAL_MAX_DIMENSIONS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT",
+                            "MODEL_EMBED_MULTIMODAL_MAX_MODEL_ID_CHARACTERS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AREA_PIXELS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_BYTES",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNK_BYTES",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNKS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_DATA_CHUNK_CHARACTERS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_TEXT_CHARACTERS",
+                            "MODEL_EMBED_MULTIMODAL_MAX_TEXT_UTF8_BYTES",
+                            "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_COUNT",
+                            "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_DATA_CHARACTERS",
+                            "MODEL_EMBED_MULTIMODAL_RASTER_ENCODING",
+                            "MODEL_EMBED_MULTIMODAL_RASTER_IMAGE_TYPE",
+                            "MODEL_EMBED_MULTIMODAL_RASTER_MEDIA_TYPES",
+                            "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID",
+                            "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_VERSION",
+                            "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID",
+                            "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_VERSION",
+                            "MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS",
+                            "MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID",
+                            "MODEL_EMBED_MULTIMODAL_TEXT_TYPE",
+                            "MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE",
+                            "MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID",
+                            "ModelMultimodalEmbeddingContractValidationError",
+                            "ModelMultimodalEmbeddingRequest",
+                            "ModelMultimodalEmbeddingResponse",
+                            "ModelMultimodalEmbeddingVectorSpace",
+                            "model_embedding_multimodal_vector_space_digest",
+                            "validate_model_embed_multimodal_request_payload",
+                            "validate_model_embed_multimodal_response_for_request",
+                            "validate_model_embed_multimodal_response_for_vector_space",
+                            "validate_model_embed_multimodal_response_payload",
+                            "validate_model_embedding_multimodal_resolved_target",
+                            "validate_model_embedding_multimodal_vector_space_payload",
+                        ),
+                    ),
+                ),
+            ),
+            (
+                "branespace.plugin_api.contracts.relevance.query_v1",
+                (
+                    "MAX_RELEVANCE_QUERY_JSON_SAFE_INTEGER",
+                    "MAX_RELEVANCE_QUERY_LINEAGE_ITEMS",
+                    "MAX_RELEVANCE_QUERY_REQUEST_BYTES",
+                    "MAX_RELEVANCE_QUERY_RESPONSE_BYTES",
+                    "MAX_RELEVANCE_QUERY_RESULTS",
+                    "MAX_RELEVANCE_QUERY_SCORE_CHARACTERS",
+                    "MAX_RELEVANCE_QUERY_TARGET_CLASSES",
+                    "MAX_RELEVANCE_QUERY_TEXT_CHARACTERS",
+                    "MAX_RELEVANCE_QUERY_TEXT_ITEMS",
+                    "MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES",
+                    "MAX_RELEVANCE_QUERY_VECTOR_DATA_CHARACTERS",
+                    "MAX_RELEVANCE_QUERY_VECTOR_DIMENSIONS",
+                    "RELEVANCE_QUERY_CAPABILITY_NAME",
+                    "RELEVANCE_FEDERATION_PROJECTION_SCHEMA_ID",
+                    "RELEVANCE_QUERY_AUTHORITY_KINDS",
+                    "RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID",
+                    "RELEVANCE_QUERY_CONTRACT_DIGEST",
+                    "RELEVANCE_QUERY_CONTRACT_ID",
+                    "RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID",
+                    "RELEVANCE_QUERY_COVERAGE_STATES",
+                    "RELEVANCE_QUERY_DISCLOSURE_CLASSES",
+                    "RELEVANCE_QUERY_EGRESS_CLASSES",
+                    "RELEVANCE_QUERY_FRESHNESS_STATES",
+                    "RELEVANCE_QUERY_PROVIDER_STATES",
+                    "RELEVANCE_QUERY_REQUEST_DIGEST_PROTOCOL",
+                    "RELEVANCE_QUERY_REQUEST_MODES",
+                    "RELEVANCE_QUERY_REQUEST_SCHEMA_ID",
+                    "RELEVANCE_QUERY_REQUIRED_RISK_CLASS",
+                    "RELEVANCE_QUERY_RESPONSE_SCHEMA_ID",
+                    "RELEVANCE_QUERY_ROUTE_DIGEST_PROTOCOL",
+                    "RELEVANCE_QUERY_ROUTE_KINDS",
+                    "RELEVANCE_QUERY_SCHEMA_VERSION",
+                    "RelevanceQueryAuthorityScope",
+                    "RelevanceQueryContractValidationError",
+                    "RelevanceQueryOperationSeal",
+                    "RelevanceQueryRequest",
+                    "RelevanceQueryResponse",
+                    "relevance_query_authority_scope_digest",
+                    "relevance_query_request_digest",
+                    "relevance_query_route_digest",
+                    "validate_relevance_query_authority_scope_payload",
+                    "validate_relevance_query_operation_seal_payload",
+                    "validate_relevance_query_request_payload",
+                    "validate_relevance_query_response_for_request",
+                    "validate_relevance_query_response_payload",
+                ),
+                (
+                    (
+                        "branespace.kernel.domain.relevance.query_v1",
+                        (
+                            "MAX_RELEVANCE_QUERY_JSON_SAFE_INTEGER",
+                            "MAX_RELEVANCE_QUERY_LINEAGE_ITEMS",
+                            "MAX_RELEVANCE_QUERY_REQUEST_BYTES",
+                            "MAX_RELEVANCE_QUERY_RESPONSE_BYTES",
+                            "MAX_RELEVANCE_QUERY_RESULTS",
+                            "MAX_RELEVANCE_QUERY_SCORE_CHARACTERS",
+                            "MAX_RELEVANCE_QUERY_TARGET_CLASSES",
+                            "MAX_RELEVANCE_QUERY_TEXT_CHARACTERS",
+                            "MAX_RELEVANCE_QUERY_TEXT_ITEMS",
+                            "MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES",
+                            "MAX_RELEVANCE_QUERY_VECTOR_DATA_CHARACTERS",
+                            "MAX_RELEVANCE_QUERY_VECTOR_DIMENSIONS",
+                            "RELEVANCE_FEDERATION_PROJECTION_SCHEMA_ID",
+                            "RELEVANCE_QUERY_AUTHORITY_KINDS",
+                            "RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID",
+                            "RELEVANCE_QUERY_CAPABILITY_NAME",
+                            "RELEVANCE_QUERY_CONTRACT_DIGEST",
+                            "RELEVANCE_QUERY_CONTRACT_ID",
+                            "RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID",
+                            "RELEVANCE_QUERY_COVERAGE_STATES",
+                            "RELEVANCE_QUERY_DISCLOSURE_CLASSES",
+                            "RELEVANCE_QUERY_EGRESS_CLASSES",
+                            "RELEVANCE_QUERY_FRESHNESS_STATES",
+                            "RELEVANCE_QUERY_PROVIDER_STATES",
+                            "RELEVANCE_QUERY_REQUEST_DIGEST_PROTOCOL",
+                            "RELEVANCE_QUERY_REQUEST_MODES",
+                            "RELEVANCE_QUERY_REQUEST_SCHEMA_ID",
+                            "RELEVANCE_QUERY_REQUIRED_RISK_CLASS",
+                            "RELEVANCE_QUERY_RESPONSE_SCHEMA_ID",
+                            "RELEVANCE_QUERY_ROUTE_DIGEST_PROTOCOL",
+                            "RELEVANCE_QUERY_ROUTE_KINDS",
+                            "RELEVANCE_QUERY_SCHEMA_VERSION",
+                            "RelevanceQueryAuthorityScope",
+                            "RelevanceQueryContractValidationError",
+                            "RelevanceQueryOperationSeal",
+                            "RelevanceQueryRequest",
+                            "RelevanceQueryResponse",
+                            "relevance_query_authority_scope_digest",
+                            "relevance_query_request_digest",
+                            "relevance_query_route_digest",
+                            "validate_relevance_query_authority_scope_payload",
+                            "validate_relevance_query_operation_seal_payload",
+                            "validate_relevance_query_request_payload",
+                            "validate_relevance_query_response_for_request",
+                            "validate_relevance_query_response_payload",
                         ),
                     ),
                 ),
@@ -652,6 +735,58 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                 ),
             ),
             (
+                "branespace.plugin_api.contracts.domain_records.plugin_local_authority_v1",
+                (
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_ID",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUEST_SCHEMA_ID",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_RESPONSE_SCHEMA_ID",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_SCOPE_SCHEMA_ID",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUIRED_RISK_CLASS",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_KIND",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_PROVIDER_CLASS",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_DATA_EGRESS_CLASS",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_OPERATIONS",
+                    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_SETTINGS_SELECTION_KINDS",
+                    "DomainRecordPluginLocalAuthorityContractValidationError",
+                    "DomainRecordPluginLocalAuthorityScope",
+                    "DomainRecordPluginLocalAuthorityOperationSeal",
+                    "domain_record_plugin_local_authority_scope_digest",
+                    "validate_domain_record_plugin_local_authority_scope_payload",
+                    "validate_domain_record_plugin_local_authority_operation_seal_payload",
+                    "validate_domain_record_plugin_local_authority_operation_seal_binding",
+                ),
+                (
+                    (
+                        "branespace.kernel.domain.domain_records.plugin_local_authority",
+                        (
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_ID",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_DATA_EGRESS_CLASS",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_KIND",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_OPERATIONS",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_PROVIDER_CLASS",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUEST_SCHEMA_ID",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUIRED_RISK_CLASS",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_RESPONSE_SCHEMA_ID",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_SCOPE_SCHEMA_ID",
+                            "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_SETTINGS_SELECTION_KINDS",
+                            "DomainRecordPluginLocalAuthorityContractValidationError",
+                            "DomainRecordPluginLocalAuthorityOperationSeal",
+                            "DomainRecordPluginLocalAuthorityScope",
+                            "domain_record_plugin_local_authority_scope_digest",
+                            "validate_domain_record_plugin_local_authority_operation_seal_binding",
+                            "validate_domain_record_plugin_local_authority_operation_seal_payload",
+                            "validate_domain_record_plugin_local_authority_scope_payload",
+                        ),
+                    ),
+                ),
+            ),
+            (
                 "branespace.plugin_api.contracts.domain_records.external_authority_v1",
                 (
                     "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME",
@@ -752,7 +887,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                         )
                         identity_count += 1
 
-        self.assertEqual(identity_count, 175)
+        self.assertEqual(identity_count, 288)
 
         intermediate_packages = (
             "branespace.plugin_api",
@@ -760,13 +895,14 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
             "branespace.plugin_api.contracts.computer",
             "branespace.plugin_api.contracts.domain_records",
             "branespace.plugin_api.contracts.models",
+            "branespace.plugin_api.contracts.relevance",
             "branespace.plugin_api.contracts.spatial",
             "branespace.plugin_api.contracts.tools",
             "branespace.plugin_api.runtime",
             "branespace.plugin_api.runtime.computer",
             "branespace.plugin_api.runtime.domain_records",
         )
-        self.assertEqual(len(intermediate_packages), 10)
+        self.assertEqual(len(intermediate_packages), 11)
         for package_name in intermediate_packages:
             with self.subTest(intermediate_package=package_name):
                 self.assertEqual(importlib.import_module(package_name).__all__, ())

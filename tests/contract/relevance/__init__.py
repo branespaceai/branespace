@@ -1,0 +1,1 @@
+"""Relevance capability contract tests."""

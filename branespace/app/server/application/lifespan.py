@@ -60,6 +60,12 @@ class _MemoryWakeLifecycle(Protocol):
     async def stop(self) -> object: ...
 
 
+class _RelevanceMaintenanceLifecycle(Protocol):
+    def start(self) -> object: ...
+
+    def stop(self) -> object: ...
+
+
 class _AgentSessionLifecycle(Protocol):
     async def start(self) -> object: ...
 
@@ -95,6 +101,7 @@ class AppServerLifespan:
         mounted_runtime: _MountedRuntimeLifecycle,
         computer_executions: _ComputerExecutionShutdown,
         memory_wake_worker: _MemoryWakeLifecycle | None,
+        relevance_maintenance_worker: _RelevanceMaintenanceLifecycle | None = None,
         agent_session_worker: _AgentSessionLifecycle | None = None,
         web_shell_reattachment_registry: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
@@ -123,6 +130,7 @@ class AppServerLifespan:
             thread_name_prefix="branespace-computer-shutdown",
         )
         self._memory_wake_worker = memory_wake_worker
+        self._relevance_maintenance_worker = relevance_maintenance_worker
         self._agent_session_worker = agent_session_worker
         self._web_shell_reattachment_registry = web_shell_reattachment_registry
         self._web_shell_presenter_registry = web_shell_presenter_registry
@@ -139,6 +147,7 @@ class AppServerLifespan:
         self._sequential_custody_settled = sequential_http_challenge_custody is None
         self._sequential_execution_lanes_closed = sequential_http_execution_lanes is None
         self._memory_wake_stopped = memory_wake_worker is None
+        self._relevance_maintenance_worker_stopped = relevance_maintenance_worker is None
         self._agent_session_worker_stopped = agent_session_worker is None
         self._computer_admission_fenced = False
         self._computer_custody_settled = False
@@ -152,6 +161,8 @@ class AppServerLifespan:
         try:
             if self._runtime_ready_reconciliation is not None:
                 await asyncio.to_thread(self._runtime_ready_reconciliation)
+            if self._relevance_maintenance_worker is not None:
+                await asyncio.to_thread(self._relevance_maintenance_worker.start)
             if self._agent_session_worker is not None:
                 await self._agent_session_worker.start()
             if self._memory_wake_worker is not None:
@@ -248,6 +259,20 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._sequential_execution_lanes_closed = True
+
+        if not self._relevance_maintenance_worker_stopped:
+            try:
+                worker = self._relevance_maintenance_worker
+                if worker is None:
+                    raise RuntimeError("relevance maintenance worker shutdown is unavailable.")
+                _, step_cancellation = await _run_sync_to_settlement(
+                    worker.stop,
+                    task_name=f"relevance-maintenance-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._relevance_maintenance_worker_stopped = True
 
         if not self._agent_session_worker_stopped:
             try:

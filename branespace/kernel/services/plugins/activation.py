@@ -15,14 +15,10 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
     domain_record_authority_manifest_value,
 )
 from branespace.kernel.domain.extensions.domain_records import (
-    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
-    MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES,
-    domain_record_declaration_digest,
     domain_record_declaration_manifest_value,
     domain_record_presentation_manifest_value,
 )
 from branespace.kernel.domain.extensions.plugin_views import (
-    MAX_ACTIVATED_PLUGIN_VIEW_TYPES,
     view_type_declaration_manifest_value,
 )
 from branespace.kernel.domain.extensions.plugins import (
@@ -34,6 +30,11 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     validate_lifecycle_identifier,
     validate_lifecycle_string,
+)
+from branespace.kernel.domain.extensions.relevance_declarations import (
+    MAX_ACTIVATION_LIFECYCLE_REVISION,
+    relevance_route_manifest_value,
+    semantic_facet_manifest_value,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
@@ -52,6 +53,10 @@ from branespace.kernel.services.plugins.activation_preflight import (
 )
 from branespace.kernel.services.plugins.connection_type_catalog import (
     connection_type_contract_payload,
+)
+from branespace.kernel.services.plugins.declaration_catalog_capacity import (
+    ActivationDeclarationCatalogManifest,
+    declaration_catalog_capacity_exceeded,
 )
 from branespace.kernel.services.plugins.declaration_identity_history import (
     DeclarationIdentityHistoryError,
@@ -352,6 +357,14 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
         payload["domain_record_authority"] = domain_record_authority_manifest_value(
             manifest.domain_record_authority
         )
+    if manifest.semantic_facets:
+        payload["semantic_facets"] = [
+            semantic_facet_manifest_value(declaration) for declaration in manifest.semantic_facets
+        ]
+    if manifest.relevance_routes:
+        payload["relevance_routes"] = [
+            relevance_route_manifest_value(declaration) for declaration in manifest.relevance_routes
+        ]
     if manifest.domain_record_presentations:
         payload["domain_record_presentations"] = [
             domain_record_presentation_manifest_value(declaration)
@@ -526,6 +539,7 @@ class PluginActivationService:
                 activation_statuses=statuses,
                 candidate_plugin_id=normalized_plugin_id,
                 candidate_manifest=manifest,
+                candidate_runtime_artifact_revision=runtime_artifact_revision,
             ):
                 return self._record_failure(
                     lifecycle_record=lifecycle_record,
@@ -701,15 +715,18 @@ def activation_declaration_catalog_capacity_exceeded(
     activation_statuses: Mapping[str, PluginActivationStatus],
     candidate_plugin_id: str,
     candidate_manifest: PluginManifest,
+    candidate_runtime_artifact_revision: str | None = None,
 ) -> bool:
     candidates_by_plugin_id = {
         candidate.plugin_id: candidate
         for candidate in activation_candidates
         if candidate.manifest is not None and candidate.manifest_path is not None
     }
-    active_manifests: list[tuple[str, PluginManifest]] = []
+    active_manifests: list[tuple[str, PluginManifest, str, str | None, int]] = []
+    candidate_lifecycle_record: PluginLifecycleRecord | None = None
     for lifecycle_record in lifecycle_records:
         if lifecycle_record.plugin_id == candidate_plugin_id:
+            candidate_lifecycle_record = lifecycle_record
             continue
         candidate = candidates_by_plugin_id.get(lifecycle_record.plugin_id)
         if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
@@ -721,49 +738,62 @@ def activation_declaration_catalog_capacity_exceeded(
             statuses=activation_statuses,
         ):
             continue
-        active_manifests.append((lifecycle_record.plugin_id, candidate.manifest))
-    active_manifests.append((candidate_plugin_id, candidate_manifest))
+        status = activation_statuses.get(lifecycle_record.plugin_id)
+        if status is None:
+            continue
+        active_manifests.append(
+            (
+                lifecycle_record.plugin_id,
+                candidate.manifest,
+                manifest_contract_digest(candidate.manifest),
+                status.runtime_artifact_revision,
+                status.event_sequence,
+            )
+        )
 
-    record_types: list[dict[str, object]] = []
-    view_type_count = 0
-    for plugin_id, manifest in active_manifests:
-        view_type_count += len(manifest.view_types)
-        presentations_by_type = {
-            declaration.record_type_id: tuple(
-                presentation
-                for presentation in manifest.domain_record_presentations
-                if presentation.domain_record_type_id == declaration.record_type_id
-            )
-            for declaration in manifest.domain_record_types
-        }
-        for declaration in manifest.domain_record_types:
-            record_types.append(
-                {
-                    "declaring_plugin_id": plugin_id,
-                    "declaration_digest": domain_record_declaration_digest(
-                        plugin_id,
-                        declaration,
-                    ),
-                    **domain_record_declaration_manifest_value(declaration),
-                    "presentations": [
-                        domain_record_presentation_manifest_value(presentation)
-                        for presentation in presentations_by_type[declaration.record_type_id]
-                    ],
-                }
-            )
+    candidate_lifecycle_revision = MAX_ACTIVATION_LIFECYCLE_REVISION
+    candidate = candidates_by_plugin_id.get(candidate_plugin_id)
+    candidate_status = activation_statuses.get(candidate_plugin_id)
     if (
-        len(record_types) > MAX_ACTIVATED_DOMAIN_RECORD_TYPES
-        or view_type_count > MAX_ACTIVATED_PLUGIN_VIEW_TYPES
+        candidate_lifecycle_record is not None
+        and candidate is not None
+        and candidate.manifest is candidate_manifest
+        and candidate_status is not None
+        and candidate_status.runtime_artifact_revision == candidate_runtime_artifact_revision
+        and plugin_is_currently_activated(
+            lifecycle_record=candidate_lifecycle_record,
+            manifest_path=candidate.manifest_path,
+            manifest=candidate_manifest,
+            statuses=activation_statuses,
+        )
     ):
-        return True
-    encoded_record_catalog = json.dumps(
-        {"schema_version": 1, "record_types": record_types},
-        allow_nan=False,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-    return len(encoded_record_catalog) > MAX_DOMAIN_RECORD_TYPE_CATALOG_BYTES
+        candidate_lifecycle_revision = candidate_status.event_sequence
+    active_manifests.append(
+        (
+            candidate_plugin_id,
+            candidate_manifest,
+            manifest_contract_digest(candidate_manifest),
+            candidate_runtime_artifact_revision,
+            candidate_lifecycle_revision,
+        )
+    )
+
+    return declaration_catalog_capacity_exceeded(
+        ActivationDeclarationCatalogManifest(
+            plugin_id=plugin_id,
+            manifest=manifest,
+            manifest_digest=manifest_digest,
+            runtime_artifact_revision=runtime_artifact_revision,
+            activation_lifecycle_revision=activation_lifecycle_revision,
+        )
+        for (
+            plugin_id,
+            manifest,
+            manifest_digest,
+            runtime_artifact_revision,
+            activation_lifecycle_revision,
+        ) in active_manifests
+    )
 
 
 def lifecycle_record_for(

@@ -57,6 +57,21 @@ v2 contracts. They expose closed contract values, bounds, digests, and
 validators only; no storage reader, provider registry, cursor store, snapshot
 custodian, capability invoker, or authority surface is admitted.
 
+Amended by ADR-156 on 2026-09-04 to add one exact versioned plugin-author leaf
+for the provider-neutral relevance-query contract. It exposes only closed
+contract identities, values, bounds, and validators; no index, canonical-data
+reader, provider selector, connection, secret, or ambient authority is admitted.
+
+Amended by ADR-157 on 2026-09-04 to add one exact versioned plugin-author leaf
+for the additive multimodal embedding contract. It exposes only closed
+contract identities, values, bounds, and validators; no materializer, content
+reader, model selector, index, or ambient authority is admitted.
+
+Amended by ADR-158 on 2026-09-04 to add one exact versioned plugin-author leaf
+for the plugin-local domain-record contract. It exposes only closed identities,
+values, bounds, and validators; runtime database contexts remain unavailable
+and no storage, connection, network, or authority surface is admitted.
+
 ## Context
 
 branespace must allow plugins to complement, substitute, and compose with one
@@ -143,15 +158,16 @@ artifact could use the exact Core-owned objects that implement an admitted
 contract. Private `branespace.kernel.*` paths therefore remained physical
 implementation details rather than approved plugin dependencies.
 
-**New rule:** Core exposes only the following closed, versioned
-`branespace.plugin_api` leaves as supported import aliases for external
-production plugin artifacts:
+**New rule:** Core's plugin-author import surface is closed to the following
+versioned `branespace.plugin_api` leaves. A named but not-yet-implemented leaf
+is unavailable; architecture admission never fabricates importability:
 
-| Versioned leaf | Exact aliases |
+| Versioned leaf | Closed exports |
 | --- | --- |
 | `branespace.plugin_api.contracts.models.infer_v1` | `MODEL_INFER_CAPABILITY_NAME`, `MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_INFER_CONTRACT_ID`, `MODEL_INFER_CONTRACT_DIGEST`, `MODEL_INFER_REQUEST_SCHEMA_ID`, `MODEL_INFER_RESPONSE_SCHEMA_ID`, `ModelInferenceContractValidationError`, `ModelInferenceRequest`, `ModelInferenceResponse`, `selected_model_id` |
 | `branespace.plugin_api.contracts.models.infer_contextual_v1` | `MODEL_INFER_CAPABILITY_NAME`, `MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_INFER_CONTEXTUAL_CONTRACT_ID`, `MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST`, `MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID`, `MODEL_INFER_RESPONSE_SCHEMA_ID`, `ContextualModelInferenceContractValidationError`, `ContextualModelInferenceRequest`, `ModelInferenceResponse`, `MAX_CONTEXTUAL_ARTIFACTS`, `MAX_CONTEXTUAL_ARTIFACT_BYTES`, `MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES` |
 | `branespace.plugin_api.contracts.models.embed_v1` | `MODEL_EMBED_CAPABILITY_NAME`, `MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_EMBED_CONTRACT_ID`, `MODEL_EMBED_CONTRACT_DIGEST`, `ModelEmbeddingContractValidationError`, `ModelEmbeddingRequest`, `ModelEmbeddingResponse`, `ModelEmbeddingVectorSpace`, `validate_model_embed_response_for_vector_space` |
+| `branespace.plugin_api.contracts.models.embed_multimodal_v1` | Canonical `model.embed.multimodal.v1` capability, contract, semantic-profile, request, response, vector-space, binding, and authority-scope identities; closed request, response, vector-space, validation-error, literal-bound, and request/response/vector-space validator objects |
 | `branespace.plugin_api.contracts.computer.trusted_host_v1` | `COMPUTER_EXECUTE_CAPABILITY_NAME`, `COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST`, `COMPUTER_EXECUTE_REQUIRED_RISK_CLASS`, `COMPUTER_EXECUTE_MAX_STREAM_BYTES`, `COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION`, `ComputerExecutionRequest`, `ComputerExecutionResponse`, `COMPUTER_EXECUTION_LIMITS_SCHEMA_ID`, `COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID`, `ComputerExecutionLimits`, `ComputerResourceAffordances`, `ComputerResourceDescriptorDeclaration`, `ComputerResourceShellProfile` |
 | `branespace.plugin_api.runtime.computer.execution_v1` | `ComputerExecutionProviderContext` |
 | `branespace.plugin_api.runtime.provider_failure_v1` | `CapabilityProviderFailure`, `CapabilityProviderFailureCode` |
@@ -160,18 +176,20 @@ production plugin artifacts:
 | `branespace.plugin_api.contracts.tools.web_search_v1` | `WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID`, `WEB_SEARCH_CAPABILITY_NAME`, `WEB_SEARCH_CONTRACT_DIGEST`, `WEB_SEARCH_CONTRACT_ID`, `WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID`, `WEB_SEARCH_MAX_ANSWER_CHARACTERS`, `WEB_SEARCH_MAX_ANSWER_UTF8_BYTES`, `WEB_SEARCH_MAX_SOURCE_TITLE_CHARACTERS`, `WEB_SEARCH_MAX_SOURCE_TITLE_UTF8_BYTES`, `WEB_SEARCH_MAX_SOURCE_URL_BYTES`, `WEB_SEARCH_MAX_SOURCES`, `WEB_SEARCH_REQUEST_SCHEMA_ID`, `WEB_SEARCH_REQUIRED_RISK_CLASS`, `WEB_SEARCH_RESPONSE_SCHEMA_ID`, `WEB_SEARCH_SEMANTIC_PROFILE_ID`, `WebSearchContractValidationError`, `WebSearchRequest`, `WebSearchResponse`, `normalize_web_search_source_url`, `validate_web_search_request_payload`, `validate_web_search_response_for_request`, `validate_web_search_response_payload` |
 | `branespace.plugin_api.contracts.spatial.semantic_neighborhood_rank_v2` | `MAX_SPATIAL_V2_CANDIDATE_ITEMS`, `MAX_SPATIAL_V2_CANDIDATE_SESSIONS`, `MAX_SPATIAL_V2_CANDIDATE_TEXT_BYTES`, `MAX_SPATIAL_V2_CONTENT_OBJECT_BYTES`, `MAX_SPATIAL_V2_FOCUS_BATCH_ITEMS`, `MAX_SPATIAL_V2_FOCUS_BATCH_TEXT_BYTES`, `MAX_SPATIAL_V2_PROVIDER_SNAPSHOT_ID_BYTES`, `MAX_SPATIAL_V2_RESULTS`, `MAX_SPATIAL_V2_SNAPSHOT_GENERATION`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CALLER_PLUGIN_ID`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_ID`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_STEWARD_PLUGIN_ID`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_FOCUS_BATCH_DIGEST_PROTOCOL`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID`, `SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_SCHEMA_VERSION`, `SpatialSemanticNeighborhoodRankV2ContractValidationError`, `SpatialSemanticNeighborhoodRankV2Request`, `SpatialSemanticNeighborhoodRankV2Response`, `spatial_semantic_neighborhood_focus_batch_digest`, `validate_rank_v2_request_payload`, `validate_rank_v2_response_for_request`, `validate_rank_v2_response_payload` |
 | `branespace.plugin_api.contracts.spatial.semantic_record_neighborhood_rank_v2` | `MAX_SPATIAL_RECORD_V2_CANDIDATE_ITEMS`, `MAX_SPATIAL_RECORD_V2_CANDIDATE_TEXT_BYTES`, `MAX_SPATIAL_RECORD_V2_FOCUS_BATCH_ITEMS`, `MAX_SPATIAL_RECORD_V2_FOCUS_BATCH_TEXT_BYTES`, `MAX_SPATIAL_RECORD_V2_FOCUS_TEXT_BYTES`, `MAX_SPATIAL_RECORD_V2_PROVIDER_SNAPSHOT_ID_BYTES`, `MAX_SPATIAL_RECORD_V2_RESULTS`, `MAX_SPATIAL_RECORD_V2_SNAPSHOT_GENERATION`, `MAX_SPATIAL_RECORD_V2_TEXT_BYTES`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CALLER_PLUGIN_ID`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_STEWARD_PLUGIN_ID`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_FOCUS_BATCH_DIGEST_PROTOCOL`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID`, `SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_SCHEMA_VERSION`, `SpatialSemanticRecordNeighborhoodRankV2ContractValidationError`, `SpatialSemanticRecordNeighborhoodRankV2Request`, `SpatialSemanticRecordNeighborhoodRankV2Response`, `spatial_semantic_record_neighborhood_focus_batch_digest`, `validate_semantic_record_rank_v2_request_payload`, `validate_semantic_record_rank_v2_response_for_request`, `validate_semantic_record_rank_v2_response_payload` |
+| `branespace.plugin_api.contracts.relevance.query_v1` | Canonical `relevance.query.v1` capability, contract, request, response, authority-scope, projection, and steward identities; closed request, response, relevance-claim, evidence, route, freshness, coverage, ranking-space, validation-error, literal-bound, and request/response/currentness validator objects |
 | `branespace.plugin_api.contracts.domain_records.external_authority_v1` | `DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCOPE_SCHEMA_ID`, `DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS`, `DomainRecordExternalAuthorityContractValidationError`, `DomainRecordExternalAuthorityRequest`, `DomainRecordExternalAuthorityResponse`, `validate_domain_record_external_authority_request_payload`, `validate_domain_record_external_authority_response_for_request` |
 | `branespace.plugin_api.runtime.domain_records.external_authority_v1` | `DomainRecordExternalAuthorityProviderContext` |
+| `branespace.plugin_api.contracts.domain_records.plugin_local_authority_v1` | Canonical plugin-local domain-record capability, contract, request, response, authority-scope, risk, locality, closed bounds and validators; no database path, connection, SQL, event writer, provider selector, or ambient authority |
 
-Every named export is the exact underlying Core object, not a copy, subclass,
-wrapper, or independently maintained constant. Each versioned leaf declares a
+Every implemented named export is the exact underlying Core object, not a copy,
+subclass, wrapper, or independently maintained constant. Each implemented leaf declares a
 closed `__all__`; every intermediate `plugin_api` package declares an empty
 `__all__` and provides no convenience re-export. Core production code outside
 `branespace.plugin_api` must not import the facade or any descendant: the
 dependency direction is external plugin artifact to versioned facade leaf to
 canonical private Core owner. External production plugin artifacts must not
-import any `branespace.kernel.*` path; their only approved Core plugin-author
-import surface is the thirteen exact versioned leaves above.
+import any `branespace.kernel.*` path; the sixteen leaves above are the only
+approved coordinates, and only implemented modules are usable.
 
 This is a narrow import facade, not a broad plugin SDK. It exposes no generic
 `RiskClass`, registry, loader, mounted runtime, app service, store, port,
@@ -259,6 +277,44 @@ and response values, validators, exact identities, batch-digest helpers, and
 resource bounds. Neither exposes a focus or candidate reader, page or provider
 snapshot store, public cursor, registry, provider selector, generic invocation,
 authority value, durable state, or service locator.
+
+## Amendment — ADR-156 Relevance Query Contract Facade (2026-09-04)
+
+**Old rule:** the thirteen then-current leaves did not expose the
+authority-affine relevance-query contract. A conforming external relevance
+provider would have needed private Core imports or duplicate contract objects.
+
+**New rule:** `branespace.plugin_api.contracts.relevance.query_v1` is the
+fourteenth exact versioned leaf. Its closed exports are the canonical
+identities, contract values, bounds, evidence and currentness values, and
+validators described in the table. It exposes no facet materializer, canonical
+source reader, vector store, index, provider selector, connection, secret,
+policy broker, generic invoker, route authority, or service locator.
+
+## Amendment — ADR-157 Multimodal Embedding Contract Facade (2026-09-04)
+
+**Old rule:** the fourteen then-current leaves exposed only the text-only
+embedding package. A conforming external multimodal embedding provider would
+have needed private Core imports or duplicate contract objects.
+
+**New rule:**
+`branespace.plugin_api.contracts.models.embed_multimodal_v1` is the fifteenth
+exact versioned leaf. Its closed exports are the canonical identities, contract
+values, bounds, vector-space value, and validators described in the table. It
+exposes no semantic materializer, content or object reader, decoder, provider
+selector, model registry, authority sealer, connection, secret, index, database,
+generic invoker, or service locator.
+
+## Amendment — ADR-158 Plugin-Local Authority Contract Facade (2026-09-04)
+
+**Old rule:** the fifteen then-current leaves could not expose the additive
+plugin-local record contract without private imports or duplicate objects.
+
+**New rule:** the ADR-158 contract leaf shown in the table is the sixteenth
+exact leaf. It exposes no runtime context. The future plugin-local record and
+relevance contexts remain eligibility gates rather than import leaves until a
+later implementation amends this surface. No generic database, SQL, network,
+connection, provider, or authority surface is created.
 
 ## Consequences
 

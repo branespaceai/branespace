@@ -24,8 +24,30 @@ class DomainRecordDisplayResult:
 @dataclass(frozen=True, slots=True)
 class DomainRecordReadResult:
     record: DomainRecordDisplayResult
+    version_brane_id: str
     document: Mapping[str, Any] | None
     corpus_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRecordRelevanceSource:
+    """Exact canonical record version admitted for relevance materialization.
+
+    This transport-neutral, application-private DTO gives projection
+    maintenance the flat canonical currentness coordinates needed to build
+    relevance material without fabricating a target.
+    """
+
+    declaring_plugin_id: str
+    record_type_id: str
+    declaration_digest: str
+    record_id: str
+    revision: int
+    current_version_brane_id: str
+    lifecycle_state: str
+    document: Mapping[str, Any] | None
+    corpus_revision: int
+    changed_event_sequence: int
 
 
 @dataclass(frozen=True, slots=True)

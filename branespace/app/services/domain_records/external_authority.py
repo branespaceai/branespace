@@ -90,7 +90,7 @@ from branespace.kernel.domain.substrate.connections import (
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.ports.secrets import SecretVault
 
-from .authority import resolve_domain_record_authority
+from .authority import ResolvedDomainRecordAuthority, resolve_domain_record_authority
 from .catalog import ActivatedDomainRecordType, list_activated_domain_record_types
 
 _MUTATION_OPERATIONS = frozenset({"create", "replace", "tombstone"})
@@ -515,25 +515,27 @@ def _invoke_external_domain_record(
     scope_resolver: ExternalDomainRecordScopeResolver,
 ) -> ExternalDomainRecordInvocationResult:
     try:
+        selected, activated_catalog = _selected_external_domain_record_authority(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            authority_mode_id=authority_mode_id,
+        )
+    except _AuthoritySelectionDenied:
+        return _invocation_result("authority_denied")
+    except Exception:
+        return _invocation_result("unavailable")
+    try:
         preseal = _preseal_external_domain_record_route(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             declaring_plugin_id=declaring_plugin_id,
             authority_mode_id=authority_mode_id,
-        )
-        selected = resolve_domain_record_authority(
-            app_home=app_home,
-            activated=preseal.catalog.records[0],
+            activated_catalog=activated_catalog,
         )
     except Exception:
         return _invocation_result("unavailable")
-    if (
-        selected.is_local
-        or selected.mode.id != authority_mode_id
-        or selected.settings_revision is None
-    ):
-        return _invocation_result("authority_denied")
     try:
         scope = _scope_from_preseal(
             preseal,
@@ -779,6 +781,37 @@ def _invoke_external_domain_record(
         )
 
 
+class _AuthoritySelectionDenied(RuntimeError):
+    pass
+
+
+def _selected_external_domain_record_authority(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    declaring_plugin_id: str,
+    authority_mode_id: str,
+) -> tuple[ResolvedDomainRecordAuthority, tuple[ActivatedDomainRecordType, ...]]:
+    catalog = list_activated_domain_record_types(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
+    records = tuple(item for item in catalog if item.declaring_plugin_id == declaring_plugin_id)
+    if not records:
+        raise ValueError
+    selected = resolve_domain_record_authority(
+        app_home=app_home,
+        activated=records[0],
+    )
+    if (
+        not selected.is_external
+        or selected.mode.id != authority_mode_id
+        or selected.settings_revision is None
+    ):
+        raise _AuthoritySelectionDenied
+    return selected, catalog
+
+
 def _structural_inputs(
     *,
     app_home: Path,
@@ -813,6 +846,7 @@ def _preseal_external_domain_record_route(
     mounted_runtime: MountedPluginRuntime,
     declaring_plugin_id: str,
     authority_mode_id: str,
+    activated_catalog: tuple[ActivatedDomainRecordType, ...] | None = None,
 ) -> _ExternalDomainRecordRoutePreseal:
     try:
         catalog = _catalog_evidence(
@@ -820,6 +854,7 @@ def _preseal_external_domain_record_route(
             plugin_source_roots=plugin_source_roots,
             declaring_plugin_id=declaring_plugin_id,
             authority_mode_id=authority_mode_id,
+            activated_catalog=activated_catalog,
         )
     except _AuthorityModeEvidenceFailure:
         raise _RouteInspectionFailure("authority_mode") from None
@@ -932,10 +967,15 @@ def _catalog_evidence(
     plugin_source_roots: tuple[Path, ...],
     declaring_plugin_id: str,
     authority_mode_id: str,
+    activated_catalog: tuple[ActivatedDomainRecordType, ...] | None = None,
 ) -> _ExternalDomainRecordCatalogEvidence:
-    catalog = list_activated_domain_record_types(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
+    catalog = (
+        list_activated_domain_record_types(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+        )
+        if activated_catalog is None
+        else activated_catalog
     )
     records = tuple(item for item in catalog if item.declaring_plugin_id == declaring_plugin_id)
     if not records:
@@ -1271,7 +1311,7 @@ def _current_invocation_state(
             activated=current_catalog.records[0],
         )
         if (
-            selected.is_local
+            not selected.is_external
             or selected.mode.id != preseal.catalog.scope_inputs.mode_id
             or selected.settings_revision is None
         ):

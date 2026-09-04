@@ -8,6 +8,7 @@ const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PLUGIN_ID = "ai.example.records";
 const RECORD_TYPE_ID = "example.record.v1";
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const VERSION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const DECLARATION_DIGEST =
   "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REQUEST_DIGEST = `sha256:${"c".repeat(64)}`;
@@ -74,7 +75,11 @@ describe("trusted domain-record bridge", () => {
         declarationDigest: DECLARATION_DIGEST,
         recordId: RECORD_ID,
       }),
-    ).resolves.toMatchObject({ recordId: RECORD_ID, revision: 1 });
+    ).resolves.toMatchObject({
+      recordId: RECORD_ID,
+      versionBraneId: VERSION_ID,
+      revision: 1,
+    });
     await operations.createDomainRecord({
       declaringPluginId: PLUGIN_ID,
       recordTypeId: RECORD_TYPE_ID,
@@ -219,6 +224,23 @@ describe("trusted domain-record bridge", () => {
         summary: "first\nsecond",
       }],
     });
+  });
+
+  test("requires the canonical current version brane on every record read", async () => {
+    const value = record() as Record<string, unknown>;
+    delete value.version_brane_id;
+    const operations = createDomainRecordOperations({
+      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+      post: vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(value),
+    } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+
+    await expect(operations.readDomainRecord({
+      declaringPluginId: PLUGIN_ID,
+      recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST,
+      recordId: RECORD_ID,
+    })).rejects.toThrow();
   });
 
   test("cross-validates record references and bounded integer controls", async () => {
@@ -570,6 +592,7 @@ function record() {
     record_type_id: RECORD_TYPE_ID,
     declaration_digest: DECLARATION_DIGEST,
     corpus_revision: 3,
+    version_brane_id: VERSION_ID,
     record: display(),
     document: {
       label: "Example",

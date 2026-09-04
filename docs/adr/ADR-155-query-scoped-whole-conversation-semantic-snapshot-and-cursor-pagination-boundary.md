@@ -12,6 +12,15 @@ remain progressively reachable beyond one twenty-four-result response without
 making an unbounded browser query, persistent semantic index, or Core-owned
 ranking algorithm.
 
+Amended by ADR-156 on 2026-09-04. The query-scoped v2 snapshot lanes and their
+256-target bounds remain unchanged. The separate relevance federation admits
+persistent authority-affine projections, background indexing, and broader
+declared brane facets without reinterpreting an existing contract or cursor.
+
+Amended by ADR-157 on 2026-09-04. Existing v2 provider snapshots remain
+text-only; image-only discovery is admitted only through ADR-156 relevance
+claims backed by the separate exact multimodal material and authority boundary.
+
 Amends: ADR-004, ADR-140, ADR-151, ADR-154
 
 Builds on ADR-040, ADR-117, ADR-118, ADR-134, and ADR-143.

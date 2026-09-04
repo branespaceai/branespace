@@ -15,12 +15,14 @@ import {
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
   SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
   SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+  SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
   type AgenticSpatialSurfaceV3,
   type SpatialSemanticFilePreview,
+  type SpatialSemanticFocus,
   type SpatialSemanticMedia,
   type SpatialSemanticMessagePresentation,
   type SpatialSemanticItem,
@@ -32,6 +34,8 @@ import {
   type SpatialSemanticRecordNeighborhoodV2,
   type SpatialSemanticRecordNode,
   type SpatialSemanticRecordOperations,
+  type SpatialRelevanceFederationState,
+  SpatialRelevanceQueryError,
 } from "../../contracts/spatial";
 import type { DomainRecordOperations } from "../../contracts/domainRecords";
 import "./spatial.css";
@@ -95,6 +99,10 @@ interface SpatialModuleOptions {
   readonly domainRecords?: () => DomainRecordOperations | undefined;
   readonly semanticRecords?: () => SpatialSemanticRecordOperations | undefined;
   readonly catalogRevision?: () => number;
+  readonly onOpenRelevancePermissions?: () => void;
+  readonly subscribeRelevanceAuthorizationInvalidation?: (
+    listener: () => void,
+  ) => Disposable;
 }
 
 interface DomainRecordSpatialTarget {
@@ -104,6 +112,11 @@ interface DomainRecordSpatialTarget {
   readonly declaringPluginId: string;
   readonly sourceTitle: string;
 }
+
+type DomainRecordRelevanceUiState =
+  | SpatialRelevanceFederationState
+  | "permission_needed"
+  | "idle";
 
 interface ReaderSemanticCandidate {
   readonly anchorId: string;
@@ -216,6 +229,10 @@ class SpatialFallbackController implements Disposable {
   readonly #rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
   readonly #zoomOut = button("Zoom out", "spatial-control spatial-control--icon");
   readonly #zoomIn = button("Zoom in", "spatial-control spatial-control--icon");
+  readonly #relevancePermissions = button(
+    "Open permissions",
+    "spatial-control spatial-relevance-permissions",
+  );
   readonly #status = element("span", "spatial-status", "DOM spatial fallback ready");
   readonly #field = element("div", "spatial-field");
   readonly #readerSemanticLayer = element(
@@ -292,6 +309,7 @@ class SpatialFallbackController implements Disposable {
   #neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
   #domainRecordNeighborhood: SpatialSemanticRecordNeighborhood | null = null;
   #domainRecordFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
+  #domainRecordRelevanceState: DomainRecordRelevanceUiState = "idle";
   #domainRecordQueryKey: string | undefined;
   #domainRecordQuerySequence = 0;
   #domainRecordRequest: AbortController | undefined;
@@ -321,6 +339,7 @@ class SpatialFallbackController implements Disposable {
   #readerRevealBatchSize = 1;
   #readerGridProjectionKey: string | undefined;
   #readerLoadingMore = false;
+  #relevanceAuthorizationSubscription: Disposable | undefined;
 
   constructor(
     readonly container: HTMLElement,
@@ -349,6 +368,7 @@ class SpatialFallbackController implements Disposable {
     this.#rotateRight.hidden = true;
     this.#zoomOut.hidden = true;
     this.#zoomIn.hidden = true;
+    this.#relevancePermissions.hidden = true;
     this.#toolbar.append(
       this.#heading,
       this.#mode,
@@ -358,6 +378,7 @@ class SpatialFallbackController implements Disposable {
       this.#rotateRight,
       this.#zoomOut,
       this.#zoomIn,
+      this.#relevancePermissions,
       this.#status,
     );
     this.#field.setAttribute("aria-label", "Semantic cards");
@@ -414,6 +435,10 @@ class SpatialFallbackController implements Disposable {
       operations: () => this.options.domainRecords?.(),
       onRecordsChanged: () => this.invalidateDomainRecordProjection(),
     });
+    this.#relevanceAuthorizationSubscription =
+      this.options.subscribeRelevanceAuthorizationInvalidation?.(() =>
+        this.invalidateDomainRecordProjection()
+      );
     this.ensureDomainRecordCatalog();
     void mountThreeSpatialRenderer(this.#field, {
       onPrimaryHover: (primaryId) => {
@@ -499,6 +524,11 @@ class SpatialFallbackController implements Disposable {
     this.#rotateRight.addEventListener("click", () => this.rotateBy(18), { signal });
     this.#zoomOut.addEventListener("click", () => this.zoomBy(-0.1), { signal });
     this.#zoomIn.addEventListener("click", () => this.zoomBy(0.1), { signal });
+    this.#relevancePermissions.addEventListener(
+      "click",
+      () => this.options.onOpenRelevancePermissions?.(),
+      { signal },
+    );
     this.#readerSemanticMore.addEventListener("click", () => {
       if (this.#readerSemanticMore.getAttribute("aria-disabled") === "true") {
         return;
@@ -585,6 +615,8 @@ class SpatialFallbackController implements Disposable {
     this.#domainRecordRequest = undefined;
     this.#domainRecordHost?.dispose();
     this.#domainRecordHost = undefined;
+    this.#relevanceAuthorizationSubscription?.dispose();
+    this.#relevanceAuthorizationSubscription = undefined;
     this.#surfaceSubscription.dispose();
     this.#resizeObserver?.disconnect();
     this.#threeRenderer?.dispose();
@@ -647,6 +679,8 @@ class SpatialFallbackController implements Disposable {
         ? this.#neighborhoodFreshness
         : "unavailable";
     this.#root.dataset.domainRecordProjectionState = this.#domainRecordFreshness;
+    this.#root.dataset.domainRecordRelevanceState =
+      this.#domainRecordRelevanceState;
     this.#itemById.clear();
     for (const item of items) {
       this.#itemById.set(item.id, item);
@@ -1059,11 +1093,15 @@ class SpatialFallbackController implements Disposable {
     if (
       this.#domainRecordNeighborhood === null &&
       this.#domainRecordFreshness === "unavailable" &&
+      this.#domainRecordRelevanceState === "idle" &&
       this.#domainRecordTargetById.size === 0
     ) return;
     this.#domainRecordNeighborhood = null;
     this.#domainRecordFreshness = "unavailable";
+    this.#domainRecordRelevanceState = "idle";
     this.#domainRecordQueryKey = undefined;
+    this.#root.dataset.domainRecordProjectionState = "unavailable";
+    this.#root.dataset.domainRecordRelevanceState = "idle";
     this.rebuildDomainRecordIndex();
     this.rebuildCards();
     this.renderInspector();
@@ -1078,11 +1116,19 @@ class SpatialFallbackController implements Disposable {
     const query = operations?.queryPagedSpatialSemanticRecordNeighborhood;
     const focus = this.surface.getSemanticFocus?.();
     const catalog = this.#domainRecordHost?.catalog();
+    const presentationAnchorBraneId = focus === undefined
+      ? undefined
+      : domainRecordPresentationAnchor(
+        focus,
+        this.#neighborhood,
+        this.#items,
+      );
     if (
       operations === undefined ||
       typeof query !== "function" ||
       focus === undefined ||
       catalog === undefined ||
+      presentationAnchorBraneId === undefined ||
       this.#disposed
     ) {
       this.clearDomainRecordProjection();
@@ -1113,6 +1159,10 @@ class SpatialFallbackController implements Disposable {
     void query({
       focusSessionId: focus.sessionId,
       pageSize: MAX_DOMAIN_RECORD_NEIGHBORS,
+      presentationAnchorBraneId,
+      ...(focus.conversationRevision === undefined
+        ? {}
+        : { conversationRevision: focus.conversationRevision }),
       signal: request.signal,
     }).then((projection) => {
       if (
@@ -1122,13 +1172,29 @@ class SpatialFallbackController implements Disposable {
         operations !== this.options.semanticRecords?.()
       ) return;
       this.#domainRecordNeighborhood = projection;
-      this.#domainRecordFreshness = "current";
+      if (
+        projection.schemaId ===
+          SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID
+      ) {
+        this.#domainRecordRelevanceState = projection.federationState;
+        this.#domainRecordFreshness = projection.federationState === "unavailable"
+          ? "unavailable"
+          : "current";
+      } else {
+        this.#domainRecordRelevanceState = "complete";
+        this.#domainRecordFreshness = "current";
+      }
       this.refresh();
-    }).catch(() => {
+    }).catch((error: unknown) => {
       if (
         this.#disposed ||
         sequence !== this.#domainRecordQuerySequence
       ) return;
+      this.#domainRecordRelevanceState =
+        error instanceof SpatialRelevanceQueryError &&
+          error.outcome === "permission_needed"
+          ? "permission_needed"
+          : "unavailable";
       // One bounded read only. Preserve a previous result as visibly stale;
       // the same focus key is not retried automatically.
       this.#domainRecordFreshness = this.#domainRecordNeighborhood === null
@@ -2283,11 +2349,16 @@ class SpatialFallbackController implements Disposable {
     // An empty conversation has no semantic focus yet. That expected state is
     // not a user-actionable spatial failure, so keep the technical status out
     // of the otherwise blank reader until projection content exists.
-    const expectedEmpty = projectionsAvailable && objectCount === 0;
+    const relevanceAlert =
+      this.#domainRecordRelevanceState !== "complete" &&
+      this.#domainRecordRelevanceState !== "idle";
+    const expectedEmpty =
+      projectionsAvailable && objectCount === 0 && !relevanceAlert;
     const semanticAlert =
       !projectionsAvailable ||
       combinedFreshness === "degraded" ||
-      combinedFreshness === "unavailable";
+      combinedFreshness === "unavailable" ||
+      relevanceAlert;
     const rendererAlert =
       rendererState === "reader-only" || this.#gpuOmittedSemanticIds.size > 0;
     this.#status.hidden =
@@ -2309,11 +2380,18 @@ class SpatialFallbackController implements Disposable {
         ? combinedFreshness
         : "unavailable";
     this.#status.dataset.rendererState = rendererState;
-    this.#status.textContent = `${semanticState} · ${mode} · ${objectCount} object${objectCount === 1 ? "" : "s"} · ${renderer}`;
+    this.#relevancePermissions.hidden =
+      this.#domainRecordRelevanceState !== "permission_needed";
+    const relevanceState = domainRecordRelevanceStatus(
+      this.#domainRecordRelevanceState,
+    );
+    this.#status.textContent = `${semanticState}${relevanceState} · ${mode} · ${objectCount} object${objectCount === 1 ? "" : "s"} · ${renderer}`;
     setUiTooltip(
       this.#status,
-      semanticAlert
-        ? "Refresh the view. If this continues, open Settings → Health checks."
+      this.#domainRecordRelevanceState === "permission_needed"
+        ? "Open Settings → Permissions to authorize relevance for the selected sources."
+        : semanticAlert
+          ? "Refresh the view. If this continues, open Settings → Health checks."
         : rendererAlert
           ? "The semantic reader remains available. Check browser graphics acceleration to use the 3D perspective."
           : "",
@@ -2645,8 +2723,7 @@ class SpatialFallbackController implements Disposable {
       this.#neighborhood?.sourceWatermark ?? "",
       this.#neighborhood?.providerId ?? "",
       this.#neighborhood?.providerPluginId ?? "",
-      this.#domainRecordNeighborhood?.conversationWatermark ?? "",
-      this.#domainRecordNeighborhood?.domainRecordCorpusWatermark ?? "",
+      domainRecordProjectionIdentity(this.#domainRecordNeighborhood),
     ].join("|");
     if (projectionKey !== this.#readerGridProjectionKey) {
       this.#readerGridProjectionKey = projectionKey;
@@ -2932,6 +3009,14 @@ class SpatialFallbackController implements Disposable {
         signal: request.signal,
       });
       if (!isCurrent() || request.signal.aborted) return false;
+      if (
+        page.schemaId !==
+          SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID
+      ) {
+        throw new TypeError(
+          "Semantic record continuation changed projection protocols.",
+        );
+      }
       this.#domainRecordNeighborhood = mergeDomainRecordNeighborhoodPages(
         current,
         page,
@@ -3531,6 +3616,62 @@ function domainRecordTargetIdentity(
   revision: number,
 ): string {
   return `domain-record:${recordTypeId}:${recordId}:${revision}`;
+}
+
+function domainRecordProjectionIdentity(
+  projection: SpatialSemanticRecordNeighborhood | null,
+): string {
+  if (projection === null) return "";
+  if (
+    projection.schemaId === SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID
+  ) {
+    return projection.projectionIdentity;
+  }
+  return `${projection.conversationWatermark}:${projection.domainRecordCorpusWatermark}`;
+}
+
+function domainRecordRelevanceStatus(
+  state: DomainRecordRelevanceUiState,
+): string {
+  switch (state) {
+    case "idle":
+    case "complete":
+      return "";
+    case "partial":
+      return " · related-object relevance partial";
+    case "unavailable":
+      return " · related-object relevance unavailable";
+    case "permission_needed":
+      return " · related-object relevance permission needed";
+  }
+}
+
+function domainRecordPresentationAnchor(
+  focus: SpatialSemanticFocus,
+  neighborhood: SpatialSemanticNeighborhood | null,
+  items: readonly SpatialSemanticItem[],
+): string | undefined {
+  const eligibleFocusNodes = (neighborhood?.nodes ?? [])
+    .filter((node) =>
+      node.isFocus &&
+      node.sessionId === focus.sessionId
+    )
+    .sort((left, right) =>
+      right.sourceEventSequence - left.sourceEventSequence ||
+      compareOpaqueSpatialIds(left.braneId, right.braneId)
+    );
+  const exactFocusNode = focus.turnId === undefined
+    ? undefined
+    : eligibleFocusNodes.find((node) => node.turnId === focus.turnId);
+  if (exactFocusNode !== undefined) return exactFocusNode.braneId;
+  if (eligibleFocusNodes[0] !== undefined) return eligibleFocusNodes[0].braneId;
+
+  const exactItem = [...items].reverse().find((item) =>
+    item.braneId !== undefined &&
+    item.target?.sessionId === focus.sessionId &&
+    (focus.turnId === undefined || item.target.turnId === focus.turnId)
+  );
+  return exactItem?.braneId;
 }
 
 function discardDomainRecordContinuation(

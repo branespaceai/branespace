@@ -6,10 +6,10 @@ import math
 import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
+from enum import StrEnum
 from typing import Any, Protocol
 
 from branespace.data_layer.sqlite.plugins.migrations import PLUGIN_MIGRATION_TABLE
-from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
 
 MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON = "memory provider database unavailable."
 
@@ -39,10 +39,15 @@ class _KnownDatabaseFailure(RuntimeError):
     """Internal failure for which no provider write committed."""
 
 
-class _DatabaseTransactionContext(Protocol):
-    @property
-    def mode(self) -> MemoryProviderDatabaseMode: ...
+class _DatabaseAccessMode(StrEnum):
+    """Storage-private modes shared by bounded plugin database controllers."""
 
+    READ = "read"
+    WRITE = "write"
+    MAINTENANCE = "maintenance"
+
+
+class _DatabaseTransactionContext(Protocol):
     def _progress(self) -> int: ...
 
     def _request_stop(self) -> None: ...
@@ -198,12 +203,15 @@ class _DatabaseTransactionAccess:
         *,
         connection: sqlite3.Connection,
         context: _DatabaseTransactionContext,
+        mode: _DatabaseAccessMode,
     ) -> None:
+        if type(mode) is not _DatabaseAccessMode:
+            raise _KnownDatabaseFailure
         self._connection = connection
         self._context = context
         self._current_operation: str | None = None
         self._deadline_progress_calls = 0
-        self._mode = context.mode
+        self._mode = mode
         self._parameter_bytes = 0
         self._result_bytes = 0
         self._result_cells = 0
@@ -262,7 +270,7 @@ class _DatabaseTransactionAccess:
             self._end_statement()
 
     def execute(self, sql: str, parameters: tuple[Any, ...]) -> int:
-        if self._mode is MemoryProviderDatabaseMode.READ:
+        if self._mode is _DatabaseAccessMode.READ:
             raise _KnownDatabaseFailure
         keyword = _first_sql_keyword(sql)
         if keyword not in _WRITE_KEYWORDS:
@@ -290,7 +298,7 @@ class _DatabaseTransactionAccess:
         sql: str,
         parameter_sets: tuple[tuple[Any, ...], ...],
     ) -> int:
-        if self._mode is not MemoryProviderDatabaseMode.MAINTENANCE:
+        if self._mode is not _DatabaseAccessMode.MAINTENANCE:
             raise _KnownDatabaseFailure
         if (
             type(parameter_sets) is not tuple
@@ -353,7 +361,7 @@ class _DatabaseTransactionAccess:
                 )
             if (
                 operation in {"execute", "execute_many"}
-                and self._mode is not MemoryProviderDatabaseMode.READ
+                and self._mode is not _DatabaseAccessMode.READ
                 and action_code
                 in {sqlite3.SQLITE_DELETE, sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE}
                 and database_name == "main"
@@ -381,7 +389,7 @@ class _DatabaseTransactionAccess:
     def _max_total_changes(self) -> int:
         return (
             _MAX_MAINTENANCE_TOTAL_CHANGES
-            if self._mode is MemoryProviderDatabaseMode.MAINTENANCE
+            if self._mode is _DatabaseAccessMode.MAINTENANCE
             else _MAX_TOTAL_CHANGES
         )
 
@@ -406,7 +414,7 @@ class _DatabaseTransactionAccess:
         self._parameter_bytes += parameter_bytes
         max_statements = (
             _MAX_MAINTENANCE_STATEMENTS
-            if self._mode is MemoryProviderDatabaseMode.MAINTENANCE
+            if self._mode is _DatabaseAccessMode.MAINTENANCE
             else _MAX_STATEMENTS
         )
         if (

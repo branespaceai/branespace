@@ -5,6 +5,7 @@
 @import "./system-provider-settings.css";
 @import "./system-connections.css";
 @import "./system-domain-authorities.css";
+@import "./system-relevance-permissions.css";
 @import "./system-profiles.css";
 @import "./workspace.css";
 @import "./product-shell.css";

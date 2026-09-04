@@ -67,6 +67,23 @@ from branespace.app.services.plugin_runtime.queries import (
     runtime_inspection_from_loading_result,
 )
 from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
+from branespace.app.services.plugin_runtime.relevance_authority_local_readiness_facets import (
+    RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID,
+    RelevanceAuthorityLocalReadinessRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.relevance_projection_planner_facets import (
+    RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
+    RelevanceHostProjectionPlannerRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.relevance_projection_worker_facets import (
+    RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
+    RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID,
+    RelevanceProjectionWorkerRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.relevance_provider_facets import (
+    RelevanceProviderRouteSupport,
+    RelevanceProviderRuntimeFacet,
+)
 from branespace.app.services.plugin_runtime.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
@@ -110,6 +127,10 @@ __all__ = [
     "PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE",
     "PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE",
     "PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON",
+    "RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID",
+    "RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID",
+    "RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID",
+    "RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID",
     "ActivatedPluginManifestDigest",
     "AppLifecycleHookDescriptor",
     "AppLifecycleHookDeliveryInspectionResult",
@@ -132,6 +153,11 @@ __all__ = [
     "ModelInferenceProviderAuthorityDescriptor",
     "ModelProviderAccountCatalogResolverReference",
     "ModelProviderOptionsResolverReference",
+    "RelevanceAuthorityLocalReadinessRuntimeFacet",
+    "RelevanceHostProjectionPlannerRuntimeFacet",
+    "RelevanceProviderRouteSupport",
+    "RelevanceProviderRuntimeFacet",
+    "RelevanceProjectionWorkerRuntimeFacet",
     "PluginRuntimeInspectionResult",
     "PluginRuntimeLoadingResult",
     "PluginRuntimeLoadResult",

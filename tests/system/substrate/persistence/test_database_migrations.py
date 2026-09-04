@@ -28,7 +28,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             migrations = load_migrations()
             self.assertEqual(
                 tuple(migration.version for migration in migrations),
-                tuple(f"{version:04d}" for version in range(1, 39)),
+                tuple(f"{version:04d}" for version in range(1, 41)),
             )
 
             with closing(connect_database(db_path)) as connection:
@@ -47,10 +47,10 @@ class DatabaseMigrationTests(unittest.TestCase):
                 )
 
             with closing(connect_database(db_path)) as connection:
-                self.assertEqual(run_migrations(connection, migrations), 30)
+                self.assertEqual(run_migrations(connection, migrations), 32)
                 self.assertEqual(
                     tuple(migration.version for migration in applied_migrations(connection)),
-                    tuple(f"{version:04d}" for version in range(1, 39)),
+                    tuple(f"{version:04d}" for version in range(1, 41)),
                 )
                 self.assertEqual(
                     tuple(
@@ -1294,7 +1294,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                     ).fetchall(),
                     [],
                 )
-                self.assertEqual(run_migrations(connection, migrations), 3)
+                self.assertEqual(run_migrations(connection, migrations), 5)
                 self.assertIsNotNone(
                     connection.execute(
                         "SELECT name FROM sqlite_master "

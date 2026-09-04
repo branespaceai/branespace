@@ -86,6 +86,7 @@ from .queries import (
     runtime_inspection_from_loading_result as runtime_inspection_from_loading_result,
 )
 from .registration import RuntimeRegistrationContext as RuntimeRegistrationContext
+from .relevance_provider_facets import RelevanceProviderRuntimeFacet
 
 
 def active_plugin_descriptor_from_activated_manifest(
@@ -179,6 +180,7 @@ def load_plugin_runtime_providers(
             agent_run_memory_aware_requirements,
             computer_provider_runtime_facets,
             model_embedding_runtime_artifact_facets,
+            relevance_provider_runtime_facets,
         ) = load_runtime_contribution(
             activated,
             app_home=app_home,
@@ -211,6 +213,16 @@ def load_plugin_runtime_providers(
                     model_embedding_runtime_artifact_facets=(
                         model_embedding_runtime_artifact_facets
                     ),
+                    relevance_provider_runtime_facets=(relevance_provider_runtime_facets),
+                    relevance_host_projection_planner_runtime_facets=(
+                        plugin_result.relevance_host_projection_planner_runtime_facets
+                    ),
+                    relevance_projection_worker_runtime_facets=(
+                        plugin_result.relevance_projection_worker_runtime_facets
+                    ),
+                    relevance_authority_local_readiness_runtime_facets=(
+                        plugin_result.relevance_authority_local_readiness_runtime_facets
+                    ),
                     agent_run_sequential_worker_facets=(
                         plugin_result.agent_run_sequential_worker_facets
                     ),
@@ -233,6 +245,7 @@ def load_plugin_runtime_providers(
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
         model_embedding_runtime_artifact_facets,
+        relevance_provider_runtime_facets,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -305,6 +318,22 @@ def load_plugin_runtime_providers(
         agent_run_memory_aware_requirements=agent_run_memory_aware_requirements,
         computer_provider_runtime_facets=computer_provider_runtime_facets,
         model_embedding_runtime_artifact_facets=(model_embedding_runtime_artifact_facets),
+        relevance_provider_runtime_facets=relevance_provider_runtime_facets,
+        relevance_host_projection_planner_runtime_facets=tuple(
+            facet
+            for result in plugin_results
+            for facet in result.relevance_host_projection_planner_runtime_facets
+        ),
+        relevance_projection_worker_runtime_facets=tuple(
+            facet
+            for result in plugin_results
+            for facet in result.relevance_projection_worker_runtime_facets
+        ),
+        relevance_authority_local_readiness_runtime_facets=tuple(
+            facet
+            for result in plugin_results
+            for facet in result.relevance_authority_local_readiness_runtime_facets
+        ),
         agent_run_sequential_worker_facets=tuple(
             facet
             for result in plugin_results
@@ -343,6 +372,7 @@ def load_runtime_contribution(
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
     tuple[ModelEmbeddingProviderRuntimeArtifactFacet, ...],
+    tuple[RelevanceProviderRuntimeFacet, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -508,10 +538,12 @@ def _empty_runtime_contribution(
     tuple[()],
     tuple[()],
     tuple[()],
+    tuple[()],
 ]:
     return (
         result,
         None,
+        (),
         (),
         (),
         (),

@@ -378,6 +378,37 @@ class ExternalDomainRecordAuthorityInvocationTests(unittest.TestCase):
         self.assertEqual(self.handler_calls, [])
         self.assertEqual(self.vault.read_calls, [])
 
+    def test_plugin_local_selection_denies_before_external_connection_or_provider(self) -> None:
+        self.vault.has_calls.clear()
+        self.vault.read_calls.clear()
+        selected = ResolvedDomainRecordAuthority(
+            mode=DomainRecordAuthorityModeDeclaration(
+                id="plugin.local",
+                kind=DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+                provider_id="fixture.plugin_local_provider",
+            ),
+            settings_revision=None,
+        )
+
+        with (
+            patch.object(
+                external,
+                "resolve_domain_record_authority",
+                return_value=selected,
+            ),
+            patch.object(external, "resolve_activated_connection_type") as resolve_connection,
+            patch.object(external, "resolve_global_default_connection") as resolve_default,
+        ):
+            result = self._invoke(_request("query"))
+
+        self.assertEqual(result.invocation_state, "authority_denied")
+        self.assertIsNone(result.authority_scope_digest)
+        resolve_connection.assert_not_called()
+        resolve_default.assert_not_called()
+        self.assertEqual(self.vault.has_calls, [])
+        self.assertEqual(self.vault.read_calls, [])
+        self.assertEqual(self.handler_calls, [])
+
     def test_inspect_action_rejects_switched_or_drifting_authority_scope(self) -> None:
         original_scope = self.scope
         switched_revision = "settings-revision-8"

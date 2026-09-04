@@ -132,6 +132,10 @@ def read_domain_record_semantic_authority_snapshot(
                 )
                 partitions.append(partition)
                 continue
+            if selected.mode.kind is not DomainRecordAuthorityKind.EXTERNAL_PROVIDER:
+                raise DomainRecordQueryUnavailable(
+                    "The domain-record semantic snapshot is unavailable."
+                )
             if (
                 type(mounted_runtime) is not MountedPluginRuntime
                 or vault is None

@@ -40,12 +40,17 @@ import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
+import type {
+  RelevanceAuthorizationFocus,
+  RelevanceAuthorizationOperations,
+} from "../contracts/relevanceAuthorizations";
 import { RegistryManager } from "./RegistryManager";
 import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
 import { SystemDomainRecordAuthoritiesPanel } from "./SystemDomainRecordAuthoritiesPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { SystemOverviewPanel } from "./SystemOverviewPanel";
 import { SystemPluginSettingsPanel } from "./SystemPluginSettingsPanel";
+import { SystemRelevancePermissionsPanel } from "./SystemRelevancePermissionsPanel";
 import {
   SystemPluginsPanel,
   lifecycleOperationLabel,
@@ -60,6 +65,7 @@ export type SystemSection =
   | "plugins"
   | "connections"
   | "data-authority"
+  | "permissions"
   | "settings"
   | "profiles";
 
@@ -84,6 +90,7 @@ const SYSTEM_SECTIONS: readonly {
   { id: "plugins", label: "Plugins" },
   { id: "connections", label: "Connections" },
   { id: "data-authority", label: "Data Authority" },
+  { id: "permissions", label: "Permissions" },
   { id: "profiles", label: "Profiles" },
   { id: "settings", label: "Settings" },
 ];
@@ -98,11 +105,14 @@ interface SystemSurfaceProps {
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
   domainRecordAuthorities?: DomainRecordAuthorityOperations;
+  relevanceAuthorizations?: RelevanceAuthorizationOperations;
+  relevanceAuthorizationFocus?: RelevanceAuthorizationFocus;
   sectionRequest?: SystemSectionRequest;
   coreConfigurationRevision?: number;
   onClose?: () => void;
   onInventoryStateChange?: (state: SystemInventoryState) => void;
   onRunProfilesChanged?: () => void;
+  onRelevanceAuthorizationChanged?: () => void;
 }
 
 export function SystemSurface(props: SystemSurfaceProps) {
@@ -649,6 +659,20 @@ export function SystemSurface(props: SystemSurfaceProps) {
             setSelectedPluginId(pluginId);
             setSection("settings");
           }}
+        />
+      </SystemPanel>
+
+      <SystemPanel id="permissions" active={section() === "permissions"}>
+        <SystemRelevancePermissionsPanel
+          active={section() === "permissions"}
+          authorityAvailable={props.relevanceAuthorizations !== undefined}
+          operations={props.relevanceAuthorizations}
+          focus={props.relevanceAuthorizationFocus}
+          moduleName={(pluginId) =>
+            inventory()?.entries.find((entry) => entry.pluginId === pluginId)
+              ?.name
+          }
+          onAuthorizationChanged={props.onRelevanceAuthorizationChanged}
         />
       </SystemPanel>
 

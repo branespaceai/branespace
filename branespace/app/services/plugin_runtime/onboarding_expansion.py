@@ -478,6 +478,22 @@ def _plugin_contribution_projection(
                 "artifact_paths",
             ),
         ),
+        _relevance_provider_facet_projection(
+            runtime.relevance_provider_runtime_facets,
+            plugin_id,
+        ),
+        _relevance_projection_planner_facet_projection(
+            runtime.relevance_host_projection_planner_runtime_facets,
+            plugin_id,
+        ),
+        _relevance_projection_worker_facet_projection(
+            runtime.relevance_projection_worker_runtime_facets,
+            plugin_id,
+        ),
+        _relevance_authority_local_readiness_facet_projection(
+            runtime.relevance_authority_local_readiness_runtime_facets,
+            plugin_id,
+        ),
         _worker_facet_projection(runtime.agent_run_sequential_worker_facets, plugin_id),
         _computer_facet_projection(runtime.computer_provider_runtime_facets, plugin_id),
     )
@@ -528,6 +544,153 @@ def _worker_facet_projection(values: Iterable[object], plugin_id: str) -> tuple[
                 _value_projection(
                     facet.handler_registration,
                     ("provider_id", "provider_plugin_id", "capability_name"),
+                ),
+            )
+        )
+    return tuple(sorted(projected))
+
+
+def _relevance_provider_facet_projection(
+    values: Iterable[object],
+    plugin_id: str,
+) -> tuple[object, ...]:
+    projected = []
+    for facet in values:
+        if facet.provider_plugin_id != plugin_id:
+            continue
+        projected.append(
+            (
+                _provider_projection(facet.provider),
+                facet.provider_plugin_version,
+                facet.activated_manifest_digest,
+                facet.runtime_artifact_revision,
+                facet.provider_artifact_digest,
+                tuple(facet.artifact_paths),
+                _value_projection(
+                    facet.contract_sidecar,
+                    (
+                        "provider_id",
+                        "provider_plugin_id",
+                        "capability_name",
+                        "activated_manifest_digest",
+                        "runtime_artifact_revision",
+                        "steward_plugin_id",
+                        "contract_id",
+                        "contract_digest",
+                    ),
+                ),
+                tuple(
+                    (
+                        support.authority_kind,
+                        support.route_kind.value,
+                        support.query_mode.value,
+                        support.connection_type_id,
+                        support.destination_id,
+                        support.data_egress_class,
+                        support.host_vector_space_digests,
+                    )
+                    for support in facet.route_supports
+                ),
+            )
+        )
+    return tuple(sorted(projected))
+
+
+def _relevance_projection_worker_facet_projection(
+    values: Iterable[object],
+    plugin_id: str,
+) -> tuple[object, ...]:
+    projected = []
+    for facet in values:
+        if facet.provider_plugin_id != plugin_id:
+            continue
+        support = facet.route_support
+        projected.append(
+            (
+                _provider_projection(facet.provider),
+                facet.worker_facet_id,
+                facet.provider_plugin_version,
+                facet.activated_manifest_digest,
+                facet.runtime_artifact_revision,
+                facet.provider_artifact_digest,
+                tuple(facet.artifact_paths),
+                (
+                    support.authority_kind,
+                    support.route_kind.value,
+                    support.query_mode.value,
+                    support.provider_class,
+                    support.connection_type_id,
+                    support.destination_id,
+                    support.data_egress_class,
+                    support.host_vector_space_digests,
+                ),
+            )
+        )
+    return tuple(sorted(projected))
+
+
+def _relevance_projection_planner_facet_projection(
+    values: Iterable[object],
+    plugin_id: str,
+) -> tuple[object, ...]:
+    projected = []
+    for facet in values:
+        if facet.provider_plugin_id != plugin_id:
+            continue
+        support = facet.route_support
+        projected.append(
+            (
+                _provider_projection(facet.provider),
+                facet.facet_id,
+                facet.provider_plugin_version,
+                facet.activated_manifest_digest,
+                facet.runtime_artifact_revision,
+                facet.provider_artifact_digest,
+                tuple(facet.artifact_paths),
+                facet.route_support_digest,
+                (
+                    support.authority_kind,
+                    support.route_kind.value,
+                    support.query_mode.value,
+                    support.provider_class,
+                    support.connection_type_id,
+                    support.destination_id,
+                    support.data_egress_class,
+                    support.host_vector_space_digests,
+                ),
+            )
+        )
+    return tuple(sorted(projected))
+
+
+def _relevance_authority_local_readiness_facet_projection(
+    values: Iterable[object],
+    plugin_id: str,
+) -> tuple[object, ...]:
+    projected = []
+    for facet in values:
+        if facet.provider_plugin_id != plugin_id:
+            continue
+        support = facet.route_support
+        projected.append(
+            (
+                _provider_projection(facet.provider),
+                facet.facet_id,
+                facet.corpus_id,
+                facet.provider_plugin_version,
+                facet.activated_manifest_digest,
+                facet.runtime_artifact_revision,
+                facet.provider_artifact_digest,
+                tuple(facet.artifact_paths),
+                (
+                    support.authority_kind,
+                    support.route_kind.value,
+                    support.query_mode.value,
+                    support.provider_class,
+                    support.connection_type_id,
+                    support.destination_id,
+                    support.data_egress_class,
+                    support.host_vector_space_digests,
                 ),
             )
         )

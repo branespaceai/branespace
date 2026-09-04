@@ -113,7 +113,11 @@ def materialize_model_embedding_provider_runtime_artifact_facets(
         if provider.provider_plugin_id == activated.plugin_id
         and provider.capability_name == MODEL_EMBED_CAPABILITY_NAME
     )
-    declarations = activated.manifest.provider_runtime_artifacts
+    declarations = tuple(
+        declaration
+        for declaration in activated.manifest.provider_runtime_artifacts
+        if declaration.capability_name == MODEL_EMBED_CAPABILITY_NAME
+    )
     if not embedding_providers and not declarations:
         return ()
     if not activated.manifest.runtime_artifacts:

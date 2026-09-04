@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 LOCAL_CLI_COMMAND_ORIGIN = "local.cli"
 LOCAL_HTTP_COMMAND_ORIGIN = "local.http"
+INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN = "internal.relevance.query"
+INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN = (
+    "internal.relevance.projection_maintenance"
+)
 
 
 class CommandValidationError(ValueError):

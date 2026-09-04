@@ -30,8 +30,14 @@ from .dtos import RuntimeConnectionResolutionError
 
 
 class _OperationScope:
+    """Revoke or reauthorize each new Core-mediated callback dispatch.
+
+    This does not cancel provider code or revoke a value/effect already released.
+    """
+
     __slots__ = (
         "_active",
+        "_authority_guard",
         "_callbacks",
         "_condition",
         "_in_flight",
@@ -39,8 +45,11 @@ class _OperationScope:
         "_owner_thread_id",
     )
 
-    def __init__(self) -> None:
+    def __init__(self, *, authority_guard: Callable[[], bool] | None = None) -> None:
+        if authority_guard is not None and not callable(authority_guard):
+            raise RuntimeConnectionResolutionError("provider operation unavailable") from None
         self._active = True
+        self._authority_guard = authority_guard
         self._callbacks: dict[int, Callable[[Any], Any]] = {}
         self._condition = Condition(Lock())
         self._in_flight = 0
@@ -70,9 +79,17 @@ class _OperationScope:
             callback = self._callbacks.get(token)
             if not self._active or get_ident() != self._owner_thread_id or callback is None:
                 raise RuntimeConnectionResolutionError(unavailable_message) from None
+            authority_guard = self._authority_guard
             self._in_flight += 1
 
         try:
+            if authority_guard is not None:
+                try:
+                    authorized = authority_guard()
+                except BaseException:
+                    authorized = False
+                if authorized is not True:
+                    raise RuntimeConnectionResolutionError(unavailable_message) from None
             return callback(payload)
         finally:
             with self._condition:
@@ -83,6 +100,7 @@ class _OperationScope:
     def invalidate(self) -> None:
         with self._condition:
             self._active = False
+            self._authority_guard = None
             self._callbacks.clear()
             if get_ident() == self._owner_thread_id and self._in_flight:
                 return
@@ -154,10 +172,11 @@ class ProviderInvocationContext:
         enforce_bound_connection_type: bool = False,
         bound_connection_type_id: str | None = None,
         activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+        operation_authority_guard: Callable[[], bool] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
-        operation_scope = _OperationScope()
+        operation_scope = _OperationScope(authority_guard=operation_authority_guard)
 
         def require_default_connection_by_type(connection_type_id: str) -> RuntimeConnection:
             if enforce_bound_connection_type and (

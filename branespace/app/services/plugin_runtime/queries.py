@@ -55,6 +55,16 @@ from .lifecycle import AppLifecycleHookHandlerReference
 from .model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
+from .relevance_authority_local_readiness_facets import (
+    RelevanceAuthorityLocalReadinessRuntimeFacet,
+)
+from .relevance_projection_planner_facets import (
+    RelevanceHostProjectionPlannerRuntimeFacet,
+)
+from .relevance_projection_worker_facets import (
+    RelevanceProjectionWorkerRuntimeFacet,
+)
+from .relevance_provider_facets import RelevanceProviderRuntimeFacet
 from .requirement_normalization import (
     AgentRunSequentialWorkerHandlerRegistration,
     AgentRunSequentialWorkerRuntimeFacet,
@@ -100,6 +110,16 @@ class PluginRuntimeLoadingResult:
     agent_run_sequential_worker_facets: tuple[AgentRunSequentialWorkerRuntimeFacet, ...] = ()
     model_embedding_runtime_artifact_facets: tuple[
         ModelEmbeddingProviderRuntimeArtifactFacet, ...
+    ] = ()
+    relevance_provider_runtime_facets: tuple[RelevanceProviderRuntimeFacet, ...] = ()
+    relevance_host_projection_planner_runtime_facets: tuple[
+        RelevanceHostProjectionPlannerRuntimeFacet, ...
+    ] = ()
+    relevance_projection_worker_runtime_facets: tuple[
+        RelevanceProjectionWorkerRuntimeFacet, ...
+    ] = ()
+    relevance_authority_local_readiness_runtime_facets: tuple[
+        RelevanceAuthorityLocalReadinessRuntimeFacet, ...
     ] = ()
 
     @classmethod
@@ -220,6 +240,10 @@ def runtime_inspection_from_loading_result(
                 provider_contract_sidecars=(),
                 _agent_run_sequential_worker_facets=(),
                 _domain_record_external_authorities=(),
+                _relevance_provider_runtime_facets=(),
+                _relevance_host_projection_planner_runtime_facets=(),
+                _relevance_projection_worker_runtime_facets=(),
+                _relevance_authority_local_readiness_runtime_facets=(),
             )
             for plugin_result in result.plugin_results
         ),

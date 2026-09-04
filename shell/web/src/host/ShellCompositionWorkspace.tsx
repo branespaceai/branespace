@@ -76,6 +76,7 @@ export interface WorkspaceCommandRequest {
 }
 
 export interface WorkspaceUtilityState {
+  readonly activeSessionId?: string;
   readonly archiveDialogOpen: boolean;
   readonly archivedSessionCount: number;
   readonly busy: boolean;
@@ -90,9 +91,11 @@ interface ShellCompositionWorkspaceProps {
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
   compactControls?: boolean;
   coreConfigurationRevision?: number;
+  relevanceAuthorizationRevision?: number;
   preferredInferencePresetId?: string;
   onActivate?: () => void;
   onArchiveDialogClose?: () => void;
+  onOpenRelevancePermissions?: () => void;
   onUtilityStateChange?: (state: WorkspaceUtilityState) => void;
   openViewRequest?: number;
   showViewMenu?: boolean;
@@ -136,6 +139,7 @@ export function ShellCompositionWorkspace(
   const coreConfigurationListeners = new Set<
     (preferredPresetId?: string) => void
   >();
+  const relevanceAuthorizationListeners = new Set<() => void>();
   const agentSessionSummaries = new AgentSessionSummaryBroker();
   const semanticNavigationTargets = new SemanticNavigationTargetBroker();
   const spatialCandidateCorpus = new SpatialCandidateCorpusMonitor();
@@ -182,6 +186,15 @@ export function ShellCompositionWorkspace(
           domainRecords: () => props.domainRecords,
           semanticRecords: () => props.spatialSemanticRecords,
           catalogRevision: () => props.coreConfigurationRevision ?? 0,
+          onOpenRelevancePermissions: props.onOpenRelevancePermissions,
+          subscribeRelevanceAuthorizationInvalidation: (listener) => {
+            relevanceAuthorizationListeners.add(listener);
+            return {
+              dispose: () => {
+                relevanceAuthorizationListeners.delete(listener);
+              },
+            };
+          },
         });
       },
     },
@@ -264,6 +277,8 @@ export function ShellCompositionWorkspace(
   let previousOpenViewRequest = props.openViewRequest ?? 0;
   let previousUtilityRequest = props.utilityRequest?.id ?? 0;
   let previousCoreConfigurationRevision = props.coreConfigurationRevision ?? 0;
+  let previousRelevanceAuthorizationRevision =
+    props.relevanceAuthorizationRevision ?? 0;
   let workspaceRoot: HTMLElement | undefined;
   let semanticNavigationController: AbortController | undefined;
   let semanticNavigationSequence = 0;
@@ -2003,6 +2018,14 @@ export function ShellCompositionWorkspace(
   });
 
   createEffect(() => {
+    const revision = props.relevanceAuthorizationRevision ?? 0;
+    if (revision !== previousRelevanceAuthorizationRevision) {
+      for (const listener of [...relevanceAuthorizationListeners]) listener();
+    }
+    previousRelevanceAuthorizationRevision = revision;
+  });
+
+  createEffect(() => {
     const operations = props.pluginViews;
     if (operations === previousPluginViews) return;
     stopPluginViewCatalogRefresh();
@@ -2064,7 +2087,14 @@ export function ShellCompositionWorkspace(
   });
 
   createEffect(() => {
+    const snapshots = viewSnapshots();
+    const activeViewId = views.activeViewId;
+    const activeSessionId =
+      activePluginViewId() !== undefined || activeViewId === undefined
+        ? undefined
+        : sessionIdForView(snapshots.get(activeViewId));
     props.onUtilityStateChange?.({
+      ...(activeSessionId === undefined ? {} : { activeSessionId }),
       archiveDialogOpen: archiveDialogOpen(),
       archivedSessionCount: archivedSessionSummaries().length,
       busy: busy() || sessionChanging(),
@@ -2117,6 +2147,7 @@ export function ShellCompositionWorkspace(
   onCleanup(() => {
     destroyed = true;
     coreConfigurationListeners.clear();
+    relevanceAuthorizationListeners.clear();
     closeAllPluginViews();
     pluginRecordPresentationHost?.dispose();
     pluginRecordPresentationHost = undefined;

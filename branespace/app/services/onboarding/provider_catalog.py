@@ -17,6 +17,7 @@ LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
 LOCAL_COMPUTER_PROVIDER_ID = f"{LOCAL_COMPUTER_PLUGIN_ID}.current_user"
 SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
 DOMAIN_RECORDS_STEWARD_PLUGIN_ID = "ai.branespace.core.domain_records"
+RELEVANCE_STEWARD_PLUGIN_ID = "ai.branespace.core.relevance"
 LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
 SOURCE_READINESS = "source"
 RUNTIME_READINESS = "runtime"
@@ -80,6 +81,11 @@ ONBOARDING_FOUNDATIONS = (
     OnboardingFoundationDefinition(
         plugin_id=DOMAIN_RECORDS_STEWARD_PLUGIN_ID,
         label="Core domain-record contracts",
+        readiness_requirement=SOURCE_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=RELEVANCE_STEWARD_PLUGIN_ID,
+        label="Core relevance contracts",
         readiness_requirement=SOURCE_READINESS,
     ),
     OnboardingFoundationDefinition(

@@ -352,6 +352,59 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             ("connection_unavailable", "credential_required"),
         )
 
+    def test_plugin_local_mode_is_not_ready_and_does_not_inspect_external_route(self) -> None:
+        route_inspector = MagicMock()
+        ceremony = self._ceremony(route_inspector=route_inspector)
+        anchor = _plugin_local_authority_anchor()
+
+        with (
+            patch.object(ceremony, "_settings", return_value=None),
+            patch(
+                "branespace.app.services.domain_records.authority_ceremony."
+                "resolve_domain_record_authority",
+                return_value=SimpleNamespace(
+                    mode=anchor.authority.modes[0],
+                    settings_revision=None,
+                ),
+            ),
+        ):
+            inspected = ceremony._inspect_records((anchor,))
+
+        self.assertEqual(inspected.selected_mode_id, "plugin.local")
+        self.assertEqual(len(inspected.modes), 1)
+        self.assertEqual(inspected.modes[0].kind, "plugin_local_provider")
+        self.assertTrue(inspected.modes[0].selected)
+        self.assertFalse(inspected.modes[0].ready)
+        self.assertEqual(inspected.modes[0].blocker_codes, ("runtime_unavailable",))
+        route_inspector.assert_not_called()
+
+    def test_plugin_local_selection_fails_before_commit_or_external_route_inspection(self) -> None:
+        route_inspector = MagicMock()
+        ceremony = self._ceremony(route_inspector=route_inspector)
+        anchor = _plugin_local_authority_anchor()
+
+        with (
+            patch.object(ceremony, "_require_records", return_value=(anchor,)),
+            patch.object(ceremony, "_settings", return_value=None),
+            patch(
+                "branespace.app.services.domain_records.authority_ceremony."
+                "resolve_domain_record_authority",
+                return_value=SimpleNamespace(mode=anchor.authority.modes[0]),
+            ),
+            patch.object(ceremony, "_commit_local_selection") as commit,
+            self.assertRaisesRegex(
+                DomainRecordAuthorityCeremonyUnavailable,
+                "selected local domain-record authority is unavailable",
+            ),
+        ):
+            ceremony.select_local(
+                plugin_id=_PLUGIN_ID,
+                expected_settings_revision=None,
+            )
+
+        commit.assert_not_called()
+        route_inspector.assert_not_called()
+
     def _ceremony(self, *, route_inspector=None) -> DomainRecordAuthorityCeremony:
         if route_inspector is None:
             route_inspector = _RouteInspector()
@@ -488,6 +541,28 @@ def _authority_anchor():
         plugin_version=_VERSION,
         manifest_digest=_MANIFEST_DIGEST,
         authority_digest="sha256:" + "6" * 64,
+        authority=authority,
+        declaration=SimpleNamespace(record_type_id="example.record.v1"),
+    )
+
+
+def _plugin_local_authority_anchor():
+    authority = DomainRecordAuthorityDeclaration(
+        selector_setting="/storage_mode",
+        default_mode="plugin.local",
+        modes=(
+            DomainRecordAuthorityModeDeclaration(
+                id="plugin.local",
+                kind=DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+                provider_id="example.records.plugin_local",
+            ),
+        ),
+    )
+    return SimpleNamespace(
+        declaring_plugin_id=_PLUGIN_ID,
+        plugin_version=_VERSION,
+        manifest_digest=_MANIFEST_DIGEST,
+        authority_digest="sha256:" + "7" * 64,
         authority=authority,
         declaration=SimpleNamespace(record_type_id="example.record.v1"),
     )

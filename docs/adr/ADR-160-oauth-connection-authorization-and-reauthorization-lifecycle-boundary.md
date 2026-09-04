@@ -1,0 +1,1522 @@
+# ADR-160: OAuth Connection Authorization And Reauthorization Lifecycle Boundary
+
+Date: 2026-09-04
+
+## Status
+
+Proposed
+
+Builds on ADR-003, ADR-004, ADR-010, ADR-016, ADR-023, ADR-028, ADR-034, ADR-040,
+ADR-042, ADR-064, ADR-074, ADR-079, ADR-117, ADR-118, ADR-137, ADR-139, and
+ADR-159.
+
+The intended acceptance-time amendments are listed in Consequences. They are
+not active precedence metadata while this ADR is Proposed. One atomic
+acceptance change must create and declare the single exact ADR-160 normative companion,
+move the mechanical material into it, reduce this ADR to the durable choice and
+tradeoffs, add the closed `Amends:` line and every reciprocal older-ADR note,
+and update the Current Decision Spine and executable architecture invariants.
+
+## Context
+
+Remote MCP servers and integration providers commonly require OAuth. Tokens
+expire or rotate, scopes and accounts change, and browser authorization races
+with connection edits, restart, or refresh. Branespace-owned recovery paths
+must not directly place tokens in settings, prompts, events, logs, Branespace
+URLs, or plugin memory; the unavoidable trust placed in a credential-receiving
+resource not to reflect a token is made explicit below rather than hidden.
+
+ADR-074 deliberately limits current connections to static secret references
+and states that OAuth requires a separate decision. Its connection lifecycle
+`active | disabled | deleted` describes whether a configured connection may be
+used; it cannot honestly mean that a time-varying external authorization is
+ready. Existing Shell command handoffs, permission approvals, and Agent
+challenges also have different principals and must not be reused as OAuth
+state.
+
+Treating a 401 as permission to retry can duplicate an external effect.
+Refreshing access and refresh tokens separately can expose a torn credential
+set. Letting a plugin own state, PKCE, browser callbacks, or vault references
+would bypass the host trust boundary. Conversely, making every caller perform
+its own refresh creates token-rotation races and retry storms.
+
+The admission gate is met: remote MCP and typed integration providers are
+concrete consumers, and the choice establishes durable authorization,
+redirect, binding, rotation, concurrency, callback, and uncertain-effect
+semantics independent of one provider, token endpoint, tool, or surface.
+
+This proposal deliberately exceeds the register's ordinary 400-line review
+budget because browser authority, external capability effects, rotating-secret
+custody, concurrency, and uncertain settlement must be reviewed together. The
+review copy keeps their exact joins visible. Before acceptance, mechanical
+scope schemas, transition tables, limits, and conformance vectors must move to
+at most one ADR-160 normative companion, the ADR must be reduced to the durable
+choice and tradeoffs, and the architecture reviewer must record that deliberate
+complexity check. No companion is live while this ADR remains Proposed.
+
+## Decision
+
+### Authorization Is Separate From Connection And Tool Authority
+
+Branespace admits one host-owned OAuth authorization lifecycle for an exact
+connection. The existing connection record and its `active | disabled |
+deleted` state remain unchanged; a separate event-derived projection answers
+whether its external authorization is usable.
+
+OAuth proves that the user authorized a client to present a token to an exact
+external resource. It does not grant a Branespace capability, approve a tool
+effect, select a profile, permit result egress to a model, or make a provider
+current. Every invocation still revalidates connection lifecycle, OAuth
+authorization, provider binding, capability contract, policy, grant, and
+operation authority independently.
+
+Profiles and operations bind an exact connection id and binding digest. A
+global default or type cannot select among accounts or workspaces.
+
+The kernel owns only protocol-neutral external-authorization identities,
+states, transition validation, operation/lease reservations, custody-inventory
+metadata, and ports. The activated first-party connections plugin owns OAuth
+profiles, public contract packages, standard wire semantics, and the fixed
+effect handlers. Transport-neutral app services compose plugin runtime,
+transactions, vault and network adapters, presenter proofs, and kernel services;
+they do not define lifecycle transitions. Browser, endpoint, PKCE, token, and
+OAuth error vocabulary never enters kernel contracts.
+
+### Durable Authorization And Operation State
+
+One `ConnectionAuthorization` is keyed by exact connection and authorization
+identity. Its safe binding coordinate contains:
+
+```text
+connection id and connection-binding digest
+authorization profile and version
+canonical protected-resource URI
+fixed audience mechanism and single-resource-indicator digest
+validated issuer
+protected-resource metadata digest and complete authorization-server-candidate-set digest
+authorization-server selection-proof digest and authorization-server metadata digest
+client-registration-selection coordinate and digest
+selected client-registration coordinate and digest
+optional typed protected-resource-compatibility facet digest
+exact adapter-selection and currentness-seal digest
+OAuth network-binding digest
+protected-resource endpoint-binding digest
+normalized granted-scope set
+optional validated principal/account digest
+authorization generation and binding digest
+```
+
+The bearer-response-guard policy and recipient-confidentiality-acceptance
+revision are deliberately not inputs to that authorization binding. They are
+independent, operation/disclosure-side currentness parents committed by the
+applicable profile scopes, protected-resource contexts, response-admission
+state, and release seals. Invalidating recipient acceptance therefore blocks
+or restales those descendants without itself fabricating an OAuth
+authorization-generation change; routine credential refresh cannot make an
+invalid acceptance current. V1 deliberately exposes no standalone same-
+generation OAuth recipient-reapproval ceremony: OAuth repair reuses the full
+two-stage explicit reauthorization path, which legitimately commits a fresh
+credential and authorization generation before fresh recipient acceptance and
+dependent rebind/regrant. Static-Bearer remote MCP instead uses ADR-159's
+explicit fresh catalog/profile recipient-acceptance path over its revalidated
+connection and credential binding.
+
+It contains no token, authorization code, PKCE verifier, raw state, nonce,
+cookie, header, response body, endpoint diagnostics, provider error text, or
+public secret reference.
+
+The authorization is an event-backed brane of type
+`connection.authorization.oauth.record.v1`, related to its connection by
+`connection.authorization.oauth.connection.v1`. Canonical source
+`kernel.connection_authorizations.oauth` owns closed metadata-only event
+families for operation reservation/stage, lifecycle transition, binding
+publication, credential-pointer digest publication, quarantine, and proven
+disconnect. Authorization, refresh, reconciliation, and disconnect attempts
+are operation branes related to that authorization. Mutable authorization,
+operation, lease, current-pointer, quarantine, and readiness tables are
+rebuildable projections; vault bundles remain private custody, not event
+payloads. The acceptance-time companion must fix exact event names, schemas,
+CAS preconditions, replay rules, and relation cardinalities before migration.
+
+The authorization projection has these closed states:
+
+```text
+absent | authorizing | ready | refreshing | action_required |
+disconnected | revoked | outcome_unknown
+```
+
+Authorization, reauthorization, refresh, reconciliation, and disconnect
+attempts have their own durable operation identity, owner, expected connection
+and authorization revisions, shared credential-mutation lease generation,
+stage, expiry, idempotency commitment, and sanitized terminal outcome. At most
+one live credential-mutation owner of any kind exists for an exact
+authorization. Browser or Shell refresh can therefore rediscover a pending
+ceremony, and Core restart can determine that an interrupted external mutation
+is unresolved rather than silently beginning an overlapping one.
+
+`action_required` means automatic recovery is not allowed
+and a new explicit user ceremony is necessary. `disconnected` means an
+explicit local command proved that Branespace credential custody was removed;
+it makes no claim about remote state. `revoked` is reserved for an exact
+provider result that proves the remote authorization grant was revoked. A
+local disconnect, a generic `invalid_grant`, token expiry, or missing
+credential cannot manufacture that claim. `outcome_unknown` means a
+credential-changing external effect may have occurred without provable local
+settlement. State combinations and transitions are closed and CAS-validated;
+plugins cannot publish them as claims.
+
+The admitted transitions are equally explicit: an authorized user ceremony
+may move `absent`, `ready`, `disconnected`, `action_required`, `revoked`, or
+`outcome_unknown` to `authorizing`, while the operation durably retains its
+exact predecessor state and every unresolved quarantine. Cancellation, expiry,
+or proven pre-dispatch failure returns `authorizing` to that exact predecessor;
+it may settle as `action_required` instead only when the predecessor was not
+`outcome_unknown` and the new known failure independently requires another
+ceremony. A `ready` predecessor is admitted only as an explicit reauthorization
+replacement under the credential-mutation lease; new protected-resource use is
+fenced while it is `authorizing`, and a no-effect return to `ready` still
+requires its old binding and credential revision to revalidate before later
+use. A replacement attempt begun from `outcome_unknown` therefore returns
+to `outcome_unknown` unless the replacement exchange actually commits a new
+admitted generation and retains every unresolved predecessor in custody;
+cancellation or failure cannot erase the earlier uncertainty or retire its
+candidate. An eligible proven exchange that completes those conditions moves
+`authorizing` to `ready`; only the
+host refresh coordinator moves `ready` to `refreshing`; and a proven refresh
+returns to `ready`. A complete but ineligible scope-change response moves
+`refreshing`, or `authorizing` whose predecessor was not `outcome_unknown`, to
+`action_required` with its candidate quarantined. The same response for a
+replacement begun from `outcome_unknown` preserves `outcome_unknown` and both
+the predecessor and new candidate quarantines. Missing, ambiguous, or
+unquarantinable scope settlement moves it to `outcome_unknown`. Proven pre-dispatch refresh failure returns to the prior
+`ready` binding only when that credential remains usable, otherwise it becomes
+`action_required`. A proven local credential removal moves a fenced state to
+`disconnected`, while only provider-proven revocation moves it to `revoked`.
+Any possibly dispatched credential mutation without settlement moves to
+`outcome_unknown`; only the closed reconciliation protocol, an explicit
+reauthorization that commits an admitted replacement generation under a new
+lease generation, or a proven explicit disconnect may leave that state.
+
+Routine refresh produces a new private credential revision but preserves the
+authorization binding digest only while the connection binding, authorization
+profile, resource, issuer, client-registration selection and selected record,
+adapter selection/currentness seal, protected-resource metadata, complete
+authorization-server candidate set, authorization-server metadata, issuer-
+selection proof, network binding, resource-endpoint binding, principal, and
+granted scopes all remain exactly equal. It therefore does not
+stale every saved profile. An explicit reauthorization, any accepted granted-
+scope-set change including a reduction, principal change, connection, profile,
+resource or issuer change, registration-selection or selected-record change,
+adapter, protected-resource metadata, authorization-server candidate-set or
+metadata, issuer-selection, network-binding, or resource-endpoint-binding
+change, or an
+unprovable replacement creates a new authorization generation and binding
+digest. Refresh may publish only an exactly unchanged granted-scope set; it
+never creates such a generation from a server-returned scope change. Existing
+prepared work and grants do not silently follow any new generation.
+
+Transient usability is a recomputed, non-canonical readiness overlay, not a
+lifecycle state. Its closed states are `ready`, `authorization_required`,
+`refreshing`, `user_action_required`, `disconnected`, `revoked`,
+`temporarily_unavailable`, `drifted`, and `outcome_unknown`. It joins the last
+event-derived lifecycle with the current connection, authorization profile,
+adapter seal, client-registration selection and selected record, endpoint
+projection and resource-endpoint binding, protected-resource metadata, complete
+authorization-server candidate set, authorization-server metadata and issuer-
+selection proof, credential presence and generation, network binding, catalog,
+current bearer-response-guard policy and recipient-confidentiality-acceptance
+revisions for every bearer-response release path, required scopes, and grants.
+Exact closed reasons
+include adapter unavailable, adapter-currentness mismatch, registration or
+selection missing, issuer evidence missing, conflicting or stale, endpoint or
+audience mismatch, network binding stale,
+credential missing, recipient acceptance missing, stale or reflection-fenced,
+and scope or catalog mismatch. The overlay mutates no lifecycle, grants no
+authority, substitutes nothing, and is never durable truth.
+
+### Exact Authorization Contract And Registration Ownership
+
+The exact public identities are:
+
+```text
+contract steward               ai.branespace.core.connections
+activated first-party plugin  ai.branespace.core.connections
+authorization profile          connection.authorization.oauth.authorization_code_pkce.v1
+network binding                connection.authorization.oauth.network_binding.v1
+typed resource network policy oauth_protected_resource_strict.v1
+bearer response guard          connection.bearer_response_guard.v1
+client-registration record    connection.authorization.oauth.client_registration.v1
+registration declaration      connection.authorization.oauth.client_registration_declaration.v1
+registration/source relation  connection.authorization.oauth.client_registration.source.v1
+registration selection        connection.authorization.oauth.client_registration_selection.v1
+issuer candidate set          connection.authorization.oauth.authorization_server_candidates.v1
+issuer selection proof        connection.authorization.oauth.issuer_selection.v1
+endpoint projection           connection.authorization.oauth.endpoint_projection.v1
+resource/endpoint binding     connection.authorization.oauth.resource_endpoint_binding.v1
+typed resource compatibility connection.authorization.oauth.protected_resource_compatibility.v1
+candidate validation fact     connection.authorization.oauth.credential_candidate.validation.v1
+public-metadata adapter facet connection.authorization.oauth.public_metadata_adapter.v1
+adapter runtime contribution  connection.authorization.oauth.public_metadata_runtime.v1
+adapter membrane              connection.authorization.oauth.public_metadata_membrane.v1
+adapter request               connection.authorization.oauth.public_metadata.request.v1
+adapter result                connection.authorization.oauth.public_metadata.result.v1
+protected-resource context    connection.authorization.oauth.protected_resource_context.v1
+private effect context         connection.authorization.oauth.effect_context.v1
+private effect transport       connection.authorization.oauth.effect_transport.v1
+private effect result sink     connection.authorization.oauth.effect_result_sink.v1
+direct initiator               connection.authorization.oauth.initiator.v1
+metadata discovery approval    connection.authorization.oauth.metadata_discovery_approval.v1
+ceremony approval              connection.authorization.oauth.ceremony_approval.v1
+Web presenter decision proof   connection.authorization.oauth.web_shell_presenter_proof.v1
+dedicated effect invocation    connection.authorization.oauth.effect_invocation.v1
+dedicated effect trace         connection.authorization.oauth.effect_trace.v1
+runtime facade                branespace.plugin_api.runtime.connection_authorization_v1
+```
+
+The sole v1 authorization profile fixes
+`audience_mechanism=rfc8707_single_resource` and
+`issuer_response_validation=rfc9207_required`; neither is an adapter option.
+Core requires exactly one RFC 8707 `resource` parameter whose value is the
+canonical protected resource in the
+authorization request, authorization-code token request, and every refresh
+request, and requires RFC 9207 issuer identification on every authorization
+success or error response. A provider that cannot satisfy either mechanism is
+incompatible and non-ready in v1 rather than receiving an adapter exception.
+
+The steward also publishes four separate ADR-117 capability packages:
+
+| Capability | Risk | Effect | Authority scope | Grant class |
+| --- | --- | --- | --- | --- |
+| `connection.authorization.oauth.metadata.read` | `high` | `read_only` | `connection.authorization.oauth.metadata.scope.v1` | one-shot discovery |
+| `connection.authorization.oauth.browser.launch` | `high` | `external_navigation` | `connection.authorization.oauth.browser_launch.scope.v1` | one-shot user gesture |
+| `connection.authorization.oauth.code.exchange` | `critical` | `credential_mutation` | `connection.authorization.oauth.code_exchange.scope.v1` | one-shot ceremony |
+| `connection.authorization.oauth.token.refresh` | `critical` | `credential_mutation` | `connection.authorization.oauth.refresh_maintenance.scope.v1` plus `connection.authorization.oauth.refresh.operation_seal.v1` | persistent same-scope maintenance plus one-use attempt |
+
+Each capability has a same-named `.v1` contract and exact `.semantics.v1`,
+`.request.v1`, and `.response.v1` package members, a distinct provider and
+ADR-118 sidecar, and no generic OAuth dispatcher. The exact provider ids are
+`ai.branespace.core.connections.oauth_metadata`, `.oauth_browser_launch`,
+`.oauth_code_exchange`, and `.oauth_token_refresh`. They are runtime
+contributions of the activated first-party
+`ai.branespace.core.connections` plugin, which publishes the packages and
+handlers itself; application composition never registers a provider on behalf
+of an inert steward. This fixed plugin is part of the host TCB and is not
+replaceable by an integration or user-installed adapter. Integration plugins
+do not perform these authorization effects. Metadata, launch, and code-exchange
+authority is derived from one explicit Connect or reauthorize command and
+expires with that exact attempt. Refresh requires a separate durable,
+revocable maintenance grant committed by the same ceremony for the exact
+unchanged authorization generation and scope set. Disconnect, revocation,
+generation change, or any scope-set change revokes it. A tool, MCP, connection,
+adapter, browser callback, or OAuth readiness state supplies none of these
+grants.
+
+The four packages are excluded from ADR-034's generic invocation envelope and
+trace. They use only the dedicated
+`connection.authorization.oauth.effect_invocation.v1` path. That closed
+envelope distinguishes either (a) one
+`connection.authorization.oauth.initiator.v1` value fixed to
+`local.node.operator` plus its trusted `local.cli | local.http` origin for the
+three explicit one-shot effects, or (b) caller plugin
+`ai.branespace.core.connections` with no invented command origin for automatic
+refresh. An initiator is not serialized as a plugin caller and never enters
+the generic permission table. The envelope additionally binds the exact
+operation and lease generation, capability, selected provider/plugin/artifact,
+package and risk, authority-scope digest, operation-seal digest, and deadline;
+it contains no OAuth payload, endpoint response, code, verifier, credential,
+or secret reference.
+
+The one-shot branch requires ADR-023 command admission and ADR-040 presenter
+authority but has two non-interchangeable host-owned approval records. Each has
+the closed states `prepared | approved | consumed | denied | expired |
+invalidated`; a presenter decision can only CAS `prepared` to `approved` or
+`denied`, and the effect coordinator alone can later atomically consume an
+approved record. The record is content-free and persists only its exact parent
+commitments, presenter/proof digest, state, revision, deadline, and nonce.
+
+For a Web Shell decision, the presenter submits one exact
+`connection.authorization.oauth.web_shell_presenter_proof.v1` under its host-
+issued memory-only presenter-session key. Its authenticated closed payload
+binds target phase `metadata_discovery | browser_ceremony`, approval-record and
+challenge ids, exact `approve | deny` decision, trusted-rendering and option-
+snapshot commitments, actor, presenter fingerprint, local authority scope,
+exact Origin, issued-at, expiry, one-use nonce, and domain-separated MAC. Core
+consumes the nonce and CASes only the matching prepared record. The verified
+controlling-terminal CLI branch records `local.cli` with a null Web-proof
+digest. HTTP bearer, command idempotency, a raw Boolean, callback, plugin UI,
+browser success, or a proof for another phase is never consent. Dropped HTTP,
+tab, or CLI transport alone neither invalidates nor decides a record; only
+independently proven presenter-session expiry/invalidation, denial, parent
+drift, or deadline does.
+
+Before any metadata provider is loaded, the explicit Connect or reauthorize
+command creates one prepared
+`connection.authorization.oauth.metadata_discovery_approval.v1`. It binds the
+exact connection and resource, profile, selected registration and its single
+issuer constraint, deterministic protected-resource and authorization-server
+well-known candidate rules, selected metadata adapter, public-network policy,
+bounded read count, presenter session, trusted rendering, option snapshot,
+nonce, and deadline. Core atomically consumes its approved revision when it
+starts only the finite discovery coordinator; that coordinator derives one
+fresh metadata scope and operation seal per exact bounded GET. It cannot launch
+a browser, exchange a code, mint a credential, or grant refresh.
+
+After discovery and deterministic issuer selection complete, Core creates one
+prepared `connection.authorization.oauth.ceremony_approval.v1` over the
+complete candidate and selected-issuer evidence, requested scopes, browser
+destination, code-exchange effect, proposed maintenance grant, and the exact
+resource-recipient confidentiality assumption plus bearer-response-guard
+limitation. Core atomically consumes its approved revision with browser-launch
+reservation and the bounded ceremony scopes. Only that consumed record may
+derive browser-launch and code-exchange scopes and, after proven exchange, the
+same-scope refresh-maintenance grant. It cannot authorize another discovery
+generation. CAS loss or uncertain readback dispatches nothing; neither record
+is a generic, reusable, or delegated capability. The refresh branch has the sole persistent
+caller and grant holder `ai.branespace.core.connections`; its activated
+manifest must declare that it requires
+`connection.authorization.oauth.token.refresh`. Its durable scoped grant key
+is exactly:
+
+```text
+caller_plugin_id: ai.branespace.core.connections
+capability_name: connection.authorization.oauth.token.refresh
+risk_class: critical
+authority_scope_schema_id: connection.authorization.oauth.refresh_maintenance.scope.v1
+authority_scope_digest
+```
+
+ADR-010's generic three-field grant remains unchanged; an unscoped generic
+grant cannot satisfy this capability-specific key. No Agent, tool, adapter,
+surface, or connection plugin may act as the refresh caller. Every effect
+additionally consumes its own host-private seal:
+`connection.authorization.oauth.metadata.operation_seal.v1`,
+`connection.authorization.oauth.browser_launch.operation_seal.v1`,
+`connection.authorization.oauth.code_exchange.operation_seal.v1`, or
+`connection.authorization.oauth.refresh.operation_seal.v1`. The seal commits provider/plugin/artifact,
+package, the exact initiator or caller branch, authority, operation, lease
+generation, deadline, and nonce.
+
+Every final dedicated attempt appends or atomically joins its authorization
+operation to one metadata-only
+`kernel.connection_authorization.oauth.effect.traced` fact validated as
+`connection.authorization.oauth.effect_trace.v1`. It repeats only the closed
+initiator-or-caller branch, operation, capability, provider/package/risk,
+scope/seal digests, dispatch classification, sanitized terminal state, and
+the two fixed Boolean fields `payload_persisted=false` and
+`response_data_persisted=false`. Trace failure never
+reinvokes an effect. Acceptance must amend ADR-034 to reserve all four package
+names for this path and reject them before generic envelope or trace creation;
+it does not add a generic host initiator.
+
+Only those fixed first-party providers receive the private
+`connection.authorization.oauth.effect_context.v1`. It releases exactly the
+public network binding plus, by effect kind, the minimum state, code, verifier,
+client authentication, or refresh credential required for that one request and
+one `connection.authorization.oauth.effect_transport.v1` membrane and one-use
+`connection.authorization.oauth.effect_result_sink.v1`. The fixed
+first-party handler owns standard OAuth parameter construction, encoding, and
+bounded response parsing. The host transport owns the actual DNS/TLS/HTTP or
+browser effect and exposes only four effect-specific operations: fixed public-
+metadata GET, exact authorization-URL launch, authorization-code token POST, or
+refresh-token POST. Each method fixes its sealed endpoint, HTTP method,
+redirect/TLS policy, allowed headers, form-field vocabulary, request digest,
+response-size limit, deadline, and dispatch marker. It has no caller-selected
+URL, method, header, proxy, redirect, retry, or general network operation.
+
+Every ADR-117 effect-package request and response remains closed, serializable,
+metadata-only JSON. A request carries only its exact operation, effect kind,
+scope/seal commitments, deadline, and nonce. Before returning, the fixed
+provider must submit its one operation-affine private result through the result
+sink. That nonserializable value may contain only the bounded parsed metadata,
+launch, code-exchange, or refresh material admitted for that effect. The sink
+validates it immediately into host-private operation custody and returns one
+opaque result-commitment digest. The public provider response contains only
+the operation id, closed sanitized outcome, that digest, and fixed
+`private_payload_serialized=false`; it contains no endpoint body, URL, code,
+verifier, token, credential, client authentication, secret reference, or
+private wrapper. Missing, duplicate, stale, or mismatched sink/response pairs
+fail closed, and dispatch evidence independently decides no-effect versus
+uncertainty.
+
+The fixed handler necessarily receives operation-affine code/verifier or token
+material and the bounded token response; this is an explicit first-party TCB
+disclosure. The context, transport, and sink have no selector, general vault,
+alternate URL, tool, model, event writer, or reusable credential access and are
+revoked when the effect settles or becomes uncertain. The sink grants no read,
+publication, or settlement authority. The coordinator independently validates
+its private custody and performs vault-bundle settlement; a provider's public
+success discriminator cannot publish a credential. This path is distinct from
+the secretless public-metadata adapter and every integration provider and does
+not widen ADR-117's static package schema.
+
+The four canonical scopes are closed. The metadata scope seals the connection
+and binding, configured canonical resource, deterministic well-known discovery
+candidates, profile and adapter-currentness seal, registration selection,
+selected record and its exact issuer, fixed audience and issuer-response
+mechanisms, network-policy, resource-indicator, and resource-endpoint-binding
+digests, metadata-discovery-approval digest, deadline, and nonce. Its closed `metadata_role` is
+`protected_resource | authorization_server`: the first branch seals one exact
+configured-resource-derived candidate and no observation descendant; the
+second additionally seals the admitted protected-resource metadata and complete
+authorization-server-candidate-set digests plus the exact selected issuer and
+issuer-selection parent inputs. Impossible mixtures reject.
+The browser-launch scope seals the exact pending attempt,
+authorization endpoint and canonical parameter commitment, callback, state
+digest, profile, registration selection and selected record, resource-endpoint
+and resource-indicator bindings, expected issuer, protected-resource metadata,
+complete candidate-set, authorization-server metadata and issuer-selection-
+proof digests, ceremony-approval digest, and RFC 9207 requirement,
+adapter, expiry, and initiating trusted presenter; it contains no raw
+state or authorization URL. The code-exchange scope seals the connection,
+attempt and state digest, resource, issuer, exact redirect, authorization and
+token endpoints, requested scope set, profile, adapter, registration selection
+and selected record, resource-indicator and resource-endpoint bindings,
+protected-resource metadata, complete candidate-set, authorization-server
+metadata and issuer-selection-proof digests, network policy, ceremony-approval
+digest, deadline, and nonce; it contains no code, verifier, token, or secret
+reference. The durable
+refresh-maintenance scope seals the authorization id and generation, connection
+binding, resource, issuer, exact token endpoint, unchanged granted-scope set,
+profile, adapter, registration selection and selected record, resource-indicator
+and resource-endpoint bindings, protected-resource metadata, complete candidate-
+set, authorization-server metadata and issuer-selection-proof digests, and
+network policy, plus the ceremony-approval digest from which maintenance
+authority was derived. A fresh host-private refresh operation seal
+adds the current credential revision, operation and lease generation, deadline,
+and nonce. It is consumed once at dispatch and contains no credential value or
+reference. Exact mismatch is denial with no fallback or substitution.
+
+A token response's scope field is evidence, never authority. For code exchange,
+Core defines the effective returned set as the canonical response scope set, or
+the presenter-approved requested set when the standard response omits scope;
+that effective set must be a subset of the exact presenter-approved requested
+set. A valid subset becomes the exact granted set, and any later maintenance
+grant is derived only for that set. For refresh, the effective returned set is
+the canonical response set, or the prior exact granted set when the standard
+response omits scope; it must be a subset of the prior set, and only exact
+equality is eligible for same-generation publication. V1 does not silently
+publish a refresh-time reduction or mint a new generation or maintenance grant
+for it.
+
+A known, complete code-exchange response whose effective scope set is not a
+subset of the approved request (that is, it contains any unapproved scope), or
+a refresh response whose set is not exactly equal to the prior granted set, is
+never ready, published as current, or released to a consumer. Core writes the
+complete candidate only to the private
+quarantined custody inventory and settles the authorization `action_required`
+with a closed scope-change reason; it mints no binding or maintenance authority.
+If the returned scope evidence is absent where required, malformed, ambiguous,
+or cannot be durably quarantined after dispatch, the authorization is
+`outcome_unknown` instead. Neither branch retries the exchange or guesses from
+the requested scopes.
+
+Every effect reserves its durable operation, writes a metadata-only pre-effect
+intent and dispatch fence, revalidates provider/package/scope/grant/currentness,
+and consumes a fresh host-private operation seal immediately before the effect.
+Metadata read and browser launch never inherit token-mutation authority. Code
+exchange and refresh never inherit metadata, browser, MCP, tool, or connection
+authority. Proven pre-dispatch failure is `no_effect`; known standardized
+settlement records only sanitized facts. Once a token request may have left the
+host, missing settlement takes the credential-mutation `outcome_unknown` path
+and is never retried. Provider activation and adapter selection grant nothing.
+
+An activated public-metadata adapter registers one exact inert descriptor. A
+trusted connection setup command explicitly selects one compatible descriptor
+from a Core-issued option snapshot and seals it into the connection
+authorization binding; activation order, plugin preference, or sole
+availability selects none. Zero, multiple, missing, or stale choices are a
+closed non-ready reason, never a fallback. Its
+currentness seal binds connection-type id and digest; adapter plugin id;
+activated-manifest digest; runtime-artifact revision; facet, membrane, request,
+and result digests; authorization-profile digest; host-membrane revision; and
+the selected registration and registration-selection digests. Core revalidates
+it before metadata admission,
+authorization-URL publication, callback admission, exchange dispatch, refresh dispatch, and
+credential commit. Pre-dispatch drift is no effect and recomputed
+`temporarily_unavailable` or `drifted` readiness. When drift is discovered
+after an exchange may have left the host, the coordinator quarantines the
+response and candidate bundle and the authorization becomes `outcome_unknown`;
+it never selects a fallback adapter or retries.
+
+The facet's closed descriptor fields are `adapter_id`, adapter plugin id,
+connection-type owner plugin id, connection-type id and declaration digest,
+authorization-profile id and digest, membrane id and revision, request and
+result schema digests, runtime-contribution id, and runtime-contribution digest.
+There is no wildcard connection type. Same-plugin ownership is ordinary;
+cross-plugin compatibility is only the exact inert connection-type coordinate
+and grants neither connection nor secret access. The separately activated
+`connection.authorization.oauth.public_metadata_runtime.v1` contribution
+binds that descriptor to one pure callable and its runtime artifact. Facet and
+runtime stage, publish, disable, and disappear atomically under the ordinary
+plugin lifecycle; partial publication is unavailable.
+
+A host-owned, prevalidated `OAuthClientRegistration` catalog is the sole source
+of client identity. Each immutable record binds its registration id and digest,
+stable registration-slot digest;
+exact connection-type id and declaration digest; authorization profile;
+one exact canonical issuer and exact protected-resource constraints; client id; public or
+confidential client class; exact allowed callback URI; closed token-endpoint
+client-auth method; default scope set; allowed scope ceiling; scope-derivation
+policy; fixed `rfc8707_single_resource` audience mechanism; fixed
+`rfc9207_required` issuer-response validation; exact required non-secret
+protected-resource endpoint setting field;
+optional host-vault client-secret requirement; and one closed origin
+with source provenance. `plugin_declaration` origin commits the declaring
+plugin id, release coordinate, activated-manifest digest, declaration id and
+digest. `local_operator` origin commits the exact user-owned remote-source brane
+id, positive revision, content digest, relation digest, and controlling command
+operation. Impossible mixtures reject.
+
+The validated record is an event-backed brane of type
+`connection.authorization.oauth.client_registration.v1`. For
+`local_operator` origin it is related to the exact custom remote-source brane by
+`connection.authorization.oauth.client_registration.source.v1`; for
+`plugin_declaration` origin the exact activated release and connection-type
+coordinates above are its closed source provenance and no synthetic relation
+target is invented. Canonical
+source `kernel.connection_authorizations.oauth` owns only the
+closed metadata events
+`kernel.connection_authorization.oauth.client_registration.published` and
+`.retired`. Publication consumes an expected source/catalog revision and is
+idempotent only for the identical full commitment. The closed `published`
+event carries the new full commitment, expected catalog-current coordinate, and
+exact `supersedes_registration_id_and_digest | null`. The stable slot is
+`(plugin_declaration, declaring_plugin_id, connection_type_id, declaration_id)`
+for a plugin origin or `(local_operator, remote_source_brane_id)` for the sole
+v1 operator registration of a custom source; release and source revision are
+record provenance, not lineage keys. `supersedes` must be null exactly when the
+slot has no current record and otherwise must equal that slot's exact expected
+current id and digest. Applying that one canonical event both makes the new
+record current in its slot and, when non-null, makes the exact predecessor
+unavailable; therefore every event-stream prefix has at most one current record
+per slot while registrations in different slots remain independently current.
+The local append and rebuildable current-pointer update share one expected-
+current transaction, and CAS loss appends no event. The separate `retired`
+event is used only to retire the exact expected current id and digest in one
+slot without a replacement; a null, cross-slot, or stale predecessor rejects. No
+later retirement fact is required to make a superseded record non-current.
+Replay derives currentness from each individual event and treats a projection
+pointer as rebuildable acceleration, never canonical truth. Retirement and
+source/plugin deactivation make a record unavailable but never erase history or
+credential-custody joins. Mutable catalog and readiness tables rebuild only
+from these events, relations, and current plugin/source facts after restart.
+No event contains a client secret, token, authorization response, or remote
+document.
+
+A record may enter the catalog only from one of two trusted local ceremonies:
+activation of an inert, digest-bound registration declaration from the exact
+connection-owning plugin release, or an explicit local operator registration
+for a user-owned remote source. In both cases Core validates and publishes the
+record; the plugin or operator input does not become runtime authority by
+declaration alone. Source revision, release, declaration, or any registration
+field change creates a new coordinate and digest rather than mutating or
+silently reviving an old record.
+
+The inert source declaration is
+`connection.authorization.oauth.client_registration_declaration.v1`, distinct
+from the validated host catalog record. It binds declaring plugin and release,
+exact connection-type id and connection-type-declaration digest, authorization
+profile, one exact canonical issuer and protected-resource constraints, public client id and class, callback,
+client-auth method, default and ceiling scope sets, derivation policy, the fixed
+`rfc8707_single_resource` audience and `rfc9207_required` issuer-response
+mechanisms, exact
+protected-resource endpoint setting field, and optional named vault
+requirement. Its own canonical declaration digest excludes the containing
+activated-manifest digest, so neither preimage is self-referential. After the
+manifest digest is independently computed and activation succeeds, Core derives
+a separate activation-enriched provenance tuple containing plugin, release,
+activated-manifest, declaration id and declaration digest; only that downstream
+tuple enters the validated catalog record. Declaration replacement never
+mutates an existing record or grants authorization.
+
+The endpoint field is accepted only when the same exact connection-type
+declaration requires it as one bounded top-level non-secret string. For a
+remote-MCP source it must equal that source declaration's
+`endpoint_setting_field`; for a typed provider it must equal the endpoint field
+named by its authorization profile. A plugin declaration, custom source, or
+operator input cannot nominate a different setting, arbitrary URL, or secret
+field after activation.
+
+Neither a plugin source facet nor a custom remote-source brane carries a
+validated registration coordinate or digest. It carries only the inert
+registration requirement and, for the plugin origin, its same-release
+declaration id and digest. A trusted setup operation selects one exact current
+catalog record from a Core-issued compatible option snapshot and creates
+`connection.authorization.oauth.client_registration_selection.v1`. That
+binding commits `consumer_class`, its selected parent coordinates, selected
+record id and digest, connection binding, authorization profile, presenter and
+option-snapshot proof, nonce, and positive revision. It has two closed parent
+variants. `remote_mcp`
+requires exactly the normalized remote-source binding digest and omits typed-
+provider fields. `typed_capability` instead requires the exact provider,
+provider-plugin, activated-artifact, contract-package, typed contract-policy,
+protected-resource-compatibility-facet, and authorization-profile digests and
+omits the remote-source field. Impossible
+mixtures reject. Sole availability, declaration order, or a stale prior
+selection chooses nothing.
+
+The selection is a downstream join: its digest is sealed into authorization,
+profile, scopes, and operation plans, but is never fed back into a remote
+source, typed-provider contribution, or registration preimage. A local-operator
+registration may commit its source revision as provenance and a plugin
+registration may commit its activated release; neither source commits the
+derived catalog record. Core therefore publishes the chosen consumer parent,
+then registration, then selection in a finite order and revalidates both
+independent parents before every use. Consumer, record, or selection drift
+makes authorization non-ready without substitution.
+
+The v1 client-auth values are `none`, `client_secret_basic`, and
+`client_secret_post`; public clients require `none`, and confidential clients
+require exactly one of the latter two plus the named vault requirement. The
+default scope set must be a subset of the immutable allowed ceiling. Only the
+host's fixed `default` derivation policy may select it; v1 has no runtime scope-
+step-up policy and accepts no remote free-form scopes. Unknown methods,
+multiple methods, an empty confidential requirement, or a scope outside the
+ceiling makes the registration unavailable.
+
+The local-operator registration ceremony is restricted to the controlling-
+terminal CLI or an equivalently accepted future admin presenter; ordinary
+Shell and HTTP routes are inspection-only for registrations. It accepts only
+the bounded public registration fields and a named host-vault requirement,
+never a secret value, token, arbitrary callback, remote registration document,
+or dynamic discovery result. Secret entry remains the separate trusted
+connection/vault ceremony.
+
+Remote metadata, an adapter, a connection instance, the Shell, or a model
+cannot create, replace, or widen a registration. A plugin declaration may name
+a public client id and a host-vault secret requirement but never embeds a
+secret value. Only the host coordinator resolves that exact requirement while
+constructing the registration-bound client-auth method. No plugin adapter
+receives the secret value or reference, a registration selector, or a vault.
+
+Automatic Dynamic Client Registration is not admitted. A custom OAuth server
+is honestly non-ready when no prevalidated registration matches its validated
+issuer, resource, profile, and callback. Discovery success, a client id offered
+by a server, or an OAuth-looking endpoint never makes that connection ready;
+inspection reports the closed `client_registration_required` reason without
+inventing a fallback registration.
+
+### Issuer Discovery Is Complete And Deterministic
+
+Every v1 registration record constrains one exact canonical issuer before any
+remote metadata is read. The mandatory protected-resource metadata adapter must
+return the complete bounded `authorization_servers` member and source-document
+digest; it cannot discard, reorder, rank, or select an entry. Core validates
+the raw member, rejects duplicates after canonicalization, sorts the complete
+canonical set for hashing, and creates
+`connection.authorization.oauth.authorization_server_candidates.v1`. That
+value commits the configured canonical resource; deterministic protected-
+resource metadata candidate URIs and their complete success/absence evidence;
+the one admitted source URI and metadata digest; the complete candidate set;
+profile, adapter-currentness, registration-selection and selected-record
+digests; network-policy revision; and its own positive observation revision.
+V1 requires one unambiguous current protected-resource metadata document and a
+non-empty candidate set. First-response order, adapter preference, and remote
+list order select nothing.
+
+Core intersects that complete set with the selected registration's exact
+issuer and the profile, resource, and public-network constraints. The result
+must be exactly that one issuer. Missing `authorization_servers`, zero matches,
+duplicate or malformed entries, more than one compatible normalized identity,
+multiple successful documents, conflicting documents, or stale evidence makes
+the authorization non-ready with a closed reason; Core does not fall back to a
+registration hint or ask an adapter to choose. It then reads authorization-
+server metadata only from the deterministic well-known candidate derived from
+that issuer. The returned metadata must contain an `issuer` that equals the
+registration issuer under the profile's fixed RFC 3986 simple-string rule and
+must advertise
+`authorization_response_iss_parameter_supported=true`. Zero, multiple,
+redirected, stale, or conflicting authorization-server documents fail closed.
+
+Only Core creates
+`connection.authorization.oauth.issuer_selection.v1`. Its closed proof binds
+the canonical resource and exact issuer; candidate-set and protected-resource-
+metadata digests; authorization-server metadata URI and digest; profile,
+registration-selection, selected-record, adapter-currentness and network-
+policy digests; RFC 8707 and RFC 9207 mechanism ids; positive revision; and
+expiry. It is deterministic validation evidence, not presenter consent,
+authority, or a provider selector. The issuer, candidate set, both source-
+metadata digests, and selection-proof digest are sealed into the network
+binding, browser/code-exchange/refresh scopes and request commitments, pending
+attempt and callback admission, candidate-validation fact, authorization
+generation and binding, and every downstream credential-use context. Drift in
+any parent invalidates readiness before dispatch. The acyclic order is selected
+registration first, protected-resource observation and complete candidate set
+next, authorization-server observation and issuer-selection proof next, and
+network/authorization bindings last; no remote observation or selection digest
+enters a registration preimage.
+
+### Host-Owned Browser Ceremony
+
+Only an explicit trusted local command starts authorization or
+reauthorization. The application coordinator, not a provider plugin or Shell,
+owns command idempotency, one-use state, PKCE S256, attempt expiry, exact
+redirect binding, callback admission, issuer and resource validation, secret
+custody, durable transitions, and redaction.
+
+Before state creation the trusted presenter shows the exact connection,
+resource, uniquely validated issuer and registration, protected-resource and
+authorization-server metadata evidence, requested default scopes, external
+browser navigation, code-exchange effect, and whether same-scope background
+refresh maintenance will be granted. It also states that this exact resource
+receives the bearer, that its authorized responses may reach typed callers,
+Shell catalog presentation, or the selected model, and that exact/wrapper
+reflection rejection cannot detect an arbitrary transform. The resulting
+approved `connection.authorization.oauth.ceremony_approval.v1` record binds
+all of those fields, the complete candidate-set and issuer-selection-proof
+digests, the option snapshot, nonce, and expiry. Core derives the one-shot
+scopes and, only after proven exchange, the durable maintenance grant from the
+atomically consumed approved revision of that record. The Web presenter proof
+only authenticates the decision that changes the prepared record; it is not
+reusable effect authority. A raw Boolean, callback, plugin UI, or browser
+success cannot approve or widen either record or scope.
+
+Core first derives one canonical RFC 8707 resource-indicator commitment solely
+from the already independent authorization-profile id and digest, fixed
+`rfc8707_single_resource` mechanism, client-registration-selection and selected-
+record digests, and canonical protected-resource URI and digest. It contains no
+endpoint projection, resource-endpoint binding, authorization binding,
+credential, or descendant digest. The fixed first-party encoder must place exactly one
+`resource` parameter with those exact canonical bytes in the authorization
+request, authorization-code token request, and every refresh-token request.
+The profile, registration selection, and selected record commit only the fixed
+mechanism and input resource constraints as ancestors; they do not contain the
+resulting digest. The downstream consumed ceremony-approval record and Web
+presenter-proof digests, authorization parameters,
+all three request commitments, browser/code-exchange/refresh scopes and seals,
+candidate-validation fact, authorization generation and binding, credential
+revision, protected-resource context, and access-token-release seal commit that
+resource-indicator digest. Missing, duplicate, reordered-as-multiple, or
+mismatched values fail before dispatch; an authorization server or adapter that
+does not support this exact single-resource flow is non-ready. Scope text,
+issuer identity, an endpoint match, or a token's opaque shape never substitutes
+for that audience request.
+
+The application coordinator owns state and PKCE generation, browser callback
+admission, operation/lease orchestration, authority and currentness checks,
+credential custody, typed-result validation, and durable settlement. The fixed
+first-party providers own standard OAuth URL/form construction and response
+parsing; every actual network or browser effect crosses only the sealed host
+transport membrane above. Neither side may perform the other's responsibility.
+The mandatory selected public-metadata adapter is a pure, deterministic
+normalizer behind that membrane. It receives only immutable,
+bounded, secretless public discovery fields and the sealed public provider type
+and returns only one closed normalization result. It receives no state, code,
+verifier, client secret, token or token response, credential reference, vault
+handle, authorization header, arbitrary header or body, callback, network
+handle, mutable object, event writer, or settlement authority. It cannot invent
+an endpoint absent from the host-validated input, and Core validates its result
+again. A provider requiring secret-aware or nonstandard request shaping is
+unsupported in v1 rather than widening this membrane. OAuth vocabulary remains
+outside the kernel.
+
+The host-owned standard OAuth profile contributes one exact no-quirks adapter
+through the same facet; it is never an implicit fallback. Provider-specific
+normalizers are selected and current under the identical rules.
+
+### Bearer Audience And Destination Are One Sealed Join
+
+Authorization for one protected resource cannot release a bearer to an
+independently configured destination. From the exact connection revision and
+the registration's prevalidated endpoint field, Core constructs one immutable
+`connection.authorization.oauth.endpoint_projection.v1` containing the
+connection-type and declaration digests, endpoint-field projection digest,
+canonical absolute HTTPS endpoint, and endpoint digest. For remote MCP it must
+equal ADR-159's independently derived remote-endpoint projection; for a typed
+provider it must equal the endpoint projection sealed by that provider's
+authorization profile. A mismatch is non-ready before credential access.
+
+Core then derives
+`connection.authorization.oauth.resource_endpoint_binding.v1` with exactly the
+authorization id and generation, connection binding digest, client-
+registration-selection and selected-record digests, authorization-profile and
+protected-resource digests, the fixed audience-mechanism and resource-indicator
+digest, destination projection and endpoint digests, fixed match-policy id,
+canonical origin digest, resource-path digest, endpoint-path digest, and
+resulting binding digest. Both the
+canonical protected resource and endpoint must be absolute HTTPS values with no
+userinfo, query, or fragment. Scheme, normalized host, and effective port must
+match exactly. The endpoint path must equal the resource path or be its
+descendant at a slash-delimited segment boundary; root resource path `/` admits
+only paths on that same exact origin. Percent-encoding, IDNA, default-port, path,
+and Unicode canonicalization are fixed by the acceptance-time companion. There
+is no suffix match, substring match, redirect inheritance, wildcard host,
+alternate origin, or provider-declared exception.
+
+The acyclic construction order is source/declaration and connection first;
+validated registration record next; registration selection from its consumer
+and record parents; then the resource-indicator commitment and endpoint
+projection from their already complete parents; then the resource-endpoint
+binding from the indicator, selection, record, connection, profile, resource,
+and endpoint projection; then the protected-resource observation, complete
+authorization-server candidate set, authorization-server observation, and
+issuer-selection proof in that order; and finally the network and authorization
+bindings. No descendant digest enters an ancestor preimage. The authorization binding, together with the
+saved profile, Agent-tool scope, MCP catalog/invoke scopes, and one-use token-
+release and dispatch seals, commits the resource-endpoint binding digest. Core
+revalidates every parent projection and the match
+immediately before `require_access_token()` or
+`require_oauth_access_token()`, and again immediately before protected-resource
+dispatch. Drift invalidates the accessor before bytes leave. A token is never
+released merely because its authorization and a destination are each current
+in isolation.
+
+OAuth-backed protected-resource use has two exact token-release membranes. A
+typed capability provider whose plugin owns the bound connection type may
+receive `connection.authorization.oauth.protected_resource_context.v1` only
+after its ordinary capability, Agent-use when applicable, connection,
+authorization, grant, and one-use invocation admission all pass. The context
+seals provider/plugin/artifact/package, the exact protected-resource-
+compatibility-facet digest, connection and authorization bindings,
+resource-indicator and resource-endpoint bindings, resource and issuer,
+credential revision, `oauth_protected_resource_strict.v1`, bearer-response-
+guard and recipient-confidentiality-acceptance digests, operation id,
+deadline, and a
+one-use `connection.authorization.oauth.access_token_release.operation_seal.v1`.
+V1 admits one bearer-bearing protected-resource request per typed capability
+invocation. Before its no-argument `require_access_token()` can release the
+current access token, the typed provider must consume the context's one-use
+`mark_protected_resource_dispatch_started(canonical_target,
+request_commitment_digest)` fence. Core validates the target and policy below,
+durably commits only its digest and dispatch classification, and immediately
+revalidates every authority and binding. The marker returns only an opaque,
+operation-affine approved-address binding that the provider transport must
+consume for that request; it is neither a destination selector nor reusable
+network authority. The access-token-release seal is usable only after it also
+commits the compatibility-facet digest, canonical-target digest, request-
+commitment digest, approved-address binding digest, protected-resource-policy
+revision, bearer-response-guard revision, recipient-confidentiality-acceptance
+digest, and consumed dispatch-fence revision. The accessor exposes no refresh token,
+code, verifier, client secret, credential reference, vault, selector, or refresh
+operation. After the same request returns and before parsing or release, the
+typed provider must call the context's one-use
+`admit_protected_response(bounded_response_bytes)`. The host guard scans those
+exact raw bytes and returns only an opaque operation-affine raw-response handle.
+After the provider returns its ordinary closed capability response, Core scans
+its canonical normalized bytes while the credential-use fence still holds and
+joins that digest with the raw handle into the final host-only response-
+admission digest. Missing, duplicate, mismatched, or blocked admission rejects
+the response; the digest is operation state, not an ADR-117 request or response
+field. No caller, surface, catalog, Agent custody, or model release occurs
+before it exists. ADR-159's
+`agent.tool.remote_connection_context.v1` is the separate cross-plugin membrane
+for its selected gateway and applies the same single-token restriction. In
+both cases trusted plugin code necessarily receives the ephemeral bearer value;
+this is an explicit TCB disclosure, not a claim that the process prevents
+copying. The contract and policy require use only as the Bearer header to the
+sealed resource and no serialization, persistence, logging, tracing, event,
+or Branespace/plugin-authored result or model release. A selected resource can
+reflect or transform a credential in its response; ADR-159 therefore makes the
+credential recipient an explicit non-reflection confidentiality TCB for any
+result-disclosure lane, requires trusted presentation of that limitation, and
+uses exact-token and fixed-wrapper rejection only as defense in depth. This
+boundary makes no confidentiality claim against an arbitrarily transforming
+recipient. At settlement or uncertainty the host invalidates the
+accessor, context, and one-use release seal. It cannot revoke a bearer value
+already copied by trusted plugin code; that value remains technically usable
+until its provider expiry or provider-side revocation. Plugin trust, bounded
+lifetime, least privilege, and audit are the implemented controls, not process
+containment or magical token erasure.
+
+`connection.bearer_response_guard.v1`, stewarded by
+`ai.branespace.core.connections`, is the protocol-neutral universal host
+release policy for every bearer-authenticated protected-resource response
+admitted by this OAuth lifecycle or ADR-159's static-bearer Agent-tool path:
+an OAuth-context-backed direct typed capability, an OAuth-context-backed typed
+Agent tool, and a static- or OAuth-bearer remote-MCP catalog read or invoke.
+It does not classify arbitrary named ADR-074 secret requirements, widen the
+legacy `ProviderInvocationContext`, or claim coverage for an unchanged direct
+typed static-secret provider call; ADR-159 makes that class ineligible for its
+new function-tool profiles until a future exact typed static-Bearer membrane is
+accepted. Before
+bounded response bytes or any normalized derivative may enter a
+durable catalog/result projection, log, trace, activity, receipt, Shell or CLI
+presentation, ordinary caller result, Agent result custody, model definition,
+or model result frame, the exact operation must obtain a host-created response-
+admission digest. Core checks the bounded raw and normalized text/canonical
+bytes against the operation-affine bearer and the finite reversible wrapper
+encodings fixed by the acceptance-time companion. The protected-resource
+context or remote-connection context retains the bearer only long enough to
+perform that comparison; the provider/gateway cannot mint the digest, and a
+returned result without its matching digest is invalid.
+
+An exact or fixed-wrapper match makes the payload unreachable and records only
+the closed `credential_reflection_blocked` diagnostic in the already governed
+catalog-operation or capability settlement/receipt fact; it creates no new
+event family and releases no response. That committed fact also atomically
+invalidates the exact recipient-confidentiality-acceptance revision and makes
+every catalog, authorization/resource, typed-provider, Agent-tool, and direct-
+caller readiness join that depends on it non-ready before any later bearer
+release. The rule applies whether the hit came from catalog read or dispatched
+invocation; the same credential, source, provider, or authorization generation
+cannot simply try again. It neither fabricates provider revocation nor changes
+OAuth lifecycle truth. A later path requires an explicit trusted-host repair
+that revalidates the recipient, source/provider and current credential binding,
+creates a fresh recipient-acceptance revision under the governed presenter and
+policy path, and rebinds/regrants every stale dependent scope; an automatic
+refresh, retry, readiness poll, or unchanged acceptance cannot clear the
+fence. For a dispatched capability, the external effect classification still
+follows independent settlement evidence; the guard never proves no effect or
+permits retry. For an OAuth-backed path, the explicit repair above is the full
+two-stage reauthorization ceremony and therefore creates a new authorization
+generation; there is no unlisted repair route or command. For a static-Bearer
+MCP path, the repair is ADR-159's fresh trusted catalog/profile recipient
+acceptance. This scan is defense in depth, not a proof against
+arbitrary transforms, encryption, or semantic encoding. The selected resource
+is therefore an explicit confidentiality TCB for non-reflection even though all
+of its response content remains semantically untrusted. The ceremony records
+the trusted presenter's acceptance of that exact recipient and limitation, and
+host policy must also allow it. If either treats the recipient as hostile, no
+bearer-backed response-release path is eligible unless an exact typed contract
+provides a separately reviewed sanitizer and authority boundary; arbitrary MCP
+has no such sanitizer in v1. Trusted provider/gateway code is independently in
+the TCB because it receives the bearer and response bytes; this policy is not
+process containment.
+
+`oauth_protected_resource_strict.v1` applies to every typed-provider request
+that carries the released bearer. Eligibility requires one provider-owned inert
+`connection.authorization.oauth.protected_resource_compatibility.v1` facet
+staged atomically with the exact provider, package, and runtime artifact. Its
+closed fields bind compatibility id; provider and capability; contract steward,
+contract/package ids and digests; owning connection type and declaration;
+authorization profile; exact endpoint setting field; protected-resource-context
+protocol digest; and `oauth_protected_resource_strict.v1` policy digest. Core
+derives the provider plugin, activated-manifest digest, and runtime-artifact
+revision during registration. The facet has no callable, token accessor,
+connection selector, or authority; source presentation and sole availability
+cannot create or select it. Missing, duplicate, stale, or mismatched
+compatibility makes the typed OAuth path non-ready without affecting the same
+capability's separately authorized non-OAuth use. For an Agent-tool path,
+ADR-159's Agent-use scope and one-use invocation seal commit this facet digest,
+the policy digest, and the resource-indicator digest as orthogonal OAuth joins;
+they do not add the policy to `agent.tool.policy.v1.network_policy_class` or
+substitute for the typed leaf grant. The canonical target must be absolute HTTPS,
+have no user information or fragment, match the exact normalized scheme, host,
+and effective port of the endpoint projection, and remain at the sealed path or
+a slash-segment descendant; query data cannot change that destination and must
+never contain the bearer. Immediately before token release Core resolves and
+rechecks every A and AAAA answer, rejects IP literals and loopback, private,
+link-local, carrier-grade NAT, multicast, unspecified, documentation,
+benchmark, reserved, and metadata-service ranges, and issues only the exact
+operation-affine address binding. The trusted provider transport must consume
+that binding while preserving TLS hostname verification, use no ambient proxy
+or DNS fallback, follow no redirect, fail every 3xx response, and never forward
+the Authorization header to another target. A provider/runtime artifact that
+does not bind and conform to this policy is ineligible for the OAuth profile.
+The dispatch marker is conservative: after it is consumed, a crash is possibly
+effectful even if socket transmission cannot be proved. The final marker CAS
+and a refresh current-pointer CAS are serialized. If refresh wins, the stale
+context fails before token release or dispatch. If the marker wins, it creates
+an exact operation/credential-revision use fence held through token release and
+that request's known settlement; refresh cannot advance the pointer until the
+fence is released. Crash or uncertain tool settlement preserves the fence until
+the explicit uncertainty/reconciliation path resolves or supersedes it; timeout
+does not guess release. Plugins remain trusted
+same-user code with `containment=none`; these contract, currentness, and
+conformance controls are not represented as an OS sandbox or revocation of a
+copied bearer.
+
+These two contexts deliberately resolve the exact connection id already sealed
+into the typed provider or remote-source/profile binding. They do not use or
+change ADR-074's global default-by-type selector. This is the only admitted
+exact-instance exception, and the MCP variant is the only cross-plugin
+connection-use exception: Core revalidates the owning connection declaration,
+exact instance revision, normalized endpoint projection, authorization
+generation, resource-endpoint binding, selected consumer/provider, scopes,
+grants, and one-operation seal
+before release. No generic `ProviderInvocationContext`, default resolver, other
+plugin, or caller-selected connection gains exact-instance or cross-plugin
+access. ADR-074 must name both narrow exceptions reciprocally at acceptance.
+
+Before redirect, the host validates and binds the canonical protected resource,
+expected issuer, current client-registration selection and selected record,
+protected-resource metadata, complete authorization-server candidate set,
+authorization-server metadata and issuer-selection proof, resource-endpoint
+binding, exact callback URI, least-privilege scope set, state digest, PKCE
+challenge, and expiry. The
+raw one-use state and PKCE verifier are stored together in a fresh private vault
+bundle whose reference is visible only to the pending-operation projection.
+The pending operation and bundle are committed before the authorization URL is
+released, so callback verification survives Core and browser restart. Neither
+raw value enters an event or public projection. The PKCE verifier never enters
+a browser-managed value. Raw state necessarily appears in the authorization
+and callback URLs and may be retained by the external browser or provider;
+Branespace makes no claim about those systems. Branespace does not copy it into
+managed cookies, Web Storage, telemetry, access/application logs, or durable
+navigation records.
+Expiry or terminal consumption makes the pending bundle ineligible and queues
+it for bounded cleanup. The short-lived authorization URL is launch material:
+surfaces may open or present it only for the initiating user gesture and must
+use `noopener` and `noreferrer`; they must not log, persist, telemetry-capture,
+or place it in durable navigation history owned by Branespace.
+
+The provider callback is an additional narrowly authenticated local HTTP
+exception to the ordinary Shell bearer; ADR-042's existing handoff and
+reattachment exceptions remain unchanged. Core uses the bounded state only to
+locate, without consuming, the exact unexpired pending attempt. Every success
+and error callback must then contain exactly one RFC 9207 `iss` value; metadata
+must have advertised `authorization_response_iss_parameter_supported=true`,
+and the decoded value must match the attempt's unique expected issuer by RFC
+3986 simple string comparison. Missing, duplicate, malformed, unsupported, or
+mismatched issuer values reject before state, code, or error consumption. Only
+after that check and the exact callback binding pass does Core CAS-consume the
+one-use state and, on success, consume the code once. It then returns a fixed
+no-store local completion page. Access logging excludes the complete callback
+query. State, code, issuer value, provider error descriptions, and callback URLs
+are never echoed. Replay, expiry, mix-up, issuer, resource, redirect, or PKCE
+mismatch fails before credential publication. The response sets no-store and no-referrer policies
+and replaces the query-bearing callback history entry with a fixed local
+completion path where the user agent permits it.
+
+Every admitted endpoint is sealed into one
+`connection.authorization.oauth.network_binding.v1`. It commits the canonical
+resource URI, deterministic protected-resource metadata URI and exact source-
+document digest, complete authorization-server-candidate-set digest, issuer and
+issuer-selection-proof digest, authorization-server metadata URI and exact
+document digest, authorization endpoint, token endpoint,
+exact loopback callback, endpoint roles, HTTPS origins/hosts/ports/paths,
+the exact single-resource indicator and RFC 9207 issuer-response commitments,
+`oauth_public_strict.v1` policy revision, redirect policy, TLS policy,
+data-egress class, adapter seal, registration-selection and selected-record
+digests, and resource-endpoint-binding digest. Discovery may reach
+only deterministic well-known candidates derived from the configured resource
+or prevalidated issuer; remote metadata cannot supply a different origin.
+
+`oauth_public_strict.v1` applies independently to every host-originated
+metadata and token request. URLs reject user information, fragments, IP
+literals, non-HTTPS schemes, and destinations resolving to loopback, private,
+link-local, carrier-grade NAT, multicast, unspecified, documentation,
+benchmark, reserved, or metadata-service ranges. The transport resolves and
+rechecks every A and AAAA answer for each new connection, fails closed on mixed,
+changed, empty, or unverifiable answers, binds an approved address while
+preserving TLS hostname verification, uses no ambient proxy or DNS fallback,
+and follows no HTTP redirect. Any 3xx response fails that request. Endpoint
+syntax, public-destination policy, TLS identity, binding currentness, deadline,
+and bounded response size are revalidated before every request.
+
+User-agent navigation is separate: the trusted presenter may launch only the
+exact sealed authorization endpoint and public parameter commitment under the
+one-shot launch scope. The external provider's browser UI may navigate, but no
+client secret or token enters the URL, and Branespace accepts completion only
+at the exact sealed loopback callback with one-use state and PKCE validation.
+Browser navigation never creates an exception for host metadata or token
+redirects.
+
+The protected-resource URI is an audience and binding input, not authority to
+perform a data-plane request. `oauth_protected_resource_strict.v1` owns the
+typed-provider bearer data plane, while ADR-159's distinct `remote_mcp_strict`
+policy owns the MCP data plane. `oauth_public_strict.v1` owns only host OAuth
+metadata and token control-plane effects. None satisfies, widens, or relaxes
+another, and OAuth discovery cannot smuggle an otherwise forbidden destination
+into a typed or MCP tool binding.
+
+### One Atomic Credential Bundle Per Revision
+
+Access token, optional refresh token, token type, exact scopes, the exact
+single-resource-indicator digest, and bounded expiry metadata are validated and
+stored as one closed vault credential bundle
+at a fresh immutable private bundle coordinate. Plugins and surfaces never
+receive that coordinate. An access token is transmitted only as the exact
+registration/profile-approved Bearer authorization header to the sealed
+protected resource. The authorization code and PKCE verifier appear only in the
+bounded authorization-code token request body; the refresh token appears only
+in the bounded refresh request body to the sealed token endpoint. A client
+secret is applied only by the registration's exact closed token-endpoint
+client-auth method. None is sent to metadata endpoints or placed in a query,
+redirect, prompt, tool argument, activity item, event, receipt, diagnostic, or
+CLI argument.
+
+Both pending state/PKCE material and credential revisions use ADR-074's writable
+`os` vault adapter through new host-private bundle identities of the form
+`os:_oauth.<connection_id>.<authorization_id>.<generation>.<kind>.<revision>`,
+where `kind` is `pending` or `credential`. They have no plaintext, `env`, or
+`dotenv` fallback and are not connection requirement `SecretRef` values. The
+coordinate is private operation state, never a public setting, projection,
+event field, or diagnostic. Ordinary `kernel.secret.*` metadata events do not
+publish these internal coordinates; the sanitized authorization fact records
+only bundle and operation digests. The vault adapter returns exact write,
+presence, and deletion evidence to the coordinator, and only that evidence may
+advance publication, reconciliation, or proven disconnect. This is a narrow
+acceptance-time amendment to ADR-074, not a generic private-secret namespace.
+
+One durable private per-authorization custody inventory covers every generation
+and every `pending`, reserved candidate, written candidate, current,
+superseded-but-unretired, quarantined, deletion-pending, and proven-deleted
+bundle coordinate. Reservation enters the inventory before any vault write;
+successful deletion changes an entry only after exact vault proof, and failed
+or uncertain cleanup retains it. The inventory is rebuilt from the canonical
+metadata-only operation facts and deterministic coordinate components without
+publishing the materialized coordinate. No timeout, generation replacement,
+best-effort cleanup, or missing current pointer removes an entry by assumption.
+
+Publishing a new credential revision follows one ordered protocol:
+
+1. durably reserve the exact operation, expected authorization and credential
+   revisions, and deterministic private candidate-bundle coordinate;
+2. perform the bounded external exchange;
+3. validate and store one complete new bundle at a fresh vault reference;
+4. append the exact publication-eligible validation fact defined below;
+5. atomically append the sanitized binding-publication fact and CAS the private
+   current-bundle pointer; and
+6. attempt to retire the prior bundle only after the new pointer commits,
+   retaining it as `superseded_unretired` in the inventory until deletion is
+   proven.
+
+Before the exchange is dispatched, failure or CAS loss may abandon the attempt
+and leave the prior proven revision current. Only a proven refresh operation in
+the same authorization generation with unchanged connection, profile,
+resource, issuer, client-registration selection and selected record, adapter,
+protected-resource metadata, complete authorization-server candidate set,
+authorization-server metadata, issuer-selection proof, network, resource-
+endpoint, principal, and granted-scope bindings may retain its
+prior refresh token when the successful response omits a replacement. Authorization-code
+exchange and reauthorization never inherit a predecessor generation's refresh
+token: omission creates an access-token-only bundle when the exact profile
+permits one, otherwise it settles `action_required`. Access and refresh values
+are never updated independently.
+
+Once the external exchange may have occurred, CAS loss, local commit
+uncertainty, or a crash between token response and pointer publication makes
+the authorization `outcome_unknown`, never `action_required`. The candidate
+bundle is quarantined and preserved. The prior and candidate bundles are both
+ineligible for ordinary invocation and neither is deleted, overwritten, or
+selected by freshness guesses. They remain in private custody until the exact
+reconciliation below succeeds, a later explicit reauthorization supersedes
+them, or a proven explicit local disconnect retires all custody. No database
+transaction is falsely claimed to be atomic with an external token service or
+vault.
+
+Before a response-valid candidate can become publication-eligible, the
+coordinator appends one metadata-only
+`connection.authorization.oauth.credential_candidate.validation.v1` fact. Its
+commitment binds the exact attempt and candidate-bundle digest; authorization
+and credential revisions; effective canonical scope set; connection,
+registration-selection and selected-record, authorization-profile, adapter,
+protected-resource metadata, complete authorization-server candidate set,
+authorization-server metadata, issuer-selection proof, network, resource-
+indicator, and resource-endpoint bindings; fixed effect provider/package/artifact;
+authority-scope and grant digests; operation lease and mutation-fence revisions;
+dispatch commitment; and the final currentness observation. It contains no
+credential value or reference. A scope-ineligible response, malformed or
+ambiguous scope evidence, post-dispatch currentness drift, failed quarantine,
+or any mismatched precondition produces no such fact. Reconciliation cannot
+create or repair this validation fact.
+
+### Credential Reconciliation Never Repeats The Exchange
+
+Recovery is one host-owned, idempotent, local-only reconciliation keyed by the
+exact attempt, expected revisions, candidate coordinate, and current
+authorization generation. It performs no metadata, authorization, token, MCP,
+or other provider request and applies this closed order:
+
+1. if the durable current pointer and a matching publication-eligible
+   validation plus completion fact already identify the candidate, settle the
+   attempt as completed without rewriting credentials;
+2. if the complete candidate bundle and its exact publication-eligible
+   validation fact exist, every committed field above matches, the exact
+   expected prior revision remains current, all original scope, grant,
+registration, adapter, protected-resource metadata, complete authorization-
+server candidate set, authorization-server metadata, issuer-selection proof,
+network, resource-indicator, resource-endpoint, provider/package,
+   currentness, lease, and fence preconditions revalidate, and no competing
+   authorization or refresh has committed, perform only the missing local CAS
+   publication and then settle `ready`;
+3. if durable dispatch evidence proves that no exchange request left the host
+   and no candidate bundle exists, abandon the attempt and retain the prior
+   proven state; or
+4. otherwise preserve the quarantine and `outcome_unknown` state.
+
+Absence of a candidate after possible exchange does not prove that a rotating
+refresh token remains valid. A changed pointer, competing operation, malformed
+bundle, uncertain vault read, or mismatched revision is not reconciled by
+choosing either token set. Recovery never calls the token endpoint again.
+Known-ineligible or stale candidates have no publication-eligible fact and stay
+in their existing quarantine and `action_required` or `outcome_unknown` state;
+reconciliation never upgrades them by inspecting credential contents.
+Only a new explicit authorization-code ceremony may supersede an unresolved
+remote mutation; after its new generation commits, quarantined predecessors
+may be retired best-effort.
+
+### One Credential-Mutation Lease Fences Every Writer
+
+Before creating browser state, sending a token request, publishing a candidate
+bundle, reconciling, or deleting credential custody, the coordinator acquires
+one durable CAS lease for the exact authorization. The lease binds operation
+kind, operation id, owner generation, expected connection and authorization
+revisions, expiry, and credential-mutation fence revision. Every callback,
+vault write, pointer publication, and terminal transition revalidates that same
+lease. Another authorize, reauthorize, refresh, reconcile, or disconnect
+request returns the current bounded in-progress status; it never starts a
+second writer.
+
+Disconnect cannot overtake an exchange that may be in flight. It first fences
+new tool and refresh admission, then waits for the existing bounded owner to
+settle or enter the closed reconciliation path. Only after no live writer can
+publish does disconnect acquire a new lease generation and delete every
+non-deleted inventory coordinate across all generations: pending PKCE/state,
+reserved or written candidates, current, superseded-unretired, quarantined, and
+deletion-pending. Only exact proof for the complete inventory permits
+`disconnected`; failed or uncertain deletion retains the entries and unresolved
+state. A late or stale callback cannot win the new generation's CAS; material returned after a
+possibly dispatched exchange remains quarantined and forces reconciliation
+rather than resurrecting authorization. Connection disablement, deletion, and
+authorization replacement advance the same fence so every older writer loses
+publication authority. Connection deletion applies the same complete inventory
+and proof rule before it may claim OAuth custody removal.
+
+### Refresh Is Single-Flight And Fenced Before Tool Dispatch
+
+When expiry is known, the application refreshes before admitting a dependent
+provider dispatch. One in-process single-flight owner coordinates waiters for
+the exact authorization and expected credential revision; a durable operation
+reservation and CAS remain authoritative across crashes and competing
+processes. Waiters consume their own deadlines, then reread and revalidate the
+new projection. They never start independent refreshes.
+
+Connection update, disablement, deletion, authorization replacement, scope
+change, principal change, or provider drift during refresh makes publication
+lose its CAS and prevents tool dispatch. A proven `invalid_grant`, unusable
+refresh credential, or absent required scope becomes `action_required` unless
+the exact host-parsed standardized provider result independently proves
+provider-side revocation; only
+that stronger evidence becomes `revoked`.
+
+A 401, 403, OAuth error string, remote header, plugin claim, or adapter result
+is diagnosis and never by itself proves that the protected request had no
+effect. V1 performs no reactive refresh, scope step-up, or automatic replay
+after a protected-resource dispatch. When a trusted typed leaf contract
+independently proves `no_effect`, the exact tool becomes `action_required` and
+the user may perform a new explicit reauthorization ceremony and later start a
+new Run. Without that proof, ADR-159's tool-effect `outcome_unknown` rule
+applies. Arbitrary MCP can never obtain no-effect or replay authority from a
+401/403 or remote protocol result. A timeout, disconnect, malformed response,
+or lost custody after possible tool dispatch also never permits replay.
+
+Any scope change, including a future operator-approved wider registration or
+reauthorization, creates a new authorization generation, stales the old profile
+and grants, and requires explicit profile rebinding and regranting. Refresh-
+token rotation is itself an external mutation: uncertain
+token-endpoint settlement, post-exchange CAS loss, or local publication
+uncertainty becomes authorization `outcome_unknown`, never `action_required`,
+and Core does not replay the refresh.
+
+Provider failure codes and HTTP statuses are diagnosis, not retry authority.
+The only v1 transport retry occurs inside a fixed OAuth metadata or token
+effect before its host dispatch marker and requires proof that no request byte
+left; protected-resource requests are never replayed here.
+
+A trusted local Cancel action is admitted only while the exact pending
+authorization-code operation proves that its code-exchange dispatch marker is
+unconsumed and no token-request byte left. Under the current writer lease it
+CAS-invalidates the one-use state, PKCE bundle, launch material, callback
+admission, metadata-discovery and ceremony approvals, queues proven cleanup,
+and returns to the operation's exact predecessor lifecycle state. Browser
+navigation or provider-side consent may already have happened and is not
+claimed to be rolled back. If token exchange may have left, Cancel is refused
+as rollback: the attempt follows settlement or `outcome_unknown`
+reconciliation, preserving every candidate and predecessor quarantine.
+
+Restart is a new explicit Connect or reauthorize command, never a replay. It
+requires a fresh operation and lease generation, discovery approval and
+observations, issuer-selection proof, ceremony approval, state, PKCE verifier,
+authorization URL, callback admission, and effect seals. Old callbacks and
+codes remain invalid. An earlier `outcome_unknown` predecessor stays preserved
+unless the fresh replacement generation actually commits under the rules
+above. No surface may implement restart by resubmitting an old request,
+refreshing an authorization URL, or reusing browser state.
+
+### Reauthorization Does Not Resume The Current Run
+
+If authorization is absent, disconnected, expired without safe refresh,
+revoked, or a proven-no-effect protected request requires a new ceremony, the new Agent-tool profile
+receives a sanitized `user_action_required` observation with
+`effect_certainty=no_effect`. Authorization `outcome_unknown` instead produces
+an `unavailable` tool observation with the distinct sanitized
+`authorization_reconciliation_required` reason and
+`recovery=tool_disabled_for_run`; it is not relabelled as `action_required` or
+as a tool-effect `outcome_unknown`. In either case the exact tool is disabled
+for that Run; unrelated tools and model inference may continue, and the turn
+may complete with a durable limitation receipt because either no protected-
+resource dispatch occurred or exact trusted typed evidence proves that no tool
+effect remains possible. After a protected-resource dispatch this conclusion
+depends on that no-effect evidence, never on a claim that the dispatch fence was
+unconsumed.
+
+The Shell or CLI may then reconnect the exact connection. Successful
+reauthorization restores authorization readiness only. Because it creates a
+new generation and binding, the user must explicitly rebind the saved profile
+and grant its newly derived exact scope set before a newly prepared turn is
+eligible. It does not replay the failed call or resume the previous Run. Honest
+cross-restart, mid-Run pause and resume would require a separately accepted
+Agent checkpoint contract and is outside this first lifecycle.
+
+The non-canonical readiness overlay reports `ready`, `authorization_required`,
+`refreshing`, `user_action_required`, `disconnected`, `revoked`,
+`temporarily_unavailable`, `drifted`, or `outcome_unknown` before a predictably doomed Run. A custom
+OAuth connection without an exact adapter, profile, prevalidated client
+registration, current credential binding, or completed bounded catalog check
+is `temporarily_unavailable` or `drifted` with a closed reason; it is never advertised as partially
+ready. Readiness reads no token value and grants no authority. Health or
+successful metadata discovery is evidence only, never authorization truth.
+
+### Surface And Inspection Boundary
+
+HTTP, CLI, and Shell use one transport-neutral application coordinator. They
+may start, inspect, wait for, cancel or restart an eligible pending ceremony,
+and explicitly disconnect a local authorization;
+they cannot supply scopes, issuer, token endpoint, redirect URI, authorization
+code, token, secret reference, or provider request. A disconnect command first
+fences new use and then applies the complete custody-inventory deletion protocol
+above. Only proven removal of every non-deleted entry commits `disconnected`;
+uncertain removal retains quarantine and cannot claim disconnection. The first
+version neither claims nor automatically attempts remote token revocation, and
+therefore never writes `revoked` for a local disconnect.
+
+All public diagnostics are closed, bounded, sanitized, and `no-store`. Safe
+activity may say that a connection is refreshing or needs reconnection, but
+live activity is not authorization truth. Only event-derived authorization and
+operation projections provide durable inspection.
+
+The only new plugin-facing leaves are
+`branespace.plugin_api.contracts.connection_authorization_oauth_v1` and
+`branespace.plugin_api.runtime.connection_authorization_v1`. The contract leaf
+exports frozen identities, value types, and validators for the authorization
+profile; public-metadata adapter facet and adapter request/result; inert client-
+registration declaration, validated registration record and selection;
+complete authorization-server candidate set and issuer-selection proof;
+endpoint/resource bindings; typed protected-resource policy, dispatch-marker
+shape and compatibility facet; and
+every contract, semantics, request, and response member of the four
+exact ADR-117 packages `connection.authorization.oauth.metadata.read.v1`,
+`connection.authorization.oauth.browser.launch.v1`,
+`connection.authorization.oauth.code.exchange.v1`, and
+`connection.authorization.oauth.token.refresh.v1`. Their typed effect requests
+and results are closed, serializable, metadata-only operation-affine values.
+Any code, verifier, client authentication, token, or token-response material
+crosses only the nonserializable runtime context/result-sink wrappers and is
+invalid after settlement; none is an ADR-117 package field. The activated first-party
+plugin can therefore implement and register all four providers using only the
+public plugin API, without importing Core-private coordinators or services.
+
+The runtime leaf exposes only the pure metadata-normalization callable; the
+frozen `OAuthProtectedResourceContext` protocol with its one-use dispatch
+marker, approved-address binding, no-argument access-token accessor, and one-use
+raw-response-admission method for an already admitted typed provider; and the frozen
+`OAuthEffectContext`/`OAuthEffectTransport`/`OAuthEffectResultSink` protocols
+and their closed nonserializable private-result wrappers used only by the four
+fixed first-party providers. Importing those protocols grants nothing; Core
+issues an implementation only after the dedicated effect-invocation path admits
+the exact fixed provider and operation. Both leaves have closed
+`__all__` exports and expose no coordinator, generic network client, arbitrary
+browser or callback, operation store, reusable token response, credential
+reference, vault, connection resolver, event writer, or generic authorization
+dispatcher. Private bundle protocols remain host-internal.
+
+### Compatibility And Initial Scope
+
+Static-secret connections and their existing records, digests, routes,
+commands, and providers remain unchanged. A provider opts into OAuth only by
+claiming the exact protected-resource compatibility facet and profile; the pure
+public-metadata adapter remains an independently selected contribution, while
+the host effects use the four fixed packages above. No migration seeds
+credentials, marks an existing connection ready, grants a capability, or
+reinterprets a static secret as OAuth.
+Existing direct typed static-secret calls remain under their current trusted-
+provider contract and are outside this proposal's bearer-response membrane;
+this decision neither classifies their arbitrary secret names nor advertises
+them as ADR-159 function tools.
+
+The first implementation supports remote HTTPS authorization with a
+prevalidated client-registration record and explicit current selection,
+Authorization Code plus PKCE, exactly one RFC 8707 resource indicator, required
+RFC 9207 issuer responses, Bearer access tokens, proactive pre-dispatch refresh,
+the strict public control-plane and typed/MCP data-plane policies above, and
+explicit reconnect.
+It excludes reactive refresh/replay, runtime scope step-up, local stdio MCP,
+device code, password grants, token
+exchange, provider token passthrough, arbitrary headers, custom redirects,
+automatic dynamic client registration, remote token revocation, background
+account sync, private-network endpoints, and same-Run continuation after
+reauthorization.
+
+## Alternatives Considered
+
+### Let Each Provider Plugin Own OAuth And Refresh
+
+Rejected because plugins would receive browser, vault, durable state, and
+retry authority and would implement incompatible security and recovery rules.
+
+### Automatically Register A Client With Every Custom Server
+
+Rejected because remote registration output cannot become trusted client
+identity, callback, issuer, secret custody, or future refresh authority merely
+because discovery succeeded. A custom server without one exact host-owned,
+prevalidated registration remains visibly unavailable until a trusted
+connection-plugin declaration or explicit local operator ceremony supplies a
+supported record through the host-owned validation boundary.
+
+### Refresh On Every 401 And Transparently Replay
+
+Rejected because a request may already have produced an effect, refresh tokens
+may rotate, and an HTTP status alone does not prove replay safety.
+
+## Consequences
+
+OAuth-backed integrations can refresh without token races and request reconnect
+without exposing credentials or failing unrelated Agent work. Authorization,
+permission, tool selection, model egress, and connection lifecycle stay
+distinct. The cost is an event-derived lifecycle, operation ledger, vault
+bundle protocol, single-flight coordinator, callback and adapter contracts,
+readiness and recovery UI, and conservative reauthorization after uncertainty.
+
+If accepted, this proposal requires reciprocal, exact amendments to ADR-004,
+ADR-028, ADR-034, ADR-040, ADR-042, ADR-064, ADR-074, and ADR-159. ADR-010,
+ADR-016, ADR-023, ADR-079, ADR-117, ADR-118, ADR-137, and ADR-139 are reused
+without widening.
+ADR-159 and ADR-160 may be Accepted only together in the same atomic
+architecture change, with both companions and every reciprocal amendment;
+neither may be accepted first. Both ADRs must name the exact connection-binding,
+registration-selection, resource-endpoint, and authorization-currentness joins;
+a Proposed ADR cannot authorize or later widen the other. The acceptance pass
+must create and declare the single ADR-160 companion, move the mechanical
+material into it, shrink this review copy, and name the exact old and new rules
+atomically: ADR-074's static-
+secret-only connection boundary
+remains exact and gains only this separate lifecycle and private OAuth bundle,
+the two exact-instance token-release contexts, the typed
+`oauth_protected_resource_strict.v1` data-plane fence, protocol-neutral
+`connection.bearer_response_guard.v1`, and the single normalized cross-
+plugin MCP membrane; ADR-004
+gains only the two closed plugin API leaves, including the four exact public
+effect-package metadata-only request/result contracts, the private
+`connection.authorization.oauth.effect_result_sink.v1` runtime protocol, and
+activated first-party provider boundary above; ADR-064 gains only the authorization profile, typed resource-
+policy and inert protected-resource-compatibility facet/currentness semantics,
+public-metadata adapter/runtime, and client-registration declaration vocabulary;
+that vocabulary also gains the complete authorization-server-candidate-set and
+deterministic issuer-selection proofs without allowing an adapter or remote
+document to select an issuer;
+ADR-010's generic three-field key
+remains unchanged while this decision applies its already permitted capability-
+specific scope rule to the exact five-field refresh-maintenance key; ADR-028
+gains only the dedicated one-shot local-node-operator initiator path while
+the first-party refresh caller remains manifest-declared and exactly granted;
+ADR-034 rejects the four OAuth effects through its generic caller envelope and
+recognizes only the dedicated initiator/caller envelope and metadata trace;
+ADR-040 gains the typed local commands, option snapshots, separate metadata-
+discovery and ceremony approval records, the exact
+`connection.authorization.oauth.web_shell_presenter_proof.v1` decision proof,
+and idempotency path; ADR-042 gains only the exact callback exception with required
+single RFC 9207 issuer validation while its handoff and reattachment semantics
+remain unchanged; and ADR-159 binds only the same authorization generation,
+single RFC 8707 resource indicator, token-release membrane, bearer-response
+guard, and distinct network policies. Core owns the protocol-neutral lifecycle, custody, and sealed transport
+effects while the activated first-party plugin owns the fixed OAuth packages,
+protocol encoding/parsing, and handlers as specified.
+The same acceptance change must update `.github/SECURITY.md` to disclose the
+credential-recipient confidentiality TCB and the exact-reflection check's
+defense-in-depth limit before any bearer-authenticated protected-resource
+response may enter catalog/result custody, presentation, an ordinary caller, or
+a model.
+Until acceptance, no OAuth route, plugin contract, credential mutation, or
+production eligibility is authorized.

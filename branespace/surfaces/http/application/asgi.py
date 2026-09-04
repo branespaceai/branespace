@@ -90,6 +90,9 @@ from branespace.surfaces.http.features.plugin_runtime.routes import (
 from branespace.surfaces.http.features.plugin_views.routes import (
     router as plugin_views_router,
 )
+from branespace.surfaces.http.features.relevance_federation.routes import (
+    router as relevance_federations_router,
+)
 from branespace.surfaces.http.features.secrets.routes import router as secrets_router
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.routes import (
     router as sequential_agent_run_composition_presets_router,
@@ -177,6 +180,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(plugin_registry_sources_router)
     app.include_router(plugin_runtime_router)
     app.include_router(plugin_views_router)
+    app.include_router(relevance_federations_router)
     app.include_router(relations_router)
     app.include_router(runtime_router)
     app.include_router(settings_router)
@@ -212,6 +216,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/plugins",
         "/api/v1/plugin-view-assets",
         "/api/v1/plugin-view-types",
+        "/api/v1/relevance-federations",
         "/api/v1/secrets",
         "/api/v1/shell/presenter-sessions",
         "/api/v1/shell/session-reattachments",
@@ -288,6 +293,12 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         return "Plugin runtime inspection endpoint is unavailable."
     if path == "/api/v1/plugin-view-types" or path.startswith("/api/v1/plugin-view-assets/"):
         return "Plugin view endpoint is unavailable."
+    if path == "/api/v1/relevance-federations/authorizations" or path.startswith(
+        "/api/v1/relevance-federations/authorizations/"
+    ):
+        return "Relevance authorization service is unavailable."
+    if path == "/api/v1/relevance-federations" or path.startswith("/api/v1/relevance-federations/"):
+        return "Relevance-federation query service is unavailable."
     if path == "/api/v1/plugins" or path.startswith("/api/v1/plugins/"):
         return "Plugin management endpoint is unavailable."
     return "Model provider options endpoint is unavailable."

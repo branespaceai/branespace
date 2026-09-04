@@ -1,0 +1,300 @@
+# ADR-156: Authority-Affine Relevance Providers And Federated Retrieval Boundary
+
+Date: 2026-09-04
+
+## Status
+
+Accepted
+
+Accepted on 2026-09-04 after the owner required Branespace's universal brane
+model to support conversation-specific relevance across local, LAN, and remote
+plugin data without forcing every corpus into one host index or one embedding
+algorithm.
+
+Amended by ADR-158 on 2026-09-04. Before first publication, relevance v1 adds
+exact authority kind and conditional connection presence so plugin-local
+authority can use host-local or connectionless authority-local routing.
+
+Amended by ADR-161 on 2026-09-04. Core owns durable host-local projection Jobs;
+authority-local providers own their durable equivalent, including the bounded
+plugin-local maintenance worker and database path.
+
+Amends: ADR-004, ADR-064, ADR-140, ADR-151, ADR-154, ADR-155
+
+Builds on ADR-010, ADR-013, ADR-023, ADR-028, ADR-034, ADR-040, ADR-065, ADR-074,
+ADR-079, ADR-097, ADR-117, ADR-118, ADR-128, and ADR-150.
+
+## Context
+
+ADR-140, ADR-151, and ADR-155 prove bounded semantic neighborhoods for conversation
+messages and domain records. Their query-scoped windows, local lexical provider,
+in-memory snapshots, and 256-target ceilings avoid a persistent index and cannot
+discover all eligible material at interactive latency. ADR-154 also forbids an external-record mirror or search index.
+That cannot meet the relevance claim. Conversations, Core-local records, a shared
+CRM, and ERP records are independent authorities that must contribute relevant
+branes. Per-client re-embedding wastes work and creates stale copies. One mandatory host vector store would misplace authority, prevent database-native indexing, and exclude graph, temporal, exact-match, or specialist methods.
+
+The admission gate is met. Existing semantic lanes, Core-local and external
+record modes, embedding providers, Spatial, and multiple record types are
+concrete consumers. The choice adds durable projection, cross-plugin contract,
+authority, egress, and federated-failure semantics. One global index,
+authority-local indexes, query-scoped scans, and deferral have materially
+different costs. The choice is independent of one implementation.
+
+## Decision
+
+Branespace admits a provider-neutral **relevance federation**. A relevance
+provider makes bounded, time-qualified claims that exact brane versions are
+relevant to one exact conversation focus and purpose. Relevance claims,
+features, embeddings, scores, ranks, indexes, and federation output are derived
+and replaceable; they never become branes, relations, events, canonical record
+truth, or universal confidence.
+
+Embeddings are the batteries-included semantic rail, not the definition of
+relevance. A conforming provider may instead use lexical, graph, temporal,
+symbolic, domain-specific, or hybrid evidence. No provider must emit a fake
+vector or cosine score.
+
+### Generic Relevance Grammar
+
+The exact public identities are:
+
+```text
+contract steward       ai.branespace.core.relevance
+capability             relevance.query
+contract               relevance.query.v1
+request schema         relevance.query.request.v1
+response schema        relevance.query.response.v1
+authority scope        relevance.query.authority_scope.v1
+public projection      relevance.federation.v1
+manifest families      semantic_facets, relevance_routes
+```
+
+The kernel owns provider-neutral types and ports for this closed grammar. The
+inert steward owns only ADR-117 packages. Neither contains an index, embedding
+model, ranking algorithm, data adapter, domain field, or provider preference.
+
+An application-built request seals:
+
+```text
+caller and purpose
+focus conversation and exact completed-content watermark
+bounded query representation and modality
+eligible target classes and result bound
+selected authority, provider, release, runtime, and contract coordinates
+privacy, tenant, connection-or-explicit-absence, grant, deadline, and operation coordinates
+```
+
+A provider response consists of an ordered, bounded set of relevance claims.
+Each accepted claim names:
+
+```text
+exact authority-qualified target brane and version
+exact declared semantic facet and presentable parent/source lineage
+provider-local rank and typed evidence coordinate
+provider, algorithm, corpus, index-generation, and ranking-space coordinates
+canonical corpus revision and indexed-through revision
+coverage and freshness state
+```
+
+A score is optional and meaningful only under its exact ranking-space and score
+semantics. A claim grants no read, mutation, relation, Agent context, or egress.
+The application coordinator owns request construction, routing, validation,
+federation, currentness, and public projection. The provider owns features,
+candidate discovery, ranking, score meaning, and its private projection.
+
+### Mode-Independent Semantic Facets
+
+An activated source plugin may declare bounded **semantic facets** for its brane
+types. A facet is mode-independent domain meaning: exact stable/version identity
+pattern, canonical material selector, modality, bounded representation recipe,
+presentable parent/source relation, and inherited privacy and custody. Core
+does not infer fields, serialize whole records, or inspect plugin databases.
+
+Facet declarations are inert. Discovery, installation, activation, opening a
+view, selecting a data source, or declaring a facet performs no read,
+backfill, embedding, network request, migration, or grant. Multimodal material
+and embedding authority require their own accepted contract; this decision
+does not reinterpret text-only `model.embed.v1`.
+
+Plugins do not write arbitrary vectors into a global store. A host projector
+receives only authorized canonical facet material through a bounded feed; an
+authority-local provider indexes only its authority. A specialist plugin may
+register a conforming provider, but selection and invocation remain host policy.
+
+### Authority-Affine Placement And Optional Participation
+
+The semantic projection follows canonical data authority. A plugin declares
+routes supported by each immutable authority mode; Core owns the selected mode,
+optional semantic enablement, grants, route resolution, and revalidation. Data
+authority, semantic participation, placement, and embedding are separate.
+
+For each selected authority mode the effective route is exactly one of:
+
+```text
+not_participating
+host_local_projection
+authority_local_provider
+```
+
+Core-local material normally uses a host-local projection. A plugin-private
+local database, LAN service, or cloud database may use an authority-local
+provider. External material is indexed beside its authority, not mirrored into
+a host corpus. A mode may decline semantics without disabling ordinary CRUD.
+
+The effective route seals the exact plugin release, facet declaration, selected
+authority mode and settings selection, authority and connection-or-absence binding,
+provider runtime and contract, grants, corpus, algorithm or vector space, and
+index generation. Drift makes the route ineligible. The plugin may implement
+mode-specific storage and computation but cannot secretly branch, substitute a
+provider, or change placement after dispatch.
+
+Changing authority mode selects another dataset, not synchronization. Old
+routes and jobs are fenced; a dormant projection cannot answer. The new route
+participates only after proving readiness and coverage. An outage never falls
+back to the old dataset or creates a local remote-data mirror.
+
+### Exact Query Disclosure Modes
+
+Every authority-local invocation chooses one declared request mode; no failure
+or optimization silently changes it:
+
+```text
+host_vector
+  Core sends a bounded query vector plus its exact vector-space digest only to
+  providers that advertise that identical space.
+authority_query
+  Core sends bounded, purpose-selected query material and the authority embeds
+  or otherwise interprets it inside its private ranking space.
+```
+
+Equal dimensions or a shared distance name do not establish vector-space
+compatibility. The vector-space digest commits provider artifact, model and
+revision, dimensions, modality-specific preprocessing, encoding,
+normalization, and distance semantics. Query vectors remain sensitive derived
+content and require destination-scoped egress authority. `authority_query`
+discloses content and requires the stronger exact content-egress, retention,
+cost, and downstream-provider authority. Selecting a remote record store or
+configuring its connection grants neither mode.
+
+The exact closed `relevance.query.authority_scope.v1` value commits caller and purpose; selected authority kind, provider, plugin release, runtime, contract, corpus, privacy, tenant, exact settings selection, connection binding or explicit absence, and request mode;
+exactly one disclosure class (`query_vector` with exact vector-space digest, or `query_content` with exact modality and material class); and destination and egress class. Unknown fields are invalid; the scope contains no query content, vector, credential, or secret.
+The matching grant and operation seal separately bind its digest, deadline, and nonce. Its use is recipient- and operation-scoped and non-bearer; no connection or other authority substitutes. Another later-admitted representation inherits no permission by analogy.
+
+### Federated Ranking And Comparability
+
+The coordinator fans out only to eligible ready routes under provider, result,
+and deadline bounds. It validates each result against its sealed authority and
+current source. Providers return identities and evidence, not display content;
+presentation rereads through the existing authorized source surface.
+
+Raw scores may be merged only when every contributing result proves the exact
+same ranking-space and score-semantics identity and the same exact-rerank rule.
+Otherwise they are incomparable. A selected versioned federation strategy may
+combine ordinal ranks using fair interleaving, reciprocal-rank fusion, quotas,
+or another declared algorithm while retaining each original provider rank and
+evidence coordinate. Core and the Shell never normalize unrelated cosine,
+lexical, graph, or proprietary scores onto a fabricated universal scale.
+
+Provider/facet quotas, target grouping, and bounded diversification prevent
+flooding. Output records participating, nonparticipating, failed, and incomplete
+routes; it never hides an absent corpus.
+
+### Projection Lifecycle, Freshness, And Deletion
+
+Embeddings and indexes are rebuildable projections bound to source versions,
+facets, production recipes, ranking/vector space, privacy scope, and immutable
+generation. Persistent providers expose restart-safe progress and may atomically
+promote a caught-up shadow generation; incompatible spaces are never mixed.
+
+Every response reports canonical corpus and `indexed-through` revisions.
+`complete` means every eligible mutation through that revision is indexed or
+provably ineligible in the generation; unresolved or failed work makes coverage
+partial. Providers expose `indexing`, `ready`, `degraded`, and `unavailable`;
+coverage is `complete`, `partial`, or `lagging`. Only ready, complete coverage with zero
+claims means that the authority proved no relevant result under that query.
+
+Replacement, tombstone, permission loss, disablement, authority switch, or
+facet drift makes material ineligible immediately even if cleanup lags. The
+authority filters before release and Core revalidates every final identity.
+Unknown, stale, unauthorized, malformed, or foreign claims are rejected.
+
+Installation and ordinary application writes never wait for indexing.
+Authorized background work uses durable idempotent jobs or an authority-owned
+equivalent with observable watermark and recovery. Multiple clients must not
+backfill one shared authority independently. Index failure does not disable CRUD.
+
+### Security, Failure, And Consumer Boundaries
+
+Risk derives from exact capability, disclosure, destination, connection, model,
+and effect contract. Secrets remain connection-owned references and never enter
+semantic state. A service credential, tenant id, or working connection is not
+user authorization. Filtering unrestricted remote hits afterwards is forbidden.
+
+Timeout, provider absence, stale coverage, invalid output, and denied egress
+are explicit per-authority unavailable states, not empty result sets. A trusted
+interactive surface may present a visibly partial federation. A consumer that
+requires complete evidence, including Agent-context construction, must reject
+partial coverage unless its own separately admitted profile explicitly allows
+it. Relevance publication never itself supplies Agent context.
+
+Read-only search has no mutation authority. Paid or remote indexing may have
+cost, egress, and uncertain-effect semantics under its own contracts and is not
+blindly retried. Private material never enters public errors or projections.
+
+### Amendments To Existing Boundaries
+
+ADR-140, ADR-151, and ADR-155 retain their existing v1/v2 contracts and
+query-scoped behavior for current callers. Their deferral of arbitrary-brane
+target discovery, persistent indexing, target universes beyond 256, remote or
+model-backed ranking, and background projection work is amended only for the
+new relevance contracts governed here; no old coordinate is reinterpreted.
+
+ADR-154's external database remains singular canonical truth with no local record
+mirror, synchronization, or host search index. Its no-search-index rule is amended
+to permit a derived relevance projection owned and queried by the exact external
+authority route. It returns only qualified identities and evidence through this
+contract; it is neither record truth nor a generic database capability.
+
+ADR-064 is amended to admit the closed inert `semantic_facets` and
+`relevance_routes` manifest families; they add no execution or authority. ADR-004's
+external facade gains exactly `branespace.plugin_api.contracts.relevance.query_v1`,
+exposing only v1 constants, types, bounds, and validators, with no index, database,
+connection, secret resolver, provider selection, or ambient service.
+
+### Explicit Non-Goals
+
+This decision does not choose HNSW, pgvector, cosine, a model, chunker, reranker,
+database, layout, UI, endpoint, or benchmark. It admits no universal vector space,
+Core-owned ranking, ambient plugin database access, arbitrary vector contribution,
+durable similarity relation, implicit remote mirror, synchronization, offline remote
+fallback, cross-authority transaction, automatic fetch, or unvalidated result.
+
+It does not define multimodal decoding, image-region extraction, artifact-byte
+release, remote provisioning, tenancy, billing, or Agent disclosure.
+
+## Alternatives Considered
+
+- **One Core-owned global vector index.** Rejected because it duplicates remote
+  corpora, centralizes algorithms, and contradicts authority and local custody.
+- **Expose plugin search results directly to the Shell.** Rejected because it loses
+  common identity, policy, freshness, provenance, federation, and failure semantics.
+- **Require embeddings and one score.** Rejected because spaces are incomparable
+  and graph, temporal, exact-match, and domain relevance are valid.
+- **Infer semantics from storage settings.** Rejected because data authority grants
+  neither background indexing nor query egress, and modes may not participate.
+- **Keep query-scoped scans.** Rejected because they cannot meet multimillion-object
+  relevance at interactive latency.
+
+## Consequences
+
+Plugins can contribute provenance-bearing relevant branes without giving Core
+their database, vectors, or algorithm. Local plugins can use host-managed rails;
+remote plugins can compute beside their authority; exotic providers can use
+other methods. Federation does not pretend their scores are equivalent.
+
+The cost is a new relevance contract family, semantic-facet declarations,
+authority-qualified routes, explicit egress modes, persistent projection
+lifecycle, coverage watermarks, provider conformance work, and honest partial
+failure in consuming surfaces. Fast retrieval becomes possible, but no ANN or
+model performance claim follows until an implementation is benchmarked.

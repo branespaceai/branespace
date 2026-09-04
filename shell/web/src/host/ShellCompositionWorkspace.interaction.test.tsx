@@ -2777,6 +2777,7 @@ describe("Shell contribution workspace", () => {
       | undefined
     >();
     const states: Array<{
+      activeSessionId?: string;
       archiveDialogOpen: boolean;
       archivedSessionCount: number;
       busy: boolean;
@@ -2800,6 +2801,10 @@ describe("Shell contribution workspace", () => {
     });
 
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    await waitFor(() => states.at(-1)?.activeSessionId !== undefined);
+    expect(states.at(-1)?.activeSessionId).toBe(
+      spatialAgentSession().summary.sessionId,
+    );
     expect(queryButton(host, "Enable spatial")).toBeUndefined();
     expect(queryButton(host, "Enter safe mode")).toBeUndefined();
 

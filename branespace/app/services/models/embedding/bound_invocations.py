@@ -45,6 +45,8 @@ from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_default,
 )
 from branespace.kernel.domain.governance.commands import (
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
@@ -112,7 +114,12 @@ _BOUND_RESULT_REASONS = {
     "response_invalid": _BOUND_EMBEDDING_RESPONSE_INVALID_REASON,
     "outcome_unknown": _BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
 }
-_BOUND_COMMAND_ORIGINS = (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+_BOUND_COMMAND_ORIGINS = (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+)
 _BOUND_PURPOSES = (MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE)
 
 
@@ -325,6 +332,12 @@ def _invoke_presealed_model_embedding(
         provider_result = _invoke_typed_model_embedding_provider(
             _replace_runtime(prepared, runtime=current.runtime),
             expected_command_origin=command_origin,
+            operation_authority_guard=lambda: _bound_operation_is_current(
+                app_home=resolved_home,
+                plugin_source_roots=source_roots,
+                child=child,
+                outer_revalidation=pre_provider_revalidation,
+            ),
         )
     except Exception:
         result_state, response, generic_trace_state = (
@@ -372,6 +385,34 @@ def _invoke_presealed_model_embedding(
         trace_state=generic_trace_state,
         provider_failure_code=provider_failure_code,
     )
+
+
+def _bound_operation_is_current(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    child: _PresealedModelEmbeddingChild,
+    outer_revalidation: Callable[[], str | None],
+) -> bool:
+    if not _outer_operation_is_current(outer_revalidation):
+        return False
+    current = _inspect_current_embedding_child(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        child=child,
+    )
+    return (
+        current.state is _CurrentEmbeddingChildState.READY
+        and _exact_grant_state(app_home=app_home, child=child) is _CurrentEmbeddingChildState.READY
+        and _outer_operation_is_current(outer_revalidation)
+    )
+
+
+def _outer_operation_is_current(callback: Callable[[], str | None]) -> bool:
+    try:
+        return callback() is None
+    except BaseException:
+        return False
 
 
 def _inspect_current_embedding_child(

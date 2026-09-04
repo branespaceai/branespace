@@ -170,7 +170,22 @@ class DomainRecordCommandTests(unittest.TestCase):
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
             )
+            revised_exact = read_domain_record(
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
+                declaring_plugin_id=PLUGIN_ID,
+                record_type_id=RECORD_TYPE_ID,
+                declaration_digest=activated.declaration_digest,
+                record_id=created.record_id or "",
+            )
+            self.assertIsNotNone(revised_exact)
+            assert revised_exact is not None
             self.assertEqual(len(semantic.rows), 1)
+            self.assertEqual(
+                revised_exact.version_brane_id,
+                semantic.rows[0].current_version_brane_id,
+            )
+            self.assertEqual(revised_exact.record.revision, semantic.rows[0].revision)
             self.assertEqual(semantic.rows[0].semantic_text, "Revised item\nUpdated")
             self.assertTrue(semantic.rows[0].changed_at.endswith("Z"))
             with closing(connect_existing_database(database_path(app_home))) as connection:

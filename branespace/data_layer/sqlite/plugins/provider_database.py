@@ -23,6 +23,7 @@ from branespace.data_layer.sqlite.plugins.migrations import plugin_database_path
 from branespace.data_layer.sqlite.plugins.provider_database_access import (
     _PROGRESS_HANDLER_OPCODE_INTERVAL,
     _database_unavailable,
+    _DatabaseAccessMode,
     _DatabaseTransactionAccess,
     _KnownDatabaseFailure,
     _MaintenanceDatabaseFacade,
@@ -519,7 +520,11 @@ def _run_database_transaction(
         transaction_started = True
         _call_fault(context._fault_hook, MEMORY_PROVIDER_DATABASE_FAULT_AFTER_BEGIN)
 
-        access = _DatabaseTransactionAccess(connection=connection, context=context)
+        access = _DatabaseTransactionAccess(
+            connection=connection,
+            context=context,
+            mode=_DatabaseAccessMode(context.mode.value),
+        )
         connection.set_authorizer(access.authorizer)
         connection.set_progress_handler(
             access.progress,

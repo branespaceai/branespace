@@ -19,25 +19,25 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services"
-ceiling = 29
-owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153"
-reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, and installed-plugin views as separate transport-neutral application services rather than folding their distinct authority and lifecycle boundaries into durable sessions or generic capability services."
+ceiling = 30
+owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153/ADR-156"
+reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, installed-plugin views, and authority-affine relevance coordination as separate transport-neutral application services rather than folding their distinct authority and lifecycle boundaries into durable sessions or generic capability services."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/server/features"
-ceiling = 24
-owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154"
-reason = "Compose spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, and host-owned remote-authority ceremony as explicit server features without folding their distinct boundaries into Agent Sessions or generic capability composition."
+ceiling = 25
+owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154/ADR-156"
+reason = "Compose spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, host-owned remote-authority ceremony, and authority-affine relevance federation as explicit server features without folding their distinct boundaries into Agent Sessions or generic capability composition."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/surfaces/http/features"
-ceiling = 24
-owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154"
-reason = "Keep spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, and authority-selection ceremony as explicit bounded HTTP features separate from Agent Session, model, and generic capability transports."
+ceiling = 25
+owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154/ADR-156"
+reason = "Keep spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, authority-selection ceremony, and relevance query and authorization transport as explicit bounded HTTP features separate from Agent Session, model, and generic capability transports."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -51,17 +51,25 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/plugin_runtime"
-ceiling = 22
-owner = "ADR-133/ADR-147/ADR-148/ADR-154"
-reason = "Keep onboarding generation, native Agent-tool, and external domain-record authority facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
+ceiling = 27
+owner = "ADR-133/ADR-147/ADR-148/ADR-154/ADR-156/ADR-161"
+reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/services/relevance"
+ceiling = 30
+owner = "ADR-156/ADR-157/ADR-161"
+reason = "Keep route sealing, query and maintenance authorization ceremonies, federation, semantic-material validation, host-local projection authority, planning, maintenance, provider contexts, and production composition together as one auditable application-service leaf while the exact relevance boundary stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
-ceiling = 26
-owner = "ADR-140/ADR-143/ADR-150"
-reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, and canonical domain records as explicit SQLite adapters rather than widening durable Agent Session or generic message stores."
+ceiling = 28
+owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-161"
+reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, and host-local projection coordination as explicit SQLite adapters rather than widening durable Agent Session or generic message stores."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -75,9 +83,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/kernel/ports"
-ceiling = 24
-owner = "ADR-135"
-reason = "Admit the abstract sequential-composition preset port without leaking SQLite, HTTP, CLI, or Shell concerns into the kernel."
+ceiling = 26
+owner = "ADR-135/ADR-156/ADR-161"
+reason = "Keep sequential-composition presets, federated relevance queries, and durable host-projection coordination behind provider-neutral ports without leaking SQLite, HTTP, CLI, Shell, or provider implementation concerns into the kernel."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -435,25 +443,25 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/unit"
-ceiling = 17
-owner = "ADR-154"
-reason = "Keep ADR-154's authority-selection, external-route, mixed-semantic-snapshot, and recovery unit proofs in a domain-record-specific child package rather than mixing remote canonical ownership into generic capability or spatial tests."
+ceiling = 18
+owner = "ADR-154/ADR-156/ADR-161"
+reason = "Keep authority-selection and remote-record proofs in their domain-record namespace and provider-neutral relevance Job and source-change proofs in a dedicated relevance namespace rather than mixing either boundary into generic capability or spatial tests."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/domain_records/external_authority.py"
-ceiling = 1802
-owner = "ADR-154"
-reason = "Keep ADR-154's exact activated-release, settings, connection, secret-presence, scoped-grant, provider-context, cursor-custody, mutation-correlation, tombstone-state, final-currentness, and outcome-unknown checks in one auditable fail-closed external-authority router while the first provider implementation stabilizes."
+ceiling = 1842
+owner = "ADR-154/ADR-158"
+reason = "Keep ADR-154's exact activated-release, settings, connection, secret-presence, scoped-grant, provider-context, cursor-custody, mutation-correlation, tombstone-state, final-currentness, and outcome-unknown checks, plus ADR-158's pre-connection rejection of plugin-local selection, in one auditable fail-closed external-authority router while the first provider implementations stabilize."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/domain_records/test_external_domain_record_authority_invocations.py"
-ceiling = 1277
-owner = "ADR-154"
-reason = "Keep ADR-154's exact route, provider-context, cursor, response-binding, tombstone, collision, currentness, cancellation, and outcome-unknown adversarial matrix together while the first external-authority contract stabilizes."
+ceiling = 1308
+owner = "ADR-154/ADR-158"
+reason = "Keep ADR-154's exact route, provider-context, cursor, response-binding, tombstone, collision, currentness, cancellation, and outcome-unknown adversarial matrix, plus ADR-158's pre-connection plugin-local rejection proof, together while the first authority contracts stabilize."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -547,9 +555,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/plugin_runtime/registration.py"
-ceiling = 1174
-owner = "ADR-117/ADR-133/ADR-147/ADR-148/ADR-153/ADR-154"
-reason = "Keep exact runtime registration of versioned capabilities, onboarding, native tools, installed views, and external domain-record authority descriptors in one admission transaction while the extended facet set stabilizes."
+ceiling = 1182
+owner = "ADR-117/ADR-133/ADR-147/ADR-148/ADR-153/ADR-154/ADR-158"
+reason = "Keep exact runtime registration of versioned capabilities, onboarding, native tools, installed views, external domain-record authority descriptors, and the plugin-local specialized-context fence in one admission transaction while the extended facet set stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -638,14 +646,6 @@ path = "branespace/kernel/domain/extensions/domain_records.py"
 ceiling = 1054
 owner = "ADR-150/ADR-151/ADR-154"
 reason = "Keep plugin-authored record declaration schemas, reference rules, document bounds, presentation selectors, semantic projection, and normalized digests in one provider-neutral kernel contract."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "branespace/kernel/domain/extensions/plugins.py"
-ceiling = 1122
-owner = "ADR-040/ADR-064/ADR-150/ADR-153/ADR-154"
-reason = "Keep inert plugin manifest validation for capability, record, installed-view, and external-authority declarations in one closed normalized manifest boundary without importing plugin runtime code."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -787,7 +787,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/unit/app/services/onboarding/test_commands.py"
-ceiling = 1058
-owner = "ADR-133/ADR-146/ADR-147/ADR-148"
-reason = "Keep onboarding generation, standard Agentic foundation, provider settings, model and native-tool selection, compare-and-swap, idempotency, typed failure, and readiness command proofs together pending fixture extraction."
+ceiling = 1062
+owner = "ADR-133/ADR-146/ADR-147/ADR-148/ADR-156"
+reason = "Keep onboarding generation, standard Agentic foundation including the inert Core relevance source, provider settings, model and native-tool selection, compare-and-swap, idempotency, typed failure, and readiness command proofs together pending fixture extraction."
 review_by = 2026-10-31

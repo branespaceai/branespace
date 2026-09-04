@@ -30,6 +30,11 @@ selected external-authoritative implementation of the same closed state
 machine. External mode creates no local record graph, document, lifecycle fact,
 current projection, semantic mirror, or synchronization path.
 
+Amended by ADR-158 on 2026-09-04. ADR-150 remains unchanged for `core_local`;
+an exact selected plugin-local provider may separately own the same logical
+brane state machine in its host-custodied private database through a closed
+typed contract, never a generic shared-store writer, mirror, or direct reader.
+
 Amends: ADR-004, ADR-064
 
 Builds on ADR-001, ADR-002, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013,

@@ -85,6 +85,36 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
             ["runtime.start", "runtime.reconcile", "wake.start"],
         )
 
+    async def test_relevance_maintenance_is_runtime_bound_and_stops_before_teardown(
+        self,
+    ) -> None:
+        events: list[str] = []
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=_LifecycleWakeWorker(events),
+            relevance_maintenance_worker=_LifecycleRelevanceMaintenanceWorker(events),
+            computer_executions=_LifecycleComputerExecution(events),
+            runtime_ready_reconciliation=lambda: events.append("runtime.reconcile"),
+        )
+
+        await lifespan.start()
+        await lifespan.stop()
+
+        self.assertEqual(
+            events,
+            [
+                "runtime.start",
+                "runtime.reconcile",
+                "relevance.start",
+                "wake.start",
+                "computer.begin_shutdown",
+                "relevance.stop",
+                "wake.stop",
+                "computer.finish_shutdown",
+                "runtime.stop",
+            ],
+        )
+
     async def test_incomplete_sequential_settlement_blocks_lower_teardown_and_retries(
         self,
     ) -> None:
@@ -567,6 +597,17 @@ class _LifecycleWakeWorker:
 
     async def stop(self) -> None:
         self.events.append("wake.stop")
+
+
+class _LifecycleRelevanceMaintenanceWorker:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def start(self) -> None:
+        self.events.append("relevance.start")
+
+    def stop(self) -> None:
+        self.events.append("relevance.stop")
 
 
 class _LifecycleComputerExecution:

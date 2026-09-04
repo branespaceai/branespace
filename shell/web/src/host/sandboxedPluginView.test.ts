@@ -304,6 +304,9 @@ function recordType(): DomainRecordType {
     declaringPluginId: "ai.example.records",
     recordTypeId: "example.record.v1",
     declarationDigest: DECLARATION_DIGEST,
+    stableBraneType: "example.record",
+    versionBraneType: "example.record.version",
+    hasVersionRelationType: "example.record.has_version",
     recordSchemaId: "example.record.schema.v1",
     references: [],
     fields: [{

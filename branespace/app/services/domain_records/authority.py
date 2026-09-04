@@ -28,8 +28,20 @@ class ResolvedDomainRecordAuthority:
     settings_revision: str | None
 
     @property
-    def is_local(self) -> bool:
+    def is_core_local(self) -> bool:
         return self.mode.kind is DomainRecordAuthorityKind.CORE_LOCAL
+
+    @property
+    def is_plugin_local(self) -> bool:
+        return self.mode.kind is DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER
+
+    @property
+    def is_external(self) -> bool:
+        return self.mode.kind is DomainRecordAuthorityKind.EXTERNAL_PROVIDER
+
+    @property
+    def is_local(self) -> bool:
+        return self.is_core_local or self.is_plugin_local
 
 
 def resolve_domain_record_authority(

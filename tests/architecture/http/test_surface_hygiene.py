@@ -328,8 +328,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "post",
             ): 1,
             (
+                "features/spatial_semantic_neighborhoods/routes.py",
+                "/paged-query",
+                "post",
+            ): 1,
+            (
                 "features/spatial_semantic_record_neighborhoods/routes.py",
                 "/query",
+                "post",
+            ): 1,
+            (
+                "features/spatial_semantic_record_neighborhoods/routes.py",
+                "/paged-query",
+                "post",
+            ): 1,
+            (
+                "features/relevance_federation/routes.py",
+                "/query",
+                "post",
+            ): 1,
+            (
+                "features/relevance_federation/routes.py",
+                "/authorizations/grant",
+                "post",
+            ): 1,
+            (
+                "features/relevance_federation/routes.py",
+                "/authorizations/revoke",
                 "post",
             ): 1,
             ("features/domain_records/routes.py", "/domain-records/query", "post"): 1,
@@ -414,7 +439,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            133,
+            139,
         )
         self.assertEqual(
             tuple(

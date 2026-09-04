@@ -19,6 +19,9 @@ from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from branespace.kernel.domain.domain_records.plugin_local_authority import (
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
     DomainRecordAuthorityKind,
@@ -77,6 +80,20 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
         authorities, error = typed_domain_record_external_authorities_from_context(context)
         self.assertIsNone(error)
         self.assertEqual(authorities, (_descriptor(),))
+
+    def test_generic_registration_rejects_deferred_plugin_local_authority(self) -> None:
+        context = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
+
+        with self.assertRaisesRegex(CapabilityRegistrationError, "deferred specialized"):
+            context.provide_capability(
+                provider_id="example.records.plugin_local",
+                capability_name=DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
+                risk_class=RiskClass.HIGH,
+                handler=context_handler,
+            )
+
+        self.assertEqual(context.provider_descriptors, ())
+        self.assertEqual(context.provider_handlers, ())
 
     def test_registration_rejects_wrong_risk_contextless_and_duplicate_provider(self) -> None:
         cases = (

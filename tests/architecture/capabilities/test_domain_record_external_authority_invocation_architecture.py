@@ -28,8 +28,20 @@ _DEDICATED_ROUTER_PATH = (
     REPOSITORY_ROOT / "branespace" / "app" / "services" / "domain_records" / "external_authority.py"
 )
 _DOMAIN_RECORD_SERVICE_ROOT = _DEDICATED_ROUTER_PATH.parent
-_CAPABILITY_CONSTANT = "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME"
-_CAPABILITY_OWNER = "branespace.kernel.domain.domain_records.external_authority"
+_CAPABILITY_IDENTITIES = (
+    (
+        "branespace.kernel.domain.domain_records.external_authority",
+        "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME",
+    ),
+    (
+        "branespace.kernel.domain.domain_records.plugin_local_authority",
+        "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME",
+    ),
+    (
+        "branespace.kernel.domain.relevance.query_v1",
+        "RELEVANCE_QUERY_CAPABILITY_NAME",
+    ),
+)
 
 
 def _tree(path: Path) -> ast.Module:
@@ -67,11 +79,13 @@ class ExternalDomainRecordAuthorityInvocationArchitectureTests(unittest.TestCase
         for path, assignment_name in expectations:
             with self.subTest(path=path, assignment_name=assignment_name):
                 tree = _tree(path)
-                owner_imports = tuple(
-                    names for module, names in _imports(tree) if module == _CAPABILITY_OWNER
-                )
-                self.assertEqual(owner_imports, ((_CAPABILITY_CONSTANT,),))
-                self.assertIn(_CAPABILITY_CONSTANT, _assigned_names(tree, assignment_name))
+                imports = _imports(tree)
+                assigned = _assigned_names(tree, assignment_name)
+                for owner, constant in _CAPABILITY_IDENTITIES:
+                    with self.subTest(owner=owner, constant=constant):
+                        owner_imports = tuple(names for module, names in imports if module == owner)
+                        self.assertEqual(owner_imports, ((constant,),))
+                        self.assertIn(constant, assigned)
 
     def test_generic_surfaces_do_not_import_or_dispatch_the_dedicated_router(self) -> None:
         generic_root = REPOSITORY_ROOT / "branespace" / "app" / "services" / "capabilities"

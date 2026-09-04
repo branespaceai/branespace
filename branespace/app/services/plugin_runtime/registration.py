@@ -36,6 +36,9 @@ from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_DATA_EGRESS_CLASS,
 )
+from branespace.kernel.domain.domain_records.plugin_local_authority import (
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -99,24 +102,24 @@ from .provider_registration_views import (
     build_construction_operator_registration,
     rematerialize_provider_handler_reference,
 )
+from .relevance_projection_worker_facets import relevance_runtime_registration_context
 
 _MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST = "sha256:" + "0" * 64
 _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
-    (
+    {
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,
         MEMORY_REVECTORIZE_CAPABILITY_NAME,
-    )
+    }
 )
+_ProviderDescriptorList = list[ActiveCapabilityProviderDescriptor]
 
 
+@relevance_runtime_registration_context
 @dataclass(frozen=True)
 class RuntimeRegistrationContext:
     plugin_id: str
-    _provider_descriptors: list[ActiveCapabilityProviderDescriptor] = field(
-        default_factory=list,
-        init=False,
-    )
+    _provider_descriptors: _ProviderDescriptorList = field(default_factory=list, init=False)
     _provider_handlers: list[ProviderHandlerReference] = field(
         default_factory=list,
         init=False,
@@ -299,6 +302,11 @@ class RuntimeRegistrationContext:
         if descriptor.capability_name == CONSTRUCTION_TRANSFORM_CAPABILITY_NAME:
             raise CapabilityRegistrationError(
                 "construction.transform must be registered with provide_construction_operator."
+            )
+        if descriptor.capability_name == DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "domain.records.plugin_local_authority requires its deferred specialized "
+                "runtime registration context."
             )
         handler_ref = None
         if handler is not None:

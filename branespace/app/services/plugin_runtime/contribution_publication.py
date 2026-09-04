@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
@@ -62,18 +61,25 @@ from branespace.kernel.services.plugins.capability_contract_catalog import (
 )
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
+from ..relevance.provider_publication import (
+    published_relevance_provider_runtime_facets,
+    relevance_runtime_facet_validation_failures_for,
+)
+from ..relevance.provider_publication import (
+    relevance_provider_runtime_facet_validation_failures_for as _relevance_validation_failures,
+)
 from .computer_facets import ComputerProviderRuntimeFacet
 from .dtos import (
     AppLifecycleHookDescriptor,
     MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
-    ModelProviderAccountCatalogResolverReference,
     ModelProviderOptionsResolverReference,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
+    RuntimeContribution,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
 from .model_embedding_artifact_facets import (
@@ -85,7 +91,10 @@ from .provider_registration_views import (
 from .registration import (
     _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES as _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES,
 )
+from .relevance_provider_facets import RelevanceProviderRuntimeFacet
 from .requirement_normalization import AgentRunSequentialWorkerRuntimeFacet
+
+relevance_provider_runtime_facet_validation_failures_for = _relevance_validation_failures
 
 _MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS = {
     MEMORY_OBSERVE_CAPABILITY_NAME: (
@@ -104,38 +113,6 @@ _MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS = {
         MEMORY_REVECTORIZE_CONTRACT_DIGEST,
     ),
 }
-
-
-@dataclass(frozen=True)
-class RuntimeContribution:
-    plugin_result: PluginRuntimeLoadResult
-    active_plugin: ActivePluginDescriptor
-    provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
-    provider_handlers: tuple[ProviderHandlerReference, ...]
-    model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...]
-    model_inference_downstream_requirements: tuple[
-        ModelInferenceDownstreamProviderRequirementDescriptor, ...
-    ]
-    app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
-    app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
-    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
-    agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
-    model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
-    model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
-    model_provider_account_catalog_resolvers: tuple[
-        ModelProviderAccountCatalogResolverReference, ...
-    ] = ()
-    memory_active_generation_pin_resolvers: tuple[
-        MemoryActiveGenerationPinResolverReference, ...
-    ] = ()
-    agent_run_memory_aware_requirements: tuple[
-        AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
-    ] = ()
-    computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
-    agent_run_sequential_worker_facets: tuple[AgentRunSequentialWorkerRuntimeFacet, ...] = ()
-    model_embedding_runtime_artifact_facets: tuple[
-        ModelEmbeddingProviderRuntimeArtifactFacet, ...
-    ] = ()
 
 
 def publish_runtime_contributions(
@@ -159,6 +136,7 @@ def publish_runtime_contributions(
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
     tuple[ModelEmbeddingProviderRuntimeArtifactFacet, ...],
+    tuple[RelevanceProviderRuntimeFacet, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -169,6 +147,8 @@ def publish_runtime_contributions(
     for plugin_id, detail in model_embedding_runtime_artifact_facet_validation_failures_for(
         contributions
     ).items():
+        provider_validation_failures.setdefault(plugin_id, detail)
+    for plugin_id, detail in relevance_runtime_facet_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
     for plugin_id, detail in computer_runtime_facet_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
@@ -320,6 +300,9 @@ def publish_runtime_contributions(
             key=lambda facet: (facet.provider_id, facet.capability_name),
         )
     )
+    relevance_provider_runtime_facets = published_relevance_provider_runtime_facets(
+        eligible_contributions
+    )
     if not provider_validation_failures:
         return (
             plugin_results,
@@ -337,6 +320,7 @@ def publish_runtime_contributions(
             agent_run_memory_aware_requirements,
             computer_provider_runtime_facets,
             model_embedding_runtime_artifact_facets,
+            relevance_provider_runtime_facets,
         )
 
     return (
@@ -360,6 +344,7 @@ def publish_runtime_contributions(
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
         model_embedding_runtime_artifact_facets,
+        relevance_provider_runtime_facets,
     )
 
 

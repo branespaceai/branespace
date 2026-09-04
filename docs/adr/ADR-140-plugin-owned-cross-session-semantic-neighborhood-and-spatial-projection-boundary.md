@@ -61,6 +61,12 @@ Core-sealed process-local cursor over the still-bounded 256-message candidate
 universe. No durable index, ambient subscription, background worker, or
 Core-owned ranking algorithm follows.
 
+Amended by ADR-156 on 2026-09-04. ADR-140's bounded v1/v2 message lane remains unchanged; the separate relevance federation may discover exact brane versions
+through authority-affine persistent projections without a universal score, Core ranking algorithm, or implicit Agent-context release.
+
+Amended by ADR-157 on 2026-09-04. Existing text-ranked thumbnail enrichment remains unchanged; image-only discovery is admitted only through ADR-156 claims
+backed by exact multimodal material, vector-space, custody, and authority rules.
+
 Amends: ADR-088, ADR-133, ADR-134
 
 Builds on ADR-004, ADR-040, ADR-042, ADR-065, ADR-079, ADR-095, ADR-105,

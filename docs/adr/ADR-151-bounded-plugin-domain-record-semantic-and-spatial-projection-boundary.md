@@ -23,6 +23,12 @@ page one validated diversified ranking over the unchanged bounded 256-record
 candidate universe. No persistent record index, cross-authority score, or
 browser ranking follows.
 
+Amended by ADR-156 on 2026-09-04. The existing bounded record lane remains
+unchanged, while the separate relevance federation may query persistent
+authority-affine projections over declared facets. Its results carry exact
+authority, version, coverage, freshness, and evidence rather than extending
+the v1/v2 candidate universe or normalizing unrelated scores.
+
 Amends: ADR-140
 
 Builds on ADR-004, ADR-006, ADR-023, ADR-040, ADR-064, ADR-117, ADR-118,

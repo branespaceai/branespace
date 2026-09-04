@@ -65,6 +65,7 @@ function ProductShell(props: ShellApplicationProps) {
           pluginRegistries={props.commands}
           connections={props.commands}
           domainRecordAuthorities={props.commands}
+          relevanceAuthorizations={props.commands}
           agenticHost={props.commands}
           domainRecords={props.commands}
           pluginViews={props.commands}

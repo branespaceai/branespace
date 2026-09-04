@@ -51,6 +51,46 @@ describe("Domain-record authority trusted route bridge", () => {
     });
   });
 
+  test("accepts exactly one plugin-local mode and keeps the authority kind closed", () => {
+    const pluginLocalOnly = {
+      ...projection(),
+      settings_revision: null,
+      selected_mode_id: "plugin.local",
+      modes: [{
+        mode_id: "plugin.local",
+        kind: "plugin_local_provider",
+        selected: true,
+        ready: false,
+        blocker_codes: ["runtime_unavailable"],
+      }],
+    };
+    expect(
+      parseDomainRecordAuthorityList({ authorities: [pluginLocalOnly] }),
+    ).toMatchObject({
+      authorities: [{
+        selectedModeId: "plugin.local",
+        settingsRevision: null,
+        modes: [{
+          kind: "plugin_local_provider",
+          ready: false,
+          blockerCodes: ["runtime_unavailable"],
+        }],
+      }],
+    });
+
+    const unknownKind = structuredClone(pluginLocalOnly);
+    unknownKind.modes[0]!.kind = "future_local_provider";
+    expect(() =>
+      parseDomainRecordAuthorityList({ authorities: [unknownKind] })
+    ).toThrow("mode response is invalid");
+
+    const competingLocalModes = projection();
+    competingLocalModes.modes.splice(1, 0, pluginLocalOnly.modes[0]!);
+    expect(() =>
+      parseDomainRecordAuthorityList({ authorities: [competingLocalModes] })
+    ).toThrow("mode projection is inconsistent");
+  });
+
   test("sends exact consent and compare-and-swap state for an external selection", async () => {
     const post = vi
       .fn<TrustedRouteClient["post"]>()

@@ -140,6 +140,7 @@ describe("Shell application surface composition", () => {
     expect(publishWorkspaceState).toBeTypeOf("function");
     (
       publishWorkspaceState as (state: {
+        activeSessionId?: string;
         archiveDialogOpen: boolean;
         archivedSessionCount: number;
         busy: boolean;
@@ -147,6 +148,7 @@ describe("Shell application surface composition", () => {
         spatialEnabled: boolean;
       }) => void
     )({
+      activeSessionId: "11111111-1111-4111-8111-111111111111",
       archiveDialogOpen: false,
       archivedSessionCount: 3,
       busy: false,
@@ -190,6 +192,7 @@ describe("Shell application surface composition", () => {
       "Plugins Manager",
       "Connections",
       "Data Authority",
+      "Permissions",
       "Provider Settings",
       "Profiles",
       "All settings",
@@ -197,6 +200,9 @@ describe("Shell application surface composition", () => {
     expect(settingsOptions?.lastElementChild?.textContent?.trim()).toBe(
       "All settings",
     );
+    expect(captured.systemProps?.relevanceAuthorizationFocus).toEqual({
+      sessionId: "11111111-1111-4111-8111-111111111111",
+    });
     expect(
       settingsOptions?.lastElementChild?.previousElementSibling?.getAttribute(
         "role",
@@ -269,6 +275,18 @@ describe("Shell application surface composition", () => {
 
     button(product, "Close settings").click();
     expect(systemView?.open).toBe(false);
+
+    const openRelevancePermissions =
+      captured.workspaceProps?.onOpenRelevancePermissions;
+    expect(openRelevancePermissions).toBeTypeOf("function");
+    (openRelevancePermissions as () => void)();
+    await Promise.resolve();
+    expect(systemView?.open).toBe(true);
+    expect(
+      (captured.systemProps?.sectionRequest as { section?: string } | undefined)
+        ?.section,
+    ).toBe("permissions");
+    button(product, "Close settings").click();
 
     systemSummary?.click();
     button(product, "Archived conversations (3)").click();
@@ -369,6 +387,14 @@ describe("Shell application surface composition", () => {
     expect(captured.workspaceProps?.coreConfigurationRevision).toBe(2);
     expect(captured.workspaceProps?.preferredInferencePresetId).toBeUndefined();
     expect(captured.systemProps?.coreConfigurationRevision).toBe(2);
+
+    const onRelevanceAuthorizationChanged =
+      captured.systemProps?.onRelevanceAuthorizationChanged;
+    expect(onRelevanceAuthorizationChanged).toBeTypeOf("function");
+    expect(captured.workspaceProps?.relevanceAuthorizationRevision).toBe(0);
+    (onRelevanceAuthorizationChanged as () => void)();
+    await Promise.resolve();
+    expect(captured.workspaceProps?.relevanceAuthorizationRevision).toBe(1);
   });
 
   test("light-dismisses popup menus and keeps only one open", async () => {

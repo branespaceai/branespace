@@ -20,6 +20,17 @@ export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_SCHEMA_ID =
 export const SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID =
   "spatial.semantic_record_neighborhood.v2";
 
+export const SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID =
+  "spatial.relevance_record_neighborhood.v1";
+
+export const RELEVANCE_FEDERATION_PROVIDER_ID =
+  "relevance.federation.ordinal_rrf_k60.v1";
+
+export const RELEVANCE_FEDERATION_PROVIDER_PLUGIN_ID =
+  "ai.branespace.core.relevance";
+
+export const RELEVANCE_QUERY_CAPABILITY = "relevance.query";
+
 /**
  * The first bounded semantic ranking provider. This is deliberately not a
  * model-embedding provider: Core owns the exact semantic-provider binding and
@@ -189,6 +200,52 @@ export interface SpatialSemanticRecordNode {
   readonly sourceEventSequence: number;
 }
 
+export type SpatialRelevanceFederationState =
+  | "complete"
+  | "partial"
+  | "unavailable";
+
+export type SpatialRelevanceQueryFailure =
+  | "permission_needed"
+  | "no_routes"
+  | "unavailable";
+
+export class SpatialRelevanceQueryError extends Error {
+  readonly outcome: SpatialRelevanceQueryFailure;
+
+  constructor(outcome: SpatialRelevanceQueryFailure, message: string) {
+    super(message);
+    this.name = "SpatialRelevanceQueryError";
+    this.outcome = outcome;
+  }
+}
+
+export interface SpatialRelevanceProviderProvenance {
+  readonly routeCoordinateDigest: string;
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly providerRuntimeArtifactDigest: string;
+  readonly providerRank: number;
+  readonly algorithmDigest: string;
+  readonly rankingSpaceDigest: string;
+  readonly evidenceTypeId: string;
+  readonly evidenceDigest: string;
+}
+
+export interface SpatialRelevanceRecordProvenance {
+  readonly sourcePluginId: string;
+  readonly authorityId: string;
+  readonly facetId: string;
+  readonly facetDeclarationDigest: string;
+  readonly federatedRank: number;
+  readonly providers: readonly SpatialRelevanceProviderProvenance[];
+}
+
+export interface SpatialRelevanceRecordNode extends SpatialSemanticRecordNode {
+  /** Identity/rank provenance only. Human-facing content is reread from Core. */
+  readonly relevance: SpatialRelevanceRecordProvenance;
+}
+
 export interface SpatialSemanticRecordEdge {
   readonly sourceBraneId: string;
   readonly targetRecordTypeId: string;
@@ -240,9 +297,31 @@ export interface SpatialSemanticRecordNeighborhoodV2 {
   readonly edges: readonly SpatialSemanticRecordEdge[];
 }
 
+/**
+ * Trusted-Shell projection over the authority-affine relevance federation.
+ * Its record text is always the result of a subsequent canonical Core read;
+ * provider output contributes identities, ordinal rank, and provenance only.
+ */
+export interface SpatialRelevanceRecordNeighborhoodV1 {
+  readonly schemaId: typeof SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID;
+  readonly state: "ready" | "empty";
+  readonly federationState: SpatialRelevanceFederationState;
+  readonly focusSessionId: string;
+  readonly focusTurnId: string | null;
+  readonly projectionIdentity: string;
+  readonly providerId: typeof RELEVANCE_FEDERATION_PROVIDER_ID;
+  readonly providerPluginId: typeof RELEVANCE_FEDERATION_PROVIDER_PLUGIN_ID;
+  readonly providerCapabilityName: typeof RELEVANCE_QUERY_CAPABILITY;
+  readonly candidateSnapshotTruncated: false;
+  readonly nextCursor: null;
+  readonly records: readonly SpatialRelevanceRecordNode[];
+  readonly edges: readonly SpatialSemanticRecordEdge[];
+}
+
 export type SpatialSemanticRecordNeighborhood =
   | SpatialSemanticRecordNeighborhoodV1
-  | SpatialSemanticRecordNeighborhoodV2;
+  | SpatialSemanticRecordNeighborhoodV2
+  | SpatialRelevanceRecordNeighborhoodV1;
 
 export interface SpatialSemanticRecordOperations {
   querySpatialSemanticRecordNeighborhood(
@@ -250,7 +329,9 @@ export interface SpatialSemanticRecordOperations {
   ): Promise<SpatialSemanticRecordNeighborhoodV1>;
   queryPagedSpatialSemanticRecordNeighborhood(
     options: SpatialSemanticRecordPagedQueryOptions,
-  ): Promise<SpatialSemanticRecordNeighborhoodV2>;
+  ): Promise<
+    SpatialSemanticRecordNeighborhoodV2 | SpatialRelevanceRecordNeighborhoodV1
+  >;
 }
 
 export interface SpatialSemanticRecordQueryOptions {
@@ -266,6 +347,10 @@ export type SpatialSemanticRecordPagedQueryOptions =
       readonly focusTurnId?: string;
       readonly pageSize?: number;
       readonly cursor?: never;
+      /** Shell-local layout anchor; never serialized as provider input. */
+      readonly presentationAnchorBraneId?: string;
+      /** Shell-local freshness hint; never serialized as provider input. */
+      readonly conversationRevision?: number;
       readonly signal?: AbortSignal;
     }
   | {

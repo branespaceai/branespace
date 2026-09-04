@@ -28,7 +28,7 @@ class DomainRecordAuthorityModeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     mode_id: str
-    kind: Literal["core_local", "external_provider"]
+    kind: Literal["core_local", "plugin_local_provider", "external_provider"]
     selected: bool
     ready: bool
     blocker_codes: list[str]

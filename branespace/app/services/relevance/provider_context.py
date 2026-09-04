@@ -1,0 +1,690 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from threading import Lock, get_ident
+from typing import Any
+
+from branespace.app.services.runtime_connection_context import (
+    ProviderInvocationContext,
+    RuntimeConnection,
+    RuntimeConnectionResolutionError,
+)
+from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+    SQLiteRelevanceProviderDatabaseController,
+)
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionBaseGeneration,
+)
+from branespace.kernel.domain.relevance.query_v1 import (
+    MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
+    MAX_RELEVANCE_QUERY_TEXT_ITEMS,
+    MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
+)
+
+RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID = "branespace.relevance_query.operation_binding.v1"
+RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID = (
+    "branespace.relevance_projection.host_local.worker_operation_binding.v1"
+)
+
+_PROVIDER_CONTEXT_GUARD = object()
+_CONTEXT_UNAVAILABLE = "relevance query context unavailable"
+_PROJECTION_CONTEXT_UNAVAILABLE = "relevance projection context unavailable"
+
+_MAX_DOCUMENT_INPUTS = 64
+_MAX_DOCUMENT_CHARACTERS = 32_768
+_MAX_DOCUMENT_BATCH_UTF8_BYTES = 1_048_576
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RelevanceQueryOperationBindingContext:
+    """Immutable authority and route coordinates for one provider operation."""
+
+    schema_id: str
+    schema_version: int
+    operation_id: str
+    caller_plugin_id: str
+    purpose_id: str
+    deadline_unix_ms: int
+    request_digest: str
+    route_digest: str
+    authority_scope_digest: str
+    source_plugin_id: str
+    authority_kind: str
+    authority_mode_id: str
+    authority_id: str
+    authority_binding_digest: str
+    privacy_scope_digest: str
+    tenant_scope_digest: str
+    route_kind: str
+    query_mode: str
+    provider_id: str
+    provider_plugin_id: str
+    provider_runtime_artifact_digest: str
+    contract_id: str
+    contract_digest: str
+    destination_id: str
+    data_egress_class: str
+    connection_type_id: str | None
+    connection_binding_digest: str | None
+    vector_space_digest: str | None
+    settings_revision: str | None
+    corpus_id: str
+    corpus_revision: int
+
+    def __post_init__(self) -> None:
+        if (
+            self.schema_id != RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID
+            or type(self.schema_version) is not int
+            or self.schema_version != 1
+        ):
+            raise ValueError(_CONTEXT_UNAVAILABLE)
+        required_strings = (
+            self.operation_id,
+            self.caller_plugin_id,
+            self.purpose_id,
+            self.request_digest,
+            self.route_digest,
+            self.authority_scope_digest,
+            self.source_plugin_id,
+            self.authority_kind,
+            self.authority_mode_id,
+            self.authority_id,
+            self.authority_binding_digest,
+            self.privacy_scope_digest,
+            self.tenant_scope_digest,
+            self.route_kind,
+            self.query_mode,
+            self.provider_id,
+            self.provider_plugin_id,
+            self.provider_runtime_artifact_digest,
+            self.contract_id,
+            self.contract_digest,
+            self.destination_id,
+            self.data_egress_class,
+            self.corpus_id,
+        )
+        optional_strings = (
+            self.connection_type_id,
+            self.connection_binding_digest,
+            self.vector_space_digest,
+            self.settings_revision,
+        )
+        if (
+            not all(type(value) is str and value for value in required_strings)
+            or not all(
+                value is None or (type(value) is str and value) for value in optional_strings
+            )
+            or type(self.deadline_unix_ms) is not int
+            or self.deadline_unix_ms <= 0
+            or type(self.corpus_revision) is not int
+            or self.corpus_revision < 0
+            or (self.connection_type_id is None) != (self.connection_binding_digest is None)
+        ):
+            raise ValueError(_CONTEXT_UNAVAILABLE)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RelevanceHostProjectionWorkerOperationBindingContext:
+    """Immutable exact coordinates for one durable worker operation."""
+
+    schema_id: str
+    schema_version: int
+    operation_id: str
+    operation_digest: str
+    job_id: str
+    operation_kind: str
+    operation_route_digest: str
+    maintenance_route_digest: str
+    maintenance_authority_scope_digest: str
+    source_authority_id: str
+    authority_binding_digest: str
+    privacy_scope_digest: str
+    tenant_scope_digest: str
+    target_authority_id: str
+    source_corpus_id: str
+    source_plugin_id: str
+    provider_id: str
+    provider_plugin_id: str
+    provider_runtime_artifact_digest: str
+    worker_facet_id: str
+    target_generation_digest: str
+    base_generation: RelevanceHostProjectionBaseGeneration | None
+    base_generation_digest: str | None
+    target_corpus_revision: int
+    from_revision: int
+    through_revision: int
+    batch_digest: str | None
+
+    def __post_init__(self) -> None:
+        if (
+            self.schema_id != RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID
+            or type(self.schema_version) is not int
+            or self.schema_version != 1
+        ):
+            raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+        required = (
+            self.operation_id,
+            self.operation_digest,
+            self.job_id,
+            self.operation_kind,
+            self.operation_route_digest,
+            self.maintenance_route_digest,
+            self.maintenance_authority_scope_digest,
+            self.source_authority_id,
+            self.authority_binding_digest,
+            self.privacy_scope_digest,
+            self.tenant_scope_digest,
+            self.target_authority_id,
+            self.source_corpus_id,
+            self.source_plugin_id,
+            self.provider_id,
+            self.provider_plugin_id,
+            self.provider_runtime_artifact_digest,
+            self.worker_facet_id,
+            self.target_generation_digest,
+        )
+        base_generation = self.base_generation
+        base_generation_digest = self.base_generation_digest
+        if (
+            not all(type(value) is str and value and value == value.strip() for value in required)
+            or self.operation_kind not in {"seed", "apply", "finalize"}
+            or (
+                base_generation is not None
+                and type(base_generation) is not RelevanceHostProjectionBaseGeneration
+            )
+            or (base_generation is None) != (base_generation_digest is None)
+            or (
+                base_generation is not None
+                and (
+                    base_generation.digest != base_generation_digest
+                    or base_generation.maintenance_route_digest != self.maintenance_route_digest
+                )
+            )
+            or any(
+                type(value) is not int or value < 0
+                for value in (
+                    self.target_corpus_revision,
+                    self.from_revision,
+                    self.through_revision,
+                )
+            )
+            or self.from_revision > self.through_revision
+            or (
+                self.batch_digest is not None
+                and (type(self.batch_digest) is not str or not self.batch_digest)
+            )
+        ):
+            raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+        if self.operation_kind == "seed":
+            if (
+                base_generation is None
+                or self.from_revision != 0
+                or self.through_revision != base_generation.indexed_through_revision
+                or self.batch_digest is not None
+            ):
+                raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+            return
+        if self.operation_kind == "apply":
+            if (
+                self.from_revision == 0
+                or self.through_revision > self.target_corpus_revision
+                or self.batch_digest is None
+            ):
+                raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+            return
+        if (
+            self.from_revision != self.target_corpus_revision
+            or self.through_revision != self.target_corpus_revision
+            or self.batch_digest is not None
+        ):
+            raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+
+
+class _RelevanceProviderExecutionContext:
+    """Revocable app-private local database and embedding execution binding."""
+
+    __slots__ = (
+        "__active",
+        "__authority_guard",
+        "__database",
+        "__embed_documents",
+        "__embed_query",
+        "__lock",
+        "__operation_binding",
+        "__owner_thread_id",
+        "__vector_space",
+    )
+
+    def __init__(
+        self,
+        *,
+        operation_binding_context: object,
+        provider_database: SQLiteRelevanceProviderDatabaseController,
+        vector_space: ModelEmbeddingVectorSpace | None,
+        embed_documents: Callable[..., Any] | None,
+        embed_query: Callable[[], Any] | None,
+        operation_authority_guard: Callable[[], bool] | None,
+        _guard: object,
+    ) -> None:
+        if (
+            _guard is not _PROVIDER_CONTEXT_GUARD
+            or type(provider_database) is not SQLiteRelevanceProviderDatabaseController
+            or (vector_space is not None and type(vector_space) is not ModelEmbeddingVectorSpace)
+            or (vector_space is None and (embed_documents is not None or embed_query is not None))
+            or (embed_documents is not None and not callable(embed_documents))
+            or (embed_query is not None and not callable(embed_query))
+            or (operation_authority_guard is not None and not callable(operation_authority_guard))
+        ):
+            raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+        self.__active = True
+        self.__authority_guard = operation_authority_guard
+        self.__database = provider_database
+        self.__embed_documents = embed_documents
+        self.__embed_query = embed_query
+        self.__lock = Lock()
+        self.__operation_binding = operation_binding_context
+        self.__owner_thread_id = get_ident()
+        self.__vector_space = (
+            None
+            if vector_space is None
+            else ModelEmbeddingVectorSpace.from_payload(vector_space.payload)
+        )
+
+    @property
+    def operation_binding_context(self) -> object:
+        with self.__lock:
+            self.__require_active()
+            return self.__operation_binding
+
+    @property
+    def provider_database(self) -> SQLiteRelevanceProviderDatabaseController:
+        self.__require_authority()
+        with self.__lock:
+            self.__require_active()
+            return self.__database
+
+    @property
+    def vector_space(self) -> ModelEmbeddingVectorSpace:
+        self.__require_authority()
+        with self.__lock:
+            self.__require_active()
+            vector_space = self.__vector_space
+            if vector_space is None:
+                raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+            return ModelEmbeddingVectorSpace.from_payload(vector_space.payload)
+
+    def embed_documents(self, *, text_inputs: tuple[str, ...]) -> Any:
+        self.__require_authority()
+        with self.__lock:
+            self.__require_active()
+            callback = self.__embed_documents
+            if callback is None or not _valid_document_inputs(text_inputs):
+                raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+        try:
+            self.__require_authority()
+            return callback(text_inputs=text_inputs)
+        except Exception:
+            raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+
+    def embed_query(self) -> Any:
+        self.__require_authority()
+        with self.__lock:
+            self.__require_active()
+            callback = self.__embed_query
+            if callback is None:
+                raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        try:
+            self.__require_authority()
+            return callback()
+        except Exception:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            if not self.__active:
+                return
+            self.__active = False
+            self.__authority_guard = None
+            self.__embed_documents = None
+            self.__embed_query = None
+            database = self.__database
+        database.interrupt_and_revoke()
+
+    def __require_active(self) -> None:
+        if not self.__active or get_ident() != self.__owner_thread_id:
+            raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+
+    def __require_authority(self) -> None:
+        authority_guard = self.__authority_guard
+        if authority_guard is None:
+            return
+        try:
+            authorized = authority_guard()
+        except BaseException:
+            authorized = False
+        if authorized is not True:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+
+
+class RelevanceHostProjectionWorkerContext:
+    """Narrow provider-visible context for one host-local projection operation."""
+
+    __slots__ = ("__execution",)
+
+    def __init__(self, execution: _RelevanceProviderExecutionContext, *, _guard: object) -> None:
+        if (
+            _guard is not _PROVIDER_CONTEXT_GUARD
+            or type(execution) is not _RelevanceProviderExecutionContext
+        ):
+            raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+        self.__execution = execution
+
+    @property
+    def operation_binding_context(self) -> object:
+        return self.__execution.operation_binding_context
+
+    @property
+    def provider_database(self) -> SQLiteRelevanceProviderDatabaseController:
+        return self.__execution.provider_database
+
+    @property
+    def vector_space(self) -> ModelEmbeddingVectorSpace:
+        return self.__execution.vector_space
+
+    def embed_documents(self, *, text_inputs: tuple[str, ...]) -> Any:
+        return self.__execution.embed_documents(text_inputs=text_inputs)
+
+    def _revoke(self) -> None:
+        self.__execution._revoke()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RelevanceQueryLocalExecutionBinding:
+    """App-private factories for one exact host-local query route."""
+
+    vector_space: ModelEmbeddingVectorSpace
+    open_provider_database: Callable[
+        [RelevanceQueryOperationBindingContext, Callable[[], bool]],
+        SQLiteRelevanceProviderDatabaseController,
+    ]
+    embed_query: Callable[
+        [RelevanceQueryOperationBindingContext, tuple[str, ...], Callable[[], bool]],
+        Any,
+    ]
+    revalidate_currentness: Callable[[], None]
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.vector_space) is not ModelEmbeddingVectorSpace
+            or not callable(self.open_provider_database)
+            or not callable(self.embed_query)
+            or not callable(self.revalidate_currentness)
+        ):
+            raise ValueError(_CONTEXT_UNAVAILABLE)
+        object.__setattr__(
+            self,
+            "vector_space",
+            ModelEmbeddingVectorSpace.from_payload(self.vector_space.payload),
+        )
+
+    def _require_current(self) -> None:
+        """Revalidate the exact host-local plan and maintenance grant before release."""
+
+        self.revalidate_currentness()
+
+    def _open(
+        self,
+        operation_binding: RelevanceQueryOperationBindingContext,
+        *,
+        query_text_inputs: tuple[str, ...],
+        operation_authority_guard: Callable[[], bool],
+    ) -> _RelevanceProviderExecutionContext:
+        if (
+            type(operation_binding) is not RelevanceQueryOperationBindingContext
+            or not _valid_query_inputs(query_text_inputs)
+            or not callable(operation_authority_guard)
+        ):
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        if not _authority_guard_succeeds(operation_authority_guard):
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        try:
+            database = self.open_provider_database(
+                operation_binding,
+                operation_authority_guard,
+            )
+        except Exception:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        if (
+            type(database) is not SQLiteRelevanceProviderDatabaseController
+            or database.mode.value != "read"
+            or database._binding.operation_binding.provider_id != operation_binding.provider_id
+            or database._binding.operation_binding.provider_plugin_id
+            != operation_binding.provider_plugin_id
+            or database._binding.operation_binding.provider_runtime_artifact_digest
+            != operation_binding.provider_runtime_artifact_digest
+            or database._binding.operation_binding.operation_binding_digest
+            != operation_binding.request_digest
+        ):
+            database.interrupt_and_revoke()
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        if not _authority_guard_succeeds(operation_authority_guard):
+            database.interrupt_and_revoke()
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        return _seal_relevance_provider_execution_context(
+            operation_binding_context=operation_binding,
+            provider_database=database,
+            vector_space=self.vector_space,
+            embed_query=lambda: self.embed_query(
+                operation_binding,
+                query_text_inputs,
+                operation_authority_guard,
+            ),
+            operation_authority_guard=operation_authority_guard,
+        )
+
+
+class RelevanceQueryProviderContext:
+    """Owner-thread context exposing only exact query binding and connection access."""
+
+    __slots__ = (
+        "__active",
+        "__binding",
+        "__lock",
+        "__owner_thread_id",
+        "__require_default_connection",
+        "__local_execution",
+    )
+
+    def __init__(
+        self,
+        *,
+        operation_binding_context: RelevanceQueryOperationBindingContext,
+        generic_context: ProviderInvocationContext,
+        local_execution: _RelevanceProviderExecutionContext | None = None,
+        _guard: object,
+    ) -> None:
+        if (
+            _guard is not _PROVIDER_CONTEXT_GUARD
+            or type(operation_binding_context) is not RelevanceQueryOperationBindingContext
+            or type(generic_context) is not ProviderInvocationContext
+            or generic_context.operation_binding_context != operation_binding_context
+            or (
+                local_execution is not None
+                and type(local_execution) is not _RelevanceProviderExecutionContext
+            )
+        ):
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        self.__active = True
+        self.__binding = operation_binding_context
+        self.__lock = Lock()
+        self.__owner_thread_id = get_ident()
+        self.__require_default_connection = generic_context.require_default_connection
+        self.__local_execution = local_execution
+
+    @property
+    def operation_binding_context(self) -> RelevanceQueryOperationBindingContext:
+        with self.__lock:
+            self.__require_active()
+            return self.__binding
+
+    def require_default_connection(self, connection_type_id: str) -> RuntimeConnection:
+        with self.__lock:
+            self.__require_active()
+            expected = self.__binding.connection_type_id
+            require_connection = self.__require_default_connection
+            if (
+                expected is None
+                or type(connection_type_id) is not str
+                or connection_type_id != expected
+                or require_connection is None
+            ):
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
+        connection = require_connection(connection_type_id)
+        if (
+            type(connection) is not RuntimeConnection
+            or connection.connection_type_id != expected
+            or connection.declaring_plugin_id != self.__binding.provider_plugin_id
+        ):
+            raise RuntimeConnectionResolutionError("connection unavailable") from None
+        return connection
+
+    @property
+    def provider_database(self) -> SQLiteRelevanceProviderDatabaseController:
+        with self.__lock:
+            self.__require_active()
+            execution = self.__local_execution
+        if execution is None:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        return execution.provider_database
+
+    @property
+    def vector_space(self) -> ModelEmbeddingVectorSpace:
+        with self.__lock:
+            self.__require_active()
+            execution = self.__local_execution
+        if execution is None:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        return execution.vector_space
+
+    def embed_query(self) -> Any:
+        with self.__lock:
+            self.__require_active()
+            execution = self.__local_execution
+        if execution is None:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        return execution.embed_query()
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            self.__active = False
+            self.__require_default_connection = None
+            execution = self.__local_execution
+            self.__local_execution = None
+        if execution is not None:
+            execution._revoke()
+
+    def __require_active(self) -> None:
+        if not self.__active or get_ident() != self.__owner_thread_id:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+
+
+def _seal_relevance_query_provider_context(
+    *,
+    operation_binding_context: RelevanceQueryOperationBindingContext,
+    generic_context: ProviderInvocationContext,
+    local_execution: _RelevanceProviderExecutionContext | None = None,
+) -> RelevanceQueryProviderContext:
+    return RelevanceQueryProviderContext(
+        operation_binding_context=operation_binding_context,
+        generic_context=generic_context,
+        local_execution=local_execution,
+        _guard=_PROVIDER_CONTEXT_GUARD,
+    )
+
+
+def _seal_relevance_provider_execution_context(
+    *,
+    operation_binding_context: object,
+    provider_database: SQLiteRelevanceProviderDatabaseController,
+    vector_space: ModelEmbeddingVectorSpace | None,
+    embed_documents: Callable[..., Any] | None = None,
+    embed_query: Callable[[], Any] | None = None,
+    operation_authority_guard: Callable[[], bool] | None = None,
+) -> _RelevanceProviderExecutionContext:
+    return _RelevanceProviderExecutionContext(
+        operation_binding_context=operation_binding_context,
+        provider_database=provider_database,
+        vector_space=vector_space,
+        embed_documents=embed_documents,
+        embed_query=embed_query,
+        operation_authority_guard=operation_authority_guard,
+        _guard=_PROVIDER_CONTEXT_GUARD,
+    )
+
+
+def _seal_relevance_host_projection_worker_context(
+    *,
+    operation_binding_context: RelevanceHostProjectionWorkerOperationBindingContext,
+    provider_database: SQLiteRelevanceProviderDatabaseController,
+    vector_space: ModelEmbeddingVectorSpace | None,
+    embed_documents: Callable[..., Any] | None,
+) -> RelevanceHostProjectionWorkerContext:
+    if type(operation_binding_context) is not RelevanceHostProjectionWorkerOperationBindingContext:
+        raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+    execution = _seal_relevance_provider_execution_context(
+        operation_binding_context=operation_binding_context,
+        provider_database=provider_database,
+        vector_space=vector_space,
+        embed_documents=embed_documents,
+        operation_authority_guard=None,
+    )
+    return RelevanceHostProjectionWorkerContext(execution, _guard=_PROVIDER_CONTEXT_GUARD)
+
+
+def _valid_document_inputs(value: object) -> bool:
+    if type(value) is not tuple or not 1 <= len(value) <= _MAX_DOCUMENT_INPUTS:
+        return False
+    try:
+        return sum(
+            len(item.encode("utf-8", errors="strict")) for item in value
+        ) <= _MAX_DOCUMENT_BATCH_UTF8_BYTES and all(
+            type(item) is str and item and len(item) <= _MAX_DOCUMENT_CHARACTERS for item in value
+        )
+    except AttributeError, UnicodeError:
+        return False
+
+
+def _valid_query_inputs(value: object) -> bool:
+    if type(value) is not tuple or not 1 <= len(value) <= MAX_RELEVANCE_QUERY_TEXT_ITEMS:
+        return False
+    try:
+        encoded_lengths = tuple(len(item.encode("utf-8", errors="strict")) for item in value)
+        return (
+            all(
+                type(item) is str and item and len(item) <= MAX_RELEVANCE_QUERY_TEXT_CHARACTERS
+                for item in value
+            )
+            and sum(encoded_lengths) <= MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES
+        )
+    except AttributeError, UnicodeError:
+        return False
+
+
+def _authority_guard_succeeds(callback: Callable[[], bool]) -> bool:
+    try:
+        return callback() is True
+    except BaseException:
+        return False
+
+
+__all__ = (
+    "RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID",
+    "RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID",
+    "RelevanceHostProjectionWorkerContext",
+    "RelevanceHostProjectionWorkerOperationBindingContext",
+    "RelevanceQueryLocalExecutionBinding",
+    "RelevanceQueryOperationBindingContext",
+    "RelevanceQueryProviderContext",
+)

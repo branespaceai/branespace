@@ -62,6 +62,11 @@ change still fails closed and requires a new shadow generation through
 revectorization. This changes neither the v1 vector payload nor its digest
 algorithm.
 
+Amended by ADR-157 on 2026-09-04 to add a separate multimodal embedding
+contract, vector space, and authority scope without changing Memory's private
+text-only corpus, `model.embed.v1` binding, active-generation pin, recall,
+observation, or revectorization semantics.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,

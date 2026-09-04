@@ -1,0 +1,1554 @@
+{
+  "id": "ai.branespace.core.relevance",
+  "name": "Core Relevance Contracts",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "relevance.query.v1",
+        "capability_name": "relevance.query",
+        "semantic_profile": {
+          "profile_id": "relevance.query.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# relevance.query.semantics.v1\n\n- Effect: one exact host-selected relevance provider returns a bounded, ordered set of time-qualified claims for exact brane versions under one authority-affine route. Claims, scores, features, indexes, and ordering are derived and never canonical truth.\n- Request: Core supplies one caller and purpose, exact conversation completed-content watermark, one bounded text query representation, one through 64 exact semantic target classes, one through 256 result bound, an exact route, an operation UUID, a distinct one-use nonce, and a deadline.\n- Disclosure: authority_query carries at most sixteen exact completed content versions with 32768 characters each and 65536 aggregate UTF-8 bytes. host_vector carries one finite canonical base64-f32le vector of at most 8192 dimensions and its exact vector-space digest. A selected route uses exactly its declared mode and never substitutes another representation.\n- Route matrix: core_local uses only host_local_projection with a sealed local_runtime provider, no connection, local_process, and absent or exact-revision settings. plugin_local_provider uses host_local_projection or authority_local_provider, a sealed local_runtime relevance provider, no connection, local_process, and default_without_record or exact-revision settings. external_provider uses only authority_local_provider with an exact settings revision and bound connection and cannot claim local_process. Both placements may use host_vector or authority_query.\n- Route seal: authority_id is the exact `<source_plugin_id>/<authority_mode_id>` coordinate. Provider-backed source authorities require an exact source runtime artifact. A plugin-local host projection may select a different host provider; plugin-local authority-local and external authority-local providers must be the same exact source plugin release. A host_vector route seals the exact input vector-space digest; an authority_query route declares its query space provider-private. Source runtime is separate from the provider runtime artifact. The route seals exact source and provider releases, manifests, provider class and runtime coordinates, authority kind, mode and binding, contract, privacy, tenant, authority-scope schema and digest, corpus identity and expected canonical corpus revision, destination, egress, algorithm, index generation, ranking space, rerank rule, and an independently reproducible route digest. Payload data cannot select or widen the route.\n- Authority scope: relevance.query.authority_scope.v1 is a closed, content-free value committing caller and purpose; authority kind, mode, binding and settings; host-local or authority-local placement; source and provider releases, provider class and runtimes; contract, corpus, privacy, tenant and connection; query mode; exact destination and egress; and exactly one disclosure class. query_vector commits the exact vector-space digest. query_content commits text modality and material class but contains no query content. Delegated downstream egress is not representable in v1. The request, route and separately admitted ScopedPermissionGrant must bind the exact authority-scope schema and digest.\n- Operation authority: the closed operation seal embeds a nonce distinct from operation_id and exactly matches the versioned digest of every logical request field except the seal itself, plus operation_id, caller plugin, relevance.query, high risk, deadline, route digest, and authority-scope schema and digest. The external ScopedPermissionGrant must match the exact five-tuple of caller, capability, risk, scope schema and scope digest. Selecting an active grant and atomically consuming the one-use nonce are coordinator/store responsibilities outside payload construction.\n- Output: state is indexing, ready, degraded, or unavailable; coverage is complete, partial, or lagging; freshness is current, stale, or indeterminate. Provider class and runtime, canonical corpus revision, indexed-through revision, immutable index generation, algorithm, ranking space, and rerank coordinates qualify every claim. The response corpus revision and every ranking coordinate must equal the sealed route; indexed-through may only trail that exact expected revision as explicit lagging coverage.\n- Identity: every claim carries contiguous provider-local rank, exact authority-qualified target stable/version branes, exact facet declaration, same-authority presentable parent within its bounded source lineage, typed evidence coordinate, and an exact basis equal to the response generation. Every authority-qualified reference uses the canonical plugin/mode authority coordinate. Duplicate identity uses every target brane coordinate plus the complete facet identity.\n- Scores: score is optional. When present it is a bounded canonical decimal string tied to exact ranking-space and score-semantics identities. It does not imply cosine, confidence, calibration, or cross-provider comparability. Raw scores are mergeable only under the separate federation rule in ADR-156.\n- Freshness: complete coverage requires indexed-through equal to corpus revision and current freshness. Lagging coverage proves an older indexed-through revision. Partial coverage has indeterminate freshness. A request-bound response with ready, complete, current coverage through the route's exact expected corpus revision and zero claims reports only a structural no-result candidate. Final no-match authority additionally requires host-side receipt before deadline, atomic nonce consumption, a live exact grant, and live route, source, and corpus-currentness revalidation; a raw, stale, lagging, partial, replayed, expired, revoked, or drifted exchange never proves no match.\n- Revalidation: Core rejects foreign authority, source, class, facet, route, provider, contract, generation, watermark, rank, score-space, malformed, stale, tombstoned, or unauthorized claims before federation or presentation. The closed package schema is intentionally structural; specialized facade validators enforce tagged variants and all cross-field invariants at dispatch and receipt.\n- Authority: relevance claims grant no read, relation, mutation, Agent context, content fetch, artifact-byte release, or egress. Presentation rereads through the separately authorized canonical source. Secrets and connection interiors never enter payloads.\n- Failure: indexing or unavailable responses contain no claims. Timeout, absence, denial, stale coverage, malformed output, or provider drift remains an explicit unavailable or incomplete route, never an empty success and never a silent fallback.\n- Stewardship: this package is inert. It owns constants, closed schemas, bounds, and validation only; it contains no provider preference, embedding model, ranking algorithm, index, database, connection resolver, or ambient service."
+        },
+        "request_schema": {
+          "schema_id": "relevance.query.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_id": {
+                "type": "string",
+                "const": "relevance.query.request.v1"
+              },
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "operation_seal": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "integer",
+                    "const": 1
+                  },
+                  "operation_nonce": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "operation_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "caller_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "capability_name": {
+                    "type": "string",
+                    "const": "relevance.query"
+                  },
+                  "risk_class": {
+                    "type": "string",
+                    "const": "high"
+                  },
+                  "deadline_unix_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "request_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "authority_scope_schema_id": {
+                    "type": "string",
+                    "const": "relevance.query.authority_scope.v1"
+                  },
+                  "authority_scope_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "route_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "operation_nonce",
+                  "operation_id",
+                  "caller_plugin_id",
+                  "capability_name",
+                  "risk_class",
+                  "deadline_unix_ms",
+                  "request_digest",
+                  "authority_scope_schema_id",
+                  "authority_scope_digest",
+                  "route_digest"
+                ],
+                "additionalProperties": false
+              },
+              "caller": {
+                "type": "object",
+                "properties": {
+                  "plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "purpose_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "plugin_id",
+                  "purpose_id"
+                ],
+                "additionalProperties": false
+              },
+              "authority_scope": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "integer",
+                    "const": 1
+                  },
+                  "caller": {
+                    "type": "object",
+                    "properties": {
+                      "plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "purpose_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "plugin_id",
+                      "purpose_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "authority": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "core_local",
+                          "plugin_local_provider",
+                          "external_provider"
+                        ]
+                      },
+                      "mode_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "authority_id": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 511,
+                        "unpadded": true
+                      },
+                      "binding_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "mode_id",
+                      "authority_id",
+                      "binding_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "source": {
+                    "type": "object",
+                    "properties": {
+                      "plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "plugin_version": {
+                        "type": "string",
+                        "minLength": 5,
+                        "maxLength": 64,
+                        "unpadded": true
+                      },
+                      "manifest_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      },
+                      "runtime": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "artifact"
+                            ]
+                          },
+                          "artifact_digest": {
+                            "type": "string",
+                            "minLength": 71,
+                            "maxLength": 71,
+                            "unpadded": true
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "plugin_id",
+                      "plugin_version",
+                      "manifest_digest",
+                      "runtime"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "settings": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "default_without_record",
+                          "revision"
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "connection": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "bound"
+                        ]
+                      },
+                      "binding_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "provider": {
+                    "type": "object",
+                    "properties": {
+                      "provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "provider_class": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "plugin_version": {
+                        "type": "string",
+                        "minLength": 5,
+                        "maxLength": 64,
+                        "unpadded": true
+                      },
+                      "manifest_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      },
+                      "runtime_artifact_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "provider_id",
+                      "plugin_id",
+                      "provider_class",
+                      "plugin_version",
+                      "manifest_digest",
+                      "runtime_artifact_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "contract": {
+                    "type": "object",
+                    "properties": {
+                      "contract_id": {
+                        "type": "string",
+                        "const": "relevance.query.v1"
+                      },
+                      "contract_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "contract_id",
+                      "contract_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "corpus_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "privacy_scope_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "tenant_scope_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "route_kind": {
+                    "type": "string",
+                    "enum": [
+                      "host_local_projection",
+                      "authority_local_provider"
+                    ]
+                  },
+                  "query_mode": {
+                    "type": "string",
+                    "enum": [
+                      "host_vector",
+                      "authority_query"
+                    ]
+                  },
+                  "disclosure": {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "enum": [
+                          "query_vector",
+                          "query_content"
+                        ]
+                      },
+                      "vector_space_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      },
+                      "modality": {
+                        "type": "string",
+                        "const": "text"
+                      },
+                      "material_class": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "class"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "destination": {
+                    "type": "object",
+                    "properties": {
+                      "destination_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "egress_class": {
+                        "type": "string",
+                        "enum": [
+                          "local_process",
+                          "local_network",
+                          "user_owned_remote",
+                          "external_provider"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "destination_id",
+                      "egress_class"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "caller",
+                  "authority",
+                  "source",
+                  "settings",
+                  "connection",
+                  "provider",
+                  "contract",
+                  "corpus_id",
+                  "privacy_scope_digest",
+                  "tenant_scope_digest",
+                  "route_kind",
+                  "query_mode",
+                  "disclosure",
+                  "destination"
+                ],
+                "additionalProperties": false
+              },
+              "focus": {
+                "type": "object",
+                "properties": {
+                  "authority_id": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 511,
+                    "unpadded": true
+                  },
+                  "conversation_brane_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "conversation_version_brane_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "completed_content_revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "completed_content_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "authority_id",
+                  "conversation_brane_id",
+                  "conversation_version_brane_id",
+                  "completed_content_revision",
+                  "completed_content_digest"
+                ],
+                "additionalProperties": false
+              },
+              "query": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "host_vector",
+                      "authority_query"
+                    ]
+                  },
+                  "modality": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "material_class": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "content_brane_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "content_version_brane_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 32768
+                        }
+                      },
+                      "required": [
+                        "content_brane_id",
+                        "content_version_brane_id",
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 16
+                  },
+                  "vector_space_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "dimensions": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8192
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64-f32le"
+                  },
+                  "data": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 43692,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "mode",
+                  "modality"
+                ],
+                "additionalProperties": false
+              },
+              "target_classes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "source_plugin_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "brane_type_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "version_brane_type_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "facet_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "facet_declaration_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "source_plugin_id",
+                    "brane_type_id",
+                    "version_brane_type_id",
+                    "facet_id",
+                    "facet_declaration_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 64
+              },
+              "max_results": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256
+              },
+              "route": {
+                "type": "object",
+                "properties": {
+                  "route_kind": {
+                    "type": "string",
+                    "enum": [
+                      "host_local_projection",
+                      "authority_local_provider"
+                    ]
+                  },
+                  "source_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "source_plugin_version": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "source_manifest_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "source_runtime": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "artifact"
+                        ]
+                      },
+                      "artifact_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "authority_kind": {
+                    "type": "string",
+                    "enum": [
+                      "core_local",
+                      "plugin_local_provider",
+                      "external_provider"
+                    ]
+                  },
+                  "authority_mode_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "authority_id": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 511,
+                    "unpadded": true
+                  },
+                  "authority_binding_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "settings": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "default_without_record",
+                          "revision"
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "connection": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "bound"
+                        ]
+                      },
+                      "binding_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "query_mode": {
+                    "type": "string",
+                    "enum": [
+                      "host_vector",
+                      "authority_query"
+                    ]
+                  },
+                  "query_space": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "provider_private",
+                          "vector_space"
+                        ]
+                      },
+                      "vector_space_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_class": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_version": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "provider_manifest_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "provider_runtime_artifact_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "contract_id": {
+                    "type": "string",
+                    "const": "relevance.query.v1"
+                  },
+                  "contract_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "privacy_scope_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "tenant_scope_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "authority_scope_schema_id": {
+                    "type": "string",
+                    "const": "relevance.query.authority_scope.v1"
+                  },
+                  "authority_scope_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "corpus_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "corpus_revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "destination": {
+                    "type": "object",
+                    "properties": {
+                      "destination_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "egress_class": {
+                        "type": "string",
+                        "enum": [
+                          "local_process",
+                          "local_network",
+                          "user_owned_remote",
+                          "external_provider"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "destination_id",
+                      "egress_class"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "ranking": {
+                    "type": "object",
+                    "properties": {
+                      "algorithm_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "algorithm_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      },
+                      "index_generation": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ranking_space_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "ranking_space_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      },
+                      "rerank_rule_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "algorithm_id",
+                      "algorithm_digest",
+                      "index_generation",
+                      "ranking_space_id",
+                      "ranking_space_digest",
+                      "rerank_rule_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "route_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "route_kind",
+                  "source_plugin_id",
+                  "source_plugin_version",
+                  "source_manifest_digest",
+                  "source_runtime",
+                  "authority_kind",
+                  "authority_mode_id",
+                  "authority_id",
+                  "authority_binding_digest",
+                  "settings",
+                  "connection",
+                  "query_mode",
+                  "query_space",
+                  "provider_id",
+                  "provider_plugin_id",
+                  "provider_class",
+                  "provider_plugin_version",
+                  "provider_manifest_digest",
+                  "provider_runtime_artifact_digest",
+                  "contract_id",
+                  "contract_digest",
+                  "privacy_scope_digest",
+                  "tenant_scope_digest",
+                  "authority_scope_schema_id",
+                  "authority_scope_digest",
+                  "corpus_id",
+                  "corpus_revision",
+                  "destination",
+                  "ranking",
+                  "route_digest"
+                ],
+                "additionalProperties": false
+              },
+              "deadline_unix_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "schema_id",
+              "schema_version",
+              "operation_id",
+              "operation_seal",
+              "caller",
+              "authority_scope",
+              "focus",
+              "query",
+              "target_classes",
+              "max_results",
+              "route",
+              "deadline_unix_ms"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "relevance.query.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_id": {
+                "type": "string",
+                "const": "relevance.query.response.v1"
+              },
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36,
+                "unpadded": true
+              },
+              "route_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71,
+                "unpadded": true
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "indexing",
+                  "ready",
+                  "degraded",
+                  "unavailable"
+                ]
+              },
+              "coverage": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "partial",
+                  "lagging"
+                ]
+              },
+              "freshness": {
+                "type": "string",
+                "enum": [
+                  "current",
+                  "stale",
+                  "indeterminate"
+                ]
+              },
+              "corpus_revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "indexed_through_revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "authority_id": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 511,
+                    "unpadded": true
+                  },
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_class": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_runtime_artifact_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "contract_id": {
+                    "type": "string",
+                    "const": "relevance.query.v1"
+                  },
+                  "contract_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "algorithm_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "algorithm_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "corpus_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "index_generation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ranking_space_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "ranking_space_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "rerank_rule_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "authority_id",
+                  "provider_id",
+                  "provider_plugin_id",
+                  "provider_class",
+                  "provider_runtime_artifact_digest",
+                  "contract_id",
+                  "contract_digest",
+                  "algorithm_id",
+                  "algorithm_digest",
+                  "corpus_id",
+                  "index_generation",
+                  "ranking_space_id",
+                  "ranking_space_digest",
+                  "rerank_rule_digest"
+                ],
+                "additionalProperties": false
+              },
+              "claims": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "rank": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 256
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "authority_id": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 511,
+                          "unpadded": true
+                        },
+                        "brane_type_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "brane_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "version_brane_type_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "version_brane_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        }
+                      },
+                      "required": [
+                        "authority_id",
+                        "brane_type_id",
+                        "brane_id",
+                        "version_brane_type_id",
+                        "version_brane_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "facet": {
+                      "type": "object",
+                      "properties": {
+                        "source_plugin_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "facet_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "facet_declaration_digest": {
+                          "type": "string",
+                          "minLength": 71,
+                          "maxLength": 71,
+                          "unpadded": true
+                        }
+                      },
+                      "required": [
+                        "source_plugin_id",
+                        "facet_id",
+                        "facet_declaration_digest"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "presentable_parent": {
+                      "type": "object",
+                      "properties": {
+                        "authority_id": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 511,
+                          "unpadded": true
+                        },
+                        "brane_type_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "brane_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "version_brane_type_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "version_brane_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        }
+                      },
+                      "required": [
+                        "authority_id",
+                        "brane_type_id",
+                        "brane_id",
+                        "version_brane_type_id",
+                        "version_brane_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "source_lineage": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "relation_type_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255,
+                            "unpadded": true
+                          },
+                          "source": {
+                            "type": "object",
+                            "properties": {
+                              "authority_id": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 511,
+                                "unpadded": true
+                              },
+                              "brane_type_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 255,
+                                "unpadded": true
+                              },
+                              "brane_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 255,
+                                "unpadded": true
+                              },
+                              "version_brane_type_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 255,
+                                "unpadded": true
+                              },
+                              "version_brane_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 255,
+                                "unpadded": true
+                              }
+                            },
+                            "required": [
+                              "authority_id",
+                              "brane_type_id",
+                              "brane_id",
+                              "version_brane_type_id",
+                              "version_brane_id"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "relation_type_id",
+                          "source"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 1,
+                      "maxItems": 8
+                    },
+                    "evidence": {
+                      "type": "object",
+                      "properties": {
+                        "evidence_type_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "evidence_digest": {
+                          "type": "string",
+                          "minLength": 71,
+                          "maxLength": 71,
+                          "unpadded": true
+                        }
+                      },
+                      "required": [
+                        "evidence_type_id",
+                        "evidence_digest"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "basis": {
+                      "type": "object",
+                      "properties": {
+                        "provider_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "algorithm_digest": {
+                          "type": "string",
+                          "minLength": 71,
+                          "maxLength": 71,
+                          "unpadded": true
+                        },
+                        "corpus_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "index_generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ranking_space_digest": {
+                          "type": "string",
+                          "minLength": 71,
+                          "maxLength": 71,
+                          "unpadded": true
+                        },
+                        "corpus_revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "indexed_through_revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "coverage": {
+                          "type": "string",
+                          "enum": [
+                            "complete",
+                            "partial",
+                            "lagging"
+                          ]
+                        },
+                        "freshness": {
+                          "type": "string",
+                          "enum": [
+                            "current",
+                            "stale",
+                            "indeterminate"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "provider_id",
+                        "algorithm_digest",
+                        "corpus_id",
+                        "index_generation",
+                        "ranking_space_digest",
+                        "corpus_revision",
+                        "indexed_through_revision",
+                        "coverage",
+                        "freshness"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "score": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "unpadded": true
+                        },
+                        "ranking_space_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "ranking_space_digest": {
+                          "type": "string",
+                          "minLength": 71,
+                          "maxLength": 71,
+                          "unpadded": true
+                        },
+                        "score_semantics_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "score_semantics_digest": {
+                          "type": "string",
+                          "minLength": 71,
+                          "maxLength": 71,
+                          "unpadded": true
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "ranking_space_id",
+                        "ranking_space_digest",
+                        "score_semantics_id",
+                        "score_semantics_digest"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "rank",
+                    "target",
+                    "facet",
+                    "presentable_parent",
+                    "source_lineage",
+                    "evidence",
+                    "basis"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 256
+              }
+            },
+            "required": [
+              "schema_id",
+              "schema_version",
+              "operation_id",
+              "route_digest",
+              "state",
+              "coverage",
+              "freshness",
+              "corpus_revision",
+              "indexed_through_revision",
+              "provider_trace",
+              "claims"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

@@ -277,7 +277,7 @@ class SequentialAgentWorkerFacetTests(unittest.TestCase):
         self.assertIs(loaded[0].state, queries.PluginRuntimeLoadState.LOADED)
         self.assertEqual(loaded[3], ())
         self.assertEqual(loaded[0].provider_handler_ids, (PROVIDER_ID,))
-        self.assertEqual(len(loaded), 15)
+        self.assertEqual(len(loaded), 16)
         self.assertEqual(len(loaded[0].agent_run_sequential_worker_facets), 1)
         facet = loaded[0].agent_run_sequential_worker_facets[0]
         registry = ActiveCapabilityRegistry.from_descriptors(

@@ -15,6 +15,14 @@ from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_DATA_EGRESS_CLASS,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
 )
+from branespace.kernel.domain.domain_records.plugin_local_authority import (
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST,
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_ID,
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID,
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_DATA_EGRESS_CLASS,
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUIRED_RISK_CLASS,
+)
 from branespace.kernel.domain.extensions._domain_record_validation import (
     DomainRecordValidationError,
     _json_pointer_tokens,
@@ -28,6 +36,7 @@ MAX_DOMAIN_RECORD_AUTHORITY_MODES = 8
 
 _DECLARATION_FIELDS = frozenset({"selector_setting", "default_mode", "modes"})
 _MODE_BASE_FIELDS = frozenset({"id", "kind"})
+_PLUGIN_LOCAL_MODE_FIELDS = _MODE_BASE_FIELDS | frozenset({"provider_id"})
 _EXTERNAL_MODE_FIELDS = _MODE_BASE_FIELDS | frozenset({"provider_id", "connection_type_id"})
 
 
@@ -37,6 +46,7 @@ class DomainRecordAuthorityValidationError(ValueError):
 
 class DomainRecordAuthorityKind(StrEnum):
     CORE_LOCAL = "core_local"
+    PLUGIN_LOCAL_PROVIDER = "plugin_local_provider"
     EXTERNAL_PROVIDER = "external_provider"
 
 
@@ -55,6 +65,18 @@ class DomainRecordAuthorityModeDeclaration:
                 raise DomainRecordAuthorityValidationError(
                     "core_local authority modes cannot declare provider or connection fields."
                 )
+            return
+        if self.kind is DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER:
+            if self.provider_id is None or self.connection_type_id is not None:
+                raise DomainRecordAuthorityValidationError(
+                    "plugin_local_provider authority modes require provider_id and forbid "
+                    "connection_type_id."
+                )
+            object.__setattr__(
+                self,
+                "provider_id",
+                _identifier("domain_record_authority.modes.provider_id", self.provider_id),
+            )
             return
         if self.provider_id is None or self.connection_type_id is None:
             raise DomainRecordAuthorityValidationError(
@@ -108,30 +130,48 @@ class DomainRecordAuthorityDeclaration:
                 "domain_record_authority.modes ids must be unique."
             )
         local_modes = tuple(
-            mode for mode in self.modes if mode.kind is DomainRecordAuthorityKind.CORE_LOCAL
+            mode
+            for mode in self.modes
+            if mode.kind
+            in {
+                DomainRecordAuthorityKind.CORE_LOCAL,
+                DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+            }
         )
         if len(local_modes) != 1:
             raise DomainRecordAuthorityValidationError(
-                "domain_record_authority requires exactly one core_local mode."
+                "domain_record_authority requires exactly one local authority mode."
             )
         if self.default_mode != local_modes[0].id:
             raise DomainRecordAuthorityValidationError(
-                "domain_record_authority.default_mode must identify the core_local mode."
+                "domain_record_authority.default_mode must identify the local authority mode."
             )
         provider_ids = tuple(
             mode.provider_id
             for mode in self.modes
-            if mode.kind is DomainRecordAuthorityKind.EXTERNAL_PROVIDER
+            if mode.kind
+            in {
+                DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+                DomainRecordAuthorityKind.EXTERNAL_PROVIDER,
+            }
         )
         if len(set(provider_ids)) != len(provider_ids):
             raise DomainRecordAuthorityValidationError(
-                "external domain-record authority provider ids must be unique."
+                "provider-backed domain-record authority provider ids must be unique."
             )
 
     @property
     def external_modes(self) -> tuple[DomainRecordAuthorityModeDeclaration, ...]:
         return tuple(
             mode for mode in self.modes if mode.kind is DomainRecordAuthorityKind.EXTERNAL_PROVIDER
+        )
+
+    @property
+    def plugin_local_modes(self) -> tuple[DomainRecordAuthorityModeDeclaration, ...]:
+        return tuple(
+            mode
+            for mode in self.modes
+            if mode.kind is DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER
         )
 
     def mode(self, mode_id: str) -> DomainRecordAuthorityModeDeclaration | None:
@@ -169,16 +209,22 @@ def parse_domain_record_authority_declaration(
         raise DomainRecordAuthorityValidationError(
             "domain_record_authority requires same-manifest domain_record_types."
         )
-    if declaration.external_modes and (
+    if (declaration.external_modes or declaration.plugin_local_modes) and (
         not isinstance(entrypoints.get("python"), str) or not runtime_artifacts
     ):
         raise DomainRecordAuthorityValidationError(
-            "external domain-record authority requires a Python entrypoint and runtime artifacts."
+            "provider-backed domain-record authority requires a Python entrypoint and runtime "
+            "artifacts."
         )
     _validate_selector_schema(
         settings_schema,
         selector=declaration.selector_setting,
         mode_ids=frozenset(mode.id for mode in declaration.modes),
+    )
+    _validate_plugin_local_contract(
+        plugin_id=plugin_id,
+        declaration=declaration,
+        capabilities=capabilities,
     )
     _validate_external_contract(
         plugin_id=plugin_id,
@@ -199,8 +245,12 @@ def domain_record_authority_manifest_value(
     modes: list[dict[str, Any]] = []
     for mode in declaration.modes:
         value: dict[str, Any] = {"id": mode.id, "kind": mode.kind.value}
-        if mode.kind is DomainRecordAuthorityKind.EXTERNAL_PROVIDER:
+        if mode.kind in {
+            DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
+            DomainRecordAuthorityKind.EXTERNAL_PROVIDER,
+        }:
             value["provider_id"] = mode.provider_id
+        if mode.kind is DomainRecordAuthorityKind.EXTERNAL_PROVIDER:
             value["connection_type_id"] = mode.connection_type_id
         modes.append(value)
     return {
@@ -301,9 +351,12 @@ def _parse_mode(value: Any) -> DomainRecordAuthorityModeDeclaration:
         )
     raw_kind = value.get("kind")
     kind = _authority_kind(raw_kind)
-    expected = (
-        _MODE_BASE_FIELDS if kind is DomainRecordAuthorityKind.CORE_LOCAL else _EXTERNAL_MODE_FIELDS
-    )
+    if kind is DomainRecordAuthorityKind.CORE_LOCAL:
+        expected = _MODE_BASE_FIELDS
+    elif kind is DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER:
+        expected = _PLUGIN_LOCAL_MODE_FIELDS
+    else:
+        expected = _EXTERNAL_MODE_FIELDS
     mapping = _closed_mapping("domain_record_authority.modes item", value, expected)
     return DomainRecordAuthorityModeDeclaration(
         id=mapping["id"],
@@ -431,6 +484,63 @@ def _validate_external_contract(
         )
 
 
+def _validate_plugin_local_contract(
+    *,
+    plugin_id: str,
+    declaration: DomainRecordAuthorityDeclaration,
+    capabilities: Any,
+) -> None:
+    modes = declaration.plugin_local_modes
+    if not modes:
+        return
+    if modes[0].provider_id == plugin_id:
+        raise DomainRecordAuthorityValidationError(
+            "plugin-local authority provider_id must not collide with the plugin id."
+        )
+    provided = tuple(
+        item
+        for item in getattr(capabilities, "provides", ())
+        if getattr(item, "name", None) == DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME
+    )
+    if len(provided) != 1:
+        raise DomainRecordAuthorityValidationError(
+            "plugin-local authority requires exactly one provided "
+            "domain.records.plugin_local_authority capability."
+        )
+    capability = provided[0]
+    if getattr(capability, "risk_class", None) is not (
+        DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUIRED_RISK_CLASS
+    ):
+        raise DomainRecordAuthorityValidationError(
+            "domain.records.plugin_local_authority must be provided at high risk."
+        )
+    references = tuple(getattr(capability, "contract_references", ()))
+    matching = tuple(
+        reference
+        for reference in references
+        if (
+            getattr(reference, "steward_plugin_id", None),
+            getattr(reference, "contract_id", None),
+            getattr(reference, "contract_digest", None),
+        )
+        == (
+            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID,
+            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_ID,
+            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST,
+        )
+    )
+    if len(references) != 1 or len(matching) != 1:
+        raise DomainRecordAuthorityValidationError(
+            "domain.records.plugin_local_authority must reference exactly the Core v1 contract."
+        )
+    if DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME in tuple(
+        getattr(capabilities, "requires", ())
+    ):
+        raise DomainRecordAuthorityValidationError(
+            "a plugin-local authority plugin must not require its own provider capability."
+        )
+
+
 def _authority_kind(value: Any) -> DomainRecordAuthorityKind:
     if isinstance(value, DomainRecordAuthorityKind):
         return value
@@ -494,6 +604,12 @@ __all__ = (
     "DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID",
     "DOMAIN_RECORD_EXTERNAL_AUTHORITY_DATA_EGRESS_CLASS",
     "DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS",
+    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME",
+    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST",
+    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_ID",
+    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID",
+    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_DATA_EGRESS_CLASS",
+    "DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_REQUIRED_RISK_CLASS",
     "DomainRecordAuthorityDeclaration",
     "DomainRecordAuthorityKind",
     "DomainRecordAuthorityModeDeclaration",

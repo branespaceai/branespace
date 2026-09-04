@@ -18,8 +18,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "core.computer_resources",
             "core.context_assembly",
             "core.conversations",
+            "core.domain_records",
             "core.memory",
             "core.models",
+            "core.relevance",
             "core.settings",
             "core.spatial_semantics",
             "core.tools",
@@ -123,10 +125,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(plugin_files, ["plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.models")
         self.assertEqual(manifest["entrypoints"], {})
-        self.assertEqual(manifest["version"], "0.1.3")
+        self.assertEqual(manifest["version"], "0.1.4")
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
-        self.assertEqual(len(manifest["capabilities"]["contracts"]), 3)
+        self.assertEqual(len(manifest["capabilities"]["contracts"]), 4)
         contracts = {
             contract["contract_id"]: contract for contract in manifest["capabilities"]["contracts"]
         }
@@ -136,6 +138,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model.infer.v1",
                 "model.infer.contextual.v1",
                 "model.embed.v1",
+                "model.embed.multimodal.v1",
             },
         )
         model_contract = contracts["model.infer.v1"]
@@ -180,6 +183,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             embedding_contract["response_schema"]["schema_id"],
             "model.embed.response.v1",
+        )
+        multimodal_contract = contracts["model.embed.multimodal.v1"]
+        self.assertEqual(multimodal_contract["capability_name"], "model.embed")
+        self.assertEqual(
+            multimodal_contract["semantic_profile"]["profile_id"],
+            "model.embed.semantics.multimodal.v1",
+        )
+        self.assertEqual(
+            multimodal_contract["request_schema"]["schema_id"],
+            "model.embed.request.multimodal.v1",
+        )
+        self.assertEqual(
+            multimodal_contract["response_schema"]["schema_id"],
+            "model.embed.response.multimodal.v1",
         )
         self.assertEqual(manifest["brane_types"], [])
         self.assertEqual(

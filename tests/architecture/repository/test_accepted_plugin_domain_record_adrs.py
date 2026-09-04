@@ -17,6 +17,7 @@ ADR_FILES = {
     "151": "ADR-151-bounded-plugin-domain-record-semantic-and-spatial-projection-boundary.md",
     "152": "ADR-152-inert-plugin-domain-record-presentation-boundary.md",
     "154": "ADR-154-provider-neutral-remote-authoritative-domain-record-boundary.md",
+    "158": "ADR-158-plugin-local-canonical-domain-record-authority-boundary.md",
 }
 
 
@@ -87,12 +88,14 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             "151": {"140"},
             "152": {"064", "149"},
             "154": {"004", "013", "064", "074", "150", "151", "153"},
+            "158": {"004", "013", "064", "150", "154", "156"},
         }
         expected_dates = {
             "150": "2026-08-29",
             "151": "2026-08-29",
             "152": "2026-08-29",
             "154": "2026-08-31",
+            "158": "2026-09-04",
         }
         records = {number: contents for number, _, contents in adr_records()}
 
@@ -110,16 +113,16 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
                         target_status,
                     )
 
-    def test_register_names_each_boundary_and_reserves_156(self) -> None:
+    def test_register_names_each_boundary_and_reserves_162(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         legacy_map = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine_numbers = set(
             re.findall(r"\bADR-(\d{3})\b", markdown_section(register, "Current Decision Spine"))
         )
 
-        self.assertTrue({"150", "151", "152", "154"} <= spine_numbers)
-        self.assertIn("The next eligible number is `156`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `156`", " ".join(legacy_map.split()))
+        self.assertTrue({"150", "151", "152", "154", "158"} <= spine_numbers)
+        self.assertIn("The next eligible number is `162`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `162`", " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}
@@ -210,6 +213,39 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             for clause in clauses:
                 with self.subTest(number=number, clause=clause):
                     self.assertIn(clause, decision)
+
+    def test_plugin_local_authority_is_connectionless_bounded_and_honestly_deferred(
+        self,
+    ) -> None:
+        adr = _read_adr("158")
+        decision = _normalized_decision("158")
+
+        self.assertLessEqual(len(adr.splitlines()), 300)
+        self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+        for clause in (
+            "kind = core_local | plugin_local_provider | external_provider",
+            "Exactly one mode is local",
+            "Provider ids are unique across provider-backed modes",
+            "domain.records.plugin_local_authority.v1",
+            "domain.records.plugin_local_authority_scope.v1",
+            "domain.records.plugin_local_authority.provider_context.v1",
+            "domain.records.plugin_local_authority.database_transaction.v1",
+            "branespace.plugin_api.runtime.domain_records.plugin_local_authority_v1",
+            "branespace.plugin_api.runtime.relevance.plugin_local_query_v1",
+            "data egress class local_process",
+            "default_without_record",
+            "requires `connection_type_id` exactly when its authority is external",
+            "Every record identity is qualified by its authority coordinate",
+            "nonmutating `inspect_action`, serialized against writers",
+            "plugin-local record dispatch and ready plugin-local authority-local relevance "
+            "are unavailable",
+            "provider needing a persistent authority-local index remains unavailable",
+            "admitted eligibility identities, not exposed or implemented leaves",
+            "no generic plugin database",
+            "no Core-local or remote fallback",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
 
 
 if __name__ == "__main__":

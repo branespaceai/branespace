@@ -47,6 +47,7 @@ import type {
   AgenticSpatialSurfaceV3,
   SpatialSemanticRecordOperations,
 } from "../../contracts/spatial";
+import { SpatialRelevanceQueryError } from "../../contracts/spatial";
 import { createSpatialModule } from "./module";
 
 const disposables: Disposable[] = [];
@@ -85,11 +86,18 @@ describe("generic record spatial projection", () => {
 
     const domainRecords = domainRecordOperations();
     const semanticRecords = semanticRecordOperations("message-brane-old");
+    const onOpenRelevancePermissions = vi.fn();
+    let notifyRelevanceAuthorizationChange: (() => void) | undefined;
     let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule({
       domainRecords: () => domainRecords,
       semanticRecords: () => semanticRecords,
       catalogRevision: () => 1,
+      onOpenRelevancePermissions,
+      subscribeRelevanceAuthorizationInvalidation(listener) {
+        notifyRelevanceAuthorizationChange = listener;
+        return { dispose() {} };
+      },
     });
     const runtime = await module.activate({
       moduleId: "ai.branespace.shell.spatial",
@@ -358,6 +366,61 @@ describe("generic record spatial projection", () => {
     expect(container.querySelector(".spatial-enhancement")?.classList)
       .toContain("spatial-enhancement--full");
 
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockResolvedValue(relevanceProjection("partial"));
+    turnId = "turn-3";
+    notifySpatialChange?.();
+    await waitFor(() =>
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
+        .length === 4
+    );
+    await waitFor(() =>
+      container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+        .domainRecordRelevanceState === "partial"
+    );
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        ".spatial-reader-domain-record-card",
+      )?.disabled,
+    ).toBe(false);
+
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockRejectedValue(new SpatialRelevanceQueryError(
+        "permission_needed",
+        "Permission needed.",
+      ));
+    turnId = "turn-4";
+    notifySpatialChange?.();
+    await waitFor(() =>
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
+        .length === 5
+    );
+    await waitFor(() =>
+      container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+        .domainRecordRelevanceState === "permission_needed"
+    );
+    expect(container.querySelector(".spatial-status")?.textContent)
+      .toContain("related-object relevance permission needed");
+    const permissionsButton = container.querySelector<HTMLButtonElement>(
+      ".spatial-relevance-permissions",
+    );
+    expect(permissionsButton?.hidden).toBe(false);
+    permissionsButton?.click();
+    expect(onOpenRelevancePermissions).toHaveBeenCalledTimes(1);
+
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockResolvedValueOnce(relevanceProjection("complete"));
+    notifyRelevanceAuthorizationChange?.();
+    await waitFor(() =>
+      semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
+        .length === 6
+    );
+    await waitFor(() =>
+      container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+        .domainRecordRelevanceState === "complete"
+    );
+    expect(permissionsButton?.hidden).toBe(true);
+
     if (originalShowModal === undefined) {
       Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
     } else {
@@ -379,6 +442,9 @@ function domainRecordOperations() {
         recordTypeId: "example.record.v1",
         declarationDigest:
           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        stableBraneType: "example.record",
+        versionBraneType: "example.record.version",
+        hasVersionRelationType: "example.record.has_version",
         recordSchemaId: "example.record.schema.v1",
         fields: [
           { fieldId: "label", valueKind: "text", required: true, minLength: 1, maxLength: 160 },
@@ -426,6 +492,7 @@ function domainRecordOperations() {
       declarationDigest:
         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       recordId: RECORD_ID,
+      versionBraneId: "record-version-brane-2",
       revision: 2,
       lifecycleState: "active",
       label: "Example record",
@@ -481,7 +548,9 @@ function semanticRecordOperations(sourceBraneId = "message-brane-1") {
   };
   const operations = {
     querySpatialSemanticRecordNeighborhood: vi.fn(),
-    queryPagedSpatialSemanticRecordNeighborhood: vi.fn().mockImplementation(
+    queryPagedSpatialSemanticRecordNeighborhood: vi
+      .fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockImplementation(
       async (options: { readonly cursor?: string }) => options.cursor === undefined
         ? first
         : {
@@ -503,6 +572,61 @@ function semanticRecordOperations(sourceBraneId = "message-brane-1") {
     ),
   };
   return operations as typeof operations & SpatialSemanticRecordOperations;
+}
+
+function relevanceProjection(
+  federationState: "complete" | "partial" | "unavailable",
+) {
+  return {
+    schemaId: "spatial.relevance_record_neighborhood.v1" as const,
+    state: "ready" as const,
+    federationState,
+    focusSessionId: "session-1",
+    focusTurnId: null,
+    projectionIdentity: `projection-${federationState}`,
+    providerId: "relevance.federation.ordinal_rrf_k60.v1" as const,
+    providerPluginId: "ai.branespace.core.relevance" as const,
+    providerCapabilityName: "relevance.query" as const,
+    candidateSnapshotTruncated: false as const,
+    nextCursor: null,
+    records: [{
+      recordTypeId: "example.record.v1",
+      recordId: RECORD_ID,
+      revision: 2,
+      versionBraneId: "record-version-brane-2",
+      label: "Example record",
+      summary: "Related data",
+      updatedAt: "2026-08-29T10:05:00Z",
+      sourceEventSequence: 2,
+      relevance: {
+        sourcePluginId: "ai.example.records",
+        authorityId: "ai.example.records/local",
+        facetId: "example.record.label.text.v1",
+        facetDeclarationDigest: `sha256:${"c".repeat(64)}`,
+        federatedRank: 1,
+        providers: [{
+          routeCoordinateDigest: `sha256:${"d".repeat(64)}`,
+          providerId: "ai.example.relevance",
+          providerPluginId: "ai.example.relevance",
+          providerRuntimeArtifactDigest: `sha256:${"e".repeat(64)}`,
+          providerRank: 1,
+          algorithmDigest: `sha256:${"f".repeat(64)}`,
+          rankingSpaceDigest: `sha256:${"1".repeat(64)}`,
+          evidenceTypeId: "example.relevance.evidence.v1",
+          evidenceDigest: `sha256:${"2".repeat(64)}`,
+        }],
+      },
+    }],
+    edges: [{
+      sourceBraneId: "message-brane-old",
+      targetRecordTypeId: "example.record.v1",
+      targetRecordId: RECORD_ID,
+      targetRevision: 2,
+      kind: "semantic_similarity" as const,
+      score: 1,
+      rank: 1,
+    }],
+  };
 }
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {

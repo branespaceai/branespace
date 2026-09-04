@@ -430,6 +430,18 @@ function parseRecordType(value: unknown): DomainRecordType {
     declaringPluginId,
     recordTypeId,
     declarationDigest,
+    stableBraneType: requireRouteId(
+      record.stable_brane_type,
+      "Stable record brane type",
+    ),
+    versionBraneType: requireRouteId(
+      record.version_brane_type,
+      "Version record brane type",
+    ),
+    hasVersionRelationType: requireRouteId(
+      record.has_version_relation_type,
+      "Record version relation type",
+    ),
     recordSchemaId,
     fields,
     references,
@@ -892,6 +904,7 @@ function parseRecord(
     "record_type_id",
     "declaration_digest",
     "corpus_revision",
+    "version_brane_id",
     "record",
     "document",
   ]);
@@ -914,6 +927,7 @@ function parseRecord(
     recordTypeId: declared.recordTypeId,
     declarationDigest: declared.declarationDigest,
     recordId,
+    versionBraneId: requireRecordId(record.version_brane_id),
     revision: display.revision,
     lifecycleState: display.lifecycleState,
     label: display.label,

@@ -147,14 +147,14 @@ spine authority.
 ```text
 kernel truth, storage, and package boundaries
 ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005 -> ADR-143
-                              -> ADR-150 -> ADR-154
+                              -> ADR-150 -> ADR-154 -> ADR-158 -> ADR-161
 
 human-facing local surfaces
 ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154
                                                                 -> ADR-133 -> ADR-134 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148 -> ADR-143
 
 plugin source, registry authority, lifecycle, runtime, and contracts
-ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR-152 -> ADR-153 -> ADR-154
+ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-158 -> ADR-161
         -> ADR-117 -> ADR-118 -> ADR-133 -> ADR-140 -> ADR-151 -> ADR-155
                                         -> ADR-146
                               -> ADR-139
@@ -166,7 +166,7 @@ permission and capability execution
 ADR-010 -> ADR-023 -> ADR-028 -> ADR-034 -> ADR-079 -> ADR-138 -> ADR-148
                                        -> ADR-139
                                        -> ADR-141
-                    -> ADR-154
+                    -> ADR-154 -> ADR-158
 ADR-040 -> ADR-149
 
 authorized candidate-information construction and release
@@ -178,7 +178,7 @@ artifact substrate, bounded local import, and Agent-authored output
 ADR-065 -> ADR-132 -> ADR-136 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
 
 connections and model inference
-ADR-003 -> ADR-074 -> ADR-071 -> ADR-079 -> ADR-081 -> ADR-131 -> ADR-136 -> ADR-138 -> ADR-154
+ADR-003 -> ADR-074 -> ADR-071 -> ADR-079 -> ADR-081 -> ADR-131 -> ADR-136 -> ADR-138 -> ADR-154 -> ADR-158
                                                                            -> ADR-139
                                                      -> ADR-148
 
@@ -202,7 +202,12 @@ plugin-owned computer execution
 ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147
 
 plugin-authored domain records, spatial semantics, and inert presentation
-ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-155
+ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-155 -> ADR-158 -> ADR-161
+
+authority-affine relevance and multimodal semantic material
+ADR-004 -> ADR-064 -> ADR-156 -> ADR-157 -> ADR-158 -> ADR-161
+ADR-065 -> ADR-079 -> ADR-121 -> ADR-157 -> ADR-161
+ADR-140 -> ADR-151 -> ADR-154 -> ADR-155 -> ADR-156 -> ADR-157 -> ADR-158 -> ADR-161
 ```
 
 ADR-148's terminal position in the conversation, native-tool, and artifact
@@ -322,8 +327,8 @@ disposable. The sandbox is authority reduction, not a confidentiality,
 process-isolation, or availability guarantee against malicious JavaScript.
 
 ADR-154 adds the inert `domain_record_authority` family and one provider-neutral
-external-authoritative implementation of ADR-150's closed state machine. Local
-Core custody remains the default and unchanged. One settings-selected mode
+external-authoritative implementation of ADR-150's closed state machine. Its
+original local mode retains Core custody. One settings-selected mode
 governs the complete same-manifest record set; switching exposes a distinct
 dataset and performs no copy, merge, migration, local mirror, or sync. External
 operations require an exact high-risk contract provider, bound connection,
@@ -356,15 +361,17 @@ exact package and four independently reproduced digests without claiming
 provider authority. Its finalized Memory wording preserves engine-owned
 callback order and adds no pre-strategy Recall constraint.
 
-ADR-004 admits only thirteen closed, versioned `branespace.plugin_api` leaves as
+ADR-004 admits only sixteen closed, versioned `branespace.plugin_api` leaves as
 exact-object import aliases for external production plugin artifacts: its
 initial model, embedding, and computer leaves; ADR-139's immutable
 provider-failure value; ADR-136's contextual model contract; ADR-148's image
-and Web-search contracts; and ADR-154's remote-domain-record contract and
-narrow provider context; and ADR-155's query-scoped semantic-ranking v2
-contracts. They create no broad SDK, reverse Core dependency,
-compatibility or conformance proof, artifact access, materialization, generic
-connection, database, routing, policy, permission, or authority surface.
+and Web-search contracts; ADR-154's remote-domain-record contract and narrow
+provider context; ADR-155's query-scoped semantic-ranking v2
+contracts; ADR-156's relevance-query contract; ADR-157's additive
+multimodal-embedding contract; and ADR-158's plugin-local record contract.
+ADR-158's two runtime contexts remain deferred eligibility gates, not exposed
+leaves. These create no broad SDK, reverse dependency, importability proof,
+generic connection, database, routing, policy, permission, or authority surface.
 
 ADR-122 admits critical trusted-host computer execution as an independently
 provided plugin contract with explicit executable/arguments/cwd semantics,
@@ -569,6 +576,49 @@ cursors. V1 remains immutable, each existing 256-target candidate universe
 remains bounded, and no durable index, background subscription, cross-lane
 score normalization, remote-record mirror, or browser ranking follows.
 
+ADR-156 admits one provider-neutral relevance federation over exact declared
+semantic facets. Canonical authority determines whether an enabled route uses a
+host-local projection or an authority-local provider; nonparticipation is
+explicit, and no external corpus is silently mirrored or used as fallback.
+Providers own candidate discovery, features, indexes, and score meaning while
+Core owns route sealing, disclosure authority, currentness, validation, and
+versioned federation. Raw scores merge only under one exact ranking space;
+otherwise federation combines bounded ordinal ranks and preserves explicit
+coverage, freshness, provenance, and partial-failure state. The contract grants
+neither source reads nor Agent-context release.
+
+ADR-157 admits exact bounded text, raster-image, and raster-region semantic
+material plus a separate `model.embed.multimodal.v1` contract, vector-space
+identity, and authority scope. It leaves text-only `model.embed.v1` immutable,
+forbids source plugins from injecting arbitrary vectors, and keeps media
+materialization with the selected host-local or authority-local relevance
+route. Exact recipes, content versions, custody, egress, alignment, projection
+generation, and deletion fencing remain explicit; a relevance claim still
+grants no media read, presentation, or Agent disclosure.
+
+ADR-158 adds `plugin_local_provider` as a connectionless canonical record
+authority. The same plugin owns logical truth while the host custodies its
+migration-current private database through a future narrow operation context;
+other plugins never read its schema. One local mode is the default, external
+mode remains connection-bound, and switching exposes distinct datasets without
+mirror, sync, or fallback. Before first publication, relevance v1 records
+authority kind and conditions connection presence so this mode may choose
+host-local or connectionless authority-local relevance. Record dispatch and
+ready authority-local relevance stay unavailable until their deferred contexts
+are implemented. ADR-161 now admits the separate persistent maintenance path.
+
+ADR-161 makes relevance maintenance ownership exhaustive. Core owns durable
+Jobs, target generations, checkpoints, attempt fences, and promotion only for
+host-local projections; the selected authority/provider owns the durable
+equivalent for every authority-local route. An exact plugin-local worker may
+borrow host process time and a bounded same-plugin maintenance transaction
+without turning its work ledger into a Core Job. Query remains read-only,
+ordinary writes never wait for indexing, and no client backfills or mirrors a
+remote corpus. One exact host-private pure planner lets the selected host-local
+provider choose an embedding target and ranking descriptor in two construction
+stages, while Core seals and revalidates the result without owning provider-
+specific model-selection, ANN, settings-policy, or ranking rules.
+
 ADR-143 adds one explicitly confirmed permanent deletion for an exact archived
 conversation. Core removes that session's active graph projection and retries
 cleanup of only unshared local message-content objects; append-only lifecycle
@@ -693,6 +743,9 @@ backend-plugin initiation remain unadmitted.
 ## Proposed Decisions
 
 - ADR-142: Public Release Publication And Provenance Boundary
+- ADR-159: Profile-Bound Agent Tools And Resilient Invocation Boundary
+- ADR-160: OAuth Connection Authorization And Reauthorization Lifecycle
+  Boundary
 
 Every Proposed ADR must appear here. A proposal must be added or removed in the
 same change that creates it or changes its status.
@@ -708,7 +761,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `156`.
+permanently reserved. The next eligible number is `162`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.
@@ -767,6 +820,14 @@ separately owns the provider-neutral authority-selection and remote-custody
 decision. Folding either into the other would obscure the deliberate
 local-versus-remote canonical-owner boundary. No supersession, companion split,
 or identity retirement is needed.
+
+A read-only spine and consolidation review was completed on 2026-09-04 because
+ADR-013 and ADR-154 each reached three semantic amendments. Consolidation is
+not justified: ADR-013 owns private-schema migration and custody, ADR-154 owns
+connection-backed remote authority, and ADR-158 owns same-host plugin-local
+canonical authority. Combining them would blur physical custody, logical truth,
+egress, and recovery. No supersession, companion split, or identity retirement
+is needed.
 
 When accepting, amending, superseding, or consolidating a decision:
 

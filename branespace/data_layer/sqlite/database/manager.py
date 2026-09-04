@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from typing import Protocol
 
 MIGRATION_TABLE = "kernel_migrations"
 MIGRATIONS_PACKAGE = "branespace.data_layer.sqlite.migrations"
@@ -20,6 +22,48 @@ TRANSACTION_CONTROL_KEYWORDS = frozenset(
 )
 
 type DatabaseConnection = sqlite3.Connection
+
+
+class DatabaseSessionError(RuntimeError):
+    """Raised when a SQLite session cannot be opened, used, or closed safely."""
+
+
+class DatabaseSessionFactory(Protocol):
+    """Backend-owned connection lifetime and concrete failure translation."""
+
+    def existing(self) -> AbstractContextManager[DatabaseConnection]: ...
+
+    def readonly(self) -> AbstractContextManager[DatabaseConnection]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SQLiteDatabaseSessionFactory:
+    """Open bounded SQLite sessions without leaking SQLite failures to callers."""
+
+    path: Path
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.path, Path):
+            raise TypeError("path must be a Path.")
+        object.__setattr__(self, "path", self.path.expanduser().resolve())
+
+    @contextmanager
+    def existing(self) -> Iterator[DatabaseConnection]:
+        yield from self._session(connect_existing_database)
+
+    @contextmanager
+    def readonly(self) -> Iterator[DatabaseConnection]:
+        yield from self._session(connect_readonly_database)
+
+    def _session(
+        self,
+        opener: Callable[[Path], DatabaseConnection],
+    ) -> Iterator[DatabaseConnection]:
+        try:
+            with closing(opener(self.path)) as connection:
+                yield connection
+        except DATABASE_OPERATION_ERRORS as exc:
+            raise DatabaseSessionError("database session is unavailable.") from exc
 
 
 class MigrationError(RuntimeError):

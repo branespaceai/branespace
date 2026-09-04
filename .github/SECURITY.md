@@ -126,6 +126,35 @@ Branespace is currently a local-first, same-user, trusted-host system:
   secret resolution. Ambiguous remote mutation outcomes remain
   `outcome_unknown` and must never be automatically retried. Switching modes
   exposes a distinct dataset and does not copy or delete either dataset.
+- A selected plugin-local domain-record authority is a distinct high-risk,
+  same-plugin, `local_runtime` / `local_process` boundary. The host custodies
+  its migration-current private database, while the provider alone owns its
+  logical append-only record and brane truth. It has no connection, secret, or
+  network authority and exposes no path, raw SQLite handle, general SQL service,
+  or cross-plugin access. The contract package alone cannot dispatch work:
+  record operations and ready authority-local relevance remain unavailable
+  until their exact narrow runtime contexts are implemented. Mode switching
+  creates no mirror, synchronization, migration, or fallback.
+- Relevance declarations are inert and grant no corpus read, indexing, model,
+  connection, or query-disclosure authority. Host-local semantic projections
+  may index only material admitted from the selected canonical authority;
+  external-authoritative corpora remain beside that authority and are not
+  silently mirrored into a client index. Sending query text, image material,
+  or a derived query vector to a relevance or embedding provider requires the
+  exact destination-, purpose-, mode-, and provider-scoped authority; storage
+  selection and working credentials never substitute. Per-authority coverage,
+  freshness, and failures remain explicit, and zero results mean “no match”
+  only when every expected authority proves complete current coverage.
+  Relevance ranks and vectors are sensitive replaceable projection data, not
+  canonical relations, universal confidence, presentation access, or Agent
+  context authority. Multimodal material uses its separate exact embedding
+  contract and grant; the text-only `model.embed.v1` scope is never widened.
+- Host-local relevance recovery assumes the exact migration-current
+  provider-private projection database remains intact. Deleting, replacing,
+  restoring, or rolling back that database can destroy dispatch and receipt
+  proof; recovery across such storage rollback is unsupported, and Branespace
+  must not claim that an uncertain model effect can then be reconciled
+  automatically.
 - A bundled provider manager may inspect only whether one exact declared
   required credential is configured and may submit a replacement through the
   trusted local command boundary. It receives no connection id, secret ref,

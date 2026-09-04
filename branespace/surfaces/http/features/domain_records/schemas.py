@@ -125,6 +125,7 @@ class DomainRecordReadResponse(BaseModel):
     record_type_id: str
     declaration_digest: str
     corpus_revision: int
+    version_brane_id: str
     record: DomainRecordDisplayResponse
     document: dict[str, Any] | None
 
@@ -135,6 +136,7 @@ class DomainRecordReadResponse(BaseModel):
             record_type_id=projection.record_type_id,
             declaration_digest=projection.declaration_digest,
             corpus_revision=projection.corpus_revision,
+            version_brane_id=projection.version_brane_id,
             record=DomainRecordDisplayResponse.from_projection(projection.record),
             document=(dict(projection.document) if projection.document is not None else None),
         )

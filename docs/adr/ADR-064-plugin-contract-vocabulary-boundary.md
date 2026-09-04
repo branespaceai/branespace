@@ -36,6 +36,16 @@ Core-local custody or one exact same-plugin external provider and connection
 type; the declaration grants no provider, connection, secret, egress, mutation,
 schema-provisioning, or synchronization authority.
 
+Amended by ADR-156 on 2026-09-04 to admit the closed inert `semantic_facets`
+and `relevance_routes` manifest families. They declare bounded domain meaning
+and mode-supported relevance placement without reading, indexing, routing,
+granting, migrating, or invoking anything.
+
+Amended by ADR-158 on 2026-09-04 to add the
+`plugin_local_provider` kind to `domain_record_authority` and conditional
+connectionless relevance routing. It names exact same-plugin providers but
+remains inert and grants no database, invocation, indexing, or authority.
+
 ## Context
 
 Plugins compose through the kernel-mediated membrane in ADR-004. Shared names

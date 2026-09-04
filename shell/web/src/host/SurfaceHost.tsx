@@ -17,6 +17,7 @@ import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { PluginViewOperations } from "../contracts/pluginViews";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
+import type { RelevanceAuthorizationOperations } from "../contracts/relevanceAuthorizations";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
@@ -48,6 +49,7 @@ interface SurfaceHostProps {
   pluginViews?: PluginViewOperations | undefined;
   connections?: ConnectionOperations | undefined;
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
+  relevanceAuthorizations?: RelevanceAuthorizationOperations | undefined;
   systemModules?: readonly BundledSystemModuleRegistration[];
 }
 
@@ -75,6 +77,7 @@ const SYSTEM_SETTINGS_SECTIONS: readonly {
   { section: "plugins", label: "Plugins Manager" },
   { section: "connections", label: "Connections" },
   { section: "data-authority", label: "Data Authority" },
+  { section: "permissions", label: "Permissions" },
   { section: "settings", label: "Provider Settings" },
   { section: "profiles", label: "Profiles" },
 ];
@@ -97,6 +100,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     createSignal<SystemSectionRequest>();
   const [onboardingRequest, setOnboardingRequest] = createSignal<number>();
   const [coreConfigurationRevision, setCoreConfigurationRevision] = createSignal(0);
+  const [relevanceAuthorizationRevision, setRelevanceAuthorizationRevision] =
+    createSignal(0);
   const [preferredInferencePresetId, setPreferredInferencePresetId] =
     createSignal<string>();
   const [moduleInventoryState, setModuleInventoryState] =
@@ -111,6 +116,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         hasLocalPluginReleaseDifference,
       ).length ?? 0,
   );
+  const relevanceAuthorizationFocus = createMemo(() => {
+    const sessionId = workspaceState().activeSessionId;
+    return sessionId === undefined ? undefined : { sessionId };
+  });
   const [theme, setTheme] = createSignal<ShellTheme>(savedShellTheme());
   const [systemPrefersDark, setSystemPrefersDark] = createSignal(true);
   const documentThemeBeforeMount =
@@ -480,12 +489,16 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             onArchiveDialogClose={() =>
               window.setTimeout(() => systemSummary?.focus(), 0)
             }
+            onOpenRelevancePermissions={() =>
+              openSystemSection("permissions")
+            }
             onUtilityStateChange={setWorkspaceState}
             showViewMenu={false}
             spatialEnabledByDefault
             tabMount={workspaceTabsMount()}
             utilityRequest={workspaceRequest()}
             coreConfigurationRevision={coreConfigurationRevision()}
+            relevanceAuthorizationRevision={relevanceAuthorizationRevision()}
             preferredInferencePresetId={preferredInferencePresetId()}
           />
         </section>
@@ -534,9 +547,14 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           pluginRegistries={props.pluginRegistries}
           connections={props.connections}
           domainRecordAuthorities={props.domainRecordAuthorities}
+          relevanceAuthorizations={props.relevanceAuthorizations}
+          relevanceAuthorizationFocus={relevanceAuthorizationFocus()}
           sectionRequest={systemSectionRequest()}
           onInventoryStateChange={setModuleInventoryState}
           onRunProfilesChanged={() => publishCoreConfigurationChange()}
+          onRelevanceAuthorizationChanged={() =>
+            setRelevanceAuthorizationRevision((revision) => revision + 1)
+          }
         />
       </dialog>
     </div>

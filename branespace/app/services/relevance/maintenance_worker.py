@@ -1,0 +1,173 @@
+"""Bounded lifecycle worker for durable relevance projection maintenance."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from threading import Event, Lock, Thread
+from typing import Final
+
+MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS: Final = 0.01
+MAX_RELEVANCE_MAINTENANCE_POLL_SECONDS: Final = 60.0
+MAX_RELEVANCE_MAINTENANCE_ATTEMPTS_PER_CYCLE: Final = 32
+
+
+class RelevanceMaintenanceWorkerUnavailable(RuntimeError):
+    """Raised when the narrow background worker cannot be started or stopped."""
+
+
+@dataclass(frozen=True, slots=True)
+class RelevanceMaintenanceWorkerSnapshot:
+    running: bool
+    cycles_completed: int
+    attempts_completed: int
+    failures_observed: int
+
+
+class RelevanceHostProjectionMaintenanceWorker:
+    """Poll/wake one durable reconciler and run-once executor off the write path.
+
+    ``reconcile`` only discovers/coalesces already-authorized projection Jobs.
+    ``run_once`` performs at most one durable attempt and returns ``True`` when
+    another immediately recoverable attempt may exist. Both callbacks execute
+    on this worker's single owner thread; their durable stores provide restart
+    recovery, while this object owns no canonical state.
+    """
+
+    def __init__(
+        self,
+        *,
+        reconcile: Callable[[], None],
+        run_once: Callable[[], bool],
+        poll_interval_seconds: float = 5.0,
+        max_attempts_per_cycle: int = 4,
+        thread_name: str = "branespace-relevance-maintenance",
+    ) -> None:
+        if (
+            not callable(reconcile)
+            or not callable(run_once)
+            or type(poll_interval_seconds) not in {int, float}
+            or isinstance(poll_interval_seconds, bool)
+            or not MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS
+            <= float(poll_interval_seconds)
+            <= MAX_RELEVANCE_MAINTENANCE_POLL_SECONDS
+            or type(max_attempts_per_cycle) is not int
+            or not 1 <= max_attempts_per_cycle <= MAX_RELEVANCE_MAINTENANCE_ATTEMPTS_PER_CYCLE
+            or type(thread_name) is not str
+            or not thread_name
+            or thread_name != thread_name.strip()
+        ):
+            raise RelevanceMaintenanceWorkerUnavailable(
+                "relevance maintenance worker configuration is unavailable."
+            )
+        self._reconcile = reconcile
+        self._run_once = run_once
+        self._poll_interval_seconds = float(poll_interval_seconds)
+        self._max_attempts_per_cycle = max_attempts_per_cycle
+        self._thread_name = thread_name
+        self._lock = Lock()
+        self._wake = Event()
+        self._stop = Event()
+        self._thread: Thread | None = None
+        self._cycles_completed = 0
+        self._attempts_completed = 0
+        self._failures_observed = 0
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                if self._thread.is_alive():
+                    return
+                raise RelevanceMaintenanceWorkerUnavailable(
+                    "a stopped relevance maintenance worker cannot be restarted."
+                )
+            thread = Thread(
+                target=self._run,
+                name=self._thread_name,
+                daemon=True,
+            )
+            self._thread = thread
+            thread.start()
+
+    def wake(self) -> None:
+        """Request prompt reconciliation without waiting for projection work."""
+
+        self._wake.set()
+
+    def stop(self, *, timeout_seconds: float = 5.0) -> None:
+        if (
+            type(timeout_seconds) not in {int, float}
+            or isinstance(timeout_seconds, bool)
+            or not 0 < float(timeout_seconds) <= 60.0
+        ):
+            raise RelevanceMaintenanceWorkerUnavailable(
+                "relevance maintenance worker stop timeout is unavailable."
+            )
+        with self._lock:
+            thread = self._thread
+        if thread is None:
+            return
+        self._stop.set()
+        self._wake.set()
+        thread.join(float(timeout_seconds))
+        if thread.is_alive():
+            raise RelevanceMaintenanceWorkerUnavailable(
+                "relevance maintenance worker did not stop before its deadline."
+            )
+
+    @property
+    def snapshot(self) -> RelevanceMaintenanceWorkerSnapshot:
+        with self._lock:
+            thread = self._thread
+            return RelevanceMaintenanceWorkerSnapshot(
+                running=thread is not None and thread.is_alive(),
+                cycles_completed=self._cycles_completed,
+                attempts_completed=self._attempts_completed,
+                failures_observed=self._failures_observed,
+            )
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._cycle()
+            if self._stop.is_set():
+                return
+            self._wake.wait(self._poll_interval_seconds)
+            self._wake.clear()
+
+    def _cycle(self) -> None:
+        try:
+            self._reconcile()
+        except Exception:
+            with self._lock:
+                self._failures_observed += 1
+                self._cycles_completed += 1
+            return
+
+        attempts = 0
+        try:
+            while attempts < self._max_attempts_per_cycle and not self._stop.is_set():
+                more_work = self._run_once()
+                if type(more_work) is not bool:
+                    raise RelevanceMaintenanceWorkerUnavailable(
+                        "relevance maintenance run-once result is unavailable."
+                    )
+                attempts += 1
+                if not more_work:
+                    break
+        except Exception:
+            with self._lock:
+                self._failures_observed += 1
+        finally:
+            with self._lock:
+                self._attempts_completed += attempts
+                self._cycles_completed += 1
+
+
+__all__ = (
+    "MAX_RELEVANCE_MAINTENANCE_ATTEMPTS_PER_CYCLE",
+    "MAX_RELEVANCE_MAINTENANCE_POLL_SECONDS",
+    "MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS",
+    "RelevanceHostProjectionMaintenanceWorker",
+    "RelevanceMaintenanceWorkerSnapshot",
+    "RelevanceMaintenanceWorkerUnavailable",
+)

@@ -67,6 +67,9 @@ class DatabaseSchemaTests(unittest.TestCase):
                     "model_embedding_target_presets",
                     "moves",
                     "permission_grants",
+                    "plugin_domain_record_corpus_events",
+                    "plugin_domain_record_corpus_revision",
+                    "plugin_domain_record_current",
                     "plugin_lifecycle",
                     "plugin_registry_source_trusted_keys",
                     "plugin_registry_sources",
@@ -74,6 +77,8 @@ class DatabaseSchemaTests(unittest.TestCase):
                     "relation_adjacency",
                     "relation_participants",
                     "relations",
+                    "relevance_host_projection_coordination",
+                    "relevance_query_operations",
                     "runs",
                     "scoped_permission_grants",
                     "settings",
@@ -107,6 +112,31 @@ class DatabaseSchemaTests(unittest.TestCase):
             self.assertIn("target_type", participant_columns)
             self.assertIn("target_id", participant_columns)
             self.assertNotIn("brane_id", participant_columns)
+
+    def test_relevance_query_operations_separate_readiness_and_query_custody(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(relevance_query_operations)"
+                    )
+                }
+                indexes = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA index_list(relevance_query_operations)"
+                    )
+                }
+
+            self.assertIn("operation_kind", columns)
+            self.assertIn("route_key_digest", columns)
+            self.assertIn("operation_nonce", columns)
+            self.assertIn("relevance_query_operations_active_route_idx", indexes)
 
     def test_relation_adjacency_schema_supports_cursor_windows(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

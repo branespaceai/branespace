@@ -43,20 +43,20 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 779)
+        self.assertEqual(len(structure.assignments), 823)
         self.assertEqual(
             Counter(structure.assignments.values()),
             {
-                "unit": 179,
-                "contract": 55,
-                "architecture": 49,
-                "integration": 414,
+                "unit": 201,
+                "contract": 60,
+                "architecture": 50,
+                "integration": 430,
                 "system": 82,
             },
         )
         self.assertEqual(
             module_map_digest(structure.assignments),
-            "07ac86f8f9171b7ab5148a7a42685550fcd27c20ab85fdaa65f36dbffcb3e568",
+            "0d05ecf29e368788e143e020292ab755da1d56e4b8fed351659eacd7e0faa950",
         )
         self.assertEqual(
             structure.fast_support,
@@ -65,10 +65,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 7424)
+        self.assertEqual(manifest.test_count, 7818)
         self.assertEqual(
             manifest.test_id_sha256,
-            "d3622f1ea3f721dc92d340521f33ad5d18714eb184f7963fea6e84a15ac5e54b",
+            "10b5f78b119c071899d95082d25e36c46e887b04e87c375c952961e9810b0be5",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -82,32 +82,32 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             },
             {
                 "unit": (
-                    1738,
-                    "708c89b2a21fa7d0fd39299b3eab3a388f5cdb647b26f39ae59ac04dbe65f729",
+                    1913,
+                    "9680cf8cf5a37afb806021f864a8f971319147b12f57c2e3d6412fdd325826e5",
                 ),
                 "contract": (
-                    565,
-                    "9cc35e26f183ccfa8b9ad36149aa088049822e2323ec8a29771114221567c391",
+                    630,
+                    "8dec757688b5494cb09f14983c26f7f1588894ca646f4b83d5aa98622585a0dc",
                 ),
                 "architecture": (
-                    398,
-                    "0a941048ce5cf6450f602244807319319785224e0f96fcbedb4293cd72367c6c",
+                    405,
+                    "2b4a934ca0b98e687192a36c9706e11053e6a9ffc1c2bc9ff6a8fc6b8300657a",
                 ),
                 "fast": (
-                    2701,
-                    "502c6dbd2d4f94dcb6d6cb1b478058bd94e85085380a1fb3014835167d69a14b",
+                    2948,
+                    "8eb106222edb9fe71124ad4529f2fa660db647eb5ad13d12e39837a45d864334",
                 ),
                 "integration": (
-                    3982,
-                    "c5d31065410b30a19bece6d4d43f33ff89dbd39426e1b8c0ab6d8d9fb60e4082",
+                    4125,
+                    "9de4e93647d3e3f1617ae9712b2cb93043f5f48ea6d28796ed06c3c047c3f4b0",
                 ),
                 "system": (
-                    740,
-                    "e5ebf33fd3005f3bea6219ac3bbfe592df3b79459065eec3d766b124b617159d",
+                    744,
+                    "1ec69c2ac6fe13c0ce5845285b4e1a230955a295b636718e8bfbce866972c4ea",
                 ),
                 "extended": (
-                    4722,
-                    "12d5bf69b0ba0043942537e26d6cbf62dfd48cd8aeb4db4799684857abd38292",
+                    4869,
+                    "631f1181eb98115c53c9e94235d2edf598312ede3b381cee50e9ccc1b6d47c5d",
                 ),
                 "live": (
                     1,
@@ -312,6 +312,8 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                         "import ModelInferenceRequest",
                         "from branespace.plugin_api.contracts.models.embed_v1 "
                         "import ModelEmbeddingRequest",
+                        "from branespace.plugin_api.contracts.models.embed_multimodal_v1 "
+                        "import ModelMultimodalEmbeddingRequest",
                         "from branespace.plugin_api.contracts.models.infer_contextual_v1 "
                         "import ContextualModelInferenceRequest",
                         "from branespace.plugin_api.contracts.computer.trusted_host_v1 "
@@ -337,6 +339,8 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                         "from branespace.plugin_api.contracts.spatial."
                         "semantic_record_neighborhood_rank_v2 import "
                         "SpatialSemanticRecordNeighborhoodRankV2Request",
+                        "from branespace.plugin_api.contracts.relevance.query_v1 "
+                        "import RelevanceQueryRequest",
                     )
                 ),
                 encoding="utf-8",
@@ -360,19 +364,19 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 (
                     "plugin/runtime.py",
                     "imports an unapproved Core module branespace.app on line 3; "
-                    "production plugins may import only the thirteen exact versioned "
+                    "production plugins may import only the sixteen exact versioned "
                     "plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports non-leaf plugin-author API module "
                     "branespace.plugin_api on line 2; production plugins may import "
-                    "only the thirteen exact versioned plugin_api leaves",
+                    "only the sixteen exact versioned plugin_api leaves",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports private Core module branespace.kernel.domain on line 1; "
-                    "production plugins may import only the thirteen exact versioned "
+                    "production plugins may import only the sixteen exact versioned "
                     "plugin_api leaves",
                 ),
             ),

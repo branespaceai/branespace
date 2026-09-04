@@ -98,6 +98,27 @@ from .provider_registration_views import (
     typed_provider_handlers_from_context as typed_provider_handlers_from_context,
 )
 from .registration import RuntimeRegistrationContext as RuntimeRegistrationContext
+from .relevance_authority_local_readiness_facets import (
+    RelevanceAuthorityLocalReadinessFacetValidationError,
+    materialize_relevance_authority_local_readiness_runtime_facets,
+    typed_relevance_authority_local_readiness_declarations_from_context,
+)
+from .relevance_projection_planner_facets import (
+    RelevanceHostProjectionPlannerFacetValidationError,
+    materialize_relevance_host_projection_planner_runtime_facets,
+    typed_relevance_host_projection_planner_declarations_from_context,
+)
+from .relevance_projection_worker_facets import (
+    RelevanceProjectionWorkerFacetValidationError,
+    materialize_relevance_projection_worker_runtime_facets,
+    typed_relevance_projection_worker_declarations_from_context,
+)
+from .relevance_provider_facets import (
+    RelevanceProviderRuntimeFacet,
+    RelevanceProviderRuntimeFacetValidationError,
+    materialize_relevance_provider_runtime_facets,
+    typed_relevance_provider_runtime_declarations_from_context,
+)
 from .requirement_normalization import (
     AgentRunSequentialWorkerFacetValidationError,
     materialize_agent_run_sequential_worker_facets,
@@ -139,6 +160,7 @@ def materialize_runtime_contribution(
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
     tuple[ComputerProviderRuntimeFacet, ...],
     tuple[ModelEmbeddingProviderRuntimeArtifactFacet, ...],
+    tuple[RelevanceProviderRuntimeFacet, ...],
 ]:
     runtime_snapshot_error = _runtime_artifact_snapshot_validation_error(
         activated,
@@ -152,6 +174,51 @@ def materialize_runtime_contribution(
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, staged_handler_error)
+    relevance_provider_runtime_declarations, staged_relevance_provider_error = (
+        typed_relevance_provider_runtime_declarations_from_context(context)
+    )
+    if staged_relevance_provider_error is not None:
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_relevance_provider_error,
+        )
+    (
+        relevance_projection_worker_declarations,
+        staged_relevance_projection_worker_error,
+    ) = typed_relevance_projection_worker_declarations_from_context(
+        context,
+        relevance_declarations=relevance_provider_runtime_declarations,
+    )
+    if staged_relevance_projection_worker_error is not None:
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_relevance_projection_worker_error,
+        )
+    (
+        relevance_host_projection_planner_declarations,
+        staged_relevance_host_projection_planner_error,
+    ) = typed_relevance_host_projection_planner_declarations_from_context(
+        context,
+        relevance_declarations=relevance_provider_runtime_declarations,
+        worker_declarations=relevance_projection_worker_declarations,
+    )
+    if staged_relevance_host_projection_planner_error is not None:
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_relevance_host_projection_planner_error,
+        )
+    (
+        relevance_authority_local_readiness_declarations,
+        staged_relevance_authority_local_readiness_error,
+    ) = typed_relevance_authority_local_readiness_declarations_from_context(
+        context,
+        relevance_declarations=relevance_provider_runtime_declarations,
+    )
+    if staged_relevance_authority_local_readiness_error is not None:
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_relevance_authority_local_readiness_error,
+        )
     domain_record_external_authorities, staged_domain_record_error = (
         typed_domain_record_external_authorities_from_context(context)
     )
@@ -260,6 +327,7 @@ def materialize_runtime_contribution(
 
     model_embedding_artifact_handlers = provider_handlers
     model_embedding_artifact_option_resolvers = model_provider_option_resolvers
+    relevance_artifact_handlers = provider_handlers
 
     entrypoint_module_name = entrypoint.partition(":")[0]
     computer_execution_handlers = tuple(
@@ -465,6 +533,64 @@ def materialize_runtime_contribution(
     if sidecar_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, sidecar_error)
 
+    try:
+        relevance_provider_runtime_facets = materialize_relevance_provider_runtime_facets(
+            activated,
+            providers=provider_descriptors,
+            handlers=relevance_artifact_handlers,
+            sidecars=provider_contract_sidecars,
+            declarations=relevance_provider_runtime_declarations,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+            runtime_import_provenance=runtime_import_provenance,
+        )
+    except RelevanceProviderRuntimeFacetValidationError as exc:
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
+
+    try:
+        relevance_host_projection_planner_runtime_facets = (
+            materialize_relevance_host_projection_planner_runtime_facets(
+                activated,
+                provider_facets=relevance_provider_runtime_facets,
+                declarations=relevance_host_projection_planner_declarations,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+                runtime_import_provenance=runtime_import_provenance,
+                entrypoint_module_name=entrypoint_module_name,
+                runtime_manifest_path=runtime_manifest_path,
+            )
+        )
+    except RelevanceHostProjectionPlannerFacetValidationError as exc:
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
+
+    try:
+        relevance_projection_worker_runtime_facets = (
+            materialize_relevance_projection_worker_runtime_facets(
+                activated,
+                provider_facets=relevance_provider_runtime_facets,
+                declarations=relevance_projection_worker_declarations,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+                runtime_import_provenance=runtime_import_provenance,
+                entrypoint_module_name=entrypoint_module_name,
+                runtime_manifest_path=runtime_manifest_path,
+            )
+        )
+    except RelevanceProjectionWorkerFacetValidationError as exc:
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
+
+    try:
+        relevance_authority_local_readiness_runtime_facets = (
+            materialize_relevance_authority_local_readiness_runtime_facets(
+                activated,
+                provider_facets=relevance_provider_runtime_facets,
+                declarations=relevance_authority_local_readiness_declarations,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+                runtime_import_provenance=runtime_import_provenance,
+                entrypoint_module_name=entrypoint_module_name,
+                runtime_manifest_path=runtime_manifest_path,
+            )
+        )
+    except RelevanceAuthorityLocalReadinessFacetValidationError as exc:
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
+
     domain_record_contract_error = validate_domain_record_external_authority_runtime_contract(
         activated,
         providers=provider_descriptors,
@@ -572,6 +698,16 @@ def materialize_runtime_contribution(
             _agent_tool_authorities=agent_tool_authorities,
             _agent_tool_provider_option_resolvers=(agent_tool_provider_option_resolvers),
             _domain_record_external_authorities=domain_record_external_authorities,
+            _relevance_provider_runtime_facets=relevance_provider_runtime_facets,
+            _relevance_host_projection_planner_runtime_facets=(
+                relevance_host_projection_planner_runtime_facets
+            ),
+            _relevance_projection_worker_runtime_facets=(
+                relevance_projection_worker_runtime_facets
+            ),
+            _relevance_authority_local_readiness_runtime_facets=(
+                relevance_authority_local_readiness_runtime_facets
+            ),
         ),
         active_plugin,
         provider_descriptors,
@@ -587,6 +723,7 @@ def materialize_runtime_contribution(
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
         model_embedding_runtime_artifact_facets,
+        relevance_provider_runtime_facets,
     )
 
 
@@ -649,6 +786,7 @@ def _failed_runtime_contribution(
     tuple[()],
     tuple[()],
     tuple[()],
+    tuple[()],
 ]:
     return (
         PluginRuntimeLoadResult(
@@ -657,6 +795,7 @@ def _failed_runtime_contribution(
             detail=detail,
         ),
         None,
+        (),
         (),
         (),
         (),

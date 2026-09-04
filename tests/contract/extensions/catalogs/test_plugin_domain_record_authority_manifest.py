@@ -5,6 +5,9 @@ import unittest
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,
 )
+from branespace.kernel.domain.domain_records.plugin_local_authority import (
+    DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST,
+)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -139,6 +142,37 @@ class PluginDomainRecordAuthorityManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(PluginManifestValidationError, "provider ids"):
             PluginManifest.from_source_mapping(data)
 
+    def test_plugin_local_mode_requires_exact_same_manifest_high_risk_contract(self) -> None:
+        data = _plugin_local_manifest_data()
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        assert manifest.domain_record_authority is not None
+        mode = manifest.domain_record_authority.modes[0]
+        self.assertIs(mode.kind, DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER)
+        self.assertEqual(mode.provider_id, "fixture.records.local")
+        self.assertIsNone(mode.connection_type_id)
+
+        cases = (
+            lambda candidate: candidate["capabilities"].update({"provides": []}),
+            lambda candidate: candidate["capabilities"]["provides"][0].update(
+                {"risk_class": "medium"}
+            ),
+            lambda candidate: candidate["capabilities"]["provides"][0]["contract_references"][
+                0
+            ].update({"contract_digest": "sha256:" + "f" * 64}),
+            lambda candidate: candidate["domain_record_authority"]["modes"][0].update(
+                {"provider_id": "ai.branespace.fixture.records"}
+            ),
+            lambda candidate: candidate.update({"runtime_artifacts": []}),
+        )
+        for mutate in cases:
+            with self.subTest(mutate=mutate):
+                candidate = _plugin_local_manifest_data()
+                mutate(candidate)
+                with self.assertRaises(PluginManifestValidationError):
+                    PluginManifest.from_source_mapping(candidate)
+
 
 def _manifest_data() -> dict[str, object]:
     record_type = valid_domain_record_type()
@@ -223,6 +257,40 @@ def _manifest_data() -> dict[str, object]:
             ],
         },
     }
+
+
+def _plugin_local_manifest_data() -> dict[str, object]:
+    data = _manifest_data()
+    data["capabilities"] = {
+        "provides": [
+            {
+                "name": "domain.records.plugin_local_authority",
+                "risk_class": "high",
+                "contract_references": [
+                    {
+                        "steward_plugin_id": "ai.branespace.core.domain_records",
+                        "contract_id": "domain.records.plugin_local_authority.v1",
+                        "contract_digest": (DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST),
+                    }
+                ],
+            }
+        ],
+        "requires": [],
+    }
+    data["connection_types"] = []
+    data["settings_schema"]["properties"]["storage_mode"]["enum"] = ["local"]
+    data["domain_record_authority"] = {
+        "selector_setting": "/storage_mode",
+        "default_mode": "local",
+        "modes": [
+            {
+                "id": "local",
+                "kind": "plugin_local_provider",
+                "provider_id": "fixture.records.local",
+            }
+        ],
+    }
+    return data
 
 
 if __name__ == "__main__":

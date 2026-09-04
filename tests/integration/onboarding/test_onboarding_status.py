@@ -361,6 +361,14 @@ class OnboardingStatusTests(unittest.TestCase):
             "Core domain-record contracts",
         )
         self.assertEqual(
+            foundations["ai.branespace.core.relevance"].readiness_requirement,
+            "source",
+        )
+        self.assertEqual(
+            foundations["ai.branespace.core.relevance"].label,
+            "Core relevance contracts",
+        )
+        self.assertEqual(
             foundations["ai.branespace.core.memory"].readiness_requirement,
             "source",
         )
@@ -409,6 +417,7 @@ def _ready_plugin_inventory(
         "ai.branespace.core.domain_records",
         "ai.branespace.core.memory",
         "ai.branespace.core.models",
+        "ai.branespace.core.relevance",
         "ai.branespace.core.spatial_semantics",
         "ai.branespace.core.tools",
         "ai.branespace.provider.ollama",
@@ -424,6 +433,7 @@ def _ready_plugin_inventory(
             "ai.branespace.core.domain_records",
             "ai.branespace.core.memory",
             "ai.branespace.core.models",
+            "ai.branespace.core.relevance",
             "ai.branespace.core.spatial_semantics",
             "ai.branespace.core.tools",
         }

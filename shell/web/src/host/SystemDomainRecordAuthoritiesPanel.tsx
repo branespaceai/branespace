@@ -567,44 +567,105 @@ function AuthorityDetails(props: {
                 </Show>
               </header>
 
-              <Show
-                when={mode.kind === "core_local"}
-                fallback={
-                  <ExternalModeControls
-                    authority={props.authority}
-                    mode={mode}
-                    busy={props.busy}
-                    checked={
-                      props.consents[
-                        authorityModeKey(props.authority.pluginId, mode.modeId)
-                      ] === true
-                    }
-                    onChecked={(checked) => props.onChecked(mode, checked)}
-                    onSelect={() => props.onSelectExternal(mode)}
-                    onOpenConnections={props.onOpenConnections}
-                    onOpenModuleSettings={props.onOpenModuleSettings}
-                  />
+              <AuthorityModeControls
+                authority={props.authority}
+                mode={mode}
+                busy={props.busy}
+                checked={
+                  props.consents[
+                    authorityModeKey(props.authority.pluginId, mode.modeId)
+                  ] === true
                 }
-              >
-                <p class="domain-authority-mode__summary">
-                  The official records stay in this local Branespace home.
-                </p>
-                <Show when={!mode.selected}>
-                  <button
-                    class="system-action system-action--quiet"
-                    type="button"
-                    disabled={props.busy}
-                    onClick={props.onSelectLocal}
-                  >
-                    Use local records
-                  </button>
-                </Show>
-              </Show>
+                onChecked={(checked) => props.onChecked(mode, checked)}
+                onSelectExternal={() => props.onSelectExternal(mode)}
+                onSelectLocal={props.onSelectLocal}
+                onOpenConnections={props.onOpenConnections}
+                onOpenModuleSettings={props.onOpenModuleSettings}
+              />
             </section>
           )}
         </For>
       </div>
     </div>
+  );
+}
+
+function AuthorityModeControls(props: {
+  readonly authority: DomainRecordAuthority;
+  readonly mode: DomainRecordAuthorityMode;
+  readonly busy: boolean;
+  readonly checked: boolean;
+  readonly onChecked: (checked: boolean) => void;
+  readonly onSelectExternal: () => void;
+  readonly onSelectLocal: () => void;
+  readonly onOpenConnections: () => void;
+  readonly onOpenModuleSettings: () => void;
+}) {
+  switch (props.mode.kind) {
+    case "core_local":
+      return (
+        <>
+          <p class="domain-authority-mode__summary">
+            The official records stay in this local Branespace home.
+          </p>
+          <Show when={!props.mode.selected}>
+            <button
+              class="system-action system-action--quiet"
+              type="button"
+              disabled={props.busy}
+              onClick={props.onSelectLocal}
+            >
+              Use local records
+            </button>
+          </Show>
+        </>
+      );
+    case "plugin_local_provider":
+      return <PluginLocalModeStatus mode={props.mode} />;
+    case "external_provider":
+      return (
+        <ExternalModeControls
+          authority={props.authority}
+          mode={props.mode}
+          busy={props.busy}
+          checked={props.checked}
+          onChecked={props.onChecked}
+          onSelect={props.onSelectExternal}
+          onOpenConnections={props.onOpenConnections}
+          onOpenModuleSettings={props.onOpenModuleSettings}
+        />
+      );
+    default:
+      return unreachableAuthorityModeKind(props.mode.kind);
+  }
+}
+
+function PluginLocalModeStatus(props: {
+  readonly mode: DomainRecordAuthorityMode;
+}) {
+  return (
+    <>
+      <p class="domain-authority-mode__summary">
+        This same-host, connectionless mode keeps one separate canonical
+        dataset in the module's private local database. It grants no network or
+        remote-disclosure authority.
+      </p>
+      <p class="domain-authority-mode__summary" role="status">
+        {props.mode.ready
+          ? "This exact plugin-local mode is ready on this host."
+          : "This exact plugin-local mode is not ready on this host."}
+      </p>
+      <Show when={props.mode.blockerCodes.length > 0}>
+        <div class="domain-authority-blockers">
+          <strong>Before this mode can be used</strong>
+          <ul>
+            <For each={props.mode.blockerCodes}>
+              {(code) => <li>{pluginLocalBlockerMessage(code)}</li>}
+            </For>
+          </ul>
+        </div>
+      </Show>
+    </>
   );
 }
 
@@ -716,7 +777,9 @@ function selectedModeLabel(authority: DomainRecordAuthority): string {
   const mode = authority.modes.find(
     (candidate) => candidate.modeId === authority.selectedModeId,
   );
-  return mode?.kind === "external_provider" ? "Remote records" : "Local records";
+  if (mode?.kind === "external_provider") return "Remote records";
+  if (mode?.kind === "plugin_local_provider") return "Plugin-local records";
+  return "Local records";
 }
 
 function remoteReadiness(
@@ -745,7 +808,16 @@ function resolvedModuleName(
 }
 
 function modeLabel(mode: DomainRecordAuthorityMode): string {
-  return mode.kind === "external_provider" ? "Remote records" : "Local records";
+  switch (mode.kind) {
+    case "core_local":
+      return "Local records";
+    case "plugin_local_provider":
+      return "Plugin-local records";
+    case "external_provider":
+      return "Remote records";
+    default:
+      return unreachableAuthorityModeKind(mode.kind);
+  }
 }
 
 function authorityModeKey(pluginId: string, modeId: string): string {
@@ -760,9 +832,25 @@ function blockerMessage(code: string): string {
     connection_unavailable: "The configured default connection is unavailable.",
     credential_required: "Configure every required connection credential first.",
     runtime_unavailable: "Restart Core so the exact activated runtime is available.",
+    release_mismatch:
+      "The installed module release does not match the active runtime.",
+  };
+  return messages[code] ?? `${humanizeCode(code)} is not ready.`;
+}
+
+function pluginLocalBlockerMessage(code: string): string {
+  const messages: Readonly<Record<string, string>> = {
+    settings_required: "Save this module's settings first.",
+    runtime_unavailable: "The exact plugin-local runtime is unavailable.",
     release_mismatch: "The installed module release does not match the active runtime.",
   };
   return messages[code] ?? `${humanizeCode(code)} is not ready.`;
+}
+
+function unreachableAuthorityModeKind(value: never): never {
+  throw new TypeError(
+    `Unsupported domain-record authority kind: ${String(value)}`,
+  );
 }
 
 function humanizeCode(code: string): string {

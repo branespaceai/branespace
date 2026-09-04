@@ -541,13 +541,14 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
 
         loaded = runtime_loading.load_runtime_contribution(activated)
 
-        self.assertEqual(len(loaded), 15)
+        self.assertEqual(len(loaded), 16)
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT)
         self.assertEqual(loaded[10], ())
         self.assertEqual(loaded[11], ())
         self.assertEqual(loaded[12], ())
         self.assertEqual(loaded[13], ())
         self.assertEqual(loaded[14], ())
+        self.assertEqual(loaded[15], ())
 
 
 def _memory_context() -> RuntimeRegistrationContext:

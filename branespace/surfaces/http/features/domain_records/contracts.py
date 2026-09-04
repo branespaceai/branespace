@@ -80,6 +80,7 @@ class DomainRecordReadProjection:
     record_type_id: str
     declaration_digest: str
     corpus_revision: int
+    version_brane_id: str
     record: DomainRecordDisplayProjection
     document: Mapping[str, Any] | None
 

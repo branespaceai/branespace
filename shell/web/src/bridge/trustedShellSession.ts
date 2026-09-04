@@ -32,10 +32,12 @@ import { createAgenticHostOperations } from "./agenticClient";
 import { createMemoryManagerOperations } from "./memoryManagerClient";
 import { createDomainRecordOperations } from "./domainRecordClient";
 import { createSpatialSemanticRecordOperations } from "./spatialSemanticRecordClient";
+import { createRelevanceSemanticRecordOperations } from "./relevanceSemanticRecordClient";
 import { createPluginViewOperations } from "./pluginViewClient";
 import { createDefaultConnectionCredentialOperations } from "./defaultConnectionCredentialClient";
 import { createConnectionOperations } from "./connectionClient";
 import { createDomainRecordAuthorityOperations } from "./domainRecordAuthorityClient";
+import { createRelevanceAuthorizationOperations } from "./relevanceAuthorizationClient";
 import {
   signWebShellPresenterProof,
   type UnsignedWebShellPresenterProof,
@@ -47,6 +49,7 @@ import type { MemoryManagerOperations } from "../contracts/memoryManager";
 import type { DefaultConnectionCredentialOperations } from "../contracts/defaultConnectionCredential";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
+import type { RelevanceAuthorizationOperations } from "../contracts/relevanceAuthorizations";
 import type { DomainRecordOperations } from "../contracts/domainRecords";
 import type { SpatialSemanticRecordOperations } from "../contracts/spatial";
 import type { PluginViewOperations } from "../contracts/pluginViews";
@@ -77,7 +80,8 @@ export interface TrustedCommandOperations
     MemoryManagerOperations,
     DefaultConnectionCredentialOperations,
     ConnectionOperations,
-    DomainRecordAuthorityOperations {}
+    DomainRecordAuthorityOperations,
+    RelevanceAuthorizationOperations {}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -364,6 +368,10 @@ export function createTrustedShellSession(
     },
   });
   clearAgenticAttempts = agentic.clear;
+  const domainRecordAuthorities = createDomainRecordAuthorityOperations(
+    routeClient,
+  );
+  const domainRecords = createDomainRecordOperations(routeClient);
   const commands: TrustedCommandOperations = Object.freeze({
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
@@ -375,9 +383,15 @@ export function createTrustedShellSession(
     ...createMemoryManagerOperations(routeClient),
     ...createDefaultConnectionCredentialOperations(routeClient),
     ...createConnectionOperations(routeClient),
-    ...createDomainRecordAuthorityOperations(routeClient),
-    ...createDomainRecordOperations(routeClient),
+    ...domainRecordAuthorities,
+    ...createRelevanceAuthorizationOperations(routeClient),
+    ...domainRecords,
     ...createSpatialSemanticRecordOperations(routeClient),
+    ...createRelevanceSemanticRecordOperations(
+      routeClient,
+      domainRecords,
+      domainRecordAuthorities,
+    ),
     ...createPluginViewOperations(routeClient),
     ...agentic.operations,
   });

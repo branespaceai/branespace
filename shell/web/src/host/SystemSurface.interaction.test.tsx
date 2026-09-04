@@ -75,6 +75,7 @@ describe("SystemSurface Core projection boundary", () => {
       "Plugins",
       "Connections",
       "Data Authority",
+      "Permissions",
       "Profiles",
       "Settings",
     ]);

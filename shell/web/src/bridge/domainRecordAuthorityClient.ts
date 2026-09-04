@@ -25,6 +25,7 @@ const DISCLOSURE_CODES = Object.freeze([
 ] as const satisfies readonly DomainRecordAuthorityDisclosureCode[]);
 const AUTHORITY_KINDS = new Set<DomainRecordAuthorityKind>([
   "core_local",
+  "plugin_local_provider",
   "external_provider",
 ]);
 
@@ -237,7 +238,7 @@ export function parseDomainRecordAuthority(
     modes.map((mode) => mode.modeId),
     "Domain-record authority mode identities",
   );
-  const localModes = modes.filter((mode) => mode.kind === "core_local");
+  const localModes = modes.filter((mode) => mode.kind !== "external_provider");
   const selectedModes = modes.filter((mode) => mode.selected);
   if (
     localModes.length !== 1 ||

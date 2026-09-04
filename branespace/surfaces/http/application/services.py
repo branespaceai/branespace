@@ -73,6 +73,9 @@ from branespace.surfaces.http.features.plugin_registry_sources.contracts import 
 )
 from branespace.surfaces.http.features.plugin_runtime.contracts import PluginRuntimeInspectionReader
 from branespace.surfaces.http.features.plugin_views.contracts import PluginViewEndpoint
+from branespace.surfaces.http.features.relevance_federation.contracts import (
+    RelevanceFederationEndpoint,
+)
 from branespace.surfaces.http.features.secrets.contracts import SecretCommand
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpoint,
@@ -157,6 +160,7 @@ class HttpServices:
     plugin_registry_source_endpoint: PluginRegistrySourceEndpoint | None = None
     plugin_runtime_inspection_reader: PluginRuntimeInspectionReader | None = None
     plugin_view_endpoint: PluginViewEndpoint | None = None
+    relevance_federation_endpoint: RelevanceFederationEndpoint | None = None
     relation_registry_reader: RelationRegistryReader | None = None
     runtime_job_reader: RuntimeJobReader | None = None
     runtime_move_reader: RuntimeMoveReader | None = None

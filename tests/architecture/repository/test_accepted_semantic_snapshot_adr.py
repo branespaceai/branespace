@@ -16,6 +16,27 @@ ADR_FILE = (
     / "ADR-155-query-scoped-whole-conversation-semantic-snapshot-and-cursor-pagination-boundary.md"
 )
 AMENDMENT_TARGETS = {"004", "140", "151", "154"}
+RELEVANCE_ADR_FILES = {
+    "156": ADR_DIRECTORY
+    / "ADR-156-authority-affine-relevance-providers-and-federated-retrieval-boundary.md",
+    "157": ADR_DIRECTORY
+    / "ADR-157-multimodal-semantic-material-and-embedding-authority-boundary.md",
+    "161": ADR_DIRECTORY / "ADR-161-durable-relevance-projection-maintenance-authority-boundary.md",
+}
+RELEVANCE_AMENDMENT_TARGETS = {
+    "156": {"004", "064", "140", "151", "154", "155"},
+    "157": {"004", "079", "121", "140", "155"},
+    "161": {"013", "156", "158"},
+}
+
+
+def _normalized_relevance_decision(number: str) -> str:
+    return " ".join(
+        markdown_section(
+            RELEVANCE_ADR_FILES[number].read_text(encoding="utf-8"),
+            "Decision",
+        ).split()
+    )
 
 
 class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
@@ -91,8 +112,166 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
         self.assertRegex(spine, re.compile(r"ADR-143\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-154\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-148\s*->\s*ADR-155"))
-        self.assertIn("The next eligible number is `156`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `156`", " ".join(legacy_map.split()))
+        self.assertIn("The next eligible number is `162`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `162`", " ".join(legacy_map.split()))
+
+
+class AcceptedRelevanceAdrTests(unittest.TestCase):
+    def test_adrs_are_accepted_bounded_and_reciprocal(self) -> None:
+        records = {number: contents for number, _, contents in adr_records()}
+
+        for number, targets in RELEVANCE_AMENDMENT_TARGETS.items():
+            with self.subTest(number=number):
+                adr = RELEVANCE_ADR_FILES[number].read_text(encoding="utf-8")
+                self.assertEqual(adr_status(adr), "Accepted")
+                self.assertEqual(adr_declared_amendment_targets(adr), targets)
+                self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+                self.assertLessEqual(len(adr.splitlines()), 300)
+
+            for target in targets:
+                with self.subTest(number=number, reciprocal_target=target):
+                    self.assertIn(
+                        f"Amended by ADR-{number} on 2026-09-04",
+                        markdown_section(records[target], "Status"),
+                    )
+
+    def test_relevance_contract_authority_and_federation_are_exact(self) -> None:
+        adr = RELEVANCE_ADR_FILES["156"].read_text(encoding="utf-8")
+        decision = _normalized_relevance_decision("156")
+        status = markdown_section(adr, "Status")
+
+        for dependency in ("010", "028", "034", "040", "074"):
+            self.assertRegex(status, rf"\bADR-{dependency}\b")
+        for clause in (
+            "relevance.query.v1",
+            "relevance.query.request.v1",
+            "relevance.query.response.v1",
+            "relevance.query.authority_scope.v1",
+            "relevance.federation.v1",
+            "semantic_facets, relevance_routes",
+            "not_participating host_local_projection authority_local_provider",
+            "host_vector",
+            "authority_query",
+            "recipient- and operation-scoped and non-bearer",
+            "Raw scores may be merged only when every contributing result proves "
+            "the exact same ranking-space",
+            "`indexing`, `ready`, `degraded`, and `unavailable`",
+            "`complete`, `partial`, or `lagging`",
+            "never itself supplies Agent context",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+
+    def test_multimodal_contract_is_additive_and_custody_bounded(self) -> None:
+        decision = _normalized_relevance_decision("157")
+
+        for clause in (
+            "model.embed.multimodal.v1",
+            "model.embed.semantics.multimodal.v1",
+            "model.embed.request.multimodal.v1",
+            "model.embed.response.multimodal.v1",
+            "model.embed.multimodal.vector_space.v1",
+            "model.embed.multimodal.binding.v1",
+            "model.embed.multimodal.authority_scope.v1",
+            "`model.embed.v1`",
+            "`text` or `raster_image` input blocks",
+            "raster_region",
+            "Source plugins declare domain meaning and selectors; they do not submit "
+            "arbitrary material instances or vectors",
+            "host_local_projection",
+            "authority_local_provider",
+            "not_participating",
+            "grants no content read",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+
+    def test_projection_maintenance_ownership_is_exact(self) -> None:
+        decision = _normalized_relevance_decision("161")
+
+        for clause in (
+            "Core owns durable maintenance Job, target generation, source checkpoint",
+            "The selected canonical authority/provider owns durable work",
+            "Core owns none of those records",
+            "relevance.projection.host_local.v1",
+            "relevance.projection.host_local.planner.v1",
+            "relevance.projection.host_local.worker.v1",
+            "relevance.projection.host_local.provider_context.v1",
+            "relevance.projection.host_local.database_maintenance.v1",
+            "complete exact ordered semantic facet declaration set",
+            "stable maintenance route is reusable across authorized consumers",
+            "target generations are never reused and increase monotonically per "
+            "`(source_authority_id, source_corpus_id, source_plugin_id, "
+            "provider_plugin_id, provider_id)`",
+            "across route, runtime, settings, privacy, tenant, and facet drift",
+            "distinct source plugins sharing a corpus have independent sequences",
+            "generic or exact `model.embed` grant do not authorize source-corpus traversal",
+            "active exact maintenance grant",
+            "unreadable grant registry fails closed",
+            "exactly one `seed`, `apply`, or `finalize` operation",
+            "terminal `not_committed`/`aborted` proof",
+            "never redispatches that operation",
+            "`outcome_unknown`/`effect_unresolved`",
+            "source authority, corpus, and plugin across route or provider drift",
+            "recovery context exposes no usable source accessor",
+            "A validated completed receipt may advance the exact checkpoint",
+            "then stops without opening another operation",
+            "optional exact currently Core-promoted base generation",
+            "same exact relevance provider release and runtime as the route",
+            "neither the `relevance.query.v1` handler nor a generic capability contract",
+            "one synchronous pure `(request, context)` callable",
+            "it is host-private, not a capability",
+            "`select_embedding_target` receives the exact route, Core-chosen generation",
+            "selects exactly one supplied identity",
+            "`describe_ranking` receives the same fences plus the selection digest",
+            "separate exact `model.embed` grant",
+            "sealed `source_item_upper_bound`",
+            "construction-only evidence is never persisted",
+            "`revalidate_ranking` proves that fresh settings continue to admit the exact promoted descriptor recipe",
+            "not a same-space substitute",
+            "neither receives the size bound, reruns the size-dependent construction choice",
+            "Fresh maintenance plan resolution recounts and redescribes",
+            "query corpus-revision fences staleness and never starts maintenance",
+            "selected embedding-target and resolved embedding-binding digests",
+            "vector-space equality alone cannot prove an unchanged target or binding",
+            "grant denial",
+            "Branespace clients never independently scan, mirror, queue, or rebuild",
+            "relevance.projection.plugin_local.worker.v1",
+            "relevance.projection.plugin_local.provider_context.v1",
+            "relevance.projection.plugin_local.database_maintenance.v1",
+            "Core creates no Job, lease, checkpoint, generation, or success fact",
+            "A query cannot claim work, advance a checkpoint, repair an index",
+            "Ordinary source mutation never waits for embedding",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+
+        self.assertNotIn("Core selects HNSW", decision)
+        self.assertNotIn("remote corpus mirror", decision)
+
+    def test_facade_register_and_numbering_are_current(self) -> None:
+        facade = (ADR_DIRECTORY / "ADR-004-plugin-communication-is-kernel-mediated.md").read_text(
+            encoding="utf-8"
+        )
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        legacy = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
+        spine = markdown_section(register, "Current Decision Spine")
+
+        for leaf in (
+            "branespace.plugin_api.contracts.relevance.query_v1",
+            "branespace.plugin_api.contracts.models.embed_multimodal_v1",
+        ):
+            self.assertIn(leaf, facade)
+        self.assertIn("sixteen leaves above", facade)
+        self.assertRegex(spine, re.compile(r"ADR-156\s*->\s*ADR-157"))
+        self.assertRegex(spine, re.compile(r"ADR-158\s*->\s*ADR-161"))
+        self.assertIn(
+            "relevance.projection.host_local.planner.v1",
+            RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8"),
+        )
+        self.assertIn("host-private pure planner", " ".join(register.split()))
+        self.assertIn("The next eligible number is `162`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `162`", " ".join(legacy.split()))
 
 
 if __name__ == "__main__":
