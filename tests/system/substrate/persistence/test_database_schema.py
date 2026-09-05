@@ -62,6 +62,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                     "computer_supervised_challenges",
                     "events",
                     "jobs",
+                    "local_shell_browser_bindings",
                     "memory_revectorization_job_authorizations",
                     "model_embedding_target_preset_default",
                     "model_embedding_target_presets",
@@ -122,15 +123,11 @@ class DatabaseSchemaTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 columns = {
                     row["name"]
-                    for row in connection.execute(
-                        "PRAGMA table_info(relevance_query_operations)"
-                    )
+                    for row in connection.execute("PRAGMA table_info(relevance_query_operations)")
                 }
                 indexes = {
                     row["name"]
-                    for row in connection.execute(
-                        "PRAGMA index_list(relevance_query_operations)"
-                    )
+                    for row in connection.execute("PRAGMA index_list(relevance_query_operations)")
                 }
 
             self.assertIn("operation_kind", columns)

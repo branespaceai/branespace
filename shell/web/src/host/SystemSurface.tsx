@@ -39,12 +39,14 @@ import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
+import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type {
   RelevanceAuthorizationFocus,
   RelevanceAuthorizationOperations,
 } from "../contracts/relevanceAuthorizations";
 import { RegistryManager } from "./RegistryManager";
+import { SystemBrowsersPanel } from "./SystemBrowsersPanel";
 import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
 import { SystemDomainRecordAuthoritiesPanel } from "./SystemDomainRecordAuthoritiesPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
@@ -64,6 +66,7 @@ export type SystemSection =
   | "registries"
   | "plugins"
   | "connections"
+  | "browsers"
   | "data-authority"
   | "permissions"
   | "settings"
@@ -89,6 +92,7 @@ const SYSTEM_SECTIONS: readonly {
   { id: "registries", label: "Registries" },
   { id: "plugins", label: "Plugins" },
   { id: "connections", label: "Connections" },
+  { id: "browsers", label: "Browsers" },
   { id: "data-authority", label: "Data Authority" },
   { id: "permissions", label: "Permissions" },
   { id: "profiles", label: "Profiles" },
@@ -104,6 +108,7 @@ interface SystemSurfaceProps {
   agenticHost?: AgenticHostOperations;
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
+  browserBindings?: Partial<BrowserBindingOperations>;
   domainRecordAuthorities?: DomainRecordAuthorityOperations;
   relevanceAuthorizations?: RelevanceAuthorizationOperations;
   relevanceAuthorizationFocus?: RelevanceAuthorizationFocus;
@@ -640,6 +645,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
           catalogLoading={systemLoading()}
           refreshRevision={props.coreConfigurationRevision ?? 0}
         />
+      </SystemPanel>
+
+      <SystemPanel id="browsers" active={section() === "browsers"}>
+        <SystemBrowsersPanel operations={props.browserBindings} />
       </SystemPanel>
 
       <SystemPanel

@@ -59,6 +59,7 @@ EXPECTED_SDIST_REQUIRES: Final = b"""\
 
 [dev]
 build<1.6.0,>=1.5.0
+cryptography<47,>=46
 fastapi<0.137.0,>=0.136.3
 httpx<0.29.0,>=0.28.1
 httpx2<2.4.0,>=2.3.0
@@ -69,6 +70,7 @@ starlette<1.3.0,>=1.2.1
 uvicorn<0.50.0,>=0.49.0
 
 [server]
+cryptography<47,>=46
 fastapi<0.137.0,>=0.136.3
 pydantic<2.14.0,>=2.13.4
 starlette<1.3.0,>=1.2.1
@@ -86,17 +88,20 @@ SERVER_CLEAN_SHUTDOWN_MARKERS: Final = (
 
 SERVER_LOCK: Final = REPOSITORY_ROOT / "locks/pylock.server-macos-arm64-py314.toml"
 DEV_LOCK: Final = REPOSITORY_ROOT / "locks/pylock.dev-macos-arm64-py314.toml"
-SERVER_LOCK_SHA256: Final = "3a0e5c36f3ce71a87ed0430075f5ead0d0cd5c83d6e0e629c59e1a6b1d260868"
-DEV_LOCK_SHA256: Final = "6c51fd98cd59eab51a5b0af698af81b17486cb9b450ff881b952b33b33882f55"
+SERVER_LOCK_SHA256: Final = "ed03974eb1f183800c82367cf45f3a48c7ef5a4eb4d45917d84448be6208a6c4"
+DEV_LOCK_SHA256: Final = "143c76369203ec476f824eb9be92d9a1ffda243e3753cf19e75a9e7541c365a9"
 
 SERVER_LOCKED_VERSIONS: Final = {
     "annotated-doc": "0.0.4",
     "annotated-types": "0.7.0",
     "anyio": "4.13.0",
+    "cffi": "2.1.1",
     "click": "8.4.1",
+    "cryptography": "46.0.7",
     "fastapi": "0.136.3",
     "h11": "0.16.0",
     "idna": "3.18",
+    "pycparser": "3.0",
     "pydantic": "2.13.4",
     "pydantic-core": "2.46.4",
     "starlette": "1.2.1",
@@ -119,10 +124,13 @@ DEV_LOCKED_VERSIONS: Final = {
     "truststore": "0.10.4",
 }
 PLATFORM_WHEELS: Final = {
+    "cffi": "macosx_11_0_arm64",
+    "cryptography": "macosx_10_9_universal2",
     "pydantic-core": "macosx_11_0_arm64",
     "ruff": "macosx_11_0_arm64",
 }
 SERVER_REQUIREMENTS: Final = (
+    "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
     "pydantic>=2.13.4,<2.14.0",
     "starlette>=1.2.1,<1.3.0",
@@ -130,6 +138,7 @@ SERVER_REQUIREMENTS: Final = (
 )
 DEV_REQUIREMENTS: Final = (
     "build>=1.5.0,<1.6.0",
+    "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
     "httpx>=0.28.1,<0.29.0",
     "httpx2>=2.3.0,<2.4.0",
@@ -142,6 +151,7 @@ DEV_REQUIREMENTS: Final = (
 EXPECTED_WHEEL_REQUIREMENTS: Final = frozenset(
     {
         'build<1.6.0,>=1.5.0; extra == "dev"',
+        'cryptography<47,>=46; extra == "dev"',
         'fastapi<0.137.0,>=0.136.3; extra == "dev"',
         'httpx<0.29.0,>=0.28.1; extra == "dev"',
         'httpx2<2.4.0,>=2.3.0; extra == "dev"',
@@ -150,6 +160,7 @@ EXPECTED_WHEEL_REQUIREMENTS: Final = frozenset(
         'setuptools<84.0.0,>=83.0.0; extra == "dev"',
         'starlette<1.3.0,>=1.2.1; extra == "dev"',
         'uvicorn<0.50.0,>=0.49.0; extra == "dev"',
+        'cryptography<47,>=46; extra == "server"',
         'fastapi<0.137.0,>=0.136.3; extra == "server"',
         'pydantic<2.14.0,>=2.13.4; extra == "server"',
         'starlette<1.3.0,>=1.2.1; extra == "server"',

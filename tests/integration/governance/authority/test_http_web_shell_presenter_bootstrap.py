@@ -486,6 +486,27 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             self.assertNotIn(material["reattachment_key"], reattachment_replay.text)
             self.assertNotIn(proof["mac"], reattachment_replay.text)
 
+    def test_restart_configuration_mints_no_launch_until_explicit_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            with _patched_server_secrets():
+                app = create_server_app(
+                    app_home=app_home,
+                    local_shell_authority_handoff_shell_url=(f"{SHELL_ORIGIN}/"),
+                    issue_initial_trusted_shell_launch=False,
+                )
+
+            self.assertFalse(hasattr(app.state, "shell_authority_handoff_launch_url"))
+            with TestClient(app):
+                issued = app.state.trusted_shell_launch_issuer.issue_launch()
+
+            self.assertEqual(urlsplit(issued.url).scheme, "http")
+            self.assertEqual(
+                f"{urlsplit(issued.url).scheme}://{urlsplit(issued.url).netloc}",
+                SHELL_ORIGIN,
+            )
+            self.assertNotIn(issued.url, repr(issued))
+
     def test_launch_fragment_rejects_malformed_or_conflated_presenter_code(self) -> None:
         launch_url = shell_authority_handoff_launch_url(
             shell_url=f"{SHELL_ORIGIN}/",

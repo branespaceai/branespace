@@ -5,13 +5,30 @@ vi.mock("../bridge/statusClient", () => ({
   fetchKernelStatus: vi.fn(async () => ({ healthy: true, checks: [] })),
 }));
 
-vi.mock("./SurfaceHost", () => ({
-  ProductSurfaceHost: () => {
+vi.mock("./SurfaceHost", async () => {
+  const { createEffect } = await import("solid-js");
+  return {
+    ProductSurfaceHost: (props: {
+      agenticHost?: unknown;
+      workspaceCommands?: unknown;
+      workspaceAuthorityState?: string;
+    }) => {
     const marker = document.createElement("div");
     marker.dataset.shellSurfaceHost = "";
+    createEffect(() => {
+      marker.dataset.activeAuthority =
+        props.agenticHost === undefined ? "unavailable" : "available";
+      marker.dataset.workspaceAuthority =
+        props.workspaceCommands === undefined ? "unavailable" : "available";
+      marker.dataset.workspaceAuthorityState =
+        props.workspaceAuthorityState ?? "suspended";
+      (marker as HTMLElement & { workspaceCommands?: unknown }).workspaceCommands =
+        props.workspaceCommands;
+    });
     return marker;
-  },
-}));
+    },
+  };
+});
 
 vi.mock("./CapabilityInvocationDogfood", () => ({
   CapabilityInvocationDogfood: () => document.createElement("div"),
@@ -69,6 +86,26 @@ describe("ShellRoot application routing", () => {
     expect(host.querySelector("[data-shell-surface-host]")).not.toBeNull();
   });
 
+  it("locks active operations without replacing workspace operation identity", () => {
+    const session = fakeTrustedSession();
+    const host = renderShell("/", { state: "redeemed", session });
+    const surface = host.querySelector<HTMLElement>("[data-shell-surface-host]");
+    const firstWorkspaceCommands = (
+      surface as HTMLElement & { workspaceCommands?: unknown }
+    ).workspaceCommands;
+
+    expect(surface?.dataset.activeAuthority).toBe("available");
+    expect(surface?.dataset.workspaceAuthorityState).toBe("active");
+    session.invalidate();
+
+    expect(surface?.dataset.activeAuthority).toBe("unavailable");
+    expect(surface?.dataset.workspaceAuthority).toBe("available");
+    expect(surface?.dataset.workspaceAuthorityState).toBe("locked");
+    expect(
+      (surface as HTMLElement & { workspaceCommands?: unknown }).workspaceCommands,
+    ).toBe(firstWorkspaceCommands);
+  });
+
   it("renders the relocated branespace identity above developer diagnostics", () => {
     const host = renderShell("/developer/");
 
@@ -86,12 +123,34 @@ describe("ShellRoot application routing", () => {
   });
 });
 
-function renderShell(pathname: string): HTMLElement {
+function renderShell(
+  pathname: string,
+  bootstrap: Parameters<typeof ShellRoot>[0]["bootstrap"] = { state: "absent" },
+): HTMLElement {
   window.history.replaceState({}, "", pathname);
   const host = document.createElement("div");
   document.body.append(host);
   activeDisposers.push(
-    render(() => ShellRoot({ bootstrap: { state: "absent" } }), host),
+    render(() => ShellRoot({ bootstrap }), host),
   );
   return host;
+}
+
+function fakeTrustedSession() {
+  let active = true;
+  const listeners = new Set<() => void>();
+  return {
+    commands: Object.freeze({}) as never,
+    isActive: () => active,
+    invalidate() {
+      if (!active) return;
+      active = false;
+      for (const listener of [...listeners]) listener();
+      listeners.clear();
+    },
+    subscribeInvalidation(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
 }

@@ -1,11 +1,59 @@
 version = 1
 
 [[exceptions]]
+rule = "source_file_lines"
+path = "branespace/app/runtime/web_shell_supervisor.py"
+ceiling = 1322
+owner = "ADR-126/ADR-162"
+reason = "Keep exact installed-release custody, stable Shell and Core listener ownership, same-user control handling, bounded child restart, duplicate-launch attachment, and origin-rebind recovery in the one supervisor state machine while the installed-runtime boundary stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "branespace/app/services/local_access/browser_bindings/coordinator.py"
+ceiling = 1307
+owner = "ADR-162"
+reason = "Keep registration, renewal, proof-gated pairing and inventory, binding-specific revocation, quotas, challenge consumption, presenter provenance, cleanup, and fail-closed health in one serialized browser-authority coordinator while its first versioned contract stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/bridge/browserBindingClient.ts"
+ceiling = 1362
+owner = "ADR-162"
+reason = "Keep exact v2 registration, bearer-free renewal, proof-gated pairing, inventory, revocation, closed error parsing, signing-input custody, and strict response validation in one browser authority bridge while the first protocol version stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "tests/integration/extensions/lifecycle/test_plugin_activation_runtime_artifacts.py"
+ceiling = 1043
+owner = "ADR-064/ADR-117/ADR-133/ADR-147/ADR-148/ADR-153"
+reason = "Keep activated plugin runtime-artifact validation, contribution publication, provider registration, and isolation-boundary regression coverage in one lifecycle integration matrix pending fixture extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "tests/integration/relevance/test_host_projection_generation_currentness.py"
+ceiling = 1183
+owner = "ADR-156/ADR-157/ADR-161"
+reason = "Keep host-projection generation fencing, source-change invalidation, maintenance admission, failure recovery, and restart currentness in one relevance integration matrix while the authority-affine projection protocol stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "tests/unit/app/services/relevance/test_invocations.py"
+ceiling = 1086
+owner = "ADR-156/ADR-157/ADR-161"
+reason = "Keep relevance query and maintenance invocation routing, authority seals, provider currentness, failure mapping, cancellation, and malformed-result rejection in one service unit matrix pending fixture extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/runtime"
-ceiling = 31
-owner = "ADR-126/ADR-129"
-reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, plus ADR-129's bounded registry HTTP transport and policy, separate from existing runtime modules."
+ceiling = 32
+owner = "ADR-126/ADR-129/ADR-162"
+reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, and ADR-162's same-user protected installed-runtime control protocol separate from existing runtime modules."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -67,9 +115,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
-ceiling = 28
-owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-161"
-reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, and host-local projection coordination as explicit SQLite adapters rather than widening durable Agent Session or generic message stores."
+ceiling = 29
+owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-161/ADR-162"
+reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, host-local projection coordination, and event-backed browser-binding state as explicit SQLite adapters rather than widening durable Agent Session or generic message stores."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -123,7 +171,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/agent_sessions/commands.py"
-ceiling = 3801
+ceiling = 3843
 owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148"
 reason = "Keep the durable-session transaction boundary, event-backed lifecycle, archive deletion, contextual and generated artifacts, bounded default context, tool-loop turns, provider-failure projection, cancellation, and recovery together pending a semantics-preserving service extraction review."
 review_by = 2026-10-31
@@ -131,9 +179,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/ShellCompositionWorkspace.tsx"
-ceiling = 3060
-owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153"
-reason = "Keep durable views and sessions, archived-conversation actions, Memory and installed-module surfaces, record presentations, exact-message semantic navigation, spatial handoff, and safe-mode command projection in the single workspace owner pending a lifecycle-preserving extraction."
+ceiling = 3173
+owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153/ADR-162"
+reason = "Keep durable views and sessions, archived-conversation actions, Memory and installed-module surfaces, record presentations, semantic navigation, spatial handoff, safe-mode command projection, and transient authority lock/resume in the single workspace owner pending a lifecycle-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -147,7 +195,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.interaction.test.ts"
-ceiling = 7332
+ceiling = 8057
 owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
 reason = "Keep session lifecycle, archive and deletion, stream reconciliation, exact profile and model authority, artifact custody, native tools, uncertain mutations, provider failures, whole-conversation semantic cursor invalidation, and navigation in one interaction matrix pending fixture extraction."
 review_by = 2026-10-31
@@ -155,7 +203,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.ts"
-ceiling = 5039
+ceiling = 5254
 owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
 reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction."
 review_by = 2026-10-31
@@ -163,7 +211,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/agents/runs/test_sequential_http_challenge_custody.py"
-ceiling = 1058
+ceiling = 1062
 owner = "ADR-123/ADR-147/ADR-148"
 reason = "Keep the adversarial challenge-custody lifecycle, native-tool reply shapes, shutdown, typed replies, and exact live-control protocol matrix together pending conformance-fixture extraction."
 review_by = 2026-10-31
@@ -299,7 +347,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/agents/sessions/test_agent_sessions.py"
-ceiling = 3923
+ceiling = 4212
 owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148"
 reason = "Keep durable-session transactions, worker recovery, archive deletion, contextual and generated artifacts, bounded context lineage, native-tool turns, and closed provider diagnosis in one integration matrix pending feature-specific extraction."
 review_by = 2026-10-31
@@ -331,23 +379,23 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/ShellCompositionWorkspace.interaction.test.tsx"
-ceiling = 3429
-owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153"
-reason = "Keep remount, multi-tab and installed-module behavior, archive and Memory surfaces, catalog-fenced record presentation, exact-message semantic navigation and restoration, safe mode, and spatial fallback and disposal in one workspace interaction matrix pending fixture extraction."
+ceiling = 3633
+owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153/ADR-162"
+reason = "Keep remount, multi-tab and installed-module behavior, archive and Memory surfaces, catalog-fenced record presentation, semantic restoration, safe mode, spatial disposal, and transient authority lock/resume in one workspace interaction matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/SystemSurface.interaction.test.tsx"
-ceiling = 1766
-owner = "ADR-129/ADR-135/ADR-149/ADR-153/ADR-154"
-reason = "Keep lifecycle and settings, registry updates, Memory and installed-module surfaces, domain-record authority ceremony, model, embedding, sequential preset and Run-profile mutation, revision conflict, and uncertain outcomes together pending controller-fixture extraction."
+ceiling = 2209
+owner = "ADR-129/ADR-135/ADR-149/ADR-153/ADR-154/ADR-162"
+reason = "Keep lifecycle and settings, registry updates, Memory and installed-module surfaces, browser-binding management, domain-record authority ceremony, model, embedding, sequential preset and Run-profile mutation, revision conflict, and uncertain outcomes together pending controller-fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/systemProfilesController.ts"
-ceiling = 1139
+ceiling = 1182
 owner = "ADR-135"
 reason = "Keep the exact model, embedding, and sequential preset-family discovery, list, create, default, and delete lanes with abort, deadline, and mutation ownership in one Solid controller pending family-preserving extraction."
 review_by = 2026-10-31
@@ -355,7 +403,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.interaction.test.ts"
-ceiling = 3106
+ceiling = 3757
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
 reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, generic source provenance, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, focused-card removal recovery, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
 review_by = 2026-10-31
@@ -363,7 +411,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/module.ts"
-ceiling = 3829
+ceiling = 4266
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
 reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, generic source provenance, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, stable focus recovery, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction."
 review_by = 2026-10-31
@@ -371,7 +419,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.test.ts"
-ceiling = 1418
+ceiling = 1499
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep bounded particle layout, locale-stable opaque identity ordering, live-position access, media and record presentation, collision, freshness, picking, reduced-motion, and disposal conformance beside its renderer component pending fixture extraction."
 review_by = 2026-10-31
@@ -379,7 +427,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/semanticParticleField.ts"
-ceiling = 1823
+ceiling = 1834
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep bounded satellites, locale-stable opaque identity ordering, live-position access, media and record previews, source-provenance projection, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
 review_by = 2026-10-31
@@ -387,7 +435,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatialConversation.ts"
-ceiling = 1417
+ceiling = 1626
 owner = "ADR-140"
 reason = "Keep card lifecycle, pointer containment, focused-card removal recovery, collision-safe internal record identity, generic source-to-brane helix and sphere layout, measured footprints and live positions, spring camera and zoom motion, controls, and cleanup in one disposable conversation renderer pending motion-preserving extraction."
 review_by = 2026-10-31
@@ -395,7 +443,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatialConversation.test.ts"
-ceiling = 1019
+ceiling = 1331
 owner = "ADR-140"
 reason = "Keep critical settling, card lifecycle and focused-card removal recovery, layout fitting, keyboard and pointer containment, generic source topology, motion, and bounded cleanup regressions beside the disposable conversation renderer pending fixture extraction."
 review_by = 2026-10-31
@@ -403,7 +451,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/threeRenderer.ts"
-ceiling = 1128
+ceiling = 1665
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep the shared CSS3D and GPU renderer composition, generic source topology, disjoint source identity, persistent source selection, live connector geometry, hover and keyboard focus coordination, focused-card removal recovery, camera framing, and bounded teardown together pending a render-pipeline extraction that preserves interaction semantics."
 review_by = 2026-10-31
@@ -411,7 +459,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/threeRenderer.test.ts"
-ceiling = 1188
+ceiling = 1665
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep shared CSS3D and GPU composition, generic source topology, source selection and pointer interaction, focused-source removal recovery, live connector geometry, camera framing, acceleration fallback, and teardown regressions beside the renderer pending fixture extraction."
 review_by = 2026-10-31
@@ -475,7 +523,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/server/features/agent_sessions/composition.py"
-ceiling = 1433
+ceiling = 1438
 owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145"
 reason = "Keep durable Agent Session dispatch, activity, provider-failure projection, archive deletion, artifact publication, bounded context, and read composition in one server feature pending transport-neutral owner extraction."
 review_by = 2026-10-31
@@ -523,7 +571,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/agent_runs/sequential/preparation.py"
-ceiling = 1084
+ceiling = 1100
 owner = "ADR-123/ADR-135/ADR-147/ADR-148"
 reason = "Keep selected sequential composition, exact role bindings, native-tool preparation, currentness, and bounded launch values in one public preparation boundary pending cohesive extraction."
 review_by = 2026-10-31
@@ -667,7 +715,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/bridge/onboardingClient.ts"
-ceiling = 1094
+ceiling = 1114
 owner = "ADR-133/ADR-146/ADR-147/ADR-148"
 reason = "Keep strict onboarding status, generation, provider settings, model and native-tool options, apply, readiness, and typed recovery parsing in one Shell bridge while schema v6 stabilizes."
 review_by = 2026-10-31
@@ -675,7 +723,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/SystemPluginsPanel.tsx"
-ceiling = 1106
+ceiling = 1166
 owner = "ADR-040/ADR-129/ADR-153"
 reason = "Keep plugin lifecycle inventory, registry update discovery, exact install and update confirmation, installed-view metadata, and typed uncertain outcomes in one System panel pending controller extraction."
 review_by = 2026-10-31
@@ -683,7 +731,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/rendering.ts"
-ceiling = 1775
+ceiling = 1790
 owner = "ADR-134/ADR-140/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
 reason = "Keep bounded transcript, Markdown, artifact and file preview, native-tool activity, output custody, context controls, exact ranked semantic-lineage item selection, and safe DOM rendering in one presentation module pending cohesive renderer extraction."
 review_by = 2026-10-31
@@ -699,7 +747,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/spatial/spatial.css"
-ceiling = 1308
+ceiling = 1445
 owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
 reason = "Keep semantic particles, source-to-brane topology surfaces, paged two-column reader masonry, aspect-preserving media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift."
 review_by = 2026-10-31
@@ -707,9 +755,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/styles/workspace.css"
-ceiling = 1119
-owner = "ADR-126/ADR-134/ADR-140/ADR-153"
-reason = "Keep trusted Shell workspace, tab overflow, conversation and semantic split layout, installed-view framing, responsive behavior, and theme rules together until the workspace cascade stabilizes."
+ceiling = 1141
+owner = "ADR-126/ADR-134/ADR-140/ADR-153/ADR-162"
+reason = "Keep trusted Shell workspace, tab overflow, conversation and semantic split layout, installed-view framing, transient authority locking, responsive behavior, and theme rules together until the workspace cascade stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -747,7 +795,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/extensions/lifecycle/test_plugin_activation.py"
-ceiling = 1445
+ceiling = 1452
 owner = "ADR-040/ADR-064/ADR-117/ADR-133/ADR-147/ADR-148/ADR-150/ADR-153/ADR-154"
 reason = "Keep immutable activation, migration custody, versioned capability, onboarding, native-tool, domain-record, installed-view, and external-authority contribution publication in one exact lifecycle matrix pending feature-fixture extraction."
 review_by = 2026-10-31

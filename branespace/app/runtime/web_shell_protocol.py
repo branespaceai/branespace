@@ -15,12 +15,14 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 WEB_SHELL_CORE_READY_SCHEMA_ID = "branespace.web_shell_core_ready.v1"
+WEB_SHELL_CORE_READY_V2_SCHEMA_ID = "branespace.web_shell_core_ready.v2"
 WEB_SHELL_SERVER_READY_SCHEMA_ID = "branespace.web_shell_server_ready.v1"
 WEB_SHELL_READY_MAX_FRAME_BYTES = 16 * 1024
 WEB_SHELL_READY_TIMEOUT_SECONDS = 30.0
 
 _FRAME_HEADER = struct.Struct(">I")
 _READY_FIELDS = frozenset(("core_origin", "schema_id", "trusted_launch_url"))
+_READY_V2_FIELDS = frozenset(("core_origin", "initial_trusted_launch_url", "schema_id"))
 _SERVER_READY_FIELDS = frozenset(("schema_id", "shell_origin"))
 _HANDOFF_CODE = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
@@ -46,6 +48,18 @@ class WebShellCoreReady:
 
     def __repr__(self) -> str:
         return f"WebShellCoreReady(core_origin={self.core_origin!r}, trusted_launch=<redacted>)"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class WebShellCoreReadyV2:
+    core_origin: str
+    initial_trusted_launch: TrustedWebShellLaunch | None
+
+    def __repr__(self) -> str:
+        state = "<redacted>" if self.initial_trusted_launch is not None else "None"
+        return (
+            f"WebShellCoreReadyV2(core_origin={self.core_origin!r}, initial_trusted_launch={state})"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +106,50 @@ def receive_core_ready_frame(
     return WebShellCoreReady(
         core_origin=core_origin,
         trusted_launch=TrustedWebShellLaunch(trusted_url),
+    )
+
+
+def send_core_ready_v2_frame(descriptor: int, ready: WebShellCoreReadyV2) -> None:
+    """Write additive v2 readiness with an optional one-time cutover launch."""
+
+    launch = ready.initial_trusted_launch
+    payload = _canonical_json_bytes(
+        {
+            "core_origin": _require_loopback_origin(
+                ready.core_origin,
+                label="Core origin",
+            ),
+            "initial_trusted_launch_url": (
+                None
+                if launch is None
+                else _require_trusted_launch_url(launch.url, shell_origin=None)
+            ),
+            "schema_id": WEB_SHELL_CORE_READY_V2_SCHEMA_ID,
+        }
+    )
+    _send_frame_and_close(descriptor, payload)
+
+
+def receive_core_ready_v2_frame(
+    descriptor: int,
+    *,
+    shell_origin: str,
+    timeout_seconds: float = WEB_SHELL_READY_TIMEOUT_SECONDS,
+) -> WebShellCoreReadyV2:
+    payload = _receive_frame_and_close(descriptor, timeout_seconds=timeout_seconds)
+    value = _parse_object(payload, label="Core ready frame")
+    if (
+        frozenset(value) != _READY_V2_FIELDS
+        or value.get("schema_id") != WEB_SHELL_CORE_READY_V2_SCHEMA_ID
+    ):
+        raise WebShellProtocolError("Core ready frame shape is invalid.")
+    core_origin = _require_loopback_origin(value.get("core_origin"), label="Core origin")
+    raw_launch = value.get("initial_trusted_launch_url")
+    if raw_launch is not None:
+        raw_launch = _require_trusted_launch_url(raw_launch, shell_origin=shell_origin)
+    return WebShellCoreReadyV2(
+        core_origin=core_origin,
+        initial_trusted_launch=(None if raw_launch is None else TrustedWebShellLaunch(raw_launch)),
     )
 
 

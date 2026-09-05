@@ -8,6 +8,8 @@ import {
 } from "solid-js";
 
 import type { AgenticHostOperations } from "../contracts/agentic";
+import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
+import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import type { DomainRecordOperations } from "../contracts/domainRecords";
 import type { SpatialSemanticRecordOperations } from "../contracts/spatial";
 import type { BundledSystemModuleRegistration } from "../composition/systemModules";
@@ -48,8 +50,11 @@ interface SurfaceHostProps {
   pluginRegistries: PluginRegistryOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
   connections?: ConnectionOperations | undefined;
+  browserBindings?: Partial<BrowserBindingOperations> | undefined;
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
   relevanceAuthorizations?: RelevanceAuthorizationOperations | undefined;
+  workspaceCommands?: TrustedCommandOperations | undefined;
+  workspaceAuthorityState?: "active" | "locked" | "suspended";
   systemModules?: readonly BundledSystemModuleRegistration[];
 }
 
@@ -76,6 +81,7 @@ const SYSTEM_SETTINGS_SECTIONS: readonly {
   { section: "registries", label: "Registries" },
   { section: "plugins", label: "Plugins Manager" },
   { section: "connections", label: "Connections" },
+  { section: "browsers", label: "Paired Browsers" },
   { section: "data-authority", label: "Data Authority" },
   { section: "permissions", label: "Permissions" },
   { section: "settings", label: "Provider Settings" },
@@ -480,10 +486,13 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           aria-label="Agentic workspace"
         >
           <ShellCompositionWorkspace
-            agenticHost={props.agenticHost}
-            domainRecords={props.domainRecords}
-            pluginViews={props.pluginViews}
-            spatialSemanticRecords={props.spatialSemanticRecords}
+            agenticHost={props.workspaceCommands ?? props.agenticHost}
+            authorityState={props.workspaceAuthorityState}
+            domainRecords={props.workspaceCommands ?? props.domainRecords}
+            pluginViews={props.workspaceCommands ?? props.pluginViews}
+            spatialSemanticRecords={
+              props.workspaceCommands ?? props.spatialSemanticRecords
+            }
             compactControls
             onActivate={() => undefined}
             onArchiveDialogClose={() =>
@@ -546,6 +555,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           pluginSettings={props.pluginSettings}
           pluginRegistries={props.pluginRegistries}
           connections={props.connections}
+          browserBindings={props.browserBindings}
           domainRecordAuthorities={props.domainRecordAuthorities}
           relevanceAuthorizations={props.relevanceAuthorizations}
           relevanceAuthorizationFocus={relevanceAuthorizationFocus()}

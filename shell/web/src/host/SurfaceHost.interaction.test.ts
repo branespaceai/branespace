@@ -191,6 +191,7 @@ describe("Shell application surface composition", () => {
       "Registries",
       "Plugins Manager",
       "Connections",
+      "Paired Browsers",
       "Data Authority",
       "Permissions",
       "Provider Settings",

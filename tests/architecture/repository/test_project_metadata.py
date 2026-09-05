@@ -40,6 +40,14 @@ from tools.release import (
 )
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
+BROWSER_BINDING_ADR_FILE = (
+    ADR_DIRECTORY
+    / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+)
+BROWSER_BINDING_COMPANION_FILE = (
+    ADR_COMPANION_DIRECTORY / "2026-09-05-local-shell-browser-binding-v2-contract.md"
+)
+
 
 class ProjectMetadataTests(unittest.TestCase):
     def load_pyproject(self) -> dict[str, object]:
@@ -210,7 +218,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 162)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 163)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -220,7 +228,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `162`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `163`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -649,6 +657,114 @@ class ProjectMetadataTests(unittest.TestCase):
             self.assertNotEqual(target, number, path)
             self.assertIn(target, contents_by_number, path)
             self.assertIn(f"Supersedes ADR-{number}", contents_by_number[target])
+
+
+class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
+    @staticmethod
+    def normalized(path: Path = BROWSER_BINDING_ADR_FILE) -> str:
+        return " ".join(path.read_text(encoding="utf-8").split())
+
+    def test_browser_binding_adr_is_accepted_bounded_and_reciprocal(self) -> None:
+        adr = BROWSER_BINDING_ADR_FILE.read_text(encoding="utf-8")
+        records = {number: contents for number, _, contents in adr_records()}
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertEqual(adr_declared_amendment_targets(adr), {"040", "042", "126"})
+        self.assertLessEqual(len(adr.splitlines()), 300)
+        self.assertIn(
+            "Normative companion: "
+            "docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md",
+            markdown_section(adr, "Status"),
+        )
+        for target in ("040", "042", "126"):
+            with self.subTest(target=target):
+                self.assertIn(
+                    "Amended by ADR-162 on 2026-09-05",
+                    markdown_section(records[target], "Status"),
+                )
+
+    def test_browser_binding_stable_origin_open_and_pair_are_explicit(self) -> None:
+        decision = " ".join(
+            markdown_section(BROWSER_BINDING_ADR_FILE.read_text(), "Decision").split()
+        )
+
+        for clause in (
+            "One Branespace home owns one non-secret `installation_id`",
+            "binds an actual listener to `127.0.0.1:0`",
+            "Later launches bind exactly the persisted port",
+            "shell.open ->",
+            "mint no authority",
+            "shell.pair ->",
+            "per-home runtime lock",
+            "keeps both listeners across bounded child restart",
+        ):
+            self.assertIn(clause, decision)
+
+    def test_browser_binding_credential_renewal_and_revocation_are_closed(self) -> None:
+        decision = " ".join(
+            markdown_section(BROWSER_BINDING_ADR_FILE.read_text(), "Decision").split()
+        )
+
+        for clause in (
+            "non-extractable ECDSA P-256 private `CryptoKey`",
+            "stores only the matching canonical 91-byte SPKI public key",
+            "require no old ADR-040 bearer",
+            "current process-local shared ADR-040 bearer",
+            "immutable `binding_id` and page-instance provenance",
+            "Bearer possession alone never authorizes pairing",
+            "Revocation targets one `binding_id`",
+            "Cleanup failure after the durable revocation disables the coordinator",
+        ):
+            self.assertIn(clause, decision)
+
+    def test_browser_binding_transient_loss_preserves_composition(self) -> None:
+        decision = " ".join(
+            markdown_section(BROWSER_BINDING_ADR_FILE.read_text(), "Decision").split()
+        )
+
+        self.assertIn(
+            "Composition independently has `LOADING | OPEN | LOCKED | SUSPENDED`",
+            decision,
+        )
+        self.assertIn("retains open views, locks command bridges", decision)
+        self.assertIn("never invokes destructive view retirement", decision)
+        self.assertIn("unmounts privileged ADR-153 iframe contexts", decision)
+
+    def test_browser_binding_companion_fixes_protocol_crypto_and_projection(self) -> None:
+        companion = self.normalized(BROWSER_BINDING_COMPANION_FILE)
+
+        self.assertIn("Status: Accepted normative companion to ADR-162", companion)
+        for clause in (
+            "BRANESPACE-SHELL-BINDING-V2\\0",
+            "exactly 64 bytes",
+            "encode_dss_signature",
+            "launch_presenter_mac",
+            "POST /api/v2/shell/browser-bindings/registration-challenges",
+            "POST /api/v2/shell/browser-bindings/{binding_id}/renewals",
+            "bearer forbidden",
+            "shell.browser_authority_generation.v2",
+            "POST /api/v2/shell/browser-bindings/{binding_id}/pairings",
+            "challenge_consumed",
+            "local_shell_browser_bindings",
+            "There is deliberately no origin or installation/origin uniqueness constraint",
+            "no unconditional delete trigger",
+        ):
+            self.assertIn(clause, companion)
+
+        self.assertNotIn("HMAC fallback", companion)
+        self.assertNotIn("canonical JSON signing", companion)
+
+    def test_browser_binding_register_numbering_and_security_are_current(self) -> None:
+        register = self.normalized(ADR_DIRECTORY / "README.md")
+        legacy = self.normalized(ADR_DIRECTORY / "LEGACY-MAP.md")
+        security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
+
+        self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
+        self.assertIn("The next eligible number is `163`", register)
+        self.assertIn("The next eligible number is `163`", legacy)
+        self.assertIn("Later renewal needs no old bearer", security)
+        self.assertIn("Ordinary open never mints authority", security)
+        self.assertIn("does not authenticate an absent Core", security)
 
 
 if __name__ == "__main__":

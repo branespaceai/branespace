@@ -16,11 +16,14 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
     WebShellPresenterProofRejectedError,
     WebShellPresenterProofTarget,
+    WebShellPresenterUnavailableError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
 OTHER_GENERATION_ID = "10000000-0000-4000-8000-000000000009"
+BROWSER_BINDING_ID = "10000000-0000-4000-8000-000000000010"
+PAGE_INSTANCE_ID = "10000000-0000-4000-8000-000000000011"
 SESSION_ID = "2aaaaaaa-0000-4000-8000-000000000002"
 TARGET_ID = "30000000-0000-4000-8000-000000000003"
 SHELL_ORIGIN = "http://127.0.0.1:8766"
@@ -281,6 +284,151 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
                 host_generation_id=HOST_GENERATION_ID,
             )
         )
+
+    def test_launch_registration_hmac_is_dual_proof_input_and_one_commit_only(self) -> None:
+        signing_input = b"opaque Core-generated registration frame"
+        mac = f"hmac-sha256:{hmac.digest(SESSION_KEY_BYTES, signing_input, 'sha256').hex()}"
+
+        result = self.registry.apply_launch_registration_proof(
+            presenter_session_id=self.session.presenter_session_id,
+            signing_input=signing_input,
+            launch_presenter_mac=mac,
+            durable_commit=lambda: "committed",
+        )
+
+        self.assertEqual(result, "committed")
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.registry.apply_launch_registration_proof(
+                presenter_session_id=self.session.presenter_session_id,
+                signing_input=signing_input,
+                launch_presenter_mac=mac,
+                durable_commit=lambda: "second binding",
+            )
+
+    def test_binding_presenter_provenance_is_universally_gated_and_page_scoped(self) -> None:
+        active = {BROWSER_BINDING_ID}
+        identifiers = iter(
+            (
+                "20000000-0000-4000-8000-000000000001",
+                "20000000-0000-4000-8000-000000000002",
+                "20000000-0000-4000-8000-000000000003",
+            )
+        )
+        clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            handoff_code=HANDOFF_CODE,
+            monotonic_now=lambda: 1.0,
+            utc_now=clock,
+            random_bytes=lambda count: SESSION_KEY_BYTES[:count],
+            new_uuid=lambda: next(identifiers),
+            binding_authority_validator=lambda binding_id: binding_id in active,
+        )
+        try:
+            launch = registry.redeem(
+                bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+            )
+            first = registry.issue_binding_session(
+                binding_id=BROWSER_BINDING_ID,
+                page_instance_id=PAGE_INSTANCE_ID,
+                maximum_active_presenters=1,
+            )
+            replacement = registry.issue_binding_session(
+                binding_id=BROWSER_BINDING_ID,
+                page_instance_id=PAGE_INSTANCE_ID,
+                maximum_active_presenters=1,
+            )
+            clock.value = datetime(2026, 8, 2, 10, 0, 3, tzinfo=UTC)
+            launch_target = replace(
+                self.target,
+                presenter_session_id=launch.presenter_session_id,
+            )
+            binding_target = replace(
+                self.target,
+                presenter_session_id=replacement.presenter_session_id,
+            )
+
+            self.assertIsNone(
+                registry.resolve_active_successor(
+                    presenter_session_id=launch.presenter_session_id,
+                    shell_origin=SHELL_ORIGIN,
+                    actor_id=ACTOR_ID,
+                    authority_scope=AUTHORITY_SCOPE,
+                    host_generation_id=HOST_GENERATION_ID,
+                )
+            )
+            self.assertIsNone(
+                registry.resolve_session(
+                    presenter_session_id=launch.presenter_session_id,
+                    shell_origin=SHELL_ORIGIN,
+                    actor_id=ACTOR_ID,
+                    authority_scope=AUTHORITY_SCOPE,
+                    host_generation_id=HOST_GENERATION_ID,
+                )
+            )
+            with self.assertRaises(WebShellPresenterUnavailableError):
+                registry.reissue_from_active_session(
+                    presenter_session_id=launch.presenter_session_id,
+                    shell_origin=SHELL_ORIGIN,
+                    actor_id=ACTOR_ID,
+                    authority_scope=AUTHORITY_SCOPE,
+                    host_generation_id=HOST_GENERATION_ID,
+                )
+            with self.assertRaises(WebShellPresenterProofRejectedError):
+                apply_proof(
+                    registry,
+                    proof=make_proof(launch_target),
+                    target=launch_target,
+                )
+            self.assertEqual(
+                apply_proof(
+                    registry,
+                    proof=make_proof(binding_target),
+                    target=binding_target,
+                ),
+                "approval_cas_applied",
+            )
+            self.assertNotEqual(first.presenter_session_id, replacement.presenter_session_id)
+            self.assertIsNone(
+                registry.resolve_session(
+                    presenter_session_id=first.presenter_session_id,
+                    shell_origin=SHELL_ORIGIN,
+                    actor_id=ACTOR_ID,
+                    authority_scope=AUTHORITY_SCOPE,
+                    host_generation_id=HOST_GENERATION_ID,
+                )
+            )
+            resolved = registry.resolve_session(
+                presenter_session_id=replacement.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+            )
+            assert resolved is not None
+            self.assertEqual(resolved.browser_binding_id, BROWSER_BINDING_ID)
+            self.assertEqual(resolved.page_instance_id, PAGE_INSTANCE_ID)
+
+            active.clear()
+
+            self.assertIsNone(
+                registry.resolve_session(
+                    presenter_session_id=replacement.presenter_session_id,
+                    shell_origin=SHELL_ORIGIN,
+                    actor_id=ACTOR_ID,
+                    authority_scope=AUTHORITY_SCOPE,
+                    host_generation_id=HOST_GENERATION_ID,
+                )
+            )
+        finally:
+            registry.close()
 
     def test_close_cannot_invalidate_generation_between_verification_and_approval_cas(
         self,

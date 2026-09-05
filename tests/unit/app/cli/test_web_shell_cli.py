@@ -7,9 +7,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.cli.commands.web_shell import _open_browser_url
 from branespace.app.cli.main import main, parse_args
+from branespace.app.runtime.web_shell_control import (
+    WebShellControlResult,
+    WebShellControlUnavailableError,
+)
 from branespace.app.runtime.web_shell_protocol import TrustedWebShellLaunch
-from branespace.app.runtime.web_shell_supervisor import WebShellLaunchError
+from branespace.app.runtime.web_shell_supervisor import (
+    WebShellLaunchError,
+    WebShellRuntimeAlreadyActiveError,
+)
 
 TRUSTED_URL = (
     "http://127.0.0.1:49152/#branespace_handoff="
@@ -33,7 +41,7 @@ class WebShellCliTests(unittest.TestCase):
             self.assertEqual(args.core_wheel, root / "core.whl")
             self.assertEqual(args.expected_shell_compatibility_sha256, "sha256:" + "1" * 64)
 
-    def test_success_writes_only_one_trusted_launch_line(self) -> None:
+    def test_first_launch_opens_secret_without_writing_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             stdout = io.StringIO()
@@ -44,14 +52,20 @@ class WebShellCliTests(unittest.TestCase):
                 return 0
 
             with (
+                patch(
+                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    side_effect=WebShellControlUnavailableError("not running"),
+                ),
                 patch("branespace.app.cli.commands.web_shell.launch_web_shell", side_effect=launch),
+                patch("branespace.app.cli.commands.web_shell._open_browser_url") as open_url,
                 contextlib.redirect_stdout(stdout),
                 contextlib.redirect_stderr(stderr),
             ):
                 result = main(_argv(root))
 
             self.assertEqual(result, 0)
-            self.assertEqual(stdout.getvalue(), f"{TRUSTED_URL}\n")
+            open_url.assert_called_once_with(TRUSTED_URL, browser="default")
+            self.assertEqual(stdout.getvalue(), "")
             self.assertEqual(stderr.getvalue(), "")
 
     def test_failure_is_bounded_and_never_echoes_private_cause(self) -> None:
@@ -61,6 +75,10 @@ class WebShellCliTests(unittest.TestCase):
             stderr = io.StringIO()
             secret_cause = WebShellLaunchError(TRUSTED_URL)
             with (
+                patch(
+                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    side_effect=WebShellControlUnavailableError("not running"),
+                ),
                 patch(
                     "branespace.app.cli.commands.web_shell.launch_web_shell",
                     side_effect=secret_cause,
@@ -74,6 +92,199 @@ class WebShellCliTests(unittest.TestCase):
             self.assertEqual(stdout.getvalue(), "")
             self.assertEqual(stderr.getvalue(), "Production Web Shell launch failed.\n")
             self.assertNotIn(TRUSTED_URL, stderr.getvalue())
+
+    def test_concurrent_launch_race_attaches_to_the_winning_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+
+            def control(_home, request):
+                if control.calls == 0:
+                    control.calls += 1
+                    raise WebShellControlUnavailableError("not running yet")
+                return WebShellControlResult(
+                    request_id=request.request_id,
+                    operation=request.operation,
+                    state="ok",
+                    shell_origin="http://127.0.0.1:49152",
+                )
+
+            control.calls = 0
+            with (
+                patch(
+                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    side_effect=control,
+                ) as request_control,
+                patch(
+                    "branespace.app.cli.commands.web_shell.launch_web_shell",
+                    side_effect=WebShellRuntimeAlreadyActiveError("won race"),
+                ),
+                patch("branespace.app.cli.commands.web_shell._open_browser_url") as open_url,
+            ):
+                result = main(_argv(root))
+
+            self.assertEqual(result, 0)
+            self.assertEqual(request_control.call_count, 2)
+            open_url.assert_called_once_with(
+                "http://127.0.0.1:49152",
+                browser="default",
+            )
+
+    def test_open_attaches_without_minting_and_pair_is_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            open_result = WebShellControlResult(
+                request_id="10000000-0000-4000-8000-000000000001",
+                operation="open",
+                state="ok",
+                shell_origin="http://127.0.0.1:49152",
+            )
+            pair_result = WebShellControlResult(
+                request_id="10000000-0000-4000-8000-000000000002",
+                operation="pair",
+                state="ok",
+                shell_origin="http://127.0.0.1:49152",
+                trusted_launch=TrustedWebShellLaunch(TRUSTED_URL),
+                pairing_launch_id="10000000-0000-4000-8000-000000000003",
+                expires_at="2026-09-05T12:05:00.000000Z",
+            )
+
+            def control(_home, request):
+                source = open_result if request.operation == "open" else pair_result
+                return WebShellControlResult(
+                    request_id=request.request_id,
+                    operation=request.operation,
+                    state=source.state,
+                    shell_origin=source.shell_origin,
+                    trusted_launch=source.trusted_launch,
+                    pairing_launch_id=source.pairing_launch_id,
+                    expires_at=source.expires_at,
+                )
+
+            with (
+                patch(
+                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    side_effect=control,
+                ) as request_control,
+                patch("branespace.app.cli.commands.web_shell._open_browser_url") as open_url,
+            ):
+                self.assertEqual(
+                    main(
+                        [
+                            "shell",
+                            "open",
+                            "--home",
+                            str(root / "home"),
+                            "--browser",
+                            "chrome",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    main(
+                        [
+                            "shell",
+                            "pair",
+                            "--home",
+                            str(root / "home"),
+                            "--browser",
+                            "safari",
+                        ]
+                    ),
+                    0,
+                )
+
+            self.assertEqual(
+                [call.args[1].operation for call in request_control.call_args_list],
+                ["open", "pair"],
+            )
+            self.assertEqual(
+                [call.args[1].target_browser for call in request_control.call_args_list],
+                ["", "safari"],
+            )
+            self.assertEqual(
+                open_url.call_args_list[0].args,
+                ("http://127.0.0.1:49152",),
+            )
+            self.assertEqual(open_url.call_args_list[0].kwargs, {"browser": "chrome"})
+            self.assertEqual(open_url.call_args_list[1].args, (TRUSTED_URL,))
+            self.assertEqual(open_url.call_args_list[1].kwargs, {"browser": "safari"})
+
+    def test_origin_rebind_requires_confirmation_then_restarts_as_fresh_pairing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            stderr = io.StringIO()
+            with (
+                patch(
+                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control"
+                ) as request_control,
+                patch("branespace.app.cli.commands.web_shell.launch_web_shell") as launch,
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(main([*_argv(root), "--rebind-origin"]), 1)
+            request_control.assert_not_called()
+            launch.assert_not_called()
+            self.assertIn("explicit confirmation", stderr.getvalue())
+
+            observed_specs = []
+
+            def control(_home, request):
+                return WebShellControlResult(
+                    request_id=request.request_id,
+                    operation="origin_rebind",
+                    state="ok",
+                    shell_origin="http://127.0.0.1:49152",
+                    revoked_binding_count=1,
+                )
+
+            def start(spec, *, trusted_launch_sink):
+                del trusted_launch_sink
+                observed_specs.append(spec)
+                return 0
+
+            with (
+                patch(
+                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    side_effect=control,
+                ),
+                patch(
+                    "branespace.app.cli.commands.web_shell.wait_for_web_shell_runtime_exit"
+                ) as wait,
+                patch(
+                    "branespace.app.cli.commands.web_shell.launch_web_shell",
+                    side_effect=start,
+                ),
+            ):
+                result = main(
+                    [
+                        *_argv(root),
+                        "--rebind-origin",
+                        "--confirm-origin-rebind",
+                    ]
+                )
+
+            self.assertEqual(result, 0)
+            wait.assert_called_once_with((root / "home").resolve())
+            self.assertTrue(observed_specs[0].rebind_origin)
+
+    def test_edge_uses_the_named_macos_controller(self) -> None:
+        with (
+            patch("branespace.app.cli.commands.web_shell.sys.platform", "darwin"),
+            patch(
+                "branespace.app.cli.commands.web_shell.webbrowser.MacOSXOSAScript",
+                create=True,
+            ) as controller_type,
+        ):
+            controller_type.return_value.open.return_value = True
+
+            _open_browser_url("http://127.0.0.1:49152", browser="edge")
+
+        controller_type.assert_called_once_with("Microsoft Edge")
+        controller_type.return_value.open.assert_called_once_with(
+            "http://127.0.0.1:49152",
+            new=2,
+            autoraise=True,
+        )
 
 
 def _argv(root: Path) -> list[str]:

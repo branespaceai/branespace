@@ -2,6 +2,7 @@ import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createTrustedShellSession } from "./trustedShellSession";
+import type { BrowserBindingOperations } from "./browserBindingClient";
 
 const ACTIVE_AT = "2026-08-02T10:00:00Z";
 const EXPIRES_AT = "2026-08-02T10:00:05Z";
@@ -67,6 +68,22 @@ describe("trusted Web Shell session expiry", () => {
 
     await vi.runAllTimersAsync();
     expect(invalidated).toHaveBeenCalledOnce();
+  });
+
+  test("invalidates on a detected Shell or Core transport outage so recovery can lock", async () => {
+    for (const response of [
+      () => Promise.reject(new TypeError("connection refused")),
+      () => Promise.resolve(new Response("Core is unavailable.", { status: 502 })),
+    ]) {
+      const session = await trustedSession(vi.fn<typeof fetch>(response));
+      const invalidated = vi.fn();
+      session.subscribeInvalidation(invalidated);
+
+      await expect(session.commands.queryMemoryItems({ limit: 1 })).rejects.toBeDefined();
+
+      expect(session.isActive()).toBe(false);
+      expect(invalidated).toHaveBeenCalledOnce();
+    }
   });
 
   test("exposes only the exact Memory manager operations over retained authority", async () => {
@@ -146,9 +163,45 @@ describe("trusted Web Shell session expiry", () => {
       Authorization: "Bearer opaque-authority-token",
     });
   });
+
+  test("invalidates the current page immediately after self-revocation", async () => {
+    const bindingId = "10000000-0000-4000-8000-000000000001";
+    const release = vi.fn();
+    const browserBindingOperations: BrowserBindingOperations = {
+      currentBrowserBindingId: async () => bindingId,
+      pairBrowserProfile: vi.fn(),
+      listBrowserBindings: vi.fn(),
+      revokeBrowserBinding: vi.fn(async () => ({
+        revocationRequestId: "20000000-0000-4000-8000-000000000001",
+        bindingId,
+        reasonCode: "user_requested" as const,
+        revokedAt: "2026-08-02T10:00:01.000000Z",
+      })),
+    };
+    const session = await trustedSession(vi.fn<typeof fetch>(), {
+      browserBindingOperations,
+      releaseBrowserBindingOperations: release,
+    });
+    const invalidated = vi.fn();
+    session.subscribeInvalidation(invalidated);
+
+    await expect(
+      session.commands.revokeBrowserBinding!(bindingId, "user_requested"),
+    ).resolves.toMatchObject({ bindingId });
+
+    expect(session.isActive()).toBe(false);
+    expect(invalidated).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
 });
 
-async function trustedSession(fetchImpl: typeof fetch) {
+async function trustedSession(
+  fetchImpl: typeof fetch,
+  browserOptions: {
+    browserBindingOperations?: BrowserBindingOperations;
+    releaseBrowserBindingOperations?: () => void;
+  } = {},
+) {
   const presenterKey = (await webcrypto.subtle.importKey(
     "raw",
     new Uint8Array(32),
@@ -167,6 +220,6 @@ async function trustedSession(fetchImpl: typeof fetch) {
       expiresAt: EXPIRES_AT,
     },
     presenterKey,
-    { fetchImpl },
+    { fetchImpl, ...browserOptions },
   );
 }

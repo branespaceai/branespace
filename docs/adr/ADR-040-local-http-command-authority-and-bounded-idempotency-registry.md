@@ -91,6 +91,16 @@ Amended by ADR-149 on 2026-08-29 to exclude `memory.items.query` and
 `memory.item.forget` from generic HTTP invocation and admit only their
 dedicated authority-verified, bounded, no-store Memory-manager operations.
 
+Amended by ADR-162 on 2026-09-05. A one-time ADR-042 trusted launch remains
+the initial browser bootstrap path, while proof from an active
+installation-scoped browser-profile binding is the one narrow additional path
+that may reacquire the current process-local command bearer without presenting
+an old bearer. The bearer remains memory-only, process-local, shared,
+non-identifying, and unavailable to plugins. Binding revocation immediately
+denies binding-derived presenters and trust-management operations but cannot
+retroactively terminate ordinary requests already admitted solely by the
+shared bearer.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served

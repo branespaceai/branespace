@@ -15,6 +15,15 @@ bytes remain separately identified plugin runtime artifacts; they neither join
 the trusted Shell artifact nor widen its loopback proxy into a generic asset or
 remote-URL service.
 
+Amended by ADR-162 on 2026-09-05. An installed home owns one persisted
+OS-assigned `127.0.0.1` Shell port, a per-home single-runtime boundary, and
+supervisor-retained Shell and internal Core listeners across bounded child
+restart. The external Shell Origin remains stable while the private Core
+address may change only across complete supervisor lifetimes. Exact artifact
+custody, relative same-origin `/api` proxying, and the prohibition on CORS as
+authority remain unchanged. Port conflict fails closed until explicit origin-
+rebind recovery revokes old-origin bindings.
+
 Builds on ADR-005, ADR-006, ADR-040, and ADR-042.
 
 ## Context

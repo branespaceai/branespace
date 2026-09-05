@@ -424,6 +424,15 @@
   background: rgba(255, 255, 255, 0.035);
 }
 
+.workspace-authority-notice {
+  padding: 10px 26px;
+  border-bottom: 1px solid var(--workspace-border);
+  color: var(--shell-warning-text, var(--workspace-text));
+  background: color-mix(in srgb, var(--shell-warning, #e0a850) 12%, transparent);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
 .workspace-toast {
   position: fixed;
   left: max(18px, env(safe-area-inset-left));

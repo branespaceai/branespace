@@ -188,10 +188,13 @@ Production keeps the official HTTPS recommendation in source; CI does not
 rewrite it.
 
 Port `5179` is only the Registry website and metadata service. For the browser
-UI, also run Core on `8774` and the separately pinned Web Shell on `5173`, then
+UI, also run Core on `8774` and the development Web Shell on `5173`, then
 open the one-time trusted launch URL printed by Core. The exact three-process
 commands and the optional local docs process are documented in
 [Plugin workspace and local Registry development](docs/development/plugin-workspace-and-local-registry.md).
+That Vite topology deliberately retains the v1 generation-bound reattachment
+contract; durable v2 binding and Core-restart recovery are exercised only by
+the installed Shell runtime.
 The Registry uses a strict port: if a second launch reports that `5179` is
 already in use, verify and reuse the expected healthy Registry instead of
 moving it to an arbitrary port.

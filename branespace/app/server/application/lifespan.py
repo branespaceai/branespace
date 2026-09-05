@@ -103,6 +103,8 @@ class AppServerLifespan:
         memory_wake_worker: _MemoryWakeLifecycle | None,
         relevance_maintenance_worker: _RelevanceMaintenanceLifecycle | None = None,
         agent_session_worker: _AgentSessionLifecycle | None = None,
+        trusted_shell_launch_issuer: _WebShellPresenterRegistryShutdown | None = None,
+        browser_binding_coordinator: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_reattachment_registry: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
         sequential_http_challenge_custody: (_SequentialHttpChallengeCustodyShutdown | None) = None,
@@ -132,6 +134,8 @@ class AppServerLifespan:
         self._memory_wake_worker = memory_wake_worker
         self._relevance_maintenance_worker = relevance_maintenance_worker
         self._agent_session_worker = agent_session_worker
+        self._trusted_shell_launch_issuer = trusted_shell_launch_issuer
+        self._browser_binding_coordinator = browser_binding_coordinator
         self._web_shell_reattachment_registry = web_shell_reattachment_registry
         self._web_shell_presenter_registry = web_shell_presenter_registry
         self._sequential_http_challenge_custody = sequential_http_challenge_custody
@@ -149,6 +153,8 @@ class AppServerLifespan:
         self._memory_wake_stopped = memory_wake_worker is None
         self._relevance_maintenance_worker_stopped = relevance_maintenance_worker is None
         self._agent_session_worker_stopped = agent_session_worker is None
+        self._binding_coordinator_closed = browser_binding_coordinator is None
+        self._trusted_launch_issuer_closed = trusted_shell_launch_issuer is None
         self._computer_admission_fenced = False
         self._computer_custody_settled = False
         self._computer_shutdown_executor_closed = False
@@ -209,6 +215,26 @@ class AppServerLifespan:
 
         if admission_fence_error is not None:
             _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
+
+        if not self._binding_coordinator_closed:
+            try:
+                coordinator = self._browser_binding_coordinator
+                if coordinator is None:
+                    raise RuntimeError("browser-binding coordinator shutdown is unavailable.")
+                coordinator.close()
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._binding_coordinator_closed = True
+
+        if not self._trusted_launch_issuer_closed:
+            try:
+                issuer = self._trusted_shell_launch_issuer
+                if issuer is None:
+                    raise RuntimeError("trusted Shell launch issuer shutdown is unavailable.")
+                issuer.close()
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._trusted_launch_issuer_closed = True
 
         if not self._reattachment_registry_closed:
             try:

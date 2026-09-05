@@ -150,7 +150,7 @@ ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005 -> ADR-143
                               -> ADR-150 -> ADR-154 -> ADR-158 -> ADR-161
 
 human-facing local surfaces
-ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154
+ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-162
                                                                 -> ADR-133 -> ADR-134 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148 -> ADR-143
 
 plugin source, registry authority, lifecycle, runtime, and contracts
@@ -325,6 +325,17 @@ never give the iframe raw mutation. Compile-time `bundled-trusted` modules stay
 same-realm and separate. Opened tabs, ports, grants, DOM, and layout remain
 disposable. The sandbox is authority reduction, not a confidentiality,
 process-isolation, or availability guarantee against malicious JavaScript.
+
+ADR-162 gives one installed home a stable OS-assigned loopback Shell Origin and
+one durable ECDSA P-256 public-key binding per paired browser profile. An
+explicit trusted launch registers a binding through dual ECDSA and temporary
+launch-presenter HMAC proof over the same Core-generated opaque bytes; later
+one-use ECDSA challenges may reacquire the current process bearer and a fresh
+binding-proven presenter without the old bearer. Ordinary open never mints
+authority, revocation is binding-specific and fail-closed for every
+binding-derived presenter path, transient authority loss locks rather than
+destroys Shell composition, and browsers remain replaceable projections over
+the same Core-owned home.
 
 ADR-154 adds the inert `domain_record_authority` family and one provider-neutral
 external-authoritative implementation of ADR-150's closed state machine. Its
@@ -761,7 +772,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `162`.
+permanently reserved. The next eligible number is `163`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

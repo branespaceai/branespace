@@ -7,8 +7,18 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from uuid import UUID
 
 from branespace.bootstrap.home import paths as home_paths
+from branespace.bootstrap.home.installed_runtime import (
+    INSTALLED_RUNTIME_FILENAME,
+    INSTALLED_RUNTIME_SCHEMA,
+    InstalledRuntimeMetadata,
+    InstalledRuntimeMetadataError,
+    load_installed_runtime_metadata,
+    persist_installed_runtime_metadata,
+    replace_installed_runtime_metadata,
+)
 from branespace.bootstrap.home.paths import (
     PRIVATE_DIRECTORY_MODE,
     ensure_home,
@@ -226,6 +236,107 @@ class HomePathPermissionTests(unittest.TestCase):
             self.assertTrue(swapped)
             self.assertTrue(logs.is_symlink())
             self.assertTrue(moved_logs.is_dir())
+
+
+@unittest.skipUnless(os.name == "posix", "POSIX file custody is required")
+class InstalledRuntimeMetadataTests(unittest.TestCase):
+    def test_persists_and_reads_one_private_exact_metadata_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            metadata = InstalledRuntimeMetadata.create(shell_port=49152)
+
+            persisted = persist_installed_runtime_metadata(app_home, metadata)
+            loaded = load_installed_runtime_metadata(app_home)
+
+            self.assertEqual(persisted, metadata)
+            self.assertEqual(loaded, metadata)
+            self.assertEqual(UUID(metadata.installation_id).version, 4)
+            metadata_path = app_home / "config" / INSTALLED_RUNTIME_FILENAME
+            self.assertEqual(stat.S_IMODE(metadata_path.stat().st_mode), 0o600)
+            self.assertEqual(
+                metadata_path.read_text(encoding="utf-8"),
+                (
+                    '{"initial_pairing_issued":false,'
+                    f'"installation_id":"{metadata.installation_id}",'
+                    f'"schema":"{INSTALLED_RUNTIME_SCHEMA}",'
+                    '"shell_host":"127.0.0.1","shell_port":49152}\n'
+                ),
+            )
+
+    def test_repeated_exact_persist_is_idempotent_but_conflict_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            metadata = InstalledRuntimeMetadata.create(shell_port=49152)
+
+            self.assertEqual(persist_installed_runtime_metadata(app_home, metadata), metadata)
+            self.assertEqual(persist_installed_runtime_metadata(app_home, metadata), metadata)
+            with self.assertRaisesRegex(InstalledRuntimeMetadataError, "conflicts"):
+                persist_installed_runtime_metadata(
+                    app_home,
+                    InstalledRuntimeMetadata.create(shell_port=49153),
+                )
+
+    def test_exact_compare_and_swap_marks_initial_pairing_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            original = InstalledRuntimeMetadata.create(shell_port=49152)
+            persist_installed_runtime_metadata(app_home, original)
+            replacement = original.mark_initial_pairing_issued()
+
+            observed = replace_installed_runtime_metadata(
+                app_home,
+                expected=original,
+                replacement=replacement,
+            )
+
+            self.assertEqual(observed, replacement)
+            self.assertEqual(load_installed_runtime_metadata(app_home), replacement)
+            with self.assertRaisesRegex(InstalledRuntimeMetadataError, "changed"):
+                replace_installed_runtime_metadata(
+                    app_home,
+                    expected=original,
+                    replacement=original,
+                )
+
+    def test_rejects_symlink_permissive_mode_unknown_fields_and_malformed_identity(self) -> None:
+        invalid_documents = (
+            (
+                '{"initial_pairing_issued":false,"installation_id":'
+                '"not-a-uuid","schema":"branespace.installed_runtime.v1",'
+                '"shell_host":"127.0.0.1","shell_port":49152}\n'
+            ),
+            (
+                '{"extra":true,"initial_pairing_issued":false,"installation_id":'
+                '"00000000-0000-4000-8000-000000000001",'
+                '"schema":"branespace.installed_runtime.v1",'
+                '"shell_host":"127.0.0.1","shell_port":49152}\n'
+            ),
+        )
+        for document in invalid_documents:
+            with self.subTest(document=document), tempfile.TemporaryDirectory() as tmpdir:
+                app_home = ensure_home(Path(tmpdir) / ".branespace")
+                metadata_path = app_home / "config" / INSTALLED_RUNTIME_FILENAME
+                metadata_path.write_text(document, encoding="utf-8")
+                metadata_path.chmod(0o600)
+                with self.assertRaises(InstalledRuntimeMetadataError):
+                    load_installed_runtime_metadata(app_home)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            external = root / "runtime.json"
+            external.write_text("{}", encoding="utf-8")
+            (app_home / "config" / INSTALLED_RUNTIME_FILENAME).symlink_to(external)
+            with self.assertRaises(InstalledRuntimeMetadataError):
+                load_installed_runtime_metadata(app_home)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            metadata = InstalledRuntimeMetadata.create(shell_port=49152)
+            persist_installed_runtime_metadata(app_home, metadata)
+            (app_home / "config" / INSTALLED_RUNTIME_FILENAME).chmod(0o644)
+            with self.assertRaisesRegex(InstalledRuntimeMetadataError, "mode"):
+                load_installed_runtime_metadata(app_home)
 
     def test_final_home_tree_validation_rejects_a_late_directory_swap(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

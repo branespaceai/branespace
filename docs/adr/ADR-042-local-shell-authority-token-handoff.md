@@ -11,6 +11,15 @@ Shell reattachment proof. The command bearer and presenter key remain
 memory-only; only a distinct non-extractable reattachment signing key and its
 non-authorizing selector may survive a browser reload.
 
+Amended by ADR-162 on 2026-09-05. The existing v1 handoff and
+generation-bound HMAC reattachment contracts remain byte-exact. The stable-
+origin v2 path uses one explicit trusted launch for initial pairing, requires
+ECDSA proof from a new non-extractable browser key and HMAC proof from the
+temporary launch presenter over the same Core-generated opaque bytes, and
+thereafter renews through the durable public-key binding without rotating the
+private key. Ordinary `shell.open` never creates handoff authority; explicit
+`shell.pair` does.
+
 ## Context
 
 ADR-040 requires a host-owned, process-local bearer token before a local HTTP

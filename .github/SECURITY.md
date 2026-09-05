@@ -36,6 +36,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   `containment=none`; capability and approval checks are not an OS sandbox.
 - The supported HTTP node binds to loopback. Remote exposure, Core-managed TLS,
   and a hostile network boundary are not supported.
+- An installed home uses one stable `127.0.0.1` Shell Origin and may pair
+  several browser profiles independently. Each profile keeps one
+  non-extractable ECDSA P-256 private key in origin-scoped IndexedDB; Core stores
+  only the canonical public SPKI and event-backed binding lifecycle. Initial
+  registration requires an explicit trusted launch and dual proof over the same
+  Core-generated one-use bytes. Later renewal needs no old bearer, but requires
+  exact Origin, proxy-validated Host, an active binding, and a fresh one-use
+  signature before Core returns the current process bearer plus a new
+  binding-proven presenter. Ordinary open never mints authority. Revocation
+  immediately denies binding-derived presenters, challenges, and pairing, but
+  the current shared bearer cannot retroactively identify or terminate an
+  ordinary command already admitted solely by that bearer. Non-extractability
+  prevents key export, not same-origin use by compromised Shell code, and plain
+  loopback HTTP does not authenticate an absent Core against a malicious
+  same-user native process able to impersonate the exact origin.
 - Computer-resource providers can perform approved actions with the current
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried

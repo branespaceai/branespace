@@ -2445,7 +2445,7 @@ describe("Spatial semantic surface interaction", () => {
           ".spatial-control:not(.spatial-control--primary)",
         ),
       ];
-      expect(fullSpatialControls).toHaveLength(5);
+      expect(fullSpatialControls).toHaveLength(6);
       expect(fullSpatialControls.every((control) => control.hidden)).toBe(true);
       const cards = [
         ...container.querySelectorAll<HTMLElement>(

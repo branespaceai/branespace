@@ -1,6 +1,7 @@
 """Host-owned, memory-only Web Shell presenter authority."""
 
 from .dtos import (
+    WEB_SHELL_BINDING_PRESENTER_SESSION_SCHEMA_ID,
     WEB_SHELL_PRESENTER_BOOTSTRAP_SCHEMA_ID,
     WEB_SHELL_PRESENTER_HANDOFF_BYTES,
     WEB_SHELL_PRESENTER_HANDOFF_CHARACTERS,
@@ -8,6 +9,7 @@ from .dtos import (
     WEB_SHELL_PRESENTER_SESSION_KEY_BYTES,
     WEB_SHELL_PRESENTER_SESSION_KEY_CHARACTERS,
     WEB_SHELL_PRESENTER_SESSION_SCHEMA_ID,
+    WebShellBindingPresenterSession,
     WebShellPresenterBootstrap,
     WebShellPresenterProof,
     WebShellPresenterProofTarget,
@@ -25,6 +27,7 @@ from .registry import (
 )
 
 __all__ = (
+    "WEB_SHELL_BINDING_PRESENTER_SESSION_SCHEMA_ID",
     "WEB_SHELL_PRESENTER_BOOTSTRAP_SCHEMA_ID",
     "WEB_SHELL_PRESENTER_HANDOFF_BYTES",
     "WEB_SHELL_PRESENTER_HANDOFF_CHARACTERS",
@@ -35,6 +38,7 @@ __all__ = (
     "WEB_SHELL_PRESENTER_SESSION_SCHEMA_ID",
     "WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS",
     "InMemoryWebShellPresenterRegistry",
+    "WebShellBindingPresenterSession",
     "WebShellPresenterBootstrap",
     "WebShellPresenterProof",
     "WebShellPresenterProofRejectedError",

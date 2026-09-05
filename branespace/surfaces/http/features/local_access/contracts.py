@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -84,6 +85,52 @@ class ShellSessionReattachmentCommand(Protocol):
         shell_origin: str,
         proof_payload: dict[str, object],
     ) -> ShellSessionReattachmentResultProjection | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserBindingHttpProjection:
+    status_code: int
+    payload: Mapping[str, object]
+
+
+class BrowserBindingEndpoint(Protocol):
+    def accepts_origin(self, *, origin: str) -> bool: ...
+
+    def accepts_shell_host(self, *, shell_host: str) -> bool: ...
+
+    def create_registration_challenge(
+        self, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def complete_registration(self, payload: dict[str, object]) -> BrowserBindingHttpProjection: ...
+
+    def create_renewal_challenge(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def complete_renewal(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def create_pairing_challenge(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def complete_pairing(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def create_management_challenge(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def complete_inventory(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
+
+    def complete_revocation(
+        self, *, binding_id: str, payload: dict[str, object]
+    ) -> BrowserBindingHttpProjection: ...
 
 
 class LocalHttpCommandAuthorityVerifier(Protocol):

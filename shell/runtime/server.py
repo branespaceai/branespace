@@ -43,6 +43,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--ready-fd", type=int)
     parser.add_argument("--parent-death-fd", type=int)
     parser.add_argument("--core-origin", required=True)
+    parser.add_argument("--listener-already-active", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -79,6 +80,8 @@ def _execution_mode(args: argparse.Namespace) -> str:
             _close_declared_role_fds(values)
             raise ArtifactError("Web Shell supervised arguments are invalid")
         return "supervised"
+    if args.listener_already_active:
+        raise ArtifactError("Web Shell listener activation policy requires supervision")
     if (args.host is None) != (args.port is None) or args.host is None:
         raise ArtifactError("Web Shell host and port must be supplied together")
     return "ordinary"
@@ -127,6 +130,7 @@ def _run_supervised(args: argparse.Namespace) -> int:
             artifact_root=args.artifact_root,
             listener=listener,
             core_origin=args.core_origin,
+            allow_activated=args.listener_already_active,
         )
         _write_ready_frame(ready_fd, server)
         _close_fd(ready_fd)

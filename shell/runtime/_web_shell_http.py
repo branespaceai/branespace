@@ -52,6 +52,7 @@ _RESPONSE_OWNED_HEADERS = frozenset(
         "x-frame-options",
     }
 )
+_SHELL_HOST_HEADER = "Branespace-Shell-Host"
 _MIME_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".gif": "image/gif",
@@ -284,8 +285,14 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
                 skip_host=True,
             )
             upstream.putheader("Host", target.authority)
+            shell_address, shell_port = self.shell_server.server_address[:2]
+            upstream.putheader(_SHELL_HOST_HEADER, f"{shell_address}:{shell_port}")
             for name, value in self.headers.raw_items():
-                if name.lower() == "host" or name.lower() in _HOP_BY_HOP_HEADERS:
+                lowered_name = name.lower()
+                if (
+                    lowered_name in {"host", _SHELL_HOST_HEADER.lower()}
+                    or lowered_name in _HOP_BY_HOP_HEADERS
+                ):
                     continue
                 upstream.putheader(name, value)
             upstream.endheaders()
@@ -378,6 +385,7 @@ def create_server_from_listener(
     artifact_root: Path,
     listener: socket.socket,
     core_origin: str,
+    allow_activated: bool = False,
 ) -> WebShellHTTPServer:
     """Consume one exact bound listener and activate it after asset validation."""
 
@@ -385,7 +393,11 @@ def create_server_from_listener(
     server: WebShellHTTPServer | None = None
     listener_attached = False
     try:
-        address = _validate_bound_listener(listener)
+        address = _validate_bound_listener(
+            listener,
+            allow_activated=allow_activated,
+        )
+        already_activated = _listener_is_accepting(listener)
         core_target = parse_core_origin(core_origin)
         assets = ArtifactAssets.open(artifact_root)
         server = WebShellHTTPServer(
@@ -398,9 +410,13 @@ def create_server_from_listener(
         server.socket = listener
         server.server_address = address
         listener_attached = True
-        if server.socket.getsockname() != address or _listener_is_accepting(server.socket):
+        if (
+            server.socket.getsockname() != address
+            or _listener_is_accepting(server.socket) != already_activated
+        ):
             raise ArtifactError("Web Shell inherited listener changed before activation")
-        server.server_activate()
+        if not already_activated:
+            server.server_activate()
         if server.socket.getsockname() != address or not _listener_is_accepting(server.socket):
             raise ArtifactError("Web Shell inherited listener activation failed")
         return server
@@ -414,7 +430,13 @@ def create_server_from_listener(
         raise
 
 
-def _validate_bound_listener(listener: socket.socket) -> tuple[str, int]:
+def _validate_bound_listener(
+    listener: socket.socket,
+    *,
+    allow_activated: bool = False,
+) -> tuple[str, int]:
+    if type(allow_activated) is not bool:
+        raise ArtifactError("Web Shell listener activation policy is invalid")
     try:
         address = listener.getsockname()
         socket_type = listener.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE)
@@ -425,7 +447,7 @@ def _validate_bound_listener(listener: socket.socket) -> tuple[str, int]:
     if (
         listener.family != socket.AF_INET
         or socket_type != socket.SOCK_STREAM
-        or _listener_is_accepting(listener)
+        or _listener_is_accepting(listener) != allow_activated
         or not isinstance(address, tuple)
         or len(address) != 2
         or address[0] != "127.0.0.1"

@@ -51,6 +51,7 @@ from branespace.app.server.features.domain_record_authorities import (
 )
 from branespace.app.server.features.domain_records.composition import AppDomainRecordEndpoint
 from branespace.app.server.features.local_access.composition import (
+    AppBrowserBindingEndpoint,
     AppShellAuthorityHandoffCommand,
     AppShellSessionReattachmentCommand,
     AppWebShellPresenterBootstrapCommand,
@@ -161,6 +162,10 @@ from branespace.app.services.agent_sessions.sequential_runtime import (
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
+from branespace.app.services.local_access.browser_bindings import (
+    BrowserBindingAuthorityCoordinator,
+    BrowserBindingAuthorityGate,
+)
 from branespace.app.services.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     generate_local_http_command_authority_token,
@@ -175,7 +180,11 @@ from branespace.app.services.local_access.shell_authority_handoff import (
 from branespace.app.services.local_access.shell_session_reattachment import (
     InMemoryShellSessionReattachmentRegistry,
 )
+from branespace.app.services.local_access.trusted_shell_launch import (
+    TrustedShellLaunchIssuer,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
+    WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS,
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterValidationError,
@@ -201,6 +210,9 @@ from branespace.app.services.relevance.production import (
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
+from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+    SQLiteLocalShellBrowserBindingStore,
+)
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -238,12 +250,16 @@ def create_server_app(
     plugin_source_roots: Iterable[str | Path] = (),
     enable_local_shell_authority_handoff: bool = False,
     local_shell_authority_handoff_shell_url: str | None = None,
+    installed_runtime_installation_id: str | None = None,
+    issue_initial_trusted_shell_launch: bool = True,
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
     request_drain_signal: asyncio.Event | None = None,
     reconcile_standard_agentic_foundation_on_start: bool = False,
     relevance_federation_query_service: RelevanceFederationQueryService | None = None,
 ) -> Any:
     require_server_dependency("fastapi")
+    if type(issue_initial_trusted_shell_launch) is not bool:
+        raise ValueError("initial trusted Shell launch policy is invalid.")
     source_roots = tuple(plugin_source_roots)
     registry_recommendation = plugin_registry_source_recommendation_from_environment(os.environ)
     if local_shell_authority_handoff_shell_url is not None:
@@ -309,41 +325,95 @@ def create_server_app(
     )
     agent_session_activity_hub = AgentSessionActivityHub()
     shell_authority_handoff_command = None
+    shell_authority_handoff_registry = None
     shell_authority_handoff_url = None
     web_shell_presenter_bootstrap_command = None
     web_shell_presenter_registry = None
     shell_session_reattachment_command = None
     shell_session_reattachment_registry = None
+    browser_binding_coordinator = None
+    browser_binding_endpoint = None
+    trusted_shell_launch_issuer = None
     trusted_shell_origin = None
     if should_create_shell_authority_handoff:
-        handoff_code = _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
+        create_initial_handoff = (
+            local_shell_authority_handoff_shell_url is None or issue_initial_trusted_shell_launch
+        )
+        handoff_code = (
+            _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
+            if create_initial_handoff
+            else None
+        )
+        shell_authority_handoff_registry = InMemoryShellAuthorityHandoffCommand(
+            authority_token=authority_token,
+            handoff_code=handoff_code,
+            create_initial_handoff=create_initial_handoff,
+            ttl_seconds=local_shell_authority_handoff_ttl_seconds,
+        )
         shell_authority_handoff_command = AppShellAuthorityHandoffCommand(
-            command=InMemoryShellAuthorityHandoffCommand(
-                authority_token=authority_token,
-                handoff_code=handoff_code,
-                ttl_seconds=local_shell_authority_handoff_ttl_seconds,
-            )
+            command=shell_authority_handoff_registry
         )
         if local_shell_authority_handoff_shell_url is not None:
-            presenter_handoff_code = _generate_web_shell_presenter_handoff_secret()
-            if hmac.compare_digest(handoff_code, presenter_handoff_code):
+            presenter_handoff_code = (
+                _generate_web_shell_presenter_handoff_secret()
+                if issue_initial_trusted_shell_launch
+                else None
+            )
+            if (
+                handoff_code is not None
+                and presenter_handoff_code is not None
+                and hmac.compare_digest(handoff_code, presenter_handoff_code)
+            ):
                 raise RuntimeError("Trusted Web Shell bootstrap material is unavailable.")
             trusted_shell_origin = shell_origin_from_launch_url(
                 local_shell_authority_handoff_shell_url
             )
             host_generation_id = mounted_runtime.computer_resources.host_generation_id
+            browser_binding_store = (
+                SQLiteLocalShellBrowserBindingStore(database_path(app_home))
+                if database_is_current and installed_runtime_installation_id is not None
+                else None
+            )
+            browser_binding_gate = (
+                BrowserBindingAuthorityGate(
+                    store=browser_binding_store,
+                    installation_id=installed_runtime_installation_id,
+                    shell_origin=trusted_shell_origin,
+                )
+                if browser_binding_store is not None
+                else None
+            )
             web_shell_presenter_registry = InMemoryWebShellPresenterRegistry(
                 host_generation_id=host_generation_id,
                 shell_origin=trusted_shell_origin,
                 actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
                 authority_scope=authority_scope,
                 handoff_code=presenter_handoff_code,
+                create_initial_handoff=issue_initial_trusted_shell_launch,
+                binding_authority_validator=(
+                    None if browser_binding_gate is None else browser_binding_gate.allows
+                ),
             )
             web_shell_presenter_bootstrap_command = AppWebShellPresenterBootstrapCommand(
                 registry=web_shell_presenter_registry,
                 shell_origin=trusted_shell_origin,
                 actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
                 host_generation_id=host_generation_id,
+            )
+            trusted_shell_launch_issuer = TrustedShellLaunchIssuer(
+                command_handoffs=shell_authority_handoff_registry,
+                presenter_handoffs=web_shell_presenter_registry,
+                launch_url_builder=lambda command_code, presenter_code: (
+                    shell_authority_handoff_launch_url(
+                        shell_url=local_shell_authority_handoff_shell_url,
+                        handoff_code=command_code,
+                        presenter_handoff_code=presenter_code,
+                    )
+                ),
+                launch_ttl_seconds=min(
+                    local_shell_authority_handoff_ttl_seconds,
+                    WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS,
+                ),
             )
             shell_session_reattachment_registry = InMemoryShellSessionReattachmentRegistry(
                 authority_token=authority_token,
@@ -357,11 +427,25 @@ def create_server_app(
                 registry=shell_session_reattachment_registry,
                 shell_origin=trusted_shell_origin,
             )
-            shell_authority_handoff_url = shell_authority_handoff_launch_url(
-                shell_url=local_shell_authority_handoff_shell_url,
-                handoff_code=handoff_code,
-                presenter_handoff_code=presenter_handoff_code,
-            )
+            if browser_binding_gate is not None:
+                browser_binding_coordinator = BrowserBindingAuthorityCoordinator(
+                    installation_id=installed_runtime_installation_id,
+                    shell_origin=trusted_shell_origin,
+                    authority_scope=authority_scope,
+                    authority_token=authority_token,
+                    host_generation_id=host_generation_id,
+                    store=browser_binding_store,
+                    presenter_registry=web_shell_presenter_registry,
+                    authority_gate=browser_binding_gate,
+                    trusted_launch_issuer=trusted_shell_launch_issuer,
+                )
+                browser_binding_endpoint = AppBrowserBindingEndpoint(browser_binding_coordinator)
+            if handoff_code is not None and presenter_handoff_code is not None:
+                shell_authority_handoff_url = shell_authority_handoff_launch_url(
+                    shell_url=local_shell_authority_handoff_shell_url,
+                    handoff_code=handoff_code,
+                    presenter_handoff_code=presenter_handoff_code,
+                )
     sequential_http_metadata = SQLiteSequentialHttpDurableMetadataAdapter(
         app_home=app_home,
     )
@@ -475,6 +559,8 @@ def create_server_app(
             None if production_relevance is None else production_relevance.maintenance_runtime
         ),
         agent_session_worker=agent_session_worker,
+        trusted_shell_launch_issuer=trusted_shell_launch_issuer,
+        browser_binding_coordinator=browser_binding_coordinator,
         web_shell_reattachment_registry=shell_session_reattachment_registry,
         web_shell_presenter_registry=web_shell_presenter_registry,
         sequential_http_challenge_custody=sequential_http_challenge_custody,
@@ -503,6 +589,7 @@ def create_server_app(
         shell_authority_handoff_command=shell_authority_handoff_command,
         shell_session_reattachment_command=shell_session_reattachment_command,
         web_shell_presenter_bootstrap_command=web_shell_presenter_bootstrap_command,
+        browser_binding_endpoint=browser_binding_endpoint,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -715,6 +802,10 @@ def create_server_app(
     app.state.plugin_runtime = mounted_runtime
     if shell_authority_handoff_url is not None:
         app.state.shell_authority_handoff_launch_url = shell_authority_handoff_url
+    if trusted_shell_launch_issuer is not None:
+        app.state.trusted_shell_launch_issuer = trusted_shell_launch_issuer
+    if browser_binding_coordinator is not None:
+        app.state.browser_binding_coordinator = browser_binding_coordinator
     return app
 
 

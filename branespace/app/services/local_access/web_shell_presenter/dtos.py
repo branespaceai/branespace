@@ -15,6 +15,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 
 WEB_SHELL_PRESENTER_BOOTSTRAP_SCHEMA_ID = "agent.run.web_shell_presenter_bootstrap.v1"
 WEB_SHELL_PRESENTER_SESSION_SCHEMA_ID = "agent.run.web_shell_presenter_session.v1"
+WEB_SHELL_BINDING_PRESENTER_SESSION_SCHEMA_ID = "agent.run.web_shell_presenter_session.v2"
 WEB_SHELL_PRESENTER_PROOF_SCHEMA_ID = "agent.run.web_shell_presenter_proof.v1"
 WEB_SHELL_PRESENTER_SCHEMA_VERSION = 1
 
@@ -136,6 +137,35 @@ class WebShellPresenterSession:
 
     def __repr__(self) -> str:
         return "<WebShellPresenterSession presenter_session_key=redacted>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class WebShellBindingPresenterSession:
+    presenter_session_id: str
+    presenter_session_key: str = field(repr=False)
+    binding_id: str
+    page_instance_id: str
+    shell_origin: str
+    actor_id: str
+    authority_scope: str = field(repr=False)
+    issued_at: str
+    expires_at: str
+    schema: str = WEB_SHELL_BINDING_PRESENTER_SESSION_SCHEMA_ID
+
+    def __post_init__(self) -> None:
+        if self.schema != WEB_SHELL_BINDING_PRESENTER_SESSION_SCHEMA_ID:
+            raise WebShellPresenterValidationError("binding presenter schema is unsupported.")
+        _uuid("presenter_session_id", self.presenter_session_id)
+        _hmac_sha256("presenter_session_key", self.presenter_session_key)
+        _uuid("binding_id", self.binding_id)
+        _uuid("page_instance_id", self.page_instance_id)
+        _shell_origin(self.shell_origin)
+        _text("actor_id", self.actor_id)
+        _authority_scope(self.authority_scope)
+        _ordered_timestamps(self.issued_at, self.expires_at, label="binding presenter session")
+
+    def __repr__(self) -> str:
+        return "<WebShellBindingPresenterSession presenter_session_key=redacted>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -270,6 +300,8 @@ class WebShellPresenterSessionBinding:
     host_generation_id: str
     issued_at: str
     expires_at: str
+    browser_binding_id: str | None = None
+    page_instance_id: str | None = None
 
     def __post_init__(self) -> None:
         _uuid("presenter_session_id", self.presenter_session_id)
@@ -278,6 +310,11 @@ class WebShellPresenterSessionBinding:
         _authority_scope(self.authority_scope)
         _uuid("host_generation_id", self.host_generation_id)
         _ordered_timestamps(self.issued_at, self.expires_at, label="presenter session binding")
+        if (self.browser_binding_id is None) != (self.page_instance_id is None):
+            raise WebShellPresenterValidationError("binding presenter provenance is incomplete.")
+        if self.browser_binding_id is not None:
+            _uuid("browser_binding_id", self.browser_binding_id)
+            _uuid("page_instance_id", self.page_instance_id)
 
     def __repr__(self) -> str:
         return "<WebShellPresenterSessionBinding material=redacted>"

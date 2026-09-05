@@ -123,6 +123,13 @@ rerun trusted bootstrap, and the page stays read-only. The root path is the
 product Shell. Core diagnostics are available separately at
 `http://127.0.0.1:5173/developer/` when Core is launched with that path.
 
+This Vite-only topology explicitly uses the existing ADR-042 v1
+generation-bound reattachment contract. It is suitable for ordinary UI R&D,
+but it does not exercise ADR-162 durable browser bindings, stable installed
+origin, or recovery across a Core restart. Use the verified installed Shell
+runtime for those scenarios; an installed v2 failure never falls back to this
+development path.
+
 ### 5. Complete onboarding in the Shell
 
 Open **System → Onboarding Wizard**, then:

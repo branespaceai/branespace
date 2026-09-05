@@ -1,0 +1,99 @@
+.browser-bindings-manager {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.browser-bindings-manager__pairing {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) auto;
+  align-items: end;
+  gap: 8px 10px;
+  padding: 13px;
+  border: 1px solid var(--system-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--system-panel-strong) 48%, transparent);
+}
+
+.browser-bindings-manager__pairing label {
+  display: grid;
+  gap: 5px;
+  color: var(--system-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+}
+
+.browser-bindings-manager__pairing select {
+  width: 100%;
+  max-width: none;
+}
+
+.browser-bindings-manager__pairing p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--system-muted);
+  font-size: 0.6rem;
+  line-height: 1.45;
+}
+
+.browser-binding-inventory__table {
+  min-width: 760px;
+}
+
+.browser-binding-inventory__identity {
+  display: block;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.58rem;
+}
+
+.browser-binding-inventory__current,
+.browser-binding-inventory__state {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--system-border);
+  border-radius: 999px;
+  color: var(--system-muted);
+  background: var(--system-panel-strong);
+  font-size: 0.54rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.browser-binding-inventory__state[data-status="active"] {
+  border-color: color-mix(in srgb, var(--shell-pass) 32%, var(--system-border));
+  color: var(--shell-pass);
+  background: var(--shell-pass-bg);
+}
+
+.browser-binding-inventory__state[data-status="revoked"] {
+  border-color: color-mix(in srgb, var(--shell-fail) 32%, var(--system-border));
+  color: var(--shell-fail);
+  background: var(--shell-fail-bg);
+}
+
+.browser-binding-inventory__actions-heading {
+  text-align: right;
+}
+
+.browser-binding-inventory__row-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.browser-binding-inventory__row-actions .system-action {
+  min-height: 27px;
+  padding: 4px 7px;
+  font-size: 0.56rem;
+}
+
+@media (max-width: 620px) {
+  .browser-bindings-manager__pairing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .browser-bindings-manager__pairing p {
+    grid-column: auto;
+  }
+}

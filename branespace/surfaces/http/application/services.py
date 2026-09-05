@@ -34,6 +34,7 @@ from branespace.surfaces.http.features.domain_record_authorities.contracts impor
 )
 from branespace.surfaces.http.features.domain_records.contracts import DomainRecordEndpoint
 from branespace.surfaces.http.features.local_access.contracts import (
+    BrowserBindingEndpoint,
     LocalHttpCommandAuthorityVerifier,
     ShellAuthorityHandoffCommand,
     ShellSessionReattachmentCommand,
@@ -178,3 +179,4 @@ class HttpServices:
     shell_authority_handoff_command: ShellAuthorityHandoffCommand | None = None
     shell_session_reattachment_command: ShellSessionReattachmentCommand | None = None
     web_shell_presenter_bootstrap_command: WebShellPresenterBootstrapCommand | None = None
+    browser_binding_endpoint: BrowserBindingEndpoint | None = None

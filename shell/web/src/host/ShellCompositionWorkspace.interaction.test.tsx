@@ -2038,6 +2038,57 @@ describe("Shell contribution workspace", () => {
     expect(bindAgenticView).not.toHaveBeenCalled();
   });
 
+  test("preserves open view custody while transient command authority is locked", async () => {
+    const host = document.createElement("div");
+    const stableHost = agenticHost();
+    const [authorityState, setAuthorityState] = createSignal<
+      "active" | "locked" | "suspended"
+    >("active");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={stableHost}
+          authorityState={authorityState()}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    const retainedView = host.querySelector(".agentic-workspace");
+    const retainedTab = host.querySelector("[role='tab']");
+
+    setAuthorityState("locked");
+    await waitFor(
+      () =>
+        host
+          .querySelector("[data-frontend-contribution-host]")
+          ?.getAttribute("data-command-authority-state") === "locked" &&
+        host.textContent?.includes("Reconnecting to local Core"),
+    );
+
+    expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
+    expect(host.querySelector("[role='tab']")).toBe(retainedTab);
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
+
+    setAuthorityState("active");
+    await waitFor(
+      () =>
+        host
+          .querySelector("[data-frontend-contribution-host]")
+          ?.getAttribute("data-command-authority-state") === "active",
+    );
+    expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
+    expect(host.querySelector("[role='tab']")).toBe(retainedTab);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
+  });
+
   test("automatically dismisses workspace notifications after five seconds", async () => {
     vi.useFakeTimers();
     try {

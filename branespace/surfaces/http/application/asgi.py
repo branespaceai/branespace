@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -48,6 +49,13 @@ from branespace.surfaces.http.features.domain_record_authorities.routes import (
 )
 from branespace.surfaces.http.features.domain_records.routes import (
     router as domain_records_router,
+)
+from branespace.surfaces.http.features.local_access.browser_binding_routes import (
+    BrowserBindingHttpError,
+    browser_binding_http_error_response,
+)
+from branespace.surfaces.http.features.local_access.browser_binding_routes import (
+    router as browser_binding_router,
 )
 from branespace.surfaces.http.features.local_access.presenter_routes import (
     router as web_shell_presenter_router,
@@ -121,6 +129,10 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         version=__version__,
         lifespan=lambda _app: branespace_lifespan(lifespan_startup_service),
     )
+    app.add_exception_handler(
+        BrowserBindingHttpError,
+        browser_binding_http_error_response,
+    )
 
     @app.middleware("http")
     async def add_sensitive_surface_no_store_header(
@@ -130,6 +142,14 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         requires_no_store = _requires_no_store(request.url.path)
         try:
             response = await call_next(request)
+        except asyncio.CancelledError:
+            if not requires_no_store:
+                raise
+            return JSONResponse(
+                status_code=503,
+                content={"detail": _sensitive_surface_unavailable_detail(request.url.path)},
+                headers={"Cache-Control": "no-store"},
+            )
         except Exception:
             if not requires_no_store:
                 raise
@@ -149,6 +169,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_sessions_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
+    app.include_router(browser_binding_router)
     app.include_router(capabilities_router)
     app.include_router(capability_invocations_router)
     app.include_router(capability_invocation_local_http_preflights_router)
@@ -221,6 +242,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/shell/presenter-sessions",
         "/api/v1/shell/session-reattachments",
         "/api/v1/spatial-semantic-neighborhoods",
+        "/api/v2/shell/browser-bindings",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
 

@@ -64,6 +64,10 @@ import type {
   TrustedRouteStreamOptions,
 } from "./trustedRouteClient";
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import type {
+  BrowserBindingOperations,
+  BrowserBindingRevocationReason,
+} from "./browserBindingClient";
 
 export interface TrustedCommandOperations
   extends CapabilityInvocationOperations,
@@ -81,7 +85,8 @@ export interface TrustedCommandOperations
     DefaultConnectionCredentialOperations,
     ConnectionOperations,
     DomainRecordAuthorityOperations,
-    RelevanceAuthorizationOperations {}
+    RelevanceAuthorizationOperations,
+    Partial<BrowserBindingOperations> {}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -93,6 +98,8 @@ export interface TrustedShellSession {
 interface TrustedSessionOptions {
   apiBase?: string;
   fetchImpl?: typeof fetch;
+  browserBindingOperations?: BrowserBindingOperations;
+  releaseBrowserBindingOperations?: () => void;
 }
 
 const MAX_EXPIRY_TIMER_DELAY_MS = 2_147_000_000;
@@ -117,6 +124,8 @@ export function createTrustedShellSession(
     presenterMetadata;
   let retainedPresenterKey: CryptoKey | undefined = presenterKey;
   let clearAgenticAttempts: () => void = () => undefined;
+  let releaseBrowserBindingOperations =
+    options.releaseBrowserBindingOperations ?? (() => undefined);
   let expiryTimer: number | undefined;
   const invalidationListeners = new Set<() => void>();
 
@@ -146,6 +155,8 @@ export function createTrustedShellSession(
     retainedPresenterMetadata = undefined;
     retainedPresenterKey = undefined;
     clearAgenticAttempts();
+    releaseBrowserBindingOperations();
+    releaseBrowserBindingOperations = () => undefined;
     const listeners = [...invalidationListeners];
     invalidationListeners.clear();
     for (const listener of listeners) {
@@ -213,7 +224,12 @@ export function createTrustedShellSession(
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) {
+      if (
+        error instanceof ApiClientError &&
+        (error.status === 401 ||
+          error.status === 502 ||
+          error.kind === "network")
+      ) {
         invalidate();
       }
       throw error;
@@ -372,6 +388,8 @@ export function createTrustedShellSession(
     routeClient,
   );
   const domainRecords = createDomainRecordOperations(routeClient);
+  const browserBindings =
+    options.browserBindingOperations ?? unavailableBrowserBindingOperations();
   const commands: TrustedCommandOperations = Object.freeze({
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
@@ -394,6 +412,21 @@ export function createTrustedShellSession(
     ),
     ...createPluginViewOperations(routeClient),
     ...agentic.operations,
+    ...browserBindings,
+    async revokeBrowserBinding(
+      targetBindingId: string,
+      reason: BrowserBindingRevocationReason,
+    ) {
+      const currentBindingId = await browserBindings.currentBrowserBindingId();
+      const result = await browserBindings.revokeBrowserBinding(
+        targetBindingId,
+        reason,
+      );
+      if (targetBindingId === currentBindingId) {
+        invalidate();
+      }
+      return result;
+    },
   });
 
   scheduleExpiry();
@@ -403,5 +436,17 @@ export function createTrustedShellSession(
     isActive,
     invalidate,
     subscribeInvalidation,
+  });
+}
+
+function unavailableBrowserBindingOperations(): BrowserBindingOperations {
+  const unavailable = async (): Promise<never> => {
+    throw new Error("Browser-binding authority unavailable.");
+  };
+  return Object.freeze({
+    currentBrowserBindingId: async () => undefined,
+    pairBrowserProfile: unavailable,
+    listBrowserBindings: unavailable,
+    revokeBrowserBinding: unavailable,
   });
 }

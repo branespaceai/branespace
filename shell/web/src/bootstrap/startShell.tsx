@@ -39,7 +39,11 @@ export async function startShell(launch: CapturedLaunchFragment): Promise<void> 
       : undefined;
   let bootstrapState: Awaited<ReturnType<typeof bootstrapShellSession>>;
   try {
-    bootstrapState = await bootstrapShellSession(launch);
+    bootstrapState = await bootstrapShellSession(launch, {
+      authorityMode: import.meta.env.DEV
+        ? "development_reattachment_v1"
+        : "installed_binding_v2",
+    });
   } finally {
     disposeLoading?.();
     root.replaceChildren();

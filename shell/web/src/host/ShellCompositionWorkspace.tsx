@@ -84,8 +84,11 @@ export interface WorkspaceUtilityState {
   readonly spatialEnabled: boolean;
 }
 
+export type WorkspaceAuthorityState = "active" | "locked" | "suspended";
+
 interface ShellCompositionWorkspaceProps {
   agenticHost: AgenticHostOperations | undefined;
+  authorityState?: WorkspaceAuthorityState;
   domainRecords?: DomainRecordOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
@@ -272,7 +275,7 @@ export function ShellCompositionWorkspace(
   let nextToastId = 0;
   let destroyed = false;
   let restorationController: AbortController | undefined;
-  let previousAgenticHost = props.agenticHost;
+  let previousAuthorityState = currentAuthorityState();
   let previousPluginViews = props.pluginViews;
   let previousOpenViewRequest = props.openViewRequest ?? 0;
   let previousUtilityRequest = props.utilityRequest?.id ?? 0;
@@ -293,6 +296,11 @@ export function ShellCompositionWorkspace(
   let tabList: HTMLDivElement | undefined;
   let tabListResizeObserver: ResizeObserver | undefined;
   let tabScrollAnimationFrame: number | undefined;
+
+  function currentAuthorityState(): WorkspaceAuthorityState {
+    return props.authorityState ??
+      (props.agenticHost === undefined ? "suspended" : "active");
+  }
 
   function showToast(
     text: string,
@@ -1295,11 +1303,20 @@ export function ShellCompositionWorkspace(
 
   async function openAgenticView(focusTab = true): Promise<void> {
     const workspace = props.agenticHost?.sessionWorkspace;
-    if (workspace === undefined || destroyed || busy() || safeMode() || sessionChanging()) {
+    if (
+      workspace === undefined ||
+      currentAuthorityState() !== "active" ||
+      destroyed ||
+      busy() ||
+      safeMode() ||
+      sessionChanging()
+    ) {
       if (workspace === undefined && !destroyed) {
         showToast(
           "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
         );
+      } else if (!destroyed && currentAuthorityState() === "locked") {
+        showToast("Reconnecting to local Core. Open views are preserved while commands pause.");
       }
       return;
     }
@@ -1986,23 +2003,23 @@ export function ShellCompositionWorkspace(
     }
   }
 
-  async function retireAuthorityViews(): Promise<void> {
-    if (destroyed) {
-      return;
+  function suspendPrivilegedPluginViews(): void {
+    stopPluginViewCatalogRefresh();
+    for (const controller of pluginViewControllers.values()) {
+      controller.dispose();
     }
-    setBusy(true);
-    try {
-      closeAllPluginViews();
-      await views.closeAll();
-      await modules.disposeModule(AGENTIC_FRONTEND_MODULE_ID);
-      showToast(
-        "Command authority ended, so command-capable feature views were closed. For this development launch, restart Core and open the newly printed trusted URL.",
-      );
-    } catch {
-      showToast("Command authority ended; feature cleanup reported a failure.");
-    } finally {
-      setBusy(false);
-    }
+    pluginViewControllers.clear();
+    setPluginViewInstances((current) => {
+      const next = new Map(current);
+      for (const [instanceId, instance] of current) {
+        next.set(instanceId, {
+          ...instance,
+          state: "consent",
+          error: undefined,
+        });
+      }
+      return next;
+    });
   }
 
   createEffect(() => {
@@ -2047,20 +2064,23 @@ export function ShellCompositionWorkspace(
   });
 
   createEffect(() => {
-    const currentAgenticHost = props.agenticHost;
-    if (
-      previousAgenticHost !== undefined &&
-      currentAgenticHost === undefined
-    ) {
-      void retireAuthorityViews();
-    } else if (
-      previousAgenticHost === undefined &&
-      currentAgenticHost !== undefined &&
-      viewIds().length === 0
-    ) {
-      void restoreAgenticViews();
+    const next = currentAuthorityState();
+    if (next === previousAuthorityState) return;
+    if (next === "locked") {
+      showToast(
+        "Reconnecting to local Core. Open views are preserved while commands pause.",
+        { persistent: true },
+      );
+    } else if (next === "active") {
+      showToast("Local Core connection restored. Open views are ready.");
+    } else {
+      suspendPrivilegedPluginViews();
+      showToast(
+        "Browser authority is unavailable. Open workspace descriptors were preserved, and privileged installed views were suspended.",
+        { persistent: true },
+      );
     }
-    previousAgenticHost = currentAgenticHost;
+    previousAuthorityState = next;
   });
 
   createEffect(() => {
@@ -2181,6 +2201,7 @@ export function ShellCompositionWorkspace(
     <section
       class="contribution-workspace"
       data-frontend-contribution-host=""
+      data-command-authority-state={currentAuthorityState()}
       aria-labelledby="workspace-title"
       ref={(element) => {
         workspaceRoot = element;
@@ -2216,8 +2237,16 @@ export function ShellCompositionWorkspace(
           {workspaceViewIds().length} open view
           {workspaceViewIds().length === 1 ? "" : "s"}
         </span>
-        <span>{props.agenticHost === undefined ? "Read-only" : "Command authority active"}</span>
+        <span>{authorityStateLabel(currentAuthorityState())}</span>
       </div>
+
+      <Show when={currentAuthorityState() !== "active"}>
+        <div class="workspace-authority-notice" role="status" aria-live="polite">
+          {currentAuthorityState() === "locked"
+            ? "Reconnecting to local Core. Your open views remain in place; commands will resume when authority returns."
+            : "Browser authority is unavailable. Privileged commands and installed app contexts are suspended."}
+        </div>
+      </Show>
 
       <Show when={toast()}>
         {(current) => (
@@ -2291,8 +2320,10 @@ export function ShellCompositionWorkspace(
               <p>
                 {safeMode()
                   ? "Leave safe mode to load a bundled feature module."
-                  : props.agenticHost === undefined
+                  : currentAuthorityState() === "suspended"
                     ? "For this development launch, restart Core and open the newly printed trusted URL to create a view."
+                    : currentAuthorityState() === "locked"
+                      ? "Reconnecting to local Core. Open views will remain in place."
                     : "Use + View to start a conversation."}
               </p>
             </Show>
@@ -2935,6 +2966,12 @@ function moduleStateLabel(snapshot: FrontendModuleSnapshot | undefined): string 
   return snapshot.state === "failed" && snapshot.error !== undefined
     ? `${snapshot.state} · ${snapshot.error}`
     : snapshot.state;
+}
+
+function authorityStateLabel(state: WorkspaceAuthorityState): string {
+  if (state === "active") return "Command authority active";
+  if (state === "locked") return "Commands paused · reconnecting";
+  return "Command authority suspended";
 }
 
 function viewStateLabel(snapshot: FrontendViewSnapshot | undefined): string {

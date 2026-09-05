@@ -3,6 +3,10 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-j
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
 import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
+import {
+  createStableShellAuthorityController,
+  type ShellAuthorityState,
+} from "../bridge/stableShellAuthority";
 import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
 import { createBundledSystemModules } from "../bootstrap/bundledSystemModules";
 import type { KernelStatus } from "../contracts/status";
@@ -21,36 +25,63 @@ interface ShellRootProps {
 export function ShellRoot(props: ShellRootProps) {
   const session =
     props.bootstrap.state === "redeemed" ? props.bootstrap.session : undefined;
-  const [authorityActive, setAuthorityActive] = createSignal(
-    session?.isActive() ?? false,
+  const recovery =
+    props.bootstrap.state === "redeemed" ? props.bootstrap.recovery : undefined;
+  const authority =
+    session === undefined
+      ? undefined
+      : createStableShellAuthorityController(session, recovery);
+  const [authorityState, setAuthorityState] = createSignal<ShellAuthorityState>(
+    authority?.snapshot().state ?? "unpaired",
   );
   const commandOperations = createMemo(() =>
-    authorityActive() ? session?.commands : undefined,
+    authorityState() === "active" ? authority?.commands : undefined,
   );
-  let unsubscribeInvalidation: () => void = () => {};
+  const workspaceAuthorityState = createMemo(() =>
+    workspaceStateForAuthority(authorityState()),
+  );
+  let unsubscribeAuthority: () => void = () => {};
   onMount(() => {
-    if (session !== undefined) {
-      unsubscribeInvalidation = session.subscribeInvalidation(() => {
-        setAuthorityActive(false);
+    if (authority !== undefined) {
+      unsubscribeAuthority = authority.subscribe((snapshot) => {
+        setAuthorityState(snapshot.state);
       });
     }
   });
   onCleanup(() => {
-    unsubscribeInvalidation();
+    unsubscribeAuthority();
+    authority?.dispose();
   });
 
   return shellApplicationForPath(window.location.pathname) === "developer" ? (
     <DeveloperConsole commands={commandOperations()} />
   ) : (
-    <ProductShell commands={commandOperations()} />
+    <ProductShell
+      commands={commandOperations()}
+      workspaceCommands={authority?.commands}
+      workspaceAuthorityState={workspaceAuthorityState()}
+    />
   );
+}
+
+function workspaceStateForAuthority(
+  state: ShellAuthorityState,
+): "active" | "locked" | "suspended" {
+  if (state === "active") return "active";
+  if (state === "reconnecting") return "locked";
+  return "suspended";
 }
 
 interface ShellApplicationProps {
   commands: TrustedCommandOperations | undefined;
 }
 
-function ProductShell(props: ShellApplicationProps) {
+interface ProductShellProps extends ShellApplicationProps {
+  workspaceCommands: TrustedCommandOperations | undefined;
+  workspaceAuthorityState: "active" | "locked" | "suspended";
+}
+
+function ProductShell(props: ProductShellProps) {
   const systemModules = createBundledSystemModules({
     memoryManager: () => props.commands,
     defaultConnectionCredentials: () => props.commands,
@@ -64,12 +95,15 @@ function ProductShell(props: ShellApplicationProps) {
           pluginSettings={props.commands}
           pluginRegistries={props.commands}
           connections={props.commands}
+          browserBindings={props.commands}
           domainRecordAuthorities={props.commands}
           relevanceAuthorizations={props.commands}
           agenticHost={props.commands}
           domainRecords={props.commands}
           pluginViews={props.commands}
           spatialSemanticRecords={props.commands}
+          workspaceCommands={props.workspaceCommands}
+          workspaceAuthorityState={props.workspaceAuthorityState}
           systemModules={systemModules}
         />
         <OverlayHost />

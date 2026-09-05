@@ -46,6 +46,7 @@ class _CoreHandler(BaseHTTPRequestHandler):
                 "headers": dict(self.headers.items()),
                 "method": self.command,
                 "path": self.path,
+                "shell_host_values": self.headers.get_all("Branespace-Shell-Host"),
             }
         )
         response = b'{"proxied":true}'
@@ -172,6 +173,30 @@ class WebShellRuntimeTests(unittest.TestCase):
         rejected.read()
         connection.close()
 
+    def test_restart_adopts_the_same_already_activated_listener(self) -> None:
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        server = _runtime_http().create_server_from_listener(
+            artifact_root=self.artifact_root,
+            listener=listener,
+            core_origin=f"http://127.0.0.1:{self.core.server_address[1]}",
+            allow_activated=True,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection(*server.server_address, timeout=2)
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertIn(b"doctype html", response.read())
+            connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_plugin_view_host_is_exact_non_fallback_and_has_child_only_policy(self) -> None:
         expected = (self.artifact_root / "dist/plugin-view-host.html").read_bytes()
         response, body = self._request("GET", "/plugin-view-host.html")
@@ -204,6 +229,7 @@ class WebShellRuntimeTests(unittest.TestCase):
             "Content-Type": "application/json",
             "Idempotency-Key": "fixture-idempotency",
             "Origin": f"http://127.0.0.1:{self.shell.server_address[1]}",
+            "Branespace-Shell-Host": "attacker.invalid:9999",
         }
         response, body = self._request(
             "POST",
@@ -232,6 +258,10 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.assertEqual(
             captured["headers"]["Host"],
             f"127.0.0.1:{self.core.server_address[1]}",
+        )
+        self.assertEqual(
+            captured["shell_host_values"],
+            [f"127.0.0.1:{self.shell.server_address[1]}"],
         )
 
     def test_rejections_close_before_unread_body_can_be_reparsed(self) -> None:

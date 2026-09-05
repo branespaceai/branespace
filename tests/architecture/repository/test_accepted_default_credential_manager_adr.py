@@ -48,7 +48,7 @@ class AcceptedDefaultCredentialManagerAdrTests(unittest.TestCase):
             "receives no connection id, secret ref, vault, stored value, generic transport",
             "Follow-up failure leaves the credential proven configured",
             "does not authorize an automatic credential retry or caller/plugin profile mutation",
-            "installing a plugin does not supply executable frontend bytes or Shell authority",
+            "installing a plugin does not add frontend bytes to that same-realm trust class or grant Shell authority",
         ):
             self.assertIn(clause, normalized_security)
 

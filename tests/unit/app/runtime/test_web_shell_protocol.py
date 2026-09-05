@@ -9,10 +9,13 @@ import unittest
 from branespace.app.runtime.web_shell_protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReady,
+    WebShellCoreReadyV2,
     WebShellProtocolError,
     receive_core_ready_frame,
+    receive_core_ready_v2_frame,
     receive_shell_ready_frame,
     send_core_ready_frame,
+    send_core_ready_v2_frame,
     send_shell_ready_frame,
     start_parent_death_watcher,
 )
@@ -25,6 +28,33 @@ TRUSTED_URL = (
 
 
 class WebShellProtocolTests(unittest.TestCase):
+    def test_v2_core_ready_makes_initial_pairing_explicit_and_optional(self) -> None:
+        for launch in (TrustedWebShellLaunch(TRUSTED_URL), None):
+            with self.subTest(initial_launch=launch is not None):
+                read_descriptor, write_descriptor = os.pipe()
+                send_core_ready_v2_frame(
+                    write_descriptor,
+                    WebShellCoreReadyV2(
+                        core_origin=CORE_ORIGIN,
+                        initial_trusted_launch=launch,
+                    ),
+                )
+
+                observed = receive_core_ready_v2_frame(
+                    read_descriptor,
+                    shell_origin=SHELL_ORIGIN,
+                    timeout_seconds=1.0,
+                )
+
+                self.assertEqual(observed.core_origin, CORE_ORIGIN)
+                self.assertEqual(
+                    None
+                    if observed.initial_trusted_launch is None
+                    else observed.initial_trusted_launch.url,
+                    None if launch is None else launch.url,
+                )
+                self.assertNotIn(TRUSTED_URL, repr(observed))
+
     def test_core_ready_round_trip_and_repr_never_disclose_launch(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
         ready = WebShellCoreReady(

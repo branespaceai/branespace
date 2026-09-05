@@ -39,7 +39,12 @@ describe("trusted Shell WebCrypto-unavailable conformance", () => {
     await expect(
       bootstrapShellSession(
         { state: "absent" },
-        { fetchImpl, shellOrigin: SHELL_ORIGIN, reattachmentStore: store },
+        {
+          authorityMode: "development_reattachment_v1",
+          fetchImpl,
+          shellOrigin: SHELL_ORIGIN,
+          reattachmentStore: store,
+        },
       ),
     ).resolves.toEqual({ state: "failed" });
     expect(fetchImpl).not.toHaveBeenCalled();

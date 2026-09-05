@@ -5,10 +5,26 @@ import {
   registerShellSessionReattachment,
 } from "../bridge/shellAuthorityClient";
 import {
+  BrowserBindingClientError,
+  registerBrowserBinding,
+  renewBrowserBinding,
+} from "../bridge/browserBindingClient";
+import {
+  createBrowserBindingRecovery,
+  type ShellAuthorityRecovery,
+} from "../bridge/browserBindingRecovery";
+import {
   createTrustedShellSession,
   type TrustedShellSession,
 } from "../bridge/trustedShellSession";
 import type { CapturedLaunchFragment } from "./launchFragment";
+import {
+  createBrowserBindingStore,
+  createPendingBrowserBinding,
+  type ActiveBrowserBindingRecord,
+  type BrowserBindingRecord,
+  type BrowserBindingStore,
+} from "./browserBindingStore";
 import {
   createBrowserTrustedShellReattachmentStore,
   reattachmentRecordFromMaterial,
@@ -18,31 +34,53 @@ import {
 
 const BOOTSTRAP_DEADLINE_MS = 10_000;
 
+type ShellAuthorityBootstrapMode =
+  | "installed_binding_v2"
+  | "development_reattachment_v1";
+
 interface BootstrapOptions {
   apiBase?: string;
   fetchImpl?: typeof fetch;
   shellOrigin?: string;
   reattachmentStore?: TrustedShellReattachmentStore;
+  browserBindingStore?: BrowserBindingStore;
+  signal?: AbortSignal;
+  authorityMode?: ShellAuthorityBootstrapMode;
 }
 
 export type ShellBootstrapResult =
   | { readonly state: "absent" }
   | { readonly state: "failed" }
-  | { readonly state: "redeemed"; readonly session: TrustedShellSession };
+  | {
+      readonly state: "redeemed";
+      readonly session: TrustedShellSession;
+      readonly recovery?: ShellAuthorityRecovery;
+    };
 
 export async function bootstrapShellSession(
   launch: CapturedLaunchFragment,
   options: BootstrapOptions = {},
 ): Promise<ShellBootstrapResult> {
   const shellOrigin = options.shellOrigin ?? window.location.origin;
+  const authorityMode = options.authorityMode ?? "installed_binding_v2";
   const reattachmentStore =
     options.reattachmentStore ?? createBrowserTrustedShellReattachmentStore();
+  const browserBindingStore =
+    options.browserBindingStore ?? createBrowserBindingStore();
   if (launch.state === "absent") {
-    return bootstrapReattachedShellSession(
+    if (authorityMode === "development_reattachment_v1") {
+      return bootstrapReattachedShellSession(
+        shellOrigin,
+        reattachmentStore,
+        options,
+      );
+    }
+    const durable = await bootstrapStoredBrowserBinding(
       shellOrigin,
-      reattachmentStore,
+      browserBindingStore,
       options,
     );
+    return durable;
   }
   if (launch.state === "invalid") {
     return { state: "failed" };
@@ -85,34 +123,47 @@ export async function bootstrapShellSession(
 
     const presenterKey = await importPresenterKey(presenterSessionKey);
     presenterSessionKey = undefined;
-
-    await registerReloadReattachmentBestEffort(
+    if (authorityMode === "development_reattachment_v1") {
+      await registerReloadReattachmentBestEffort(
+        presenter.presenterSessionId,
+        commandAuthorityToken,
+        shellOrigin,
+        reattachmentStore,
+        {
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          signal: controller.signal,
+        },
+      );
+      const session = createTrustedShellSession(
+        commandAuthorityToken,
+        {
+          presenterSessionId: presenter.presenterSessionId,
+          shellOrigin: presenter.shellOrigin,
+          actorId: presenter.actorId,
+          authorityScope: presenter.authorityScope,
+          issuedAt: presenter.issuedAt,
+          expiresAt: presenter.expiresAt,
+        },
+        presenterKey,
+        { apiBase: options.apiBase, fetchImpl: options.fetchImpl },
+      );
+      commandAuthorityToken = undefined;
+      return { state: "redeemed", session };
+    }
+    const durable = await bootstrapPairedBrowserBinding(
+      shellOrigin,
+      browserBindingStore,
       presenter.presenterSessionId,
       commandAuthorityToken,
-      shellOrigin,
-      reattachmentStore,
+      presenterKey,
       {
-        apiBase: options.apiBase,
-        fetchImpl: options.fetchImpl,
+        ...options,
         signal: controller.signal,
       },
     );
-
-    const session = createTrustedShellSession(
-      commandAuthorityToken,
-      {
-        presenterSessionId: presenter.presenterSessionId,
-        shellOrigin: presenter.shellOrigin,
-        actorId: presenter.actorId,
-        authorityScope: presenter.authorityScope,
-        issuedAt: presenter.issuedAt,
-        expiresAt: presenter.expiresAt,
-      },
-      presenterKey,
-      { apiBase: options.apiBase, fetchImpl: options.fetchImpl },
-    );
     commandAuthorityToken = undefined;
-    return { state: "redeemed", session };
+    return durable;
   } catch {
     return { state: "failed" };
   } finally {
@@ -122,6 +173,114 @@ export async function bootstrapShellSession(
     commandAuthorityToken = undefined;
     presenterSessionKey = undefined;
   }
+}
+
+async function bootstrapPairedBrowserBinding(
+  shellOrigin: string,
+  store: BrowserBindingStore,
+  launchPresenterSessionId: string,
+  authorityToken: string,
+  launchPresenterKey: CryptoKey,
+  options: BootstrapOptions & { signal: AbortSignal },
+): Promise<ShellBootstrapResult> {
+  const existing = await store.load(shellOrigin);
+  let binding: BrowserBindingRecord;
+  if (existing === undefined) {
+    binding = await store.claimPending(
+      await createPendingBrowserBinding(shellOrigin),
+    );
+  } else {
+    binding = existing;
+  }
+  if (binding.state === "pending") {
+    await registerBrowserBinding(
+      binding,
+      launchPresenterSessionId,
+      authorityToken,
+      launchPresenterKey,
+      {
+        apiBase: options.apiBase,
+        fetchImpl: options.fetchImpl,
+        signal: options.signal,
+      },
+    );
+  }
+  return renewAndRetainBrowserBinding(binding, store, options);
+}
+
+async function bootstrapStoredBrowserBinding(
+  shellOrigin: string,
+  store: BrowserBindingStore,
+  options: BootstrapOptions,
+): Promise<ShellBootstrapResult> {
+  let binding: BrowserBindingRecord | undefined;
+  try {
+    binding = await store.load(shellOrigin);
+  } catch {
+    return { state: "failed" };
+  }
+  if (binding === undefined) return { state: "absent" };
+  try {
+    return await renewAndRetainBrowserBinding(binding, store, options);
+  } catch (error) {
+    if (
+      binding.state === "pending" &&
+      error instanceof BrowserBindingClientError &&
+      error.code === "not_found"
+    ) {
+      // Pre-commit interruption keeps the same pending key and identities.
+      // A later explicit shell.pair launch supplies a fresh registration grant.
+      return { state: "absent" };
+    }
+    if (
+      error instanceof BrowserBindingClientError &&
+      (error.code === "binding_revoked" || error.code === "not_found")
+    ) {
+      try {
+        await store.clearIfMatches(binding.bindingId);
+      } catch {
+        // The definitive failure remains closed if cleanup is unavailable.
+      }
+    }
+    return { state: "failed" };
+  }
+}
+
+async function renewAndRetainBrowserBinding(
+  binding: BrowserBindingRecord,
+  store: BrowserBindingStore,
+  options: BootstrapOptions,
+): Promise<ShellBootstrapResult> {
+  const pageInstanceId = crypto.randomUUID();
+  const renewed = await renewBrowserBinding(binding, {
+    apiBase: options.apiBase,
+    fetchImpl: options.fetchImpl,
+    signal: options.signal,
+    pageInstanceId,
+  });
+  const active =
+    binding.state === "active"
+      ? requireMatchingInstallation(binding, renewed.installationId)
+      : await store.promote(binding, renewed.installationId);
+  return {
+    state: "redeemed",
+    session: renewed.session,
+    recovery: createBrowserBindingRecovery(active, store, {
+      apiBase: options.apiBase,
+      fetchImpl: options.fetchImpl,
+      pageInstanceId,
+    }),
+  };
+}
+
+function requireMatchingInstallation(
+  binding: ActiveBrowserBindingRecord,
+  installationId: string,
+): ActiveBrowserBindingRecord {
+  if (binding.installationId !== installationId) {
+    throw new BrowserBindingClientError("protocol_failure");
+  }
+  return binding;
 }
 
 async function bootstrapReattachedShellSession(
@@ -214,9 +373,8 @@ async function registerReloadReattachmentBestEffort(
     const record = await reattachmentRecordFromMaterial(material);
     await store.replace(record);
   } catch {
-    // Reattachment is a continuity enhancement. Never discard the already
-    // established memory-only trusted session when persistent proof custody
-    // is unavailable.
+    // Development reattachment is a continuity enhancement. Never discard an
+    // established memory-only v1 session when persistent custody is unavailable.
   }
 }
 

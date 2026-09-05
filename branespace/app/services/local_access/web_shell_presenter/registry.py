@@ -18,6 +18,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from .dtos import (
     WEB_SHELL_PRESENTER_HANDOFF_BYTES,
     WEB_SHELL_PRESENTER_SESSION_KEY_BYTES,
+    WebShellBindingPresenterSession,
     WebShellPresenterBootstrap,
     WebShellPresenterProof,
     WebShellPresenterProofTarget,
@@ -37,6 +38,7 @@ from .dtos import (
 
 WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS = 300
 WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS = 28_800
+MAX_ACTIVE_WEB_SHELL_PRESENTER_HANDOFFS = 16
 
 
 class WebShellPresenterUnavailableError(RuntimeError):
@@ -61,15 +63,25 @@ class _PresenterSessionRecord:
         return "<_PresenterSessionRecord key=redacted>"
 
 
+@dataclass(slots=True, repr=False)
+class _PresenterHandoff:
+    code: bytearray
+    expires_at: float
+    consumed: bool = False
+
+    def wipe(self) -> None:
+        _wipe(self.code)
+
+
 class InMemoryWebShellPresenterRegistry:
     """Own one launch handoff and exact presenter sessions for one host generation."""
 
     __slots__ = (
         "_actor_id",
+        "_binding_authority_validator",
         "_closed",
-        "_handoff_code",
-        "_handoff_consumed",
-        "_handoff_expires_at",
+        "_handoffs",
+        "_initial_handoff_code",
         "_host_generation_id",
         "_lock",
         "_monotonic_now",
@@ -90,10 +102,12 @@ class InMemoryWebShellPresenterRegistry:
         actor_id: str,
         authority_scope: str,
         handoff_code: str | None = None,
+        create_initial_handoff: bool = True,
         monotonic_now: Callable[[], float] = time.monotonic,
         utc_now: Callable[[], datetime] | None = None,
         random_bytes: Callable[[int], bytes] = secrets.token_bytes,
         new_uuid: Callable[[], str] | None = None,
+        binding_authority_validator: Callable[[str], bool] | None = None,
     ) -> None:
         self._host_generation_id = _uuid("host_generation_id", host_generation_id)
         self._shell_origin = _shell_origin(shell_origin)
@@ -109,15 +123,32 @@ class InMemoryWebShellPresenterRegistry:
             raise WebShellPresenterValidationError(
                 "presenter clocks and identity must be callable."
             )
+        if binding_authority_validator is not None and not callable(binding_authority_validator):
+            raise WebShellPresenterValidationError("binding authority validator must be callable.")
+        self._binding_authority_validator = binding_authority_validator
+        if type(create_initial_handoff) is not bool or (
+            not create_initial_handoff and handoff_code is not None
+        ):
+            raise WebShellPresenterValidationError(
+                "initial presenter handoff configuration is invalid."
+            )
         code = (
-            generate_web_shell_presenter_handoff_code(random_bytes=random_bytes)
-            if handoff_code is None
-            else _canonical_base64url_32("handoff_code", handoff_code)
+            (
+                generate_web_shell_presenter_handoff_code(random_bytes=random_bytes)
+                if handoff_code is None
+                else _canonical_base64url_32("handoff_code", handoff_code)
+            )
+            if create_initial_handoff
+            else None
         )
-        self._handoff_code = bytearray(_decode_canonical_base64url_32("handoff_code", code))
-        handoff_started_at = self._monotonic_snapshot()
-        self._handoff_expires_at = handoff_started_at + WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS
-        self._handoff_consumed = False
+        self._initial_handoff_code = code
+        self._handoffs: dict[str, _PresenterHandoff] = {}
+        if code is not None:
+            handoff_started_at = self._monotonic_snapshot()
+            self._handoffs[code] = _PresenterHandoff(
+                code=bytearray(_decode_canonical_base64url_32("handoff_code", code)),
+                expires_at=(handoff_started_at + WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS),
+            )
         self._closed = False
         self._sessions: dict[str, _PresenterSessionRecord] = {}
         self._successors: dict[str, str] = {}
@@ -126,16 +157,49 @@ class InMemoryWebShellPresenterRegistry:
     @property
     def handoff_code(self) -> str:
         with self._lock:
-            if self._closed or self._handoff_consumed or len(self._handoff_code) != 32:
+            if self._initial_handoff_code is None:
                 raise WebShellPresenterUnavailableError(
                     "Web Shell presenter handoff is unavailable."
                 )
-            if self._monotonic_snapshot() >= self._handoff_expires_at:
-                _wipe(self._handoff_code)
+            handoff = self._handoffs.get(self._initial_handoff_code)
+            if self._closed or handoff is None or handoff.consumed or len(handoff.code) != 32:
                 raise WebShellPresenterUnavailableError(
                     "Web Shell presenter handoff is unavailable."
                 )
-            return _encode_base64url_32("handoff_code", bytes(self._handoff_code))
+            if self._monotonic_snapshot() >= handoff.expires_at:
+                handoff.wipe()
+                raise WebShellPresenterUnavailableError(
+                    "Web Shell presenter handoff is unavailable."
+                )
+            return _encode_base64url_32("handoff_code", bytes(handoff.code))
+
+    def issue_handoff(self) -> str:
+        with self._lock:
+            if self._closed:
+                raise _unavailable()
+            now = self._monotonic_snapshot()
+            self._purge_handoffs_locked(now)
+            if len(self._handoffs) >= MAX_ACTIVE_WEB_SHELL_PRESENTER_HANDOFFS:
+                raise _unavailable()
+            for _attempt in range(4):
+                code = generate_web_shell_presenter_handoff_code(random_bytes=self._random_bytes)
+                if code not in self._handoffs:
+                    self._handoffs[code] = _PresenterHandoff(
+                        code=bytearray(_decode_canonical_base64url_32("handoff_code", code)),
+                        expires_at=now + WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS,
+                    )
+                    return code
+            raise _unavailable()
+
+    def revoke_handoff(self, handoff_code: str) -> None:
+        try:
+            exact = _canonical_base64url_32("handoff_code", handoff_code)
+        except WebShellPresenterValidationError:
+            return
+        with self._lock:
+            handoff = self._handoffs.pop(exact, None)
+            if handoff is not None:
+                handoff.wipe()
 
     def redeem(
         self,
@@ -168,16 +232,17 @@ class InMemoryWebShellPresenterRegistry:
                 or exact_generation != self._host_generation_id
             ):
                 raise _unavailable()
-            if self._handoff_consumed or len(self._handoff_code) != 32:
+            handoff = self._handoffs.get(exact_bootstrap.handoff_code)
+            if handoff is None or handoff.consumed or len(handoff.code) != 32:
                 raise _unavailable()
-            if not hmac.compare_digest(candidate, bytes(self._handoff_code)):
+            if not hmac.compare_digest(candidate, bytes(handoff.code)):
                 raise _unavailable()
-            if self._monotonic_snapshot() >= self._handoff_expires_at:
+            if self._monotonic_snapshot() >= handoff.expires_at:
                 raise _unavailable()
 
             session = self._issue_session_locked(issued=self._utc_snapshot())
-            self._handoff_consumed = True
-            _wipe(self._handoff_code)
+            handoff.consumed = True
+            handoff.wipe()
             return session
 
     def reissue_from_active_session(
@@ -197,6 +262,8 @@ class InMemoryWebShellPresenterRegistry:
         exact_scope = _authority_scope(authority_scope)
         exact_generation = _uuid("host_generation_id", host_generation_id)
         with self._lock:
+            if self._binding_authority_validator is not None:
+                raise _unavailable()
             now = self._utc_snapshot()
             source = self._active_record(exact_session_id, now=now)
             if source is None or not _binding_matches(
@@ -208,7 +275,9 @@ class InMemoryWebShellPresenterRegistry:
             ):
                 raise _unavailable()
             session = self._issue_session_locked(
-                issued=_timestamp("issued_at", source.binding.issued_at)
+                issued=_timestamp("issued_at", source.binding.issued_at),
+                browser_binding_id=source.binding.browser_binding_id,
+                page_instance_id=source.binding.page_instance_id,
             )
             retired = self._sessions.pop(exact_session_id, None)
             if retired is None:
@@ -216,6 +285,148 @@ class InMemoryWebShellPresenterRegistry:
             self._successors[exact_session_id] = session.presenter_session_id
             retired.wipe()
             return session
+
+    def launch_session_is_active(
+        self,
+        *,
+        presenter_session_id: str,
+        shell_origin: str,
+        actor_id: str,
+        authority_scope: str,
+        host_generation_id: str,
+    ) -> bool:
+        """Confirm a live launch presenter without exposing its HMAC key."""
+
+        exact_session_id = _uuid("presenter_session_id", presenter_session_id)
+        exact_origin = _shell_origin(shell_origin)
+        exact_actor = _text("actor_id", actor_id)
+        exact_scope = _authority_scope(authority_scope)
+        exact_generation = _uuid("host_generation_id", host_generation_id)
+        with self._lock:
+            record = self._active_record(exact_session_id, now=self._utc_snapshot())
+            return bool(
+                record is not None
+                and record.binding.browser_binding_id is None
+                and _binding_matches(
+                    record.binding,
+                    shell_origin=exact_origin,
+                    actor_id=exact_actor,
+                    authority_scope=exact_scope,
+                    host_generation_id=exact_generation,
+                )
+            )
+
+    def apply_launch_registration_proof[T](
+        self,
+        *,
+        presenter_session_id: str,
+        signing_input: bytes,
+        launch_presenter_mac: str,
+        durable_commit: Callable[[], T],
+    ) -> T:
+        """Verify launch possession and serialize its one durable registration."""
+
+        exact_session_id = _uuid("presenter_session_id", presenter_session_id)
+        if type(signing_input) is not bytes or not signing_input:
+            raise WebShellPresenterValidationError("registration signing input is invalid.")
+        if (
+            type(launch_presenter_mac) is not str
+            or not launch_presenter_mac.startswith("hmac-sha256:")
+            or len(launch_presenter_mac) != 76
+        ):
+            raise _proof_rejected()
+        try:
+            supplied = bytes.fromhex(launch_presenter_mac.removeprefix("hmac-sha256:"))
+        except ValueError:
+            raise _proof_rejected() from None
+        if not callable(durable_commit):
+            raise WebShellPresenterValidationError("durable_commit must be callable.")
+        with self._lock:
+            record = self._active_record(exact_session_id, now=self._utc_snapshot())
+            if record is None or record.binding.browser_binding_id is not None:
+                raise _proof_rejected()
+            computed = hmac.digest(bytes(record.key), signing_input, "sha256")
+            if not hmac.compare_digest(computed, supplied):
+                raise _proof_rejected()
+            result = durable_commit()
+            retired = self._sessions.pop(exact_session_id)
+            retired.wipe()
+            return result
+
+    def issue_binding_session(
+        self,
+        *,
+        binding_id: str,
+        page_instance_id: str,
+        maximum_active_presenters: int,
+    ) -> WebShellBindingPresenterSession:
+        """Issue one page-local presenter with immutable durable-binding provenance."""
+
+        exact_binding_id = _uuid("binding_id", binding_id)
+        exact_page_id = _uuid("page_instance_id", page_instance_id)
+        if type(maximum_active_presenters) is not int or not 1 <= maximum_active_presenters <= 1024:
+            raise WebShellPresenterValidationError("active presenter limit is invalid.")
+        with self._lock:
+            if not self._binding_is_active(exact_binding_id):
+                raise _unavailable()
+            now = self._utc_snapshot()
+            active = [
+                record
+                for session_id in tuple(self._sessions)
+                if (record := self._active_record(session_id, now=now)) is not None
+                and record.binding.browser_binding_id == exact_binding_id
+            ]
+            superseded = [
+                record for record in active if record.binding.page_instance_id == exact_page_id
+            ]
+            if len(active) - len(superseded) >= maximum_active_presenters:
+                raise _unavailable()
+            session_id, session_key, issued_at, expires_at = self._allocate_session_material(now)
+            binding = WebShellPresenterSessionBinding(
+                presenter_session_id=session_id,
+                shell_origin=self._shell_origin,
+                actor_id=self._actor_id,
+                authority_scope=self._authority_scope,
+                host_generation_id=self._host_generation_id,
+                issued_at=issued_at,
+                expires_at=expires_at,
+                browser_binding_id=exact_binding_id,
+                page_instance_id=exact_page_id,
+            )
+            self._sessions[session_id] = _PresenterSessionRecord(
+                binding=binding,
+                key=bytearray(session_key),
+            )
+            for record in superseded:
+                retired = self._sessions.pop(record.binding.presenter_session_id, None)
+                if retired is not None:
+                    retired.wipe()
+            return WebShellBindingPresenterSession(
+                presenter_session_id=session_id,
+                presenter_session_key=f"hmac-sha256:{session_key.hex()}",
+                binding_id=exact_binding_id,
+                page_instance_id=exact_page_id,
+                shell_origin=self._shell_origin,
+                actor_id=self._actor_id,
+                authority_scope=self._authority_scope,
+                issued_at=issued_at,
+                expires_at=expires_at,
+            )
+
+    def retire_binding(self, *, binding_id: str) -> int:
+        exact_binding_id = _uuid("binding_id", binding_id)
+        with self._lock:
+            retired = 0
+            for session_id, record in tuple(self._sessions.items()):
+                if record.binding.browser_binding_id != exact_binding_id:
+                    continue
+                self._sessions.pop(session_id)
+                record.wipe()
+                retired += 1
+            for source, successor in tuple(self._successors.items()):
+                if source not in self._sessions or successor not in self._sessions:
+                    self._successors.pop(source, None)
+            return retired
 
     def resolve_active_successor(
         self,
@@ -263,7 +474,7 @@ class InMemoryWebShellPresenterRegistry:
                         actor_id=exact_actor,
                         authority_scope=exact_scope,
                         host_generation_id=exact_generation,
-                    ):
+                    ) or not self._presenter_authority_is_active(binding):
                         return None
                     return (
                         binding
@@ -301,12 +512,16 @@ class InMemoryWebShellPresenterRegistry:
         with self._lock:
             now = self._utc_snapshot()
             record = self._active_record(exact_session_id, now=now)
-            if record is None or not _binding_matches(
-                record.binding,
-                shell_origin=exact_origin,
-                actor_id=exact_actor,
-                authority_scope=exact_scope,
-                host_generation_id=exact_generation,
+            if (
+                record is None
+                or not _binding_matches(
+                    record.binding,
+                    shell_origin=exact_origin,
+                    actor_id=exact_actor,
+                    authority_scope=exact_scope,
+                    host_generation_id=exact_generation,
+                )
+                or not self._presenter_authority_is_active(record.binding)
             ):
                 return None
             if (
@@ -344,7 +559,9 @@ class InMemoryWebShellPresenterRegistry:
             if record is None or exact_generation != self._host_generation_id:
                 raise _proof_rejected()
             binding = record.binding
-            if not _proof_matches_target(exact_proof, exact_target, binding=binding):
+            if not self._presenter_authority_is_active(binding) or not _proof_matches_target(
+                exact_proof, exact_target, binding=binding
+            ):
                 raise _proof_rejected()
             if not _proof_time_is_valid(
                 proof=exact_proof,
@@ -370,11 +587,19 @@ class InMemoryWebShellPresenterRegistry:
             if self._closed:
                 return
             self._closed = True
-            _wipe(self._handoff_code)
+            for handoff in self._handoffs.values():
+                handoff.wipe()
+            self._handoffs.clear()
             for record in self._sessions.values():
                 record.wipe()
             self._sessions.clear()
             self._successors.clear()
+
+    def _purge_handoffs_locked(self, now: float) -> None:
+        for code, handoff in tuple(self._handoffs.items()):
+            if handoff.consumed or now >= handoff.expires_at:
+                self._handoffs.pop(code)
+                handoff.wipe()
 
     def _active_record(
         self,
@@ -391,17 +616,22 @@ class InMemoryWebShellPresenterRegistry:
             self._sessions.pop(presenter_session_id, None)
             record.wipe()
             return None
+        binding_id = record.binding.browser_binding_id
+        if binding_id is not None and not self._binding_is_active(binding_id):
+            self._sessions.pop(presenter_session_id, None)
+            record.wipe()
+            return None
         return record
 
-    def _issue_session_locked(self, *, issued: datetime) -> WebShellPresenterSession:
-        expires = issued + timedelta(seconds=WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS)
-        session_id = _uuid("presenter_session_id", self._new_uuid())
-        if session_id in self._sessions:
-            raise _unavailable()
-        session_key = self._entropy(WEB_SHELL_PRESENTER_SESSION_KEY_BYTES)
+    def _issue_session_locked(
+        self,
+        *,
+        issued: datetime,
+        browser_binding_id: str | None = None,
+        page_instance_id: str | None = None,
+    ) -> WebShellPresenterSession:
+        session_id, session_key, issued_at, expires_at = self._allocate_session_material(issued)
         session_key_text = _encode_base64url_32("presenter_session_key", session_key)
-        issued_at = _format_timestamp(issued)
-        expires_at = _format_timestamp(expires)
         session = WebShellPresenterSession(
             presenter_session_id=session_id,
             presenter_session_key=session_key_text,
@@ -419,12 +649,43 @@ class InMemoryWebShellPresenterRegistry:
             host_generation_id=self._host_generation_id,
             issued_at=issued_at,
             expires_at=expires_at,
+            browser_binding_id=browser_binding_id,
+            page_instance_id=page_instance_id,
         )
         self._sessions[session_id] = _PresenterSessionRecord(
             binding=binding,
             key=bytearray(session_key),
         )
         return session
+
+    def _allocate_session_material(self, issued: datetime) -> tuple[str, bytes, str, str]:
+        expires = issued + timedelta(seconds=WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS)
+        session_id = _uuid("presenter_session_id", self._new_uuid())
+        if session_id in self._sessions:
+            raise _unavailable()
+        session_key = self._entropy(WEB_SHELL_PRESENTER_SESSION_KEY_BYTES)
+        return session_id, session_key, _format_timestamp(issued), _format_timestamp(expires)
+
+    def _binding_is_active(self, binding_id: str) -> bool:
+        validator = self._binding_authority_validator
+        if validator is None:
+            return False
+        try:
+            result = validator(binding_id)
+        except Exception:
+            return False
+        return type(result) is bool and result
+
+    def _presenter_authority_is_active(
+        self,
+        binding: WebShellPresenterSessionBinding,
+    ) -> bool:
+        """Require durable provenance when this host enables binding authority."""
+
+        if self._binding_authority_validator is None:
+            return True
+        binding_id = binding.browser_binding_id
+        return binding_id is not None and self._binding_is_active(binding_id)
 
     def _monotonic_snapshot(self) -> float:
         value = self._monotonic_now()
