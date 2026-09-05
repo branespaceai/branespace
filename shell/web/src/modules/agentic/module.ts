@@ -2826,7 +2826,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     try {
       const listSequential = operations.listSequentialCompositionPresets;
       if (typeof listSequential !== "function") {
-        throw new TypeError("Standard sequential run profiles are unavailable.");
+        throw new TypeError("Autonomous run profiles are unavailable.");
       }
       const [catalog, sequentialCatalog] = await Promise.all([
         operations.listModelOnlyCompositionPresets({ signal: request.signal }),
@@ -3740,9 +3740,9 @@ class AgenticWorkspaceController implements FrontendViewController {
       : !presetSelected || !modelSelected
         ? "Choose a run profile"
         : !sequentialReady
-          ? "No compatible sequential run profile is currently available"
+          ? "No compatible autonomous run profile is currently available"
           : this.#authorityProfileRepairRequired
-            ? "Repair this run profile in System → Onboarding Wizard"
+            ? "Review this run profile in System → Profiles"
             : !authorityActive
               ? "Authorize this exact profile before sending"
               : sessionActive
@@ -4502,7 +4502,7 @@ function boundedSpatialMediaCandidates(
 }
 
 const RETAINED_SEQUENTIAL_PROFILE_REASON =
-  "This retained autonomous-profile format can be inspected but cannot start a new conversation turn.";
+  "This historical autonomous profile can be inspected, but it must be edited and saved in System → Profiles before it can start a new conversation turn.";
 const MISSING_CONVERSATION_AUTHORITY_COMPANION_REASON =
   "This autonomous profile has no unambiguous conversation-authority Agent companion in the current quick-profile family.";
 
@@ -4511,7 +4511,7 @@ function profileSupportsModelSelection(
 ): boolean {
   return (
     profile.preset.family ===
-      "agent.run.composition_preset.sequential_trusted_host.v4" &&
+      "agent.run.composition_preset.sequential_trusted_host.v5" &&
     profile.companion !== undefined &&
     profile.availability === "available"
   );
@@ -4528,7 +4528,7 @@ function selectableSequentialProfiles(
     );
     if (
       preset.family !==
-      "agent.run.composition_preset.sequential_trusted_host.v4"
+      "agent.run.composition_preset.sequential_trusted_host.v5"
     ) {
       return {
         preset,

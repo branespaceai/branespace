@@ -8,6 +8,8 @@ Accepted
 
 Accepted on 2026-08-29 after a real durable conversation asked an OpenAI model with native image generation for a picture, but the Agent could reach only text inference and trusted-host computer execution. It wrote an SVG approximation; the same missing boundary prevents provider-native Web search.
 
+Amended by ADR-163 on 2026-09-05. Current sequential configuration uses preset family v5 with restart-stable computer selection; family v4 becomes exact legacy state under ADR-163's bounded migration and nonterminal-turn compatibility rules. The text-v4/contextual-v5 Agent packages and every native-tool selection, contract, credential, egress, and authority rule remain unchanged.
+
 Amended in place on 2026-08-29 after the first real native PNG proved the immutable `image.generate.v1` 786,432-byte ceiling too small. The v1 package and v2 Agent profiles remain exact; that amendment introduced additive v2 and v3.
 
 In-place clarified on 2026-08-29: Web search may be independent from the leaf model. Standard selection prefers one exact ready model-provider route, then one ready independent provider with one exact owned target. This adds no generic function calling, tool passthrough, or cross-plugin call.
@@ -18,8 +20,7 @@ Amended in place on 2026-08-30 after immutable-package audit found that conversa
 
 Amends: ADR-004, ADR-071, ADR-079, ADR-081, ADR-123, ADR-131, ADR-135, ADR-144, ADR-146, ADR-147
 
-Builds on ADR-010, ADR-023, ADR-034, ADR-065, ADR-074, ADR-097, ADR-117,
-ADR-118, ADR-134, ADR-137, and ADR-145.
+Builds on ADR-010, ADR-023, ADR-034, ADR-065, ADR-074, ADR-097, ADR-117, ADR-118, ADR-134, ADR-137, and ADR-145.
 
 ## Context
 
@@ -283,8 +284,7 @@ be an unbounded plugin RPC protocol.
 
 ### Infer Support From Model Names Or Account Catalogs
 
-Rejected because names and availability change independently from endpoint and
-tool compatibility. False positives disclose content before discovering the
+Rejected because names and availability change independently from endpoint and tool compatibility. False positives disclose content before discovering the
 mismatch.
 
 ## Consequences

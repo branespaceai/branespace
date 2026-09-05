@@ -41,14 +41,46 @@ class SequentialAgentRunCompositionPresetResultV2(SequentialAgentRunCompositionP
     web_search_model_id: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetResultV5:
+    family: str
+    execution_profile: str
+    preset_id: str
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: str
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_selection_id: str
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+    revision: str
+    status: str
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+
+
 SequentialAgentRunCompositionPresetAnyResult = (
-    SequentialAgentRunCompositionPresetResult | SequentialAgentRunCompositionPresetResultV2
+    SequentialAgentRunCompositionPresetResult
+    | SequentialAgentRunCompositionPresetResultV2
+    | SequentialAgentRunCompositionPresetResultV5
 )
 
 
 @dataclass(frozen=True, slots=True)
 class SequentialAgentRunCompositionPresetMutationResult:
-    preset: SequentialAgentRunCompositionPresetResult
+    preset: SequentialAgentRunCompositionPresetAnyResult
     changed: bool
 
 

@@ -36,9 +36,22 @@ from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
+from branespace.app.services.plugin_runtime.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.plugin_runtime.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+    LegacyV4ComputerSelectionLineageUnavailable,
+)
+from branespace.kernel.domain.agents.composition_presets import (
+    AgentRunCompositionPresetStatus,
+)
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV2,
     SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunMemoryMode,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
@@ -47,8 +60,12 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+    AgentSessionTurnState,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+)
 
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
 PRESENTER_SESSION_ID = "20000000-0000-4000-8000-000000000002"
@@ -58,6 +75,8 @@ UNKNOWN_SESSION_ID = "20000000-0000-4000-8000-000000000009"
 SHELL_ORIGIN = "http://127.0.0.1:5173"
 AUTHORITY_SCOPE = "app_home:/tmp/brane-home"
 HANDOFF_CODE = base64.urlsafe_b64encode(b"h" * 32).rstrip(b"=").decode("ascii")
+COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("c" * 64))
+CURRENT_COMPUTER_RESOURCE_REFERENCE = "40000000-0000-4000-8000-000000000002"
 
 
 class UtcClock:
@@ -99,12 +118,20 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             shell_origin=SHELL_ORIGIN,
             presenter_registry=self.registry,
             runtime_snapshot=None,  # type: ignore[arg-type]
+            computer_resources=_ComputerResources(),  # type: ignore[arg-type]
             challenge_custody=None,  # type: ignore[arg-type]
             command_coordinator=None,  # type: ignore[arg-type]
             generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
         )
+        self.quarantine_snapshot = patch(
+            "branespace.app.services.agent_sessions.sequential_runtime."
+            "durable_quarantined_computer_resource_lock_ids",
+            return_value=(),
+        )
+        self.quarantine_snapshot.start()
 
     def tearDown(self) -> None:
+        self.quarantine_snapshot.stop()
         self.registry.close()
 
     def test_submission_preflight_binds_exact_session_or_authenticated_successor(self) -> None:
@@ -203,7 +230,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             claimed_generation_id="30000000-0000-4000-8000-000000000004",
         )
         preset = SimpleNamespace(
-            document=_preset_document_v4(),
+            document=_preset_document_v5(),
         )
 
         with TemporaryDirectory() as temporary_directory:
@@ -282,6 +309,11 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             custody.request.payload["presenter_session_id"],
             PRESENTER_SESSION_ID,
         )
+        self.assertEqual(
+            custody.request.payload["resource_reference"],
+            CURRENT_COMPUTER_RESOURCE_REFERENCE,
+        )
+        self.assertNotIn("computer_selection_id", custody.request.payload)
         self.assertEqual(custody.successor.presenter_session_id, SECOND_SUCCESSOR_SESSION_ID)
         self.assertEqual(
             custody.presenter_binding.presenter_session_id,
@@ -315,7 +347,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             "web_search_model_id": "fixture:web-model",
         }
         preset = SimpleNamespace(
-            document=_preset_document_v4(**native_tool_selection),
+            document=_preset_document_v5(**native_tool_selection),
         )
 
         with TemporaryDirectory() as temporary_directory:
@@ -365,7 +397,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             claimed_generation_id="30000000-0000-4000-8000-000000000004",
         )
         preset = SimpleNamespace(
-            document=_preset_document_v4(),
+            document=_preset_document_v5(),
         )
 
         with TemporaryDirectory() as temporary_directory:
@@ -400,6 +432,230 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
         self.assertFalse(result.outcome_unknown)
         self.assertEqual(custody.calls, 0)
+
+    def test_unavailable_current_computer_selection_cannot_reach_challenge_custody(
+        self,
+    ) -> None:
+        claimed = _claimed_turn()
+        preset = SimpleNamespace(document=_preset_document_v5())
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            for computer_resources in (
+                _UnavailableComputerResources(),
+                _ScopeUnavailableComputerResources(),
+            ):
+                with self.subTest(computer_resources=type(computer_resources).__name__):
+                    custody = _UnexpectedPreparationCustody()
+                    self.runner._challenge_custody = custody
+                    self.runner._computer_resources = computer_resources
+                    with patch.object(self.runner, "_current_preset", return_value=preset):
+                        result = self.runner.invoke(
+                            claimed=claimed,  # type: ignore[arg-type]
+                            goal_text_blocks=("Hello.",),
+                            artifact_blocks=(),
+                            conversation_history=AgentRunConversationHistorySource(
+                                messages=(),
+                                truncated=False,
+                            ),
+                            workspace=workspace,
+                            activity_sink=lambda _kind, _payload: None,
+                        )
+
+                    self.assertEqual(result.state, "unavailable")
+                    self.assertEqual(
+                        result.reason_code,
+                        "sequential_run_preparation_unavailable",
+                    )
+                    self.assertFalse(result.outcome_unknown)
+                    self.assertEqual(custody.calls, 0)
+
+    def test_queued_v4_preset_with_current_reference_reaches_normal_preparation(self) -> None:
+        custody = _CapturePreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = _claimed_turn()
+        preset = SimpleNamespace(
+            preset_id=claimed.selection.preset_id,
+            revision=claimed.selection.preset_revision,
+            document=_preset_document_v4(
+                computer_resource_reference=CURRENT_COMPUTER_RESOURCE_REFERENCE,
+            ),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            with patch.object(self.runner, "_current_preset", return_value=preset):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("Hello.",),
+                    artifact_blocks=(),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(
+            result.reason_code,
+            "memory_active_generation_vector_space_mismatch",
+        )
+        self.assertEqual(
+            custody.request.payload["resource_reference"],
+            CURRENT_COMPUTER_RESOURCE_REFERENCE,
+        )
+
+    def test_queued_v4_managed_lineage_resolves_to_current_reference(self) -> None:
+        custody = _CapturePreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = _claimed_turn()
+        preset = SimpleNamespace(
+            preset_id=claimed.selection.preset_id,
+            revision=claimed.selection.preset_revision,
+            document=_preset_document_v4(),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            with (
+                patch.object(self.runner, "_current_preset", return_value=preset),
+                patch(
+                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "resolve_legacy_v4_computer_selection_from_managed_lineage",
+                    return_value=COMPUTER_SELECTION_ID,
+                ) as resolve_lineage,
+            ):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("Hello.",),
+                    artifact_blocks=(),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(
+            result.reason_code,
+            "memory_active_generation_vector_space_mismatch",
+        )
+        self.assertEqual(
+            custody.request.payload["resource_reference"],
+            CURRENT_COMPUTER_RESOURCE_REFERENCE,
+        )
+        resolve_lineage.assert_called_once_with(
+            home=Path("/tmp/unused-branespace-presenter-test").resolve(),
+            preset_id=claimed.selection.preset_id,
+            preset_revision=claimed.selection.preset_revision,
+            computer_resource_reference="40000000-0000-4000-8000-000000000001",
+        )
+
+    def test_unproven_queued_v4_lineage_cannot_reach_challenge_custody(self) -> None:
+        custody = _UnexpectedPreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = _claimed_turn()
+        preset = SimpleNamespace(
+            preset_id=claimed.selection.preset_id,
+            revision=claimed.selection.preset_revision,
+            document=_preset_document_v4(),
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            with (
+                patch.object(self.runner, "_current_preset", return_value=preset),
+                patch(
+                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "resolve_legacy_v4_computer_selection_from_managed_lineage",
+                    side_effect=LegacyV4ComputerSelectionLineageUnavailable(
+                        "legacy v4 computer selection lineage is unavailable."
+                    ),
+                ),
+            ):
+                result = self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("Hello.",),
+                    artifact_blocks=(),
+                    conversation_history=AgentRunConversationHistorySource(
+                        messages=(),
+                        truncated=False,
+                    ),
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
+        self.assertFalse(result.outcome_unknown)
+        self.assertEqual(custody.calls, 0)
+
+    def test_turn_revalidation_requires_the_same_current_computer_resolution(self) -> None:
+        custody = _CapturePreparationCustody()
+        self.runner._challenge_custody = custody
+        self.runner._computer_resources = _ComputerResources()
+        claimed = _claimed_turn()
+        preset = SimpleNamespace(
+            preset_id=claimed.selection.preset_id,
+            revision=claimed.selection.preset_revision,
+            status=AgentRunCompositionPresetStatus.ACTIVE,
+            document=_preset_document_v5(),
+        )
+        history = AgentRunConversationHistorySource(messages=(), truncated=False)
+
+        with TemporaryDirectory() as temporary_directory:
+            workspace = _workspace(Path(temporary_directory))
+            with patch.object(self.runner, "_current_preset", return_value=preset):
+                self.runner.invoke(
+                    claimed=claimed,  # type: ignore[arg-type]
+                    goal_text_blocks=("Hello.",),
+                    artifact_blocks=(),
+                    conversation_history=history,
+                    workspace=workspace,
+                    activity_sink=lambda _kind, _payload: None,
+                )
+            with (
+                patch(
+                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "SQLiteAgentSessionTurnStore",
+                    return_value=SimpleNamespace(get=lambda _turn_id: claimed),
+                ),
+                patch(
+                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "SQLiteSequentialAgentRunCompositionPresetStore",
+                    return_value=SimpleNamespace(get=lambda _preset_id: preset),
+                ),
+            ):
+                self.runner._revalidate_turn(
+                    object(),
+                    claimed=claimed,  # type: ignore[arg-type]
+                    prepare_request=custody.request,
+                    conversation_history=history,
+                    workspace=workspace,
+                )
+                self.runner._computer_resources = _ChangedComputerResources()
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "durable conversation turn selection changed",
+                ):
+                    self.runner._revalidate_turn(
+                        object(),
+                        claimed=claimed,  # type: ignore[arg-type]
+                        prepare_request=custody.request,
+                        conversation_history=history,
+                        workspace=workspace,
+                    )
+                self.runner._computer_resources = _UnavailableComputerResources()
+                with self.assertRaises(MountedComputerResourcesUnavailable):
+                    self.runner._revalidate_turn(
+                        object(),
+                        claimed=claimed,  # type: ignore[arg-type]
+                        prepare_request=custody.request,
+                        conversation_history=history,
+                        workspace=workspace,
+                    )
 
     def test_retained_v2_preset_cannot_reach_challenge_custody(self) -> None:
         custody = _UnexpectedPreparationCustody()
@@ -525,6 +781,49 @@ class _CapturePreparationCustody:
         )
 
 
+class _ComputerResources:
+    def resolve_current_selection_id_for_resource_reference(
+        self,
+        *,
+        resource_reference: str,
+        durable_quarantined_physical_resource_lock_ids=(),
+    ) -> ComputerSelectionId:
+        if resource_reference != CURRENT_COMPUTER_RESOURCE_REFERENCE:
+            raise MountedComputerResourcesUnavailable("mounted computer resources unavailable.")
+        if tuple(durable_quarantined_physical_resource_lock_ids):
+            raise AssertionError("unexpected computer quarantine")
+        return COMPUTER_SELECTION_ID
+
+    def resolve_current_resource_reference_for_selection(
+        self,
+        *,
+        selection_id: ComputerSelectionId,
+        durable_quarantined_physical_resource_lock_ids=(),
+    ) -> str:
+        if selection_id != COMPUTER_SELECTION_ID:
+            raise AssertionError("unexpected computer selection")
+        if tuple(durable_quarantined_physical_resource_lock_ids):
+            raise AssertionError("unexpected computer quarantine")
+        return CURRENT_COMPUTER_RESOURCE_REFERENCE
+
+
+class _UnavailableComputerResources:
+    def resolve_current_resource_reference_for_selection(self, **_kwargs) -> str:
+        raise MountedComputerResourcesUnavailable("mounted computer resources unavailable.")
+
+
+class _ScopeUnavailableComputerResources:
+    def resolve_current_resource_reference_for_selection(self, **_kwargs) -> str:
+        raise PluginRuntimeOperationScopeUnavailable(
+            "plugin runtime operation scope is unavailable."
+        )
+
+
+class _ChangedComputerResources(_ComputerResources):
+    def resolve_current_resource_reference_for_selection(self, **_kwargs) -> str:
+        return "40000000-0000-4000-8000-000000000003"
+
+
 def _accepted_selection(*, model_id: str = "model-1") -> SimpleNamespace:
     return SimpleNamespace(
         preset_id="preset_" + ("1" * 32),
@@ -534,6 +833,21 @@ def _accepted_selection(*, model_id: str = "model-1") -> SimpleNamespace:
         model_provider_id="model.test",
         model_provider_plugin_id="plugin.model.test",
         model_id=model_id,
+    )
+
+
+def _claimed_turn() -> SimpleNamespace:
+    return SimpleNamespace(
+        web_presenter_session_id=PRESENTER_SESSION_ID,
+        execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        turn_id="30000000-0000-4000-8000-000000000001",
+        conversation_id="30000000-0000-4000-8000-000000000002",
+        selection=_accepted_selection(),
+        conversation_authority_agent_provider_id="agent.test",
+        conversation_authority_agent_provider_plugin_id="plugin.agent.test",
+        accepted_event_id="30000000-0000-4000-8000-000000000003",
+        claimed_generation_id="30000000-0000-4000-8000-000000000004",
+        state=AgentSessionTurnState.RUNNING,
     )
 
 
@@ -566,6 +880,16 @@ def _preset_document_v4(
     fields = _preset_document_fields()
     fields.update(overrides)
     return SequentialAgentRunCompositionPresetDocumentV4(**fields)
+
+
+def _preset_document_v5(
+    **overrides: object,
+) -> SequentialAgentRunCompositionPresetDocumentV5:
+    fields = _preset_document_fields()
+    fields.pop("computer_resource_reference")
+    fields["computer_selection_id"] = COMPUTER_SELECTION_ID
+    fields.update(overrides)
+    return SequentialAgentRunCompositionPresetDocumentV5(**fields)
 
 
 def _workspace(root: Path) -> AgentSessionOperationWorkspace:

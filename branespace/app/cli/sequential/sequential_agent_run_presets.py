@@ -10,11 +10,9 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetQueryError,
     clear_default_sequential_agent_run_composition_preset,
-    create_sequential_agent_run_composition_preset,
     delete_sequential_agent_run_composition_preset,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
-    replace_sequential_agent_run_composition_preset,
     set_default_sequential_agent_run_composition_preset,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -30,6 +28,10 @@ def register_sequential_agent_run_preset_parsers(
     parser = agent_runs_subcommands.add_parser(
         "sequential-presets",
         help="Manage durable sequential agent, model, Memory, and computer profiles.",
+        description=(
+            "Inspect and administer durable sequential profiles. "
+            "Create and replace profiles through the hosted System Profiles surface."
+        ),
     )
     subcommands = parser.add_subparsers(
         dest="sequential_agent_run_preset_command",
@@ -46,20 +48,6 @@ def register_sequential_agent_run_preset_parsers(
     show_parser.add_argument("preset_id")
     add_home_argument(show_parser)
     show_parser.set_defaults(func=run_show)
-
-    create_parser = subcommands.add_parser("create", help="Create a sequential profile.")
-    add_home_argument(create_parser)
-    _add_document_arguments(create_parser)
-    _add_actor_argument(create_parser)
-    create_parser.set_defaults(func=run_create)
-
-    replace_parser = subcommands.add_parser("replace", help="Replace a profile by revision.")
-    replace_parser.add_argument("preset_id")
-    replace_parser.add_argument("--expected-revision", required=True)
-    add_home_argument(replace_parser)
-    _add_document_arguments(replace_parser)
-    _add_actor_argument(replace_parser)
-    replace_parser.set_defaults(func=run_replace)
 
     delete_parser = subcommands.add_parser("delete", help="Tombstone a profile by revision.")
     delete_parser.add_argument("preset_id")
@@ -81,25 +69,6 @@ def register_sequential_agent_run_preset_parsers(
     add_home_argument(clear_parser)
     _add_actor_argument(clear_parser)
     clear_parser.set_defaults(func=run_clear_default)
-
-
-def _add_document_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--display-name", required=True)
-    parser.add_argument("--agent-provider-id", required=True)
-    parser.add_argument("--agent-provider-plugin-id", required=True)
-    parser.add_argument("--model-provider-id", required=True)
-    parser.add_argument("--model-provider-plugin-id", required=True)
-    parser.add_argument("--model-id", required=True)
-    parser.add_argument(
-        "--memory-mode",
-        choices=("disabled", "bound"),
-        default="disabled",
-    )
-    parser.add_argument("--memory-plugin-id", default=None)
-    parser.add_argument("--memory-recall-provider-id", default=None)
-    parser.add_argument("--memory-observe-provider-id", default=None)
-    parser.add_argument("--memory-scope-id", default=None)
-    parser.add_argument("--computer-resource-reference", required=True)
 
 
 def _add_actor_argument(parser: argparse.ArgumentParser) -> None:
@@ -137,36 +106,6 @@ def run_show(args: argparse.Namespace) -> int:
     except (SequentialAgentRunCompositionPresetQueryError, ValueError) as exc:
         return _error(exc)
     _print_preset(result)
-    return 0
-
-
-def run_create(args: argparse.Namespace) -> int:
-    try:
-        result = create_sequential_agent_run_composition_preset(
-            home=args.home,
-            **_document(args),
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            actor_id=args.actor_id,
-        )
-    except (SequentialAgentRunCompositionPresetCommandError, ValueError) as exc:
-        return _error(exc)
-    _print_mutation(result)
-    return 0
-
-
-def run_replace(args: argparse.Namespace) -> int:
-    try:
-        result = replace_sequential_agent_run_composition_preset(
-            home=args.home,
-            preset_id=args.preset_id,
-            expected_revision=args.expected_revision,
-            **_document(args),
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            actor_id=args.actor_id,
-        )
-    except (SequentialAgentRunCompositionPresetCommandError, ValueError) as exc:
-        return _error(exc)
-    _print_mutation(result)
     return 0
 
 
@@ -217,23 +156,6 @@ def run_clear_default(args: argparse.Namespace) -> int:
     return 0
 
 
-def _document(args: argparse.Namespace) -> dict[str, str | None]:
-    return {
-        "display_name": args.display_name,
-        "agent_provider_id": args.agent_provider_id,
-        "agent_provider_plugin_id": args.agent_provider_plugin_id,
-        "model_provider_id": args.model_provider_id,
-        "model_provider_plugin_id": args.model_provider_plugin_id,
-        "model_id": args.model_id,
-        "memory_mode": args.memory_mode,
-        "memory_plugin_id": args.memory_plugin_id,
-        "memory_recall_provider_id": args.memory_recall_provider_id,
-        "memory_observe_provider_id": args.memory_observe_provider_id,
-        "memory_scope_id": args.memory_scope_id,
-        "computer_resource_reference": args.computer_resource_reference,
-    }
-
-
 def _print_mutation(result) -> None:
     print(f"changed: {'yes' if result.changed else 'no'}")
     _print_preset(result.preset)
@@ -255,7 +177,11 @@ def _print_preset(result, *, prefix: str = "") -> None:
         ("memory_recall_provider_id", result.memory_recall_provider_id),
         ("memory_observe_provider_id", result.memory_observe_provider_id),
         ("memory_scope_id", result.memory_scope_id),
-        ("computer_resource_reference", result.computer_resource_reference),
+        (
+            "computer_resource_reference",
+            getattr(result, "computer_resource_reference", None),
+        ),
+        ("computer_selection_id", getattr(result, "computer_selection_id", None)),
         ("revision", result.revision),
         ("status", result.status),
     )

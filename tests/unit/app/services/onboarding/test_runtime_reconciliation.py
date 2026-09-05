@@ -12,6 +12,7 @@ from branespace.app.services.onboarding.agent_tool_selection import (
 )
 from branespace.app.services.onboarding.runtime_reconciliation import (
     _is_standard_default,
+    reconcile_sequential_preset_computer_selections,
     reconcile_standard_sequential_preset_resource_state,
 )
 from branespace.app.services.onboarding.standard_sequential_preset_identity import (
@@ -23,6 +24,16 @@ from branespace.app.services.plugin_management.settings import (
 )
 from branespace.app.services.plugin_management.settings.commands import (
     PluginSettingsContractResolutionError,
+)
+from branespace.app.services.plugin_runtime.computer_mount_state import (
+    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+    LegacyV4ComputerSelectionLineageUnavailable,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 
 MODULE = "branespace.app.services.onboarding.runtime_reconciliation"
@@ -52,9 +63,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
             patch(f"{MODULE}.get_sequential_agent_run_composition_preset") as get,
             patch(f"{MODULE}.resolve_standard_agent_tool_selections") as resolve,
-            patch(f"{MODULE}.list_mounted_computer_resources") as list_resources,
-            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
@@ -64,9 +73,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "not_managed")
         get.assert_not_called()
         resolve.assert_not_called()
-        list_resources.assert_not_called()
         replace.assert_not_called()
-        set_default.assert_not_called()
 
     def test_custom_same_plugin_tool_route_is_not_standard(self) -> None:
         inference = _inference()
@@ -155,7 +162,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
             patch(f"{MODULE}.resolve_standard_agent_tool_selections") as resolve,
             patch(
-                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v3"
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5"
             ) as replace_family,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
@@ -167,7 +174,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         resolve.assert_not_called()
         replace_family.assert_not_called()
 
-    def test_matching_managed_v4_default_is_idempotent(self) -> None:
+    def test_matching_managed_v5_default_is_idempotent(self) -> None:
         inference = _inference()
         current = _sequential(computer_resource_reference=_uuid("2"))
         runtime = _runtime(resource_reference=current.computer_resource_reference)
@@ -190,16 +197,15 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 return_value=current,
             ),
             patch(
-                f"{MODULE}.list_mounted_computer_resources",
-                return_value=_resources(current.computer_resource_reference),
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
             ),
             patch(
                 f"{MODULE}.resolve_standard_agent_tool_selections",
                 return_value=_empty_tool_selections(),
             ),
             _managed_memory_current(),
-            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
@@ -208,7 +214,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
 
         self.assertEqual(state, "current")
         replace.assert_not_called()
-        set_default.assert_not_called()
 
     def test_stale_matching_memory_settings_are_rebound_to_active_release(self) -> None:
         inference = _inference()
@@ -239,7 +244,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             runtime_snapshot=dependencies.runtime.loading_result,
         )
         dependencies.replace_preset.assert_not_called()
-        dependencies.set_default.assert_not_called()
 
     def test_missing_memory_settings_block_without_mutation(self) -> None:
         inference = _inference()
@@ -259,7 +263,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         dependencies.replace_settings.assert_not_called()
         dependencies.replace_preset.assert_not_called()
-        dependencies.set_default.assert_not_called()
 
     def test_custom_memory_settings_block_without_mutation(self) -> None:
         inference = _inference()
@@ -287,7 +290,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         dependencies.replace_settings.assert_not_called()
         dependencies.replace_preset.assert_not_called()
-        dependencies.set_default.assert_not_called()
 
     def test_memory_schema_failure_blocks_without_mutation(self) -> None:
         inference = _inference()
@@ -307,7 +309,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         dependencies.replace_settings.assert_not_called()
         dependencies.replace_preset.assert_not_called()
-        dependencies.set_default.assert_not_called()
 
     def test_memory_settings_query_failure_blocks_without_mutation(self) -> None:
         inference = _inference()
@@ -327,7 +328,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         dependencies.replace_settings.assert_not_called()
         dependencies.replace_preset.assert_not_called()
-        dependencies.set_default.assert_not_called()
 
     def test_memory_settings_cas_failure_blocks_preset_mutation(self) -> None:
         inference = _inference()
@@ -351,7 +351,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         dependencies.replace_settings.assert_called_once()
         dependencies.replace_preset.assert_not_called()
-        dependencies.set_default.assert_not_called()
 
     def test_embedding_default_revision_mismatch_blocks_memory_inspection(self) -> None:
         inference = _inference()
@@ -382,70 +381,48 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         dependencies.replace_settings.assert_not_called()
         dependencies.replace_preset.assert_not_called()
 
-    def test_matching_managed_v2_default_transitions_through_v3_to_v4(self) -> None:
+    def test_historical_managed_v2_and_v3_defaults_are_not_silently_upgraded(self) -> None:
         inference = _inference()
-        current = _sequential(
-            computer_resource_reference=_uuid("2"),
-            family="agent.run.composition_preset.sequential_trusted_host.v2",
-        )
-        intermediate = _sequential(
-            computer_resource_reference=current.computer_resource_reference,
-            family="agent.run.composition_preset.sequential_trusted_host.v3",
-            revision=f"rev_{'c' * 32}",
-        )
-        upgraded = _sequential(
-            computer_resource_reference=current.computer_resource_reference,
-            revision=f"rev_{'d' * 32}",
-        )
-        runtime = _runtime(resource_reference=current.computer_resource_reference)
-
-        with (
-            patch(
-                f"{MODULE}.list_agent_run_composition_presets",
-                return_value=SimpleNamespace(default=_default(inference)),
-            ),
-            patch(
-                f"{MODULE}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(default=_default(current)),
-            ),
-            patch(f"{MODULE}.get_agent_run_composition_preset", return_value=inference),
-            patch(
-                f"{MODULE}.get_sequential_agent_run_composition_preset",
-                return_value=current,
-            ),
-            patch(
-                f"{MODULE}.list_mounted_computer_resources",
-                return_value=_resources(current.computer_resource_reference),
-            ),
-            patch(
-                f"{MODULE}.resolve_standard_agent_tool_selections",
-                return_value=_empty_tool_selections(),
-            ),
-            _managed_memory_current(),
-            patch(
-                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v3",
-                return_value=SimpleNamespace(preset=intermediate),
-            ) as replace_family_v3,
-            patch(
-                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v4",
-                return_value=SimpleNamespace(preset=upgraded),
-            ) as replace_family_v4,
-            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset"),
+        for family in (
+            "agent.run.composition_preset.sequential_trusted_host.v2",
+            "agent.run.composition_preset.sequential_trusted_host.v3",
         ):
-            state = reconcile_standard_sequential_preset_resource_state(
-                home=None,
-                mounted_runtime=runtime,
-            )
+            with self.subTest(family=family):
+                current = _sequential(
+                    computer_resource_reference=_uuid("2"),
+                    family=family,
+                )
+                runtime = _runtime(resource_reference=current.computer_resource_reference)
+                with (
+                    patch(
+                        f"{MODULE}.list_agent_run_composition_presets",
+                        return_value=SimpleNamespace(default=_default(inference)),
+                    ),
+                    patch(
+                        f"{MODULE}.list_sequential_agent_run_composition_presets",
+                        return_value=SimpleNamespace(default=_default(current)),
+                    ),
+                    patch(
+                        f"{MODULE}.get_agent_run_composition_preset",
+                        return_value=inference,
+                    ),
+                    patch(
+                        f"{MODULE}.get_sequential_agent_run_composition_preset",
+                        return_value=current,
+                    ),
+                    patch(f"{MODULE}.resolve_standard_agent_tool_selections") as resolve,
+                    patch(
+                        f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5"
+                    ) as replace,
+                ):
+                    state = reconcile_standard_sequential_preset_resource_state(
+                        home=None,
+                        mounted_runtime=runtime,
+                    )
 
-        self.assertEqual(state, "changed")
-        self.assertEqual(replace_family_v3.call_args.kwargs["preset_id"], current.preset_id)
-        self.assertEqual(replace_family_v3.call_args.kwargs["expected_revision"], current.revision)
-        self.assertEqual(
-            replace_family_v4.call_args.kwargs["expected_revision"],
-            intermediate.revision,
-        )
-        replace.assert_not_called()
+                self.assertEqual(state, "blocked")
+                resolve.assert_not_called()
+                replace.assert_not_called()
 
     def test_matching_managed_v1_default_is_blocked_without_mutation(self) -> None:
         inference = _inference()
@@ -474,10 +451,9 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 return_value=_empty_tool_selections(),
             ),
             patch(
-                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v3"
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5"
             ) as replace_family,
-            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
@@ -487,7 +463,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         replace_family.assert_not_called()
         replace.assert_not_called()
-        set_default.assert_not_called()
 
     def test_newly_ready_tool_is_added_to_managed_default(self) -> None:
         inference = _inference()
@@ -526,19 +501,22 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 return_value=current,
             ),
             patch(
-                f"{MODULE}.list_mounted_computer_resources",
-                return_value=_resources(current.computer_resource_reference),
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
             ),
             patch(
                 f"{MODULE}.resolve_standard_agent_tool_selections",
                 return_value=selections,
             ) as resolve,
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=False,
+            ),
             _managed_memory_current(),
             patch(
-                f"{MODULE}.replace_sequential_agent_run_composition_preset_v4",
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_v5",
                 return_value=SimpleNamespace(preset=rebound),
             ) as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
@@ -552,12 +530,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             "ai.branespace.search.brave.web_search",
         )
         self.assertIs(resolve.call_args.kwargs["vault"], vault)
-        set_default.assert_called_once_with(
-            home=None,
-            preset_id=rebound.preset_id,
-            expected_revision=rebound.revision,
-            command_origin="local.cli",
-        )
 
     def test_bound_tool_is_not_removed_when_it_is_not_ready(self) -> None:
         inference = _inference()
@@ -590,8 +562,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 f"{MODULE}.resolve_standard_agent_tool_selections",
                 return_value=_empty_tool_selections(),
             ),
-            patch(f"{MODULE}.list_mounted_computer_resources") as list_resources,
-            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
@@ -599,7 +570,6 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             )
 
         self.assertEqual(state, "blocked")
-        list_resources.assert_not_called()
         replace.assert_not_called()
 
     def test_ambiguous_tool_routes_do_not_mutate_the_managed_default(self) -> None:
@@ -628,8 +598,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 f"{MODULE}.resolve_standard_agent_tool_selections",
                 side_effect=StandardAgentToolSelectionAmbiguous,
             ),
-            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
@@ -638,16 +607,11 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
 
         self.assertEqual(state, "blocked")
         replace.assert_not_called()
-        set_default.assert_not_called()
 
-    def test_rebinds_managed_default_to_ready_generation_resource(self) -> None:
+    def test_new_live_resource_reference_does_not_rewrite_managed_v5_default(self) -> None:
         inference = _inference()
-        stale = _sequential(computer_resource_reference=_uuid("1"))
-        rebound = _sequential(
-            computer_resource_reference=_uuid("2"),
-            revision=f"rev_{'c' * 32}",
-        )
-        runtime = _runtime(resource_reference=rebound.computer_resource_reference)
+        current = _sequential(computer_resource_reference=_uuid("1"))
+        runtime = _runtime(resource_reference=_uuid("2"))
 
         with (
             patch(
@@ -656,7 +620,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
             patch(
                 f"{MODULE}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(default=_default(stale)),
+                return_value=SimpleNamespace(default=_default(current)),
             ),
             patch(
                 f"{MODULE}.get_agent_run_composition_preset",
@@ -664,11 +628,11 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
             patch(
                 f"{MODULE}.get_sequential_agent_run_composition_preset",
-                return_value=stale,
+                return_value=current,
             ),
             patch(
-                f"{MODULE}.list_mounted_computer_resources",
-                return_value=_resources(rebound.computer_resource_reference),
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
             ),
             patch(
                 f"{MODULE}.resolve_standard_agent_tool_selections",
@@ -676,27 +640,328 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
             _managed_memory_current(),
             patch(
-                f"{MODULE}.replace_sequential_agent_run_composition_preset_v4",
-                return_value=SimpleNamespace(preset=rebound),
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_v5",
             ) as replace,
-            patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
                 home=None,
                 mounted_runtime=runtime,
             )
 
-        self.assertEqual(state, "changed")
+        self.assertEqual(state, "current")
+        replace.assert_not_called()
+
+    def test_exact_legacy_managed_name_is_modernized_once(self) -> None:
+        inference = _inference()
+        legacy = _sequential(
+            computer_resource_reference=_uuid("1"),
+            display_name="Standard agent — gpt-5.6-terra",
+        )
+        renamed = _sequential(
+            computer_resource_reference=_uuid("1"),
+            revision=f"rev_{'c' * 32}",
+        )
+        runtime = _runtime(resource_reference=_uuid("2"))
+        with (
+            patch(
+                f"{MODULE}.list_agent_run_composition_presets",
+                return_value=SimpleNamespace(default=_default(inference)),
+            ),
+            patch(
+                f"{MODULE}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(default=_default(legacy)),
+            ),
+            patch(f"{MODULE}.get_agent_run_composition_preset", return_value=inference),
+            patch(
+                f"{MODULE}.get_sequential_agent_run_composition_preset",
+                return_value=legacy,
+            ),
+            patch(
+                f"{MODULE}.resolve_standard_agent_tool_selections",
+                return_value=_empty_tool_selections(),
+            ),
+            patch(
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=False,
+            ),
+            _managed_memory_current(),
+            patch(
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_v5",
+                return_value=SimpleNamespace(preset=renamed),
+            ) as replace,
+        ):
+            first_state = reconcile_standard_sequential_preset_resource_state(
+                home=None,
+                mounted_runtime=runtime,
+            )
+
+        self.assertEqual(first_state, "changed")
+        self.assertEqual(replace.call_args.kwargs["display_name"], "Agent — gpt-5.6-terra")
+
+        with _managed_reconciliation_dependencies(
+            inference=inference,
+            sequential=renamed,
+            currentness=SimpleNamespace(
+                state="current",
+                snapshot=_memory_snapshot(settings=_memory_settings()),
+            ),
+        ) as dependencies:
+            second_state = reconcile_standard_sequential_preset_resource_state(
+                home=None,
+                mounted_runtime=dependencies.runtime,
+            )
+
+        self.assertEqual(second_state, "current")
+        dependencies.replace_preset.assert_not_called()
+
+    def test_nonterminal_v5_revision_blocks_automatic_change_before_any_mutation(
+        self,
+    ) -> None:
+        inference = _inference()
+        legacy_name = _sequential(
+            computer_resource_reference=_uuid("1"),
+            display_name="Standard agent — gpt-5.6-terra",
+        )
+        with (
+            _managed_reconciliation_dependencies(
+                inference=inference,
+                sequential=legacy_name,
+                currentness=SimpleNamespace(
+                    state="stale",
+                    snapshot=_memory_snapshot(settings=_memory_settings()),
+                ),
+            ) as dependencies,
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=True,
+            ) as has_nonterminal,
+        ):
+            state = reconcile_standard_sequential_preset_resource_state(
+                home=None,
+                mounted_runtime=dependencies.runtime,
+            )
+
+        self.assertEqual(state, "blocked")
+        has_nonterminal.assert_called_once()
+        self.assertIsInstance(has_nonterminal.call_args.kwargs["path"], Path)
         self.assertEqual(
-            replace.call_args.kwargs["computer_resource_reference"],
-            rebound.computer_resource_reference,
+            has_nonterminal.call_args.kwargs["preset_id"],
+            legacy_name.preset_id,
         )
-        set_default.assert_called_once_with(
+        self.assertEqual(
+            has_nonterminal.call_args.kwargs["preset_revision"],
+            legacy_name.revision,
+        )
+        dependencies.inspect_currentness.assert_not_called()
+        dependencies.replace_settings.assert_not_called()
+        dependencies.replace_preset.assert_not_called()
+
+
+class SequentialPresetComputerSelectionMigrationTests(TestCase):
+    def test_live_reference_migrates_once_and_second_restart_is_idempotent(self) -> None:
+        legacy = _sequential(
+            computer_resource_reference=_uuid("1"),
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
+        )
+        current = SimpleNamespace(
+            **{
+                **vars(legacy),
+                "family": "agent.run.composition_preset.sequential_trusted_host.v5",
+                "computer_selection_id": "sha256:" + "1" * 64,
+            }
+        )
+        selection_id = ComputerSelectionId(current.computer_selection_id)
+        catalog = SimpleNamespace(
+            resolve_current_selection_id_for_resource_reference=(lambda **_kwargs: selection_id),
+            resolve_current_resource_reference_for_selection=(lambda **_kwargs: _uuid("2")),
+        )
+        runtime = SimpleNamespace(computer_resources=catalog)
+        pages = (
+            SimpleNamespace(presets=(legacy,), next_after_preset_id=None),
+            SimpleNamespace(presets=(current,), next_after_preset_id=None),
+        )
+
+        with (
+            patch(
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+            patch(
+                f"{MODULE}.list_sequential_agent_run_composition_presets",
+                side_effect=pages,
+            ),
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=False,
+            ),
+            patch(f"{MODULE}.resolve_legacy_v4_computer_selection_from_managed_lineage") as lineage,
+            patch(
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5",
+                return_value=SimpleNamespace(changed=True),
+            ) as replace,
+        ):
+            first_changed = reconcile_sequential_preset_computer_selections(
+                home=None,
+                mounted_runtime=runtime,
+            )
+            second_changed = reconcile_sequential_preset_computer_selections(
+                home=None,
+                mounted_runtime=runtime,
+            )
+
+        self.assertTrue(first_changed)
+        self.assertFalse(second_changed)
+        lineage.assert_not_called()
+        replace.assert_called_once()
+        self.assertEqual(replace.call_args.kwargs["preset_id"], legacy.preset_id)
+        self.assertEqual(replace.call_args.kwargs["expected_revision"], legacy.revision)
+        self.assertEqual(replace.call_args.kwargs["display_name"], legacy.display_name)
+        self.assertIs(replace.call_args.kwargs["computer_selection_id"], selection_id)
+
+    def test_stale_reference_uses_exact_managed_lineage_then_current_selection(self) -> None:
+        legacy = _sequential(
+            computer_resource_reference=_uuid("1"),
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
+        )
+        selection_id = ComputerSelectionId("sha256:" + "2" * 64)
+        catalog = SimpleNamespace(
+            resolve_current_selection_id_for_resource_reference=(
+                lambda **_kwargs: _raise_mounted_unavailable()
+            ),
+            resolve_current_resource_reference_for_selection=(lambda **_kwargs: _uuid("2")),
+        )
+
+        with (
+            patch(
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+            patch(
+                f"{MODULE}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(
+                    presets=(legacy,),
+                    next_after_preset_id=None,
+                ),
+            ),
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=False,
+            ),
+            patch(
+                f"{MODULE}.resolve_legacy_v4_computer_selection_from_managed_lineage",
+                return_value=selection_id,
+            ) as lineage,
+            patch(
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5",
+                return_value=SimpleNamespace(changed=True),
+            ) as replace,
+        ):
+            changed = reconcile_sequential_preset_computer_selections(
+                home=None,
+                mounted_runtime=SimpleNamespace(computer_resources=catalog),
+            )
+
+        self.assertTrue(changed)
+        lineage.assert_called_once_with(
             home=None,
-            preset_id=rebound.preset_id,
-            expected_revision=rebound.revision,
-            command_origin="local.cli",
+            preset_id=legacy.preset_id,
+            preset_revision=legacy.revision,
+            computer_resource_reference=legacy.computer_resource_reference,
         )
+        self.assertIs(replace.call_args.kwargs["computer_selection_id"], selection_id)
+
+    def test_nonterminal_revision_is_skipped_before_any_lineage_resolution(self) -> None:
+        legacy = _sequential(
+            computer_resource_reference=_uuid("1"),
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
+        )
+        catalog = SimpleNamespace()
+        with (
+            patch(
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+            patch(
+                f"{MODULE}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(
+                    presets=(legacy,),
+                    next_after_preset_id=None,
+                ),
+            ),
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=True,
+            ),
+            patch(f"{MODULE}.resolve_legacy_v4_computer_selection_from_managed_lineage") as lineage,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5") as replace,
+        ):
+            changed = reconcile_sequential_preset_computer_selections(
+                home=None,
+                mounted_runtime=SimpleNamespace(computer_resources=catalog),
+            )
+
+        self.assertFalse(changed)
+        lineage.assert_not_called()
+        replace.assert_not_called()
+
+    def test_unprovable_profile_does_not_block_an_independently_provable_profile(self) -> None:
+        unprovable = _sequential(
+            preset_id=f"preset_{'a' * 32}",
+            computer_resource_reference=_uuid("1"),
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
+        )
+        provable = _sequential(
+            preset_id=f"preset_{'b' * 32}",
+            computer_resource_reference=_uuid("2"),
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
+        )
+        selection_id = ComputerSelectionId("sha256:" + "3" * 64)
+
+        def resolve_live(*, resource_reference: str, **_kwargs: object) -> ComputerSelectionId:
+            if resource_reference == unprovable.computer_resource_reference:
+                _raise_mounted_unavailable()
+            return selection_id
+
+        catalog = SimpleNamespace(
+            resolve_current_selection_id_for_resource_reference=resolve_live,
+        )
+        with (
+            patch(
+                f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+            patch(
+                f"{MODULE}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(
+                    presets=(unprovable, provable),
+                    next_after_preset_id=None,
+                ),
+            ),
+            patch(
+                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                return_value=False,
+            ),
+            patch(
+                f"{MODULE}.resolve_legacy_v4_computer_selection_from_managed_lineage",
+                side_effect=LegacyV4ComputerSelectionLineageUnavailable,
+            ),
+            patch(
+                f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5",
+                return_value=SimpleNamespace(changed=True),
+            ) as replace,
+        ):
+            changed = reconcile_sequential_preset_computer_selections(
+                home=None,
+                mounted_runtime=SimpleNamespace(computer_resources=catalog),
+            )
+
+        self.assertTrue(changed)
+        replace.assert_called_once()
+        self.assertEqual(replace.call_args.kwargs["preset_id"], provable.preset_id)
 
 
 def _inference() -> SimpleNamespace:
@@ -723,9 +988,11 @@ def _embedding() -> SimpleNamespace:
 def _sequential(
     *,
     computer_resource_reference: str,
+    computer_selection_id: str = "sha256:" + "a" * 64,
+    display_name: str = "Agent — gpt-5.6-terra",
     preset_id: str | None = None,
     revision: str = f"rev_{'b' * 32}",
-    family: str = "agent.run.composition_preset.sequential_trusted_host.v4",
+    family: str = "agent.run.composition_preset.sequential_trusted_host.v5",
     image_generation_provider_id: str | None = None,
     image_generation_provider_plugin_id: str | None = None,
     image_generation_model_id: str | None = None,
@@ -735,7 +1002,7 @@ def _sequential(
 ) -> SimpleNamespace:
     return SimpleNamespace(
         preset_id=preset_id or standard_sequential_preset_id(_inference().preset_id),
-        display_name="Standard agent — gpt-5.6-terra",
+        display_name=display_name,
         agent_provider_id=("ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"),
         agent_provider_plugin_id="ai.branespace.core.agentic_engine",
         model_provider_id="ai.branespace.provider.openai.default",
@@ -747,6 +1014,7 @@ def _sequential(
         memory_observe_provider_id="ai.branespace.memory.local_vector.observe",
         memory_scope_id="default",
         computer_resource_reference=computer_resource_reference,
+        computer_selection_id=computer_selection_id,
         family=family,
         image_generation_provider_id=image_generation_provider_id,
         image_generation_provider_plugin_id=image_generation_provider_plugin_id,
@@ -778,17 +1046,15 @@ def _runtime(*, resource_reference: str) -> SimpleNamespace:
     )
     return SimpleNamespace(
         loading_result=SimpleNamespace(active_capabilities=registry),
-        computer_resources=SimpleNamespace(resource_reference=resource_reference),
-    )
-
-
-def _resources(resource_reference: str) -> tuple[SimpleNamespace, ...]:
-    return (
-        SimpleNamespace(
-            execution_ready=True,
-            descriptor=SimpleNamespace(resource_reference=resource_reference),
+        computer_resources=SimpleNamespace(
+            resource_reference=resource_reference,
+            resolve_current_resource_reference_for_selection=(lambda **_kwargs: resource_reference),
         ),
     )
+
+
+def _raise_mounted_unavailable() -> None:
+    raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
 
 
 def _empty_tool_selections() -> dict[str, str | None]:
@@ -842,6 +1108,14 @@ def _managed_memory_current() -> Iterator[None]:
             f"{MODULE}.inspect_standard_memory_settings_currentness",
             return_value=currentness,
         ),
+        patch(
+            f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+            return_value=(),
+        ),
+        patch(
+            f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+            return_value=False,
+        ),
     ):
         yield
 
@@ -878,8 +1152,8 @@ def _managed_reconciliation_dependencies(
             return_value=_empty_tool_selections(),
         ),
         patch(
-            f"{MODULE}.list_mounted_computer_resources",
-            return_value=_resources(sequential.computer_resource_reference),
+            f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
+            return_value=(),
         ),
         patch(
             f"{MODULE}.list_model_embedding_target_presets",
@@ -899,15 +1173,13 @@ def _managed_reconciliation_dependencies(
             return_value=SimpleNamespace(revision=f"settings_{'b' * 32}"),
             side_effect=replace_settings_side_effect,
         ) as replace_settings,
-        patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v4") as replace_preset,
-        patch(f"{MODULE}.set_default_sequential_agent_run_composition_preset") as set_default,
+        patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace_preset,
     ):
         yield SimpleNamespace(
             runtime=runtime,
             inspect_currentness=inspect_currentness,
             replace_settings=replace_settings,
             replace_preset=replace_preset,
-            set_default=set_default,
         )
 
 

@@ -19,16 +19,19 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV2,
     SequentialAgentRunCompositionPresetDocumentV3,
     SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetRecord,
     sequential_preset_execution_profile,
     sequential_preset_family,
 )
 
 from .dtos import (
+    SequentialAgentRunCompositionPresetAnyResult,
     SequentialAgentRunCompositionPresetDefaultResult,
     SequentialAgentRunCompositionPresetListResult,
     SequentialAgentRunCompositionPresetResult,
     SequentialAgentRunCompositionPresetResultV2,
+    SequentialAgentRunCompositionPresetResultV5,
 )
 
 
@@ -46,7 +49,7 @@ def get_sequential_agent_run_composition_preset(
     *,
     home: Path | None,
     preset_id: str,
-) -> SequentialAgentRunCompositionPresetResult:
+) -> SequentialAgentRunCompositionPresetAnyResult:
     path = database_path(resolve_home(home))
     if not path.is_file():
         raise SequentialAgentRunCompositionPresetQueryError(
@@ -107,7 +110,11 @@ def list_sequential_agent_run_composition_presets(
 
 def preset_result(
     record: SequentialAgentRunCompositionPresetRecord,
-) -> SequentialAgentRunCompositionPresetResult | SequentialAgentRunCompositionPresetResultV2:
+) -> (
+    SequentialAgentRunCompositionPresetResult
+    | SequentialAgentRunCompositionPresetResultV2
+    | SequentialAgentRunCompositionPresetResultV5
+):
     document = record.document
     common = dict(
         family=sequential_preset_family(document),
@@ -124,13 +131,24 @@ def preset_result(
         memory_recall_provider_id=document.memory_recall_provider_id,
         memory_observe_provider_id=document.memory_observe_provider_id,
         memory_scope_id=document.memory_scope_id,
-        computer_resource_reference=document.computer_resource_reference,
         revision=record.revision,
         status=record.status.value,
         created_at=record.created_at,
         updated_at=record.updated_at,
         deleted_at=record.deleted_at,
     )
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+        return SequentialAgentRunCompositionPresetResultV5(
+            **common,
+            computer_selection_id=document.computer_selection_id.value,
+            image_generation_provider_id=document.image_generation_provider_id,
+            image_generation_provider_plugin_id=(document.image_generation_provider_plugin_id),
+            image_generation_model_id=document.image_generation_model_id,
+            web_search_provider_id=document.web_search_provider_id,
+            web_search_provider_plugin_id=document.web_search_provider_plugin_id,
+            web_search_model_id=document.web_search_model_id,
+        )
+    common["computer_resource_reference"] = document.computer_resource_reference
     if type(document) in {
         SequentialAgentRunCompositionPresetDocumentV2,
         SequentialAgentRunCompositionPresetDocumentV3,

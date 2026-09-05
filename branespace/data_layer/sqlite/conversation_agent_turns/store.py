@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.kernel.domain.agents.composition_presets import (
+    validate_preset_id,
+    validate_preset_revision,
+)
 from branespace.kernel.domain.agents.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnAttachment,
@@ -497,6 +501,29 @@ class SQLiteAgentSessionTurnStore:
         ).fetchall()
         return tuple(self._record_from_row(row) for row in rows)
 
+    def has_nonterminal_for_preset_revision(
+        self,
+        *,
+        preset_id: str,
+        preset_revision: str,
+    ) -> bool:
+        """Return whether one durable nonterminal turn retains an exact preset revision."""
+
+        exact_preset_id = validate_preset_id(preset_id)
+        exact_preset_revision = validate_preset_revision(preset_revision)
+        row = self._connection.execute(
+            """
+            SELECT 1
+            FROM conversation_agent_turns
+            WHERE preset_id = ?
+              AND preset_revision = ?
+              AND state IN ('queued', 'running', 'cancellation_requested')
+            LIMIT 1
+            """,
+            (exact_preset_id, exact_preset_revision),
+        ).fetchone()
+        return row is not None
+
     def list_for_conversation(
         self,
         *,
@@ -668,6 +695,33 @@ def read_agent_session_turns(
             connection.close()
     except (OSError, sqlite3.Error, OverflowError, AgentSessionTurnValidationError) as exc:
         raise AgentSessionTurnReadError("session turns could not be read.") from exc
+
+
+def has_nonterminal_agent_turn_for_sequential_preset_revision(
+    *,
+    path: Path,
+    preset_id: str,
+    preset_revision: str,
+) -> bool:
+    """Read the exact nonterminal-turn fence used by bounded profile migration."""
+
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            return SQLiteAgentSessionTurnStore(connection).has_nonterminal_for_preset_revision(
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+            )
+        finally:
+            connection.close()
+    except (
+        OSError,
+        sqlite3.Error,
+        OverflowError,
+        ValueError,
+        AgentSessionTurnValidationError,
+    ) as exc:
+        raise AgentSessionTurnReadError("session turn fence could not be read.") from exc
 
 
 _TURN_SELECT = """

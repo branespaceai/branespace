@@ -49,11 +49,28 @@ from branespace.app.services.agent_sessions.operation_workspace import (
     MAX_WORKSPACE_OUTPUT_FILES,
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.computer_executions.queries import (
+    ComputerExecutionQueryUnavailableError,
+    durable_quarantined_computer_resource_lock_ids,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterSessionBinding,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadingResult,
+    PluginRuntimeOperationScopeUnavailable,
+)
+from branespace.app.services.plugin_runtime.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.plugin_runtime.computer_mounts import (
+    MountedComputerResourceCatalog,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+    LegacyV4ComputerSelectionLineageUnavailable,
+    resolve_legacy_v4_computer_selection_from_managed_lineage,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.conversation_agent_turns.store import (
     SQLiteAgentSessionTurnStore,
@@ -80,6 +97,7 @@ from branespace.kernel.domain.agents.sequential_command_results import (
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
 )
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AgentRunSequentialContractValidationError,
@@ -200,6 +218,7 @@ class ProductionAgentSessionSequentialRunner:
         shell_origin: str,
         presenter_registry: InMemoryWebShellPresenterRegistry,
         runtime_snapshot: PluginRuntimeLoadingResult,
+        computer_resources: MountedComputerResourceCatalog,
         challenge_custody: SequentialHttpChallengeCustodyManager,
         command_coordinator: SequentialHttpAgentRunCommandCoordinator,
         generated_artifact_handoff: SequentialGeneratedArtifactHandoff,
@@ -210,6 +229,7 @@ class ProductionAgentSessionSequentialRunner:
         self._shell_origin = shell_origin
         self._presenter_registry = presenter_registry
         self._runtime_snapshot = runtime_snapshot
+        self._computer_resources = computer_resources
         self._challenge_custody = challenge_custody
         self._command_coordinator = command_coordinator
         if type(generated_artifact_handoff) is not SequentialGeneratedArtifactHandoff:
@@ -320,7 +340,7 @@ class ProductionAgentSessionSequentialRunner:
                 "memory_recall_provider_id": preset.document.memory_recall_provider_id,
                 "memory_observe_provider_id": preset.document.memory_observe_provider_id,
                 "memory_scope_id": preset.document.memory_scope_id,
-                "resource_reference": preset.document.computer_resource_reference,
+                "resource_reference": self._resolve_computer_resource_reference(preset),
                 "computer_cwd": str(workspace.work),
                 "computer_predicates": [
                     {
@@ -339,7 +359,13 @@ class ProductionAgentSessionSequentialRunner:
             if tools_profile:
                 prepare_payload.update(_preset_native_tool_fields(preset.document))
             request = SequentialRunPrepareRequest(prepare_payload)
-        except AgentRunSequentialContractValidationError:
+        except (
+            AgentRunSequentialContractValidationError,
+            ComputerExecutionQueryUnavailableError,
+            LegacyV4ComputerSelectionLineageUnavailable,
+            MountedComputerResourcesUnavailable,
+            PluginRuntimeOperationScopeUnavailable,
+        ):
             # No challenge or Agent Run can exist before this closed envelope
             # validates, so this failure is known rather than outcome-unknown.
             return AgentSessionSequentialRunResult(
@@ -549,6 +575,35 @@ class ProductionAgentSessionSequentialRunner:
             raise RuntimeError("sealed sequential preset is unavailable")
         return preset
 
+    def _resolve_computer_resource_reference(self, preset) -> str:
+        document = preset.document
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+        if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+            selection_id = document.computer_selection_id
+        elif type(document) is SequentialAgentRunCompositionPresetDocumentV4:
+            try:
+                selection_id = (
+                    self._computer_resources.resolve_current_selection_id_for_resource_reference(
+                        resource_reference=document.computer_resource_reference,
+                        durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+                    )
+                )
+            except MountedComputerResourcesUnavailable:
+                selection_id = resolve_legacy_v4_computer_selection_from_managed_lineage(
+                    home=self._app_home,
+                    preset_id=preset.preset_id,
+                    preset_revision=preset.revision,
+                    computer_resource_reference=document.computer_resource_reference,
+                )
+        else:
+            raise AgentRunSequentialContractValidationError(
+                "sequential preset computer selection is unavailable"
+            )
+        return self._computer_resources.resolve_current_resource_reference_for_selection(
+            selection_id=selection_id,
+            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+        )
+
     def _revalidate_turn(
         self,
         connection,
@@ -576,6 +631,8 @@ class ProductionAgentSessionSequentialRunner:
             or prepare_request.payload["agent_provider_id"] != claimed.selection.agent_provider_id
             or prepare_request.payload["model_provider_id"] != claimed.selection.model_provider_id
             or prepare_request.payload["model_id"] != claimed.selection.model_id
+            or prepare_request.payload["resource_reference"]
+            != self._resolve_computer_resource_reference(preset)
             or (
                 prepare_request.payload["schema_id"] == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
                 and {
@@ -597,7 +654,10 @@ class ProductionAgentSessionSequentialRunner:
 def _preset_native_tool_fields(
     document: object,
 ) -> dict[str, str | None]:
-    if type(document) is not SequentialAgentRunCompositionPresetDocumentV4:
+    if type(document) not in {
+        SequentialAgentRunCompositionPresetDocumentV4,
+        SequentialAgentRunCompositionPresetDocumentV5,
+    }:
         raise AgentRunSequentialContractValidationError(
             "tool-capable sequential preset is unavailable"
         )

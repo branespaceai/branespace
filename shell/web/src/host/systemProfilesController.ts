@@ -19,6 +19,7 @@ import type {
   EmbeddingTargetPresetList,
   OnboardingOperations,
   SequentialCompositionOptions,
+  SequentialCompositionPreset,
   SequentialCompositionPresetList,
 } from "../contracts/onboarding";
 import type { ContractProfileCatalog } from "../contracts/pluginSystem";
@@ -67,7 +68,7 @@ export function createSystemProfilesController(
   const [memoryRecallProviderId, setMemoryRecallProviderId] = createSignal("");
   const [memoryObserveProviderId, setMemoryObserveProviderId] = createSignal("");
   const [memoryScopeId, setMemoryScopeId] = createSignal("default");
-  const [computerResourceReference, setComputerResourceReference] =
+  const [computerSelectionId, setComputerSelectionId] =
     createSignal("");
   const [modelOptions, setModelOptions] = createSignal<readonly ModelOption[]>([]);
   const [embeddingProviderId, setEmbeddingProviderId] = createSignal("");
@@ -245,8 +246,11 @@ export function createSystemProfilesController(
           defaultSequential.memoryObserveProviderId ?? "",
         );
         setMemoryScopeId(defaultSequential.memoryScopeId ?? "default");
-        setComputerResourceReference(
-          defaultSequential.computerResourceReference,
+        setComputerSelectionId(
+          defaultSequential.family ===
+            "agent.run.composition_preset.sequential_trusted_host.v5"
+            ? defaultSequential.computerSelectionId
+            : "",
         );
       } else if (firstLoad && defaultComposition !== undefined) {
         setRunFamily("model-only");
@@ -341,7 +345,10 @@ export function createSystemProfilesController(
     }
   }
 
-  async function discoverSequentialOptions(includeMemory: boolean) {
+  async function discoverSequentialOptions(
+    includeMemory: boolean,
+    allowDefaultComputerSelection = true,
+  ) {
     const operations = props.operations;
     const providerId = agentProviderId();
     if (
@@ -405,11 +412,13 @@ export function createSystemProfilesController(
       if (
         !options.computerOptions.some(
           (option) =>
-            option.resourceReference === computerResourceReference(),
+            option.computerSelectionId === computerSelectionId(),
         )
       ) {
-        setComputerResourceReference(
-          options.computerOptions[0]?.resourceReference ?? "",
+        setComputerSelectionId(
+          allowDefaultComputerSelection
+            ? (options.computerOptions[0]?.computerSelectionId ?? "")
+            : "",
         );
       }
     } catch (error) {
@@ -441,7 +450,7 @@ export function createSystemProfilesController(
     );
     const computer = options?.computerOptions.find(
       (candidate) =>
-        candidate.resourceReference === computerResourceReference(),
+        candidate.computerSelectionId === computerSelectionId(),
     );
     const memory =
       memoryMode() === "bound"
@@ -485,6 +494,12 @@ export function createSystemProfilesController(
           memoryObserveProviderId: memory?.memoryObserveProviderId ?? null,
           memoryScopeId: memory?.memoryScopeId ?? null,
           computerResourceReference: computer.resourceReference,
+          imageGenerationProviderId: null,
+          imageGenerationProviderPluginId: null,
+          imageGenerationModelId: null,
+          webSearchProviderId: null,
+          webSearchProviderPluginId: null,
+          webSearchModelId: null,
           signal,
         });
         confirmPartialMutation();
@@ -502,8 +517,7 @@ export function createSystemProfilesController(
   }
 
   async function replaceSequentialPreset(
-    presetId: string,
-    expectedRevision: string,
+    preset: SequentialCompositionPreset,
   ): Promise<boolean> {
     const operations = props.operations;
     const providers = agenticProviders();
@@ -521,7 +535,7 @@ export function createSystemProfilesController(
     );
     const computer = options?.computerOptions.find(
       (candidate) =>
-        candidate.resourceReference === computerResourceReference(),
+        candidate.computerSelectionId === computerSelectionId(),
     );
     const memory =
       memoryMode() === "bound"
@@ -549,11 +563,11 @@ export function createSystemProfilesController(
     return performPresetMutation(
       operations,
       "sequential",
-      presetId,
+      preset.presetId,
       (signal) =>
         operations.replaceSequentialCompositionPreset({
-          presetId,
-          expectedRevision,
+          presetId: preset.presetId,
+          expectedRevision: preset.revision,
           displayName:
             compositionDisplayName().trim() || "Autonomous workspace",
           agentProviderId: agentProvider.providerId,
@@ -567,6 +581,13 @@ export function createSystemProfilesController(
           memoryObserveProviderId: memory?.memoryObserveProviderId ?? null,
           memoryScopeId: memory?.memoryScopeId ?? null,
           computerResourceReference: computer.resourceReference,
+          imageGenerationProviderId: preset.imageGenerationProviderId,
+          imageGenerationProviderPluginId:
+            preset.imageGenerationProviderPluginId,
+          imageGenerationModelId: preset.imageGenerationModelId,
+          webSearchProviderId: preset.webSearchProviderId,
+          webSearchProviderPluginId: preset.webSearchProviderPluginId,
+          webSearchModelId: preset.webSearchModelId,
           signal,
         }),
     );
@@ -1094,7 +1115,7 @@ export function createSystemProfilesController(
     compositionDisplayName,
     compositionPresetError,
     compositionPresets,
-    computerResourceReference,
+    computerSelectionId,
     clearDefaultCompositionPreset,
     clearDefaultEmbeddingPreset,
     clearDefaultSequentialPreset,
@@ -1140,7 +1161,7 @@ export function createSystemProfilesController(
     setAgentProviderId,
     setCompositionDisplayName,
     setCompositionPresetError,
-    setComputerResourceReference,
+    setComputerSelectionId,
     setDefaultCompositionPreset,
     setDefaultEmbeddingPreset,
     setDefaultSequentialPreset,

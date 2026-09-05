@@ -20,6 +20,12 @@ consent, finite computer delegation, typed callback behavior, per-Move effect
 ordering, worker custody, CLI/HTTP mapping, restart classification, and
 conformance remain profile-correlated.
 
+ADR-163 amends the governing ADR only for the non-authorizing composition
+projection: options v1 remains an exact historical identity outside current
+registration, while current options v2 adds the opaque restart-stable computer
+selection id. No Agent execution package or operation-authority identity in
+this companion changes.
+
 ADR-116's model-only and Memory-aware profiles remain closed and unchanged.
 ADR-121 continues to govern Memory operations, private custody, embeddings,
 and post-terminal observation. ADR-122 continues to govern the trusted-host
@@ -60,7 +66,8 @@ authority scope schema            agent.run.sequential.authority_scope.v1
 authority scope digest            agent.run.sequential.authority_scope_digest.v1
 runtime requirement schema        agent.run.sequential.runtime_requirement.v1
 runtime requirement digest        agent.run.sequential.runtime_requirement_digest.v1
-composition options               agent.run.sequential.composition_options.v1
+composition options historical    agent.run.sequential.composition_options.v1
+composition options current       agent.run.sequential.composition_options.v2
 provider context                  agent.run.sequential.provider_context.v1
 worker-handler facet              agent.run.worker_handler.sequential.v1
 worker settings                   agent.run.sequential.worker_settings.v1
@@ -522,10 +529,10 @@ document says so.
 ### 4.0 Non-authorizing composition options
 
 The host may answer one authenticated, profile-scoped read-only query with
-`agent.run.sequential.composition_options.v1`, containing exactly:
+current `agent.run.sequential.composition_options.v2`, containing exactly:
 
 ```text
-schema_id, schema_version: 1
+schema_id, schema_version: 2
 execution_profile
 host_generation_id
 agent_provider_id
@@ -539,8 +546,11 @@ Each model option is the safe provider/model identity, provider class, and
 egress class already admitted by the existing model-options projection. Each
 bound-Memory option is one safe Recall/Observe/plugin/scope tuple that can
 satisfy this profile without exposing a pin, private generation, setting,
-database, dependency, authority, or content. Each computer option is one
-mounted `resource_reference` plus its exact ADR-122 safe descriptor.
+database, dependency, authority, or content. Each computer option is one opaque
+`computer_selection_id`, mounted `resource_reference`, and exact ADR-122 safe
+descriptor. The id is absent from that generic safe descriptor and inspection
+record. Options v1 remains byte-exact historical state and is not callable;
+there is no version negotiation.
 
 The result is a momentary candidate projection, not discovery or authority.
 The agent plugin and its UI may store non-secret preferred model, Memory mode,

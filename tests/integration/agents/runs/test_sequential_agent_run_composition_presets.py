@@ -8,11 +8,11 @@ from pathlib import Path
 
 from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetCommandError,
-    create_sequential_agent_run_composition_preset,
+    create_sequential_agent_run_composition_preset_v5,
     delete_sequential_agent_run_composition_preset,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
-    replace_sequential_agent_run_composition_preset,
+    replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -30,18 +30,21 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 PRESET_ID = "preset_11111111111111111111111111111111"
-COMPUTER_RESOURCE = "00000000-0000-4000-8000-000000000001"
+COMPUTER_SELECTION_ID = "sha256:" + "1" * 64
 ACTOR_ID = "local.node.operator"
 
 
 class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
-    def test_setting_replaced_default_refreshes_its_exact_revision(self) -> None:
+    def test_replacing_default_refreshes_its_exact_revision_atomically(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            created = create_sequential_agent_run_composition_preset(
+            created = create_sequential_agent_run_composition_preset_v5(
                 home=app_home,
                 **document_values("Research", memory_mode="disabled"),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -57,7 +60,7 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 actor_id=ACTOR_ID,
                 clock=clock("2026-08-23T10:01:00.000Z"),
             )
-            replaced = replace_sequential_agent_run_composition_preset(
+            replaced = replace_sequential_agent_run_composition_preset_v5(
                 home=app_home,
                 preset_id=PRESET_ID,
                 expected_revision=created.preset.revision,
@@ -66,6 +69,7 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 actor_id=ACTOR_ID,
                 clock=clock("2026-08-23T10:02:00.000Z"),
             )
+            replaced_default = list_sequential_agent_run_composition_presets(home=app_home).default
             refreshed = set_default_sequential_agent_run_composition_preset(
                 home=app_home,
                 preset_id=PRESET_ID,
@@ -75,13 +79,15 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 clock=clock("2026-08-23T10:03:00.000Z"),
             )
 
-        self.assertTrue(refreshed.changed)
+        self.assertIsNotNone(replaced_default)
+        self.assertEqual(replaced_default.preset_revision, replaced.preset.revision)
+        self.assertFalse(refreshed.changed)
         self.assertEqual(refreshed.default.preset_revision, replaced.preset.revision)
 
     def test_bound_memory_profile_default_replace_and_tombstone_are_durable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            created = create_sequential_agent_run_composition_preset(
+            created = create_sequential_agent_run_composition_preset_v5(
                 home=app_home,
                 **document_values("Research", memory_mode="bound"),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -89,7 +95,7 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 preset_id_factory=lambda: PRESET_ID,
                 clock=clock("2026-08-23T10:00:00.000Z"),
             )
-            replaced = replace_sequential_agent_run_composition_preset(
+            replaced = replace_sequential_agent_run_composition_preset_v5(
                 home=app_home,
                 preset_id=PRESET_ID,
                 expected_revision=created.preset.revision,
@@ -157,7 +163,7 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
             invalid["memory_plugin_id"] = "ai.branespace.memory.default"
 
             with self.assertRaises(SequentialAgentRunCompositionPresetCommandError):
-                create_sequential_agent_run_composition_preset(
+                create_sequential_agent_run_composition_preset_v5(
                     home=app_home,
                     **invalid,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -201,7 +207,7 @@ def document_values(
     display_name: str,
     *,
     memory_mode: str,
-) -> dict[str, str | None]:
+) -> dict[str, object]:
     memory_bound = memory_mode == "bound"
     return {
         "display_name": display_name,
@@ -219,7 +225,13 @@ def document_values(
             "ai.branespace.memory.default.observe" if memory_bound else None
         ),
         "memory_scope_id": "research" if memory_bound else None,
-        "computer_resource_reference": COMPUTER_RESOURCE,
+        "computer_selection_id": ComputerSelectionId(COMPUTER_SELECTION_ID),
+        "image_generation_provider_id": None,
+        "image_generation_provider_plugin_id": None,
+        "image_generation_model_id": None,
+        "web_search_provider_id": None,
+        "web_search_provider_plugin_id": None,
+        "web_search_model_id": None,
     }
 
 

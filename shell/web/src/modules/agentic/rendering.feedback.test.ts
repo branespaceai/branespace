@@ -93,10 +93,10 @@ describe("agentic conversation feedback", () => {
       "current plugin and runtime bindings",
     );
     expect(elements.authorityGuidance.textContent).toContain(
-      "System → Onboarding Wizard",
+      "System → Profiles",
     );
     expect(elements.authorityGuidance.textContent).toContain(
-      "apply the current setup",
+      "choose the intended current bindings",
     );
     expect(elements.authorityGuidance.textContent).not.toContain(
       "Core could not inspect authorization",
@@ -211,6 +211,48 @@ describe("agentic conversation feedback", () => {
     expect(
       elements.history.querySelector(".agentic-session-turn-status--failed"),
     ).toBeNull();
+
+    renderAgentSession(elements, {
+      ...session,
+      turns: [
+        {
+          ...session.turns[0]!,
+          attachments: [
+            {
+              artifactId: "88888888-8888-4888-8888-888888888888",
+              versionId: "99999999-9999-4999-8999-999999999999",
+              contentObjectId: "a".repeat(64),
+              contentSizeBytes: 84,
+              displayName: "hello_world.c",
+              mediaType: "text/x-c",
+              position: 1,
+            },
+            {
+              artifactId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              versionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              contentObjectId: "b".repeat(64),
+              contentSizeBytes: 97,
+              displayName: "hello_world.cpp",
+              mediaType: "text/x-c",
+              position: 2,
+            },
+          ],
+          providerFailureCode: "request_rejected",
+        },
+      ],
+    });
+    const attachmentRejection = elements.history.querySelector<HTMLElement>(
+      ".agentic-session-message--assistant .agentic-notice--error",
+    );
+    expect(attachmentRejection?.textContent).toContain(
+      "attached file types, sizes, or combination",
+    );
+    expect(attachmentRejection?.textContent).toContain("Attached types: C, CPP");
+    expect(attachmentRejection?.textContent).toContain(
+      "Remove incompatible attachments or choose another profile",
+    );
+    expect(attachmentRejection?.textContent).not.toContain("req_secret_123");
+    expect(attachmentRejection?.textContent).not.toContain("503");
 
     renderAgentSession(elements, {
       ...session,

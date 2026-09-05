@@ -10,6 +10,16 @@ Accepted on 2026-08-23 after the owner required durable user profiles to
 select the agent engine, inference provider and model, optional Memory
 architecture, and trusted-host computer resource.
 
+Amended by ADR-163 on 2026-09-05. Current preset family v5 stores an opaque
+restart-stable `computer_selection_id` instead of a generation-local resource
+reference while retaining every other v4 selection and the same current
+execution profiles. All Profiles share this lifecycle. Existing v4 may move to
+v5 only through the exact lineage, nonterminal-turn, and compare-and-swap rules
+in ADR-163; v2 and v3 remain historical-only. Every Run still binds a fresh
+resource reference and authority. The standalone CLI has no mounted-generation
+custody, so its current profile surface is limited to read, delete, and default
+administration; current create and complete-replace remain host-runtime operations.
+
 Amended by ADR-146 on 2026-08-27 so standard onboarding creates or reuses one
 complete default sequential preset after its exact Memory and computer
 foundations are mounted. The preset remains non-authorizing.
@@ -58,11 +68,11 @@ does not extend them by analogy to other execution profiles. ADR-123 separately
 admits the exact `agent.run.sequential.trusted_host.v1` execution profile and a
 non-authorizing projection of eligible model, Memory, and computer choices.
 
-The System Settings profile manager is now a concrete second consumer, beside
-the trusted CLI and Agentic Shell, that must let a user retain several named
-sequential compositions. Browser drafts and one engine plugin's private
-settings are insufficient: they cannot provide shared CLI/HTTP truth, survive
-another Shell projection, select among agent engines, or report exact drift.
+The System Settings profile manager is now a concrete host-runtime writer, while
+the trusted CLI and Agentic Shell consume the same durable named sequential
+compositions. Browser drafts and one engine plugin's private settings are
+insufficient: they cannot provide shared CLI/HTTP truth, survive another Shell
+projection, select among agent engines, or report exact drift.
 
 The admission gate is met. The choice changes durable configuration,
 cross-surface contracts, event identity, and persistence. Deferral, browser
@@ -165,11 +175,15 @@ delegates, or consumes authority.
 
 ### Commands And Surfaces
 
-Transport-neutral application services expose create, complete replace,
-delete, set-default, clear-default, bounded list, and get operations. Mutations
-admit only trusted `local.cli` and authority-verified `local.http`. HTTP is
-authenticated, `no-store`, bounded, and secret-free; CLI and HTTP call the same
-application commands. Browser drafts remain disposable projections.
+Transport-neutral application services expose current-v5 create and complete
+replace plus delete, set-default, clear-default, bounded list, and get
+operations. Historical families cannot be newly created, replaced, or selected
+as default; only ADR-163's exact v4-to-v5 family transition remains writable.
+Mutations admit only trusted `local.cli` and authority-verified `local.http`.
+HTTP is authenticated, `no-store`, bounded, and secret-free. Because a
+standalone CLI process cannot hold the running host's generation-local resource
+reference, its profile commands expose only list, get, delete, and default
+administration. Browser drafts remain disposable projections.
 
 After a transport-ambiguous mutation, callers refetch this family and its
 default before another command. The command performs no provider invocation or

@@ -128,7 +128,7 @@ export function BraveSearchManagerView(props: BraveSearchManagerViewProps) {
           severity: "warning",
           title: "API key configured; profile update required",
           message:
-            "The API key was saved, but Branespace could not finish reconciling the managed standard agent profile. Keep the saved credential and use onboarding repair before expecting web search in that profile.",
+            "The API key was saved, but Branespace could not finish updating the default Agent profile. Keep the saved credential and review that profile in System → Profiles before expecting Web search to be available.",
         });
         return;
       }

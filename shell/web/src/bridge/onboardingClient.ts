@@ -26,6 +26,7 @@ import type { TrustedRouteClient } from "./trustedRouteClient";
 const MAX_RESPONSE_BYTES = 65_536;
 const PRESET_ID = /^preset_[0-9a-f]{32}$/;
 const REVISION = /^rev_[0-9a-f]{32}$/;
+const COMPUTER_SELECTION_ID = /^sha256:[0-9a-f]{64}$/;
 const SEQUENTIAL_PRESET_FAMILY_V1 =
   "agent.run.composition_preset.sequential_trusted_host.v1";
 const SEQUENTIAL_PRESET_FAMILY_V2 =
@@ -34,6 +35,8 @@ const SEQUENTIAL_PRESET_FAMILY_V3 =
   "agent.run.composition_preset.sequential_trusted_host.v3";
 const SEQUENTIAL_PRESET_FAMILY_V4 =
   "agent.run.composition_preset.sequential_trusted_host.v4";
+const SEQUENTIAL_PRESET_FAMILY_V5 =
+  "agent.run.composition_preset.sequential_trusted_host.v5";
 const SEQUENTIAL_PRESET_PROFILE_V1 = "agent.run.sequential.trusted_host.v1";
 const SEQUENTIAL_PRESET_PROFILE_V2 =
   "agent.run.sequential.conversation_tools_trusted_host.v2";
@@ -568,7 +571,7 @@ function onboardingFailureMessage(failureCode: string): string {
     return "Core could not publish the bounded onboarding runtime generation. Verify the exact activated plugin releases, then restart Core as an explicit recovery step.";
   }
   if (failureCode === "runtime_composition_unavailable") {
-    return "Core could not assemble the standard Agent runtime composition from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";
+    return "Core could not assemble the default Agent profile from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";
   }
   return "Core rejected onboarding. Review the current plugin source, lifecycle, and provider configuration before trying again.";
 }
@@ -684,6 +687,13 @@ function sequentialPresetBody(input: SequentialCompositionPresetCreateInput) {
     memory_observe_provider_id: input.memoryObserveProviderId,
     memory_scope_id: input.memoryScopeId,
     computer_resource_reference: input.computerResourceReference,
+    image_generation_provider_id: input.imageGenerationProviderId,
+    image_generation_provider_plugin_id:
+      input.imageGenerationProviderPluginId,
+    image_generation_model_id: input.imageGenerationModelId,
+    web_search_provider_id: input.webSearchProviderId,
+    web_search_provider_plugin_id: input.webSearchProviderPluginId,
+    web_search_model_id: input.webSearchModelId,
   };
 }
 
@@ -743,7 +753,8 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
   const v2 = family === SEQUENTIAL_PRESET_FAMILY_V2;
   const v3 = family === SEQUENTIAL_PRESET_FAMILY_V3;
   const v4 = family === SEQUENTIAL_PRESET_FAMILY_V4;
-  const toolAware = v2 || v3 || v4;
+  const v5 = family === SEQUENTIAL_PRESET_FAMILY_V5;
+  const toolAware = v2 || v3 || v4 || v5;
   if (!toolAware && family !== SEQUENTIAL_PRESET_FAMILY_V1) {
     throw new SequentialPresetCompatibilityError();
   }
@@ -764,7 +775,7 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
       "memory_recall_provider_id",
       "memory_observe_provider_id",
       "memory_scope_id",
-      "computer_resource_reference",
+      ...(v5 ? ["computer_selection_id"] : ["computer_resource_reference"]),
       ...(toolAware
         ? [
             "image_generation_provider_id",
@@ -838,7 +849,6 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
     memoryRecallProviderId,
     memoryObserveProviderId,
     memoryScopeId,
-    computerResourceReference: string(source.computer_resource_reference),
     revision: patternedString(source.revision, REVISION),
     availability,
     availabilityReason: nullableString(source.availability_reason),
@@ -849,6 +859,7 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
     }
     return {
       ...common,
+      computerResourceReference: string(source.computer_resource_reference),
       family: SEQUENTIAL_PRESET_FAMILY_V1,
       executionProfile: SEQUENTIAL_PRESET_PROFILE_V1,
       imageGenerationProviderId: null,
@@ -863,7 +874,7 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
     (v2 &&
       executionProfile !== SEQUENTIAL_PRESET_PROFILE_V2 &&
       executionProfile !== SEQUENTIAL_PRESET_PROFILE_V3) ||
-    ((v3 || v4) && executionProfile !== SEQUENTIAL_PRESET_PROFILE_V4)
+    ((v3 || v4 || v5) && executionProfile !== SEQUENTIAL_PRESET_PROFILE_V4)
   ) {
     throw new SequentialPresetCompatibilityError();
   }
@@ -877,9 +888,25 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
     webSearchProviderPluginId: webSearch.providerPluginId,
     webSearchModelId: webSearch.modelId,
   };
-  if (v4) {
+  if (v5) {
     return {
       ...common,
+      ...tools,
+      family: SEQUENTIAL_PRESET_FAMILY_V5,
+      executionProfile: SEQUENTIAL_PRESET_PROFILE_V4,
+      computerSelectionId: patternedString(
+        source.computer_selection_id,
+        COMPUTER_SELECTION_ID,
+      ),
+    };
+  }
+  const legacy = {
+    ...common,
+    computerResourceReference: string(source.computer_resource_reference),
+  };
+  if (v4) {
+    return {
+      ...legacy,
       ...tools,
       family: SEQUENTIAL_PRESET_FAMILY_V4,
       executionProfile: SEQUENTIAL_PRESET_PROFILE_V4,
@@ -887,14 +914,14 @@ function parseSequentialPreset(value: unknown): SequentialCompositionPreset {
   }
   if (v3) {
     return {
-      ...common,
+      ...legacy,
       ...tools,
       family: SEQUENTIAL_PRESET_FAMILY_V3,
       executionProfile: SEQUENTIAL_PRESET_PROFILE_V4,
     };
   }
   return {
-    ...common,
+    ...legacy,
     ...tools,
     family: SEQUENTIAL_PRESET_FAMILY_V2,
     executionProfile:
@@ -948,8 +975,8 @@ function parseSequentialCompositionOptions(
   );
   if (
     string(source.schema_id) !==
-      "agent.run.sequential.composition_options.v1" ||
-    number(source.schema_version) !== 1 ||
+      "agent.run.sequential.composition_options.v2" ||
+    number(source.schema_version) !== 2 ||
     string(source.execution_profile) !==
       "agent.run.sequential.trusted_host.v1" ||
     string(source.agent_provider_id) !== requestedAgentProviderId
@@ -1000,10 +1027,14 @@ function parseSequentialCompositionOptions(
       (value): SequentialCompositionComputerOption => {
         const option = exactRecord(
           value,
-          ["resource_reference", "descriptor"],
+          ["computer_selection_id", "resource_reference", "descriptor"],
           "Sequential computer option is invalid.",
         );
         return {
+          computerSelectionId: patternedString(
+            option.computer_selection_id,
+            COMPUTER_SELECTION_ID,
+          ),
           resourceReference: string(option.resource_reference),
           descriptor: jsonRecord(option.descriptor),
         };

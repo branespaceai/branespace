@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.provider.ollama",
   "name": "Ollama Provider",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "type": "provider",
   "entrypoints": {
     "python": "ollama_provider:register"

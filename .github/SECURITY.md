@@ -55,6 +55,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried
   automatically.
+- A saved Agent Profile retains only an opaque host-derived
+  `computer_selection_id` for its exact provider-plugin, provider, and
+  provider-owned logical resource. That id is configuration, not authority.
+  The provider resource id must stay stable for the same logical selectable
+  resource and change when that identity changes. Every Run resolves the
+  selection to one ready current binding and then uses a fresh generation-local
+  `resource_reference`, plan, and approval. Direct computer APIs never accept
+  the stable selection id, a stale reference, or a legacy alias, and
+  safe-descriptor or sole-resource similarity never substitutes a provider.
 - In a durable agent conversation, only the current submitted user turn is the
   operative goal. Earlier conversation, Memory, accepted artifacts, workspace
   custody, and tool evidence may provide context but must not independently
@@ -64,8 +73,8 @@ Branespace is currently a local-first, same-user, trusted-host system:
   component/package digests and non-empty unpadded prior-message text. They are
   never widened in place and are historical-only. ADR-123's separate generic
   sequential/contextual v1 packages remain live and byte-exact for their
-  already-admitted CLI/HTTP callers. Managed-standard ordinary conversations use only
-  ADR-148's exact additive
+  already-admitted CLI/HTTP callers. New ordinary conversations selected
+  through current family-v5 Profiles use only ADR-148's exact additive
   `agent.run.sequential.conversation_tools_trusted_host.v4` and
   `agent.run.sequential.conversation_contextual_tools_trusted_host.v5`
   profiles with their corresponding request-schema-v2/v3 identities. The
@@ -78,7 +87,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   immutable historical coordinates outside live registration and new binding. A historical
   validator is exact, read-only, and non-authorizing; it cannot qualify a
   provider, make a preset available, prepare or dispatch a Run, consume a
-  grant, or retry an effect. Metadata, workspace paths, available tools,
+  grant, or retry an effect. Preset family v4 is exact legacy state: it may
+  migrate once only from ADR-163's durable exact lineage while no nonterminal
+  turn retains that revision. An already accepted v4 turn may use the same
+  narrow proof only to finish; v4 cannot be chosen for a new submission.
+  Metadata, workspace paths, available tools,
   accepted artifacts, and search evidence are context and custody facts, not
   effect authority.
 - Provider selection is a data-egress decision. Cloud model providers receive
@@ -183,13 +196,26 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Follow-up failure leaves the credential proven configured, exposes no preset,
   provider, connection, secret, ref, or diagnostic identity, and does not
   authorize an automatic credential retry or caller/plugin profile mutation.
-  The only historical-preset upgrade is the deterministic onboarding-managed
-  default from family v2 or v3 to current family v4. It occurs through canonical
-  compare-and-swap preset/default events only after every exact bound Agent,
-  model, Memory, computer, image, and search provider is current and ready.
-  Missing, stale, incompatible, ambiguous, custom, or partial state receives no
-  mutation, substitution, fallback, or authority.
-- Standard startup reconciliation may rebind an unchanged Memory settings
+  A legacy family-v4 Profile may move once to current family v5 through a
+  canonical compare-and-swap event only when its reference resolves exactly in
+  the current mount, or when canonical ADR-146 managed-reference lineage and
+  fully revalidated canonical `kernel.job.created` binding(s) for that same
+  reference unanimously prove one exact provider/plugin/resource tuple. Neither
+  historical fact alone nor a current singleton suffices, and no nonterminal
+  turn may retain that profile revision. The transition
+  preserves unrelated selections; an exact default pointer refreshes in the
+  same transaction. Missing, stale, incompatible, ambiguous, or partial state
+  receives no mutation, substitution, fallback, or authority and instead
+  requires one explicit computer reselection. Ordinary v5 restart resolution
+  never rewrites the Profile or rotates its revision. A separate one-time event
+  may rename only the exact deterministic managed default's exact legacy
+  `Standard agent — {same model}` name; it never adopts or renames a custom
+  Profile. An exact no-op may return unchanged, but every mutating family-v5
+  replacement, whether managed reconciliation or a trusted user edit, must in
+  its compare-and-swap transaction prove that no nonterminal durable turn
+  retains the exact current revision. This fence applies equally to every
+  Profile; conflict performs no mutation.
+- Managed startup reconciliation may rebind an unchanged Memory settings
   document from an older immutable plugin release only after proving the exact
   deterministic managed default, current inference and embedding default
   revisions, identical complete selector values, and the exact activated

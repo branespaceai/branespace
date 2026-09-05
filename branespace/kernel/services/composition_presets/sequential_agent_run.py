@@ -18,9 +18,8 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetRecord,
@@ -32,6 +31,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
 )
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetRevisionUse,
     SequentialAgentRunCompositionPresetStore,
 )
 from branespace.kernel.ports.transactions import TransactionManager
@@ -70,11 +70,13 @@ class SequentialAgentRunCompositionPresetService:
         self,
         *,
         presets: SequentialAgentRunCompositionPresetStore,
+        revision_use: SequentialAgentRunCompositionPresetRevisionUse | None = None,
         events: EventAppender,
         transactions: TransactionManager,
         revision_factory: Callable[[], str] = new_preset_revision,
     ) -> None:
         self._presets = presets
+        self._revision_use = revision_use
         self._events = events
         self._transactions = transactions
         self._revision_factory = revision_factory
@@ -91,12 +93,9 @@ class SequentialAgentRunCompositionPresetService:
         preset_id = validate_preset_id(preset_id)
         timestamp = validate_timestamp(timestamp)
         command_origin = validate_command_origin(command_origin)
-        if sequential_preset_family(document) in {
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
-        }:
+        if sequential_preset_family(document) != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
             raise SequentialAgentRunCompositionPresetRevisionConflict(
-                "retained v2 composition presets cannot be created."
+                "historical sequential composition presets cannot be created."
             )
         with self._transactions.transaction():
             existing = self._presets.get(preset_id)
@@ -160,24 +159,50 @@ class SequentialAgentRunCompositionPresetService:
         expected_revision = validate_preset_revision(expected_revision)
         timestamp = validate_timestamp(timestamp)
         command_origin = validate_command_origin(command_origin)
-        if sequential_preset_family(document) in {
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
-        }:
+        if sequential_preset_family(document) != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
             raise SequentialAgentRunCompositionPresetRevisionConflict(
-                "retained v2 composition presets cannot be replaced."
+                "historical sequential composition presets cannot be replaced."
             )
         with self._transactions.transaction():
             existing = self._required_active(preset_id)
             self._require_revision(existing, expected_revision)
-            if sequential_preset_family(existing.document) != sequential_preset_family(document):
+            family = sequential_preset_family(existing.document)
+            if family != sequential_preset_family(document):
                 raise SequentialAgentRunCompositionPresetRevisionConflict(
                     "composition preset family cannot be replaced in place."
+                )
+            current_default = (
+                self._presets.get_default()
+                if family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
+                else None
+            )
+            exact_current_default = (
+                current_default is not None
+                and current_default.preset_id == preset_id
+                and current_default.preset_revision == existing.revision
+            )
+            if (
+                current_default is not None
+                and current_default.preset_id == preset_id
+                and not exact_current_default
+            ):
+                raise SequentialAgentRunCompositionPresetRevisionConflict(
+                    "composition preset default revision changed."
                 )
             if existing.document == document:
                 return SequentialAgentRunCompositionPresetMutationResult(
                     record=existing,
                     changed=False,
+                )
+            if family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5 and (
+                self._revision_use is None
+                or self._revision_use.has_nonterminal_for_preset_revision(
+                    preset_id=preset_id,
+                    preset_revision=existing.revision,
+                )
+            ):
+                raise SequentialAgentRunCompositionPresetRevisionConflict(
+                    "composition preset revision is in use by a nonterminal turn."
                 )
             revision = validate_preset_revision(self._revision_factory())
             prospective = SequentialAgentRunCompositionPresetRecord(
@@ -204,6 +229,31 @@ class SequentialAgentRunCompositionPresetService:
                 timestamp=timestamp,
             )
             self._require_projection(record, prospective)
+            if exact_current_default:
+                prospective_default = AgentRunCompositionPresetDefault(
+                    preset_id=preset_id,
+                    preset_revision=record.revision,
+                    set_at=timestamp,
+                )
+                self._events.append(
+                    event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
+                    actor_id=actor_id,
+                    source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                    payload=sequential_preset_default_set_payload(
+                        prospective_default,
+                        command_origin=command_origin,
+                        family=family,
+                    ),
+                )
+                default = self._presets.set_default(
+                    preset_id=preset_id,
+                    preset_revision=record.revision,
+                    timestamp=timestamp,
+                )
+                if default != prospective_default:
+                    raise SequentialAgentRunCompositionPresetError(
+                        "default projection diverged from its event."
+                    )
             return SequentialAgentRunCompositionPresetMutationResult(
                 record=record,
                 changed=True,
@@ -219,7 +269,7 @@ class SequentialAgentRunCompositionPresetService:
         command_origin: str,
         actor_id: str | None,
     ) -> SequentialAgentRunCompositionPresetMutationResult:
-        """CAS-transition one exact managed identity to a new durable family."""
+        """CAS-transition an eligible exact identity to one successor family."""
 
         preset_id = validate_preset_id(preset_id)
         expected_revision = validate_preset_revision(expected_revision)
@@ -232,27 +282,36 @@ class SequentialAgentRunCompositionPresetService:
                 sequential_preset_family(existing.document),
                 sequential_preset_family(document),
             )
-            if family_transition not in {
-                (
-                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
-                ),
-                (
-                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
-                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
-                ),
-            }:
+            is_restart_stable_selection_upgrade = family_transition == (
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+            )
+            if not is_restart_stable_selection_upgrade:
                 raise SequentialAgentRunCompositionPresetRevisionConflict(
                     "composition preset family replacement requires an exact successor."
                 )
-            current_default = self._presets.get_default()
-            if (
-                current_default is None
-                or current_default.preset_id != preset_id
-                or current_default.preset_revision != existing.revision
+            if self._revision_use is None or (
+                self._revision_use.has_nonterminal_for_preset_revision(
+                    preset_id=preset_id,
+                    preset_revision=existing.revision,
+                )
             ):
                 raise SequentialAgentRunCompositionPresetRevisionConflict(
-                    "only the exact current default preset may change family."
+                    "composition preset revision is in use by a nonterminal turn."
+                )
+            current_default = self._presets.get_default()
+            exact_current_default = (
+                current_default is not None
+                and current_default.preset_id == preset_id
+                and current_default.preset_revision == existing.revision
+            )
+            if (
+                current_default is not None
+                and current_default.preset_id == preset_id
+                and not exact_current_default
+            ):
+                raise SequentialAgentRunCompositionPresetRevisionConflict(
+                    "composition preset default revision changed."
                 )
             revision = validate_preset_revision(self._revision_factory())
             prospective = SequentialAgentRunCompositionPresetRecord(
@@ -280,30 +339,31 @@ class SequentialAgentRunCompositionPresetService:
                 timestamp=timestamp,
             )
             self._require_projection(record, prospective)
-            prospective_default = AgentRunCompositionPresetDefault(
-                preset_id=preset_id,
-                preset_revision=record.revision,
-                set_at=timestamp,
-            )
-            self._events.append(
-                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
-                actor_id=actor_id,
-                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-                payload=sequential_preset_default_set_payload(
-                    prospective_default,
-                    command_origin=command_origin,
-                    family=sequential_preset_family(record.document),
-                ),
-            )
-            default = self._presets.set_default(
-                preset_id=preset_id,
-                preset_revision=record.revision,
-                timestamp=timestamp,
-            )
-            if default != prospective_default:
-                raise SequentialAgentRunCompositionPresetError(
-                    "default projection diverged from its event."
+            if exact_current_default:
+                prospective_default = AgentRunCompositionPresetDefault(
+                    preset_id=preset_id,
+                    preset_revision=record.revision,
+                    set_at=timestamp,
                 )
+                self._events.append(
+                    event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
+                    actor_id=actor_id,
+                    source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                    payload=sequential_preset_default_set_payload(
+                        prospective_default,
+                        command_origin=command_origin,
+                        family=sequential_preset_family(record.document),
+                    ),
+                )
+                default = self._presets.set_default(
+                    preset_id=preset_id,
+                    preset_revision=record.revision,
+                    timestamp=timestamp,
+                )
+                if default != prospective_default:
+                    raise SequentialAgentRunCompositionPresetError(
+                        "default projection diverged from its event."
+                    )
             return SequentialAgentRunCompositionPresetMutationResult(
                 record=record,
                 changed=True,
@@ -333,6 +393,13 @@ class SequentialAgentRunCompositionPresetService:
                 return SequentialAgentRunCompositionPresetMutationResult(
                     record=existing,
                     changed=False,
+                )
+            if self._revision_use is None or self._revision_use.has_nonterminal_for_preset_revision(
+                preset_id=preset_id,
+                preset_revision=existing.revision,
+            ):
+                raise SequentialAgentRunCompositionPresetRevisionConflict(
+                    "composition preset revision is in use by a nonterminal turn."
                 )
             current_default = self._presets.get_default()
             if current_default is not None and current_default.preset_id == preset_id:
@@ -397,10 +464,10 @@ class SequentialAgentRunCompositionPresetService:
             self._require_revision(preset, expected_revision)
             if (
                 sequential_preset_family(preset.document)
-                == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2
+                != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
             ):
                 raise SequentialAgentRunCompositionPresetRevisionConflict(
-                    "retained v2 composition presets cannot become the default."
+                    "historical sequential composition presets cannot become the default."
                 )
             existing = self._presets.get_default()
             if (

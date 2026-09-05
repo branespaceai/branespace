@@ -58,7 +58,10 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_CONTRACT_DIGEST,
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
@@ -79,6 +82,10 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.support.agents.sequential_execution_preparation import (
@@ -127,10 +134,20 @@ _AGENT_CONTRACT_REFERENCE = {
     "contract_id": "agent.run.sequential.trusted_host.v1",
     "contract_digest": AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
 }
+_CONTEXTUAL_AGENT_CONTRACT_REFERENCE = {
+    "steward_plugin_id": "ai.branespace.core.agent_runtime",
+    "contract_id": AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    "contract_digest": AGENT_RUN_SEQUENTIAL_CONTEXTUAL_CONTRACT_DIGEST,
+}
 _MODEL_CONTRACT_REFERENCE = {
     "steward_plugin_id": "ai.branespace.core.models",
     "contract_id": MODEL_INFER_CONTRACT_ID,
     "contract_digest": MODEL_INFER_CONTRACT_DIGEST,
+}
+_CONTEXTUAL_MODEL_CONTRACT_REFERENCE = {
+    "steward_plugin_id": "ai.branespace.core.models",
+    "contract_id": MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+    "contract_digest": MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
 }
 _COMPUTER_CONTRACT_REFERENCE = {
     "steward_plugin_id": COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
@@ -168,6 +185,8 @@ def sequential_runtime_fixture(
     handler_source: str,
     command_origin: str = "local.cli",
     goal_text: str = "goal",
+    artifact_inputs: tuple[Mapping[str, object], ...] = (),
+    model_request_rejected: bool = False,
     memory_mode: str = "disabled",
     memory_recall_items: tuple[str, ...] = (),
     memory_observe_calls_retention: bool = False,
@@ -187,6 +206,19 @@ def sequential_runtime_fixture(
         raise ValueError("sequential runtime fixture command origin is invalid")
     if type(goal_text) is not str or not goal_text:
         raise ValueError("sequential runtime fixture goal must be non-empty text")
+    if type(artifact_inputs) is not tuple:
+        raise TypeError("sequential runtime fixture artifact inputs must be a tuple")
+    if type(model_request_rejected) is not bool:
+        raise TypeError("sequential runtime fixture model-rejection flag is invalid")
+    request_payload: dict[str, object] = {
+        "schema_version": 1,
+        "goal": [{"type": "text", "text": goal_text}],
+        "metadata": {},
+    }
+    if artifact_inputs:
+        request_payload["attachments"] = list(artifact_inputs)
+    request = AgentRunRequest.from_sequential_payload(request_payload)
+    exact_artifact_inputs = tuple(request.payload.get("attachments", ()))
     if memory_mode not in ("disabled", "bound"):
         raise ValueError("sequential runtime fixture Memory mode is invalid")
     if type(memory_recall_items) is not tuple or any(
@@ -251,6 +283,8 @@ def sequential_runtime_fixture(
         model_behavior="echo_last_input" if model_echo_last_input else "fixed",
         model_output_text=model_output_text,
         model_output_texts=model_output_texts,
+        model_contextual=bool(exact_artifact_inputs),
+        model_request_rejected=model_request_rejected,
         with_memory_provider_database=memory_mode == "bound",
         synchronous_memory_handlers=memory_mode == "bound",
         with_retention_settings=memory_mode == "bound",
@@ -263,6 +297,16 @@ def sequential_runtime_fixture(
         base.source_root,
         handler_source=handler_source,
         handler_name=handler_name,
+        agent_contract_reference=(
+            _CONTEXTUAL_AGENT_CONTRACT_REFERENCE
+            if exact_artifact_inputs
+            else _AGENT_CONTRACT_REFERENCE
+        ),
+        model_contract_reference=(
+            _CONTEXTUAL_MODEL_CONTRACT_REFERENCE
+            if exact_artifact_inputs
+            else _MODEL_CONTRACT_REFERENCE
+        ),
     )
     if computer_cancel_response_on_signal:
         _write_computer_plugin(
@@ -292,7 +336,7 @@ def sequential_runtime_fixture(
     )
     _require_runtime_ready(runtime)
     fixture = replace(base, runtime=runtime)
-    child = _model_child(fixture)
+    child = _model_child(fixture, contextual=bool(exact_artifact_inputs))
     grant_scoped_model_infer(
         fixture.app_home,
         caller_plugin_id=AGENT_PLUGIN_ID,
@@ -320,10 +364,7 @@ def sequential_runtime_fixture(
         loading_result=runtime,
         source_roots=(fixture.source_root,),
     )
-    _seed_memory_recall_items(
-        fixture.app_home,
-        memory_recall_items,
-    )
+    _seed_memory_recall_items(fixture.app_home, memory_recall_items)
     runtime_scope = mounted.open_operation_scope()
     worker: AgentRunSequentialWorkerBootstrapSession | None = None
     memory_admission: SequentialBoundMemoryAdmission | None = None
@@ -416,6 +457,7 @@ def sequential_runtime_fixture(
                 approved_at=times[1],
                 consumed_at=times[2],
                 expires_at=times[3],
+                execution_profile=binding.payload["execution_profile"],
             ),
             computer_policy=computer_resource.policy,
             computer_limits=computer_resource.limits,
@@ -433,9 +475,6 @@ def sequential_runtime_fixture(
                 admission=memory_admission,
                 coordination=memory_coordination,
             )
-        request = AgentRunRequest(
-            {"schema_version": 1, "goal": [{"type": "text", "text": goal_text}]}
-        )
         settings = AgentRunSequentialWorkerSettings(
             {
                 "schema_id": "agent.run.sequential.worker_settings.v1",
@@ -502,7 +541,11 @@ def sequential_runtime_fixture(
             worker_recipe=recipe,
             computer=computer_resource,
             computer_process_gates=computer_process_gates,
-            model=_bound_model(fixture, child),
+            model=_bound_model(
+                fixture,
+                child,
+                artifact_inputs=exact_artifact_inputs,
+            ),
             memory_currentness=None if memory_owners is None else memory_owners.currentness,
             memory_recall_owner=None if memory_owners is None else memory_owners.recall_owner,
             memory_recall_revalidate=(
@@ -558,7 +601,12 @@ def _seed_memory_recall_items(app_home: Path, items: tuple[str, ...]) -> None:
         connection.commit()
 
 
-def _bound_model(fixture, child: _PresealedModelInferenceChild):
+def _bound_model(
+    fixture,
+    child: _PresealedModelInferenceChild,
+    *,
+    artifact_inputs: tuple[Mapping[str, object], ...] = (),
+):
     from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
         SequentialBoundModelEffectCustody,
     )
@@ -567,11 +615,12 @@ def _bound_model(fixture, child: _PresealedModelInferenceChild):
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         child=child,
+        artifact_inputs=artifact_inputs,
         vault=RecordingReadWriteVault(),
     )
 
 
-def _model_child(fixture) -> _PresealedModelInferenceChild:
+def _model_child(fixture, *, contextual: bool = False) -> _PresealedModelInferenceChild:
     owner = _activation(fixture, AGENT_PLUGIN_ID)
     provider = next(
         item
@@ -583,6 +632,8 @@ def _model_child(fixture) -> _PresealedModelInferenceChild:
         item
         for item in fixture.runtime.provider_contract_sidecars
         if item.provider_id == MODEL_INFER_PROVIDER_ID
+        and item.contract_id
+        == (MODEL_INFER_CONTEXTUAL_CONTRACT_ID if contextual else MODEL_INFER_CONTRACT_ID)
     )
     authority = next(
         item
@@ -628,8 +679,16 @@ def _binding(
     recipe,
     memory_admission=None,
 ):
+    contextual = child.provider_contract.contract_id == MODEL_INFER_CONTEXTUAL_CONTRACT_ID
+    execution_profile = (
+        AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE
+        if contextual
+        else AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+    )
     agent_sidecar = next(
-        item for item in runtime.provider_contract_sidecars if item.provider_id == AGENT_PROVIDER_ID
+        item
+        for item in runtime.provider_contract_sidecars
+        if item.provider_id == AGENT_PROVIDER_ID and item.contract_id == execution_profile
     )
     computer = dict(computer_binding)
     model = child.provider_activation
@@ -637,7 +696,7 @@ def _binding(
         {
             "schema_id": "agent.run.sequential.binding.v1",
             "schema_version": 1,
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
+            "execution_profile": execution_profile,
             "capability_name": "agent.run",
             "host_generation_id": computer["host_generation_id"],
             "agent_provider_id": AGENT_PROVIDER_ID,
@@ -712,7 +771,10 @@ def _write_agent_plugin(
     *,
     handler_source: str,
     handler_name: str,
+    agent_contract_reference: Mapping[str, str] = _AGENT_CONTRACT_REFERENCE,
+    model_contract_reference: Mapping[str, str] = _MODEL_CONTRACT_REFERENCE,
 ) -> None:
+    execution_profile = agent_contract_reference["contract_id"]
     plugin = source_root / "sequential_agent"
     plugin.mkdir()
     manifest = {
@@ -727,12 +789,12 @@ def _write_agent_plugin(
                 {
                     "name": "agent.run",
                     "risk_class": "high",
-                    "contract_references": [_AGENT_CONTRACT_REFERENCE],
+                    "contract_references": [dict(agent_contract_reference)],
                 }
             ],
             "requires": ["model.infer"],
             "contract_requirements": [
-                {"name": "model.infer", "accepts": [_MODEL_CONTRACT_REFERENCE]}
+                {"name": "model.infer", "accepts": [dict(model_contract_reference)]}
             ],
         },
         "brane_types": [],
@@ -756,15 +818,15 @@ def _write_agent_plugin(
     )
     context.declare_agent_run_worker_handler(
         provider_id={AGENT_PROVIDER_ID!r},
-        execution_profile="agent.run.sequential.trusted_host.v1",
+        execution_profile={execution_profile!r},
         staged_module_name="sequential",
         handler_name={handler_name!r},
     )
     context.declare_provider_contract(
         provider_id={AGENT_PROVIDER_ID!r},
         steward_plugin_id="ai.branespace.core.agent_runtime",
-        contract_id="agent.run.sequential.trusted_host.v1",
-        contract_digest={AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST!r},
+        contract_id={execution_profile!r},
+        contract_digest={agent_contract_reference["contract_digest"]!r},
     )
 """,
         encoding="utf-8",

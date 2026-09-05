@@ -91,14 +91,18 @@ interface SequentialCompositionPresetBase {
   readonly memoryRecallProviderId: string | null;
   readonly memoryObserveProviderId: string | null;
   readonly memoryScopeId: string | null;
-  readonly computerResourceReference: string;
   readonly revision: string;
   readonly availability: "available" | "unavailable" | "indeterminate";
   readonly availabilityReason: string | null;
 }
 
-export interface SequentialCompositionPresetV1
+interface SequentialCompositionPresetLegacyBase
   extends SequentialCompositionPresetBase {
+  readonly computerResourceReference: string;
+}
+
+export interface SequentialCompositionPresetV1
+  extends SequentialCompositionPresetLegacyBase {
   readonly family: "agent.run.composition_preset.sequential_trusted_host.v1";
   readonly executionProfile: "agent.run.sequential.trusted_host.v1";
   readonly imageGenerationProviderId: null;
@@ -110,7 +114,7 @@ export interface SequentialCompositionPresetV1
 }
 
 export interface SequentialCompositionPresetV2
-  extends SequentialCompositionPresetBase {
+  extends SequentialCompositionPresetLegacyBase {
   readonly family: "agent.run.composition_preset.sequential_trusted_host.v2";
   readonly executionProfile:
     | "agent.run.sequential.conversation_tools_trusted_host.v2"
@@ -124,7 +128,7 @@ export interface SequentialCompositionPresetV2
 }
 
 export interface SequentialCompositionPresetV3
-  extends SequentialCompositionPresetBase {
+  extends SequentialCompositionPresetLegacyBase {
   readonly family: "agent.run.composition_preset.sequential_trusted_host.v3";
   readonly executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4";
   readonly imageGenerationProviderId: string | null;
@@ -136,9 +140,22 @@ export interface SequentialCompositionPresetV3
 }
 
 export interface SequentialCompositionPresetV4
-  extends SequentialCompositionPresetBase {
+  extends SequentialCompositionPresetLegacyBase {
   readonly family: "agent.run.composition_preset.sequential_trusted_host.v4";
   readonly executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4";
+  readonly imageGenerationProviderId: string | null;
+  readonly imageGenerationProviderPluginId: string | null;
+  readonly imageGenerationModelId: string | null;
+  readonly webSearchProviderId: string | null;
+  readonly webSearchProviderPluginId: string | null;
+  readonly webSearchModelId: string | null;
+}
+
+export interface SequentialCompositionPresetV5
+  extends SequentialCompositionPresetBase {
+  readonly family: "agent.run.composition_preset.sequential_trusted_host.v5";
+  readonly executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4";
+  readonly computerSelectionId: string;
   readonly imageGenerationProviderId: string | null;
   readonly imageGenerationProviderPluginId: string | null;
   readonly imageGenerationModelId: string | null;
@@ -151,7 +168,8 @@ export type SequentialCompositionPreset =
   | SequentialCompositionPresetV1
   | SequentialCompositionPresetV2
   | SequentialCompositionPresetV3
-  | SequentialCompositionPresetV4;
+  | SequentialCompositionPresetV4
+  | SequentialCompositionPresetV5;
 
 export interface SequentialCompositionPresetList {
   readonly defaultPresetId: string | null;
@@ -174,6 +192,7 @@ export interface SequentialCompositionMemoryOption {
 
 export interface SequentialCompositionComputerOption {
   readonly resourceReference: string;
+  readonly computerSelectionId: string;
   readonly descriptor: Readonly<Record<string, JsonValue>>;
 }
 
@@ -242,6 +261,12 @@ export interface SequentialCompositionPresetCreateInput {
   readonly memoryObserveProviderId: string | null;
   readonly memoryScopeId: string | null;
   readonly computerResourceReference: string;
+  readonly imageGenerationProviderId: string | null;
+  readonly imageGenerationProviderPluginId: string | null;
+  readonly imageGenerationModelId: string | null;
+  readonly webSearchProviderId: string | null;
+  readonly webSearchProviderPluginId: string | null;
+  readonly webSearchModelId: string | null;
   readonly signal?: AbortSignal;
 }
 

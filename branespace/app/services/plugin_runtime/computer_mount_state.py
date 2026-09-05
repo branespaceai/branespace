@@ -51,6 +51,11 @@ from branespace.kernel.domain.computer.resources.resource_sealing import (
     revalidate_mounted_computer_resource,
     seal_mounted_computer_resource,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+    derive_computer_selection_id,
+    revalidate_computer_selection_id,
+)
 
 from .computer_facets import ComputerProviderRuntimeFacet
 from .scopes import PluginRuntimeOperationScopeRegistry
@@ -129,6 +134,7 @@ class _MountedComputerResource:
     mounted_resource: ComputerResourceMountedSeal
     policy: ComputerExecutionDirectPolicy
     binding: ComputerExecutionBinding
+    selection_id: ComputerSelectionId
     ready_proxy: ComputerProviderSupervisorProxy | None
     contribution_invalidated: bool
     identity_invalidated: bool
@@ -377,6 +383,97 @@ class _ComputerMountCatalogState:
                 for resource in self._resources_by_reference.values()
             )
             return tuple(sorted(records, key=lambda record: record.descriptor.resource_reference))
+
+    def _resolve_current_selection_id_for_resource_reference(
+        self,
+        *,
+        resource_reference: str,
+        durable_quarantine_ids: frozenset[str],
+    ) -> ComputerSelectionId:
+        with self._lock:
+            self._ensure_running_locked()
+            self._ensure_initialized_locked()
+            quarantine_ids = self._effective_quarantine_locked(durable_quarantine_ids)
+            self._raise_if_local_host_quarantined_locked(quarantine_ids)
+            resource = self._resources_by_reference.get(resource_reference)
+            if resource is None:
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            self._require_current_ready_resource_locked(
+                resource,
+                quarantine_ids=quarantine_ids,
+            )
+            selection_id = revalidate_computer_selection_id(resource.selection_id)
+            matches = tuple(
+                candidate
+                for candidate in self._resources_by_reference.values()
+                if candidate.selection_id == selection_id
+            )
+            if len(matches) != 1:
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            return selection_id
+
+    def _resolve_current_resource_reference_for_selection(
+        self,
+        *,
+        selection_id: ComputerSelectionId,
+        durable_quarantine_ids: frozenset[str],
+    ) -> str:
+        with self._lock:
+            self._ensure_running_locked()
+            self._ensure_initialized_locked()
+            quarantine_ids = self._effective_quarantine_locked(durable_quarantine_ids)
+            self._raise_if_local_host_quarantined_locked(quarantine_ids)
+            matches = tuple(
+                resource
+                for resource in self._resources_by_reference.values()
+                if resource.selection_id == selection_id
+            )
+            if len(matches) != 1:
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            resource = matches[0]
+            self._require_current_ready_resource_locked(
+                resource,
+                quarantine_ids=quarantine_ids,
+            )
+            return resource.binding.resource_reference
+
+    def _require_current_ready_resource_locked(
+        self,
+        resource: _MountedComputerResource,
+        *,
+        quarantine_ids: frozenset[str],
+    ) -> None:
+        if (
+            self._host_identity_invalidated
+            or self._supervisor_tainted
+            or resource.contribution_invalidated
+            or resource.identity_invalidated
+            or resource.binding.physical_resource_lock_id in quarantine_ids
+        ):
+            raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
+        self._require_current_challenge_runtime_identity_locked(resource)
+        try:
+            mounted_selection_id = revalidate_computer_selection_id(resource.selection_id)
+            current_selection_id = derive_computer_selection_id(
+                provider_plugin_id=resource.binding.provider_plugin_id,
+                provider_id=resource.binding.provider_id,
+                provider_resource_id=resource.binding.provider_resource_id,
+            )
+        except Exception:
+            mounted_selection_id = None
+            current_selection_id = None
+        if current_selection_id is None or current_selection_id != mounted_selection_id:
+            resource.identity_invalidated = True
+            self._invalidate_preparations_for_resource_locked(resource)
+            raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
+        if not self._observe_ready_proxy_for_inspection_locked(resource):
+            raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
 
     def _require_current_challenge_runtime_identity_locked(
         self, resource: _MountedComputerResource
@@ -839,12 +936,18 @@ def _materialize_initial_resources(
                 policy=policy,
                 host_principal_revision=initial_host_facts.host_principal_revision,
             )
+            selection_id = derive_computer_selection_id(
+                provider_plugin_id=binding.provider_plugin_id,
+                provider_id=binding.provider_id,
+                provider_resource_id=binding.provider_resource_id,
+            )
             resources[resource_reference] = _MountedComputerResource(
                 facet=facet,
                 initial_declaration=declaration,
                 mounted_resource=mounted_resource,
                 policy=policy,
                 binding=binding,
+                selection_id=selection_id,
                 ready_proxy=None,
                 contribution_invalidated=False,
                 identity_invalidated=False,

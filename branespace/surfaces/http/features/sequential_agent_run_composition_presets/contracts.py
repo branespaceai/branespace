@@ -54,7 +54,8 @@ class SequentialAgentRunCompositionPresetProjection:
     memory_recall_provider_id: str | None
     memory_observe_provider_id: str | None
     memory_scope_id: str | None
-    computer_resource_reference: str
+    computer_resource_reference: str | None
+    computer_selection_id: str | None
     revision: str
     status: str
     created_at: str

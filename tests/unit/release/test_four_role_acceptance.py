@@ -484,6 +484,18 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 expected_memory_scope_id=scope,
             )
 
+        malformed_selection = _composition_options(scope=scope)
+        malformed_selection["computer_options"][0]["computer_selection_id"] = "sha256:" + ("A" * 64)
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "computer selection"):
+            assert_http_composition_options(
+                malformed_selection,
+                status=200,
+                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
+                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
+                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
+                expected_memory_scope_id=scope,
+            )
+
         with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
             safe_resource_reference_from_cli_transcript(
                 _cli_resource_transcript(
@@ -991,7 +1003,8 @@ def _composition_options(*, scope: str) -> dict[str, object]:
         ).hexdigest()
     )
     return {
-        "schema_id": "agent.run.sequential.composition_options.v1",
+        "schema_id": "agent.run.sequential.composition_options.v2",
+        "schema_version": 2,
         "agent_provider_id": AGENT_PROVIDER_ID,
         "model_options": [
             {
@@ -1009,6 +1022,7 @@ def _composition_options(*, scope: str) -> dict[str, object]:
         ],
         "computer_options": [
             {
+                "computer_selection_id": "sha256:" + ("a" * 64),
                 "resource_reference": resource,
                 "descriptor": {
                     **descriptor_semantic,

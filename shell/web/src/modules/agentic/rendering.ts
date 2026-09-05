@@ -21,6 +21,7 @@ import type {
   SequentialCompositionPresetV2,
   SequentialCompositionPresetV3,
   SequentialCompositionPresetV4,
+  SequentialCompositionPresetV5,
 } from "../../contracts/onboarding";
 import type {
   SpatialSemanticItem,
@@ -201,9 +202,9 @@ export function renderAuthority(
   if (authorityIsActiveForExecutionProfile(authority, authority.executionProfile)) {
     if (toolAware) {
       elements.authorityStatus.textContent =
-        "Every grant required by this exact sequential profile is active. Each non-leaf grant remains independently revocable.";
+        "Every grant required by this exact autonomous profile is active. Each non-leaf grant remains independently revocable.";
       elements.authorityGuidance.textContent =
-        "These grants apply only to the exact providers and models bound by the selected sequential profile.";
+        "These grants apply only to the exact providers and models bound by the selected autonomous profile.";
       elements.runDetailsSummary.textContent = "Profile authorization active";
       renderToolGrantManagement(elements, authority);
       placeToolAuthorityInManagement(elements);
@@ -229,7 +230,7 @@ export function renderAuthority(
   elements.runDetails.hidden = false;
   elements.runDetails.open = true;
   elements.authorityStatus.textContent = toolAware
-    ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected sequential profile: ${grantSeparation(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
+    ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected autonomous profile: ${grantSeparation(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
     : `Authorization required for ${preset.displayName}. ${historyDisclosure(authority)} ` +
       "Eligible completed conversation files are included by default. The conversation-context grant " +
       `persists until revoked. ${grantSeparation(authority)} ` +
@@ -296,7 +297,7 @@ export function renderAuthorityProfileRepairRequired(
   elements.authorityStatus.textContent =
     "This exact run profile could not be prepared from its current plugin and runtime bindings.";
   elements.authorityGuidance.textContent =
-    "Open System → Onboarding Wizard and apply the current setup to repair this run profile. Applying setup does not grant authorization or start a run.";
+    "Open System → Profiles, edit this profile, choose the intended current bindings, then save it. Saving does not grant authorization or start a run.";
   elements.runDetailsSummary.textContent = "Run profile repair required";
   elements.runDetails.hidden = false;
   elements.runDetails.open = true;
@@ -315,7 +316,7 @@ export function renderProfileUnavailable(
   elements.authorityHeading.textContent = "Run profile unavailable";
   elements.authorityStatus.textContent = message;
   elements.authorityGuidance.textContent =
-    "This is a runtime-binding problem, not an authorization decision. Refresh Core state after setup or choose another available profile.";
+    "This is a profile-binding problem, not an authorization decision. Review this profile in System → Profiles or choose another available profile.";
   elements.authorize.hidden = true;
   elements.revoke.hidden = true;
 }
@@ -325,7 +326,7 @@ function renderAuthorizationCopy(
   toolAware = false,
 ): void {
   elements.authorityHeading.textContent = toolAware
-    ? "Sequential profile authorization"
+    ? "Autonomous profile authorization"
     : "Model authorization";
   elements.authorityGuidance.textContent =
     "Core requires an explicit decision for this exact profile before the run can start.";
@@ -458,7 +459,8 @@ export function authoritySelection(
   }
   if (
     preset.family === "agent.run.composition_preset.sequential_trusted_host.v2" ||
-    preset.family === "agent.run.composition_preset.sequential_trusted_host.v3"
+    preset.family === "agent.run.composition_preset.sequential_trusted_host.v3" ||
+    preset.family === "agent.run.composition_preset.sequential_trusted_host.v4"
   ) {
     throw new TypeError(
       "Retained sequential composition presets cannot authorize a new run.",
@@ -502,6 +504,9 @@ export function agentSessionExecutionProfile(
     return toolExecutionProfile(preset, attachmentCount);
   }
   if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v4") {
+    return toolExecutionProfile(preset, attachmentCount);
+  }
+  if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v5") {
     return toolExecutionProfile(preset, attachmentCount);
   }
   return attachmentCount > 0
@@ -553,7 +558,8 @@ function toolExecutionProfile(
   preset:
     | SequentialCompositionPresetV2
     | SequentialCompositionPresetV3
-    | SequentialCompositionPresetV4,
+    | SequentialCompositionPresetV4
+    | SequentialCompositionPresetV5,
   attachmentCount: number,
 ): AgentSessionExecutionProfile {
   if (
@@ -561,7 +567,8 @@ function toolExecutionProfile(
     "agent.run.sequential.conversation_tools_trusted_host.v4"
   ) {
     return attachmentCount > 0
-      ? preset.family === "agent.run.composition_preset.sequential_trusted_host.v4"
+      ? preset.family === "agent.run.composition_preset.sequential_trusted_host.v4" ||
+        preset.family === "agent.run.composition_preset.sequential_trusted_host.v5"
         ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
         : "agent.run.sequential.conversation_contextual_tools_trusted_host.v4"
       : "agent.run.sequential.conversation_tools_trusted_host.v4";
@@ -1487,7 +1494,7 @@ function assistantFallback(turn: AgentSessionTurn): string {
     return COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE;
   }
   if (turn.state === "failed" && turn.providerFailureCode !== null) {
-    return PROVIDER_FAILURE_MESSAGES[turn.providerFailureCode];
+    return providerFailureMessage(turn);
   }
   if (turn.state === "failed" && turn.reasonCode === "bound_model_failed") {
     // A missing code means the linked provider terminal could not be proved or
@@ -1514,6 +1521,24 @@ function assistantFallback(turn: AgentSessionTurn): string {
     return "Completed without a readable response.";
   }
   return turn.reason;
+}
+
+function providerFailureMessage(turn: AgentSessionTurn): string {
+  const code = turn.providerFailureCode;
+  if (code === null) return PROVIDER_FAILURE_MESSAGES.provider_failed;
+  if (code !== "request_rejected" || turn.attachments.length === 0) {
+    return PROVIDER_FAILURE_MESSAGES[code];
+  }
+  const fileTypes = [
+    ...new Set(turn.attachments.map((attachment) => attachmentTypeLabel(attachment))),
+  ];
+  const typeLabel = fileTypes.length === 1 ? "type" : "types";
+  return (
+    `The model provider rejected this request. The selected profile may not support ` +
+    `the attached file types, sizes, or combination. Attached ${typeLabel}: ` +
+    `${fileTypes.join(", ")}. Remove incompatible ` +
+    "attachments or choose another profile."
+  );
 }
 
 function sessionRunFacts(

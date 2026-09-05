@@ -16,14 +16,19 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetDocument,
     SequentialAgentRunCompositionPresetDocumentV2,
     SequentialAgentRunCompositionPresetDocumentV3,
     SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
     sequential_preset_family,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 
 
@@ -67,6 +72,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 memory_observe_provider_id,
                 memory_scope_id,
                 computer_resource_reference,
+                computer_selection_id,
                 image_generation_provider_id,
                 image_generation_provider_plugin_id,
                 image_generation_model_id,
@@ -80,7 +86,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 deleted_at
             )
             VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'active', ?, ?, NULL
             )
             """,
@@ -125,6 +131,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 memory_observe_provider_id = ?,
                 memory_scope_id = ?,
                 computer_resource_reference = ?,
+                computer_selection_id = ?,
                 image_generation_provider_id = ?,
                 image_generation_provider_plugin_id = ?,
                 image_generation_model_id = ?,
@@ -149,7 +156,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 document.memory_recall_provider_id,
                 document.memory_observe_provider_id,
                 document.memory_scope_id,
-                document.computer_resource_reference,
+                *_computer_selection_write_values(document),
                 *_tool_selection_write_values(document),
                 record.revision,
                 record.updated_at,
@@ -206,6 +213,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 memory_observe_provider_id = ?,
                 memory_scope_id = ?,
                 computer_resource_reference = ?,
+                computer_selection_id = ?,
                 image_generation_provider_id = ?,
                 image_generation_provider_plugin_id = ?,
                 image_generation_model_id = ?,
@@ -219,7 +227,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             WHERE preset_id = ? AND revision = ? AND status = 'active'
             """,
             (
-                *values[1:20],
+                *values[1:21],
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -439,6 +447,7 @@ SELECT
     memory_observe_provider_id,
     memory_scope_id,
     computer_resource_reference,
+    computer_selection_id,
     image_generation_provider_id,
     image_generation_provider_plugin_id,
     image_generation_model_id,
@@ -488,7 +497,7 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
         document.memory_recall_provider_id,
         document.memory_observe_provider_id,
         document.memory_scope_id,
-        document.computer_resource_reference,
+        *_computer_selection_write_values(document),
         *_tool_selection_write_values(document),
         record.revision,
         record.created_at,
@@ -509,13 +518,16 @@ def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRec
         "memory_recall_provider_id": row["memory_recall_provider_id"],
         "memory_observe_provider_id": row["memory_observe_provider_id"],
         "memory_scope_id": row["memory_scope_id"],
-        "computer_resource_reference": row["computer_resource_reference"],
     }
     if row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY:
-        document = SequentialAgentRunCompositionPresetDocument(**common)
+        document = SequentialAgentRunCompositionPresetDocument(
+            **common,
+            computer_resource_reference=row["computer_resource_reference"],
+        )
     elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2:
         document = SequentialAgentRunCompositionPresetDocumentV2(
             **common,
+            computer_resource_reference=row["computer_resource_reference"],
             image_generation_provider_id=row["image_generation_provider_id"],
             image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
             image_generation_model_id=row["image_generation_model_id"],
@@ -526,6 +538,7 @@ def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRec
     elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3:
         document = SequentialAgentRunCompositionPresetDocumentV3(
             **common,
+            computer_resource_reference=row["computer_resource_reference"],
             image_generation_provider_id=row["image_generation_provider_id"],
             image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
             image_generation_model_id=row["image_generation_model_id"],
@@ -536,6 +549,18 @@ def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRec
     elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
         document = SequentialAgentRunCompositionPresetDocumentV4(
             **common,
+            computer_resource_reference=row["computer_resource_reference"],
+            image_generation_provider_id=row["image_generation_provider_id"],
+            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
+            image_generation_model_id=row["image_generation_model_id"],
+            web_search_provider_id=row["web_search_provider_id"],
+            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
+            web_search_model_id=row["web_search_model_id"],
+        )
+    elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
+        document = SequentialAgentRunCompositionPresetDocumentV5(
+            **common,
+            computer_selection_id=ComputerSelectionId(value=row["computer_selection_id"]),
             image_generation_provider_id=row["image_generation_provider_id"],
             image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
             image_generation_model_id=row["image_generation_model_id"],
@@ -567,6 +592,7 @@ def _tool_selection_write_values(
         SequentialAgentRunCompositionPresetDocumentV2,
         SequentialAgentRunCompositionPresetDocumentV3,
         SequentialAgentRunCompositionPresetDocumentV4,
+        SequentialAgentRunCompositionPresetDocumentV5,
     }:
         return (
             document.image_generation_provider_id,
@@ -576,6 +602,23 @@ def _tool_selection_write_values(
             document.web_search_provider_plugin_id,
             document.web_search_model_id,
         )
+    raise SequentialAgentRunCompositionPresetValidationError(
+        "sequential composition preset document family is invalid."
+    )
+
+
+def _computer_selection_write_values(
+    document: SequentialAgentRunCompositionPresetAnyDocument,
+) -> tuple[str | None, str | None]:
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+        return (None, document.computer_selection_id.value)
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocument,
+        SequentialAgentRunCompositionPresetDocumentV2,
+        SequentialAgentRunCompositionPresetDocumentV3,
+        SequentialAgentRunCompositionPresetDocumentV4,
+    }:
+        return (document.computer_resource_reference, None)
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
     )

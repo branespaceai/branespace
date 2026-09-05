@@ -50,6 +50,40 @@ EXTERNAL_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT.parent / "branespace_plugins"
 
 
 class FirstRunRuntimeExpansionTests(unittest.TestCase):
+    def test_general_profile_migration_runs_when_managed_reconciliation_is_disabled(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = ensure_home(Path(directory) / ".branespace")
+            initialize_database(home)
+            with (
+                patch(
+                    "branespace.app.server.application.main."
+                    "generate_local_http_command_authority_token",
+                    return_value="local-secret",
+                ),
+                patch(
+                    "branespace.app.server.application.main."
+                    "reconcile_sequential_preset_computer_selections",
+                ) as migrate_profiles,
+                patch(
+                    "branespace.app.server.application.main."
+                    "reconcile_standard_sequential_preset_resource",
+                ) as reconcile_standard,
+            ):
+                app = create_server_app(
+                    app_home=home,
+                    plugin_source_roots=(),
+                    reconcile_standard_agentic_foundation_on_start=False,
+                )
+                with TestClient(app):
+                    pass
+
+        migrate_profiles.assert_called_once()
+        self.assertEqual(migrate_profiles.call_args.kwargs["home"], home)
+        self.assertIsNotNone(migrate_profiles.call_args.kwargs["mounted_runtime"])
+        reconcile_standard.assert_not_called()
+
     def test_memory_already_mounted_generation_mounts_new_computer_foundation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -159,6 +193,10 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     return_value="local-secret",
                 ),
                 patch(
+                    "branespace.app.server.application.main.default_secret_vault_registry",
+                    return_value=vault,
+                ),
+                patch(
                     "branespace.app.server.features.secrets.composition."
                     "default_secret_vault_registry",
                     return_value=vault,
@@ -265,13 +303,13 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         default_after_restart["preset_id"],
                         default_before_restart["preset_id"],
                     )
-                    self.assertNotEqual(
+                    self.assertEqual(
                         default_after_restart["revision"],
                         default_before_restart["revision"],
                     )
-                    self.assertNotEqual(
-                        default_after_restart["computer_resource_reference"],
-                        default_before_restart["computer_resource_reference"],
+                    self.assertEqual(
+                        default_after_restart["computer_selection_id"],
+                        default_before_restart["computer_selection_id"],
                     )
 
     def test_stopped_cli_apply_completes_standard_configuration_before_restart(
@@ -378,7 +416,13 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 self.assertEqual(models.status_code, 200, models.text)
                 self.assertEqual(
                     [option["model_id"] for option in models.json()["options"]],
-                    ["gpt-5.5", "gpt-5.6"],
+                    [
+                        "gpt-5.5",
+                        "gpt-5.6",
+                        "gpt-5.6-luna",
+                        "gpt-5.6-sol",
+                        "gpt-5.6-terra",
+                    ],
                 )
                 self.assertNotIn("test-only-secret", models.text)
 
@@ -623,11 +667,13 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
     catalogs = bundle_root / "catalogs"
     core = catalogs / "core"
     for directory in (
+        "core.domain_records",
         "core.models",
         "core.agent_runtime",
         "core.memory",
         "core.computer_resources",
         "core.tools",
+        "core.relevance",
         "core.spatial_semantics",
     ):
         stage_manifest_plugin(CORE_PLUGIN_SOURCE_ROOT / directory, core / directory)

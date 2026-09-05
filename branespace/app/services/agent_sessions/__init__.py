@@ -30,6 +30,7 @@ from .dtos import (
     AgentSessionView,
 )
 from .provider_failures import (
+    AgentSessionProviderFailureCodeReader,
     provider_failure_code_from_validated_agent_run_facts,
     read_agent_session_turn_provider_failure_code,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "AgentSessionError",
     "AgentSessionNotFound",
     "AgentSessionOutcomeUnknown",
+    "AgentSessionProviderFailureCodeReader",
     "AgentSessionRecoveryResult",
     "AgentSessionService",
     "AgentSessionSummary",

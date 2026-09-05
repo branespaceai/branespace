@@ -194,7 +194,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   }
 
   function openEdit(profile: RunProfile, event?: MouseEvent) {
-    if (nativeToolBindingsAreManaged(profile)) return;
+    if (!profileCanBeEdited(profile)) return;
     rememberOrigin(event);
     clearErrors();
     controller.setRunFamily(profile.family);
@@ -212,12 +212,16 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
         profile.preset.memoryObserveProviderId ?? "",
       );
       controller.setMemoryScopeId(profile.preset.memoryScopeId ?? "default");
-      controller.setComputerResourceReference(
-        profile.preset.computerResourceReference,
+      controller.setComputerSelectionId(
+        profile.preset.family ===
+          "agent.run.composition_preset.sequential_trusted_host.v5"
+          ? profile.preset.computerSelectionId
+          : "",
       );
       controller.invalidateSequentialOptions();
       void controller.discoverSequentialOptions(
         profile.preset.memoryMode === "bound",
+        false,
       );
     }
     setEditor({ mode: "edit", profile });
@@ -246,7 +250,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   async function submitEditor() {
     const state = editor();
     if (state === undefined) return;
-    if (state.mode === "edit" && nativeToolBindingsAreManaged(state.profile)) {
+    if (state.mode === "edit" && !profileCanBeEdited(state.profile)) {
       return;
     }
     const family = editorFamily(state);
@@ -255,19 +259,17 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
         ? family === "model-only"
           ? await controller.createCompositionPreset(makeDefault())
           : await controller.createSequentialPreset(makeDefault())
-        : family === "model-only"
+        : state.profile.family === "model-only"
           ? await controller.replaceCompositionPreset(
               state.profile.preset.presetId,
               state.profile.preset.revision,
             )
-          : await controller.replaceSequentialPreset(
-              state.profile.preset.presetId,
-              state.profile.preset.revision,
-            );
+          : await controller.replaceSequentialPreset(state.profile.preset);
     if (succeeded) closeEditor();
   }
 
   async function changeDefault(profile: RunProfile) {
+    if (!profileCanChangeDefault(profile)) return;
     if (profile.isDefault) {
       if (profile.family === "model-only") {
         await controller.clearDefaultCompositionPreset();
@@ -548,10 +550,9 @@ function RunProfileRow(props: {
             {" + Memory + computer"}
           </Show>
         </span>
-        <Show when={nativeToolBindingsAreManaged(profile())}>
+        <Show when={profileIsHistoricalReadOnly(profile())}>
           <span class="profile-inventory__secondary">
-            Native-tool bindings are read-only here and are managed by
-            onboarding and runtime compatibility.
+            This historical profile format is read-only.
           </span>
         </Show>
       </td>
@@ -584,7 +585,7 @@ function RunProfileRow(props: {
           >
             Details
           </button>
-          <Show when={!nativeToolBindingsAreManaged(profile())}>
+          <Show when={profileCanBeEdited(profile())}>
             <button
               type="button"
               class="system-action system-action--quiet"
@@ -595,15 +596,17 @@ function RunProfileRow(props: {
               Edit
             </button>
           </Show>
-          <button
-            type="button"
-            class="system-action system-action--quiet"
-            aria-label={`${profile().isDefault ? "Clear default for" : "Make default"} ${profile().preset.displayName}`}
-            disabled={!props.mutable || props.busy}
-            onClick={props.onDefault}
-          >
-            {profile().isDefault ? "Clear default" : "Make default"}
-          </button>
+          <Show when={profileCanChangeDefault(profile())}>
+            <button
+              type="button"
+              class="system-action system-action--quiet"
+              aria-label={`${profile().isDefault ? "Clear default for" : "Make default"} ${profile().preset.displayName}`}
+              disabled={!props.mutable || props.busy}
+              onClick={props.onDefault}
+            >
+              {profile().isDefault ? "Clear default" : "Make default"}
+            </button>
+          </Show>
           <button
             type="button"
             class="system-action system-action--quiet system-action--danger"
@@ -642,7 +645,7 @@ function ProfileDetails(props: { readonly profile: RunProfile }) {
             <dt>Computer</dt>
             <dd>
               {props.profile.family === "sequential"
-                ? shortIdentity(props.profile.preset.computerResourceReference)
+                ? shortIdentity(computerProfileIdentity(props.profile.preset))
                 : "—"}
             </dd>
           </div>
@@ -653,10 +656,9 @@ function ProfileDetails(props: { readonly profile: RunProfile }) {
           <p class="system-callout system-callout--warning">{reason()}</p>
         )}
       </Show>
-      <Show when={nativeToolBindingsAreManaged(props.profile)}>
+      <Show when={profileHasNativeToolBindings(props.profile)}>
         <p class="system-callout">
-          Native-tool bindings are read-only here and are managed by onboarding
-          and runtime compatibility.
+          Native-tool bindings are preserved when you save profile edits.
         </p>
       </Show>
       <details class="profile-technical-details">
@@ -674,16 +676,52 @@ function ProfileDetails(props: { readonly profile: RunProfile }) {
   );
 }
 
-function nativeToolBindingsAreManaged(profile: RunProfile): boolean {
+function profileCanBeEdited(profile: RunProfile): boolean {
+  if (profile.family === "model-only") return true;
+  return (
+    profile.preset.family ===
+      "agent.run.composition_preset.sequential_trusted_host.v4" ||
+    profile.preset.family ===
+      "agent.run.composition_preset.sequential_trusted_host.v5"
+  );
+}
+
+function profileCanChangeDefault(profile: RunProfile): boolean {
+  return (
+    profile.isDefault ||
+    profile.family === "model-only" ||
+    profile.preset.family ===
+      "agent.run.composition_preset.sequential_trusted_host.v5"
+  );
+}
+
+function profileIsHistoricalReadOnly(profile: RunProfile): boolean {
   return (
     profile.family === "sequential" &&
     (profile.preset.family ===
-      "agent.run.composition_preset.sequential_trusted_host.v2" ||
+      "agent.run.composition_preset.sequential_trusted_host.v1" ||
       profile.preset.family ===
-        "agent.run.composition_preset.sequential_trusted_host.v3" ||
+        "agent.run.composition_preset.sequential_trusted_host.v2" ||
       profile.preset.family ===
-        "agent.run.composition_preset.sequential_trusted_host.v4")
+        "agent.run.composition_preset.sequential_trusted_host.v3")
   );
+}
+
+function profileHasNativeToolBindings(profile: RunProfile): boolean {
+  return (
+    profile.family === "sequential" &&
+    (profile.preset.imageGenerationProviderId !== null ||
+      profile.preset.webSearchProviderId !== null)
+  );
+}
+
+function computerProfileIdentity(
+  preset: Extract<RunProfile, { family: "sequential" }>['preset'],
+): string {
+  return preset.family ===
+    "agent.run.composition_preset.sequential_trusted_host.v5"
+    ? preset.computerSelectionId
+    : preset.computerResourceReference;
 }
 
 function ProfileDialog(props: {
@@ -750,7 +788,7 @@ function editorFamily(state: EditorState): RunFamily {
 function editorDescription(state: EditorState): string {
   return state.mode === "create"
     ? "Choose a family, then bind its exact capabilities."
-    : `Update ${state.profile.preset.displayName} as a new Core-owned revision.`;
+    : `Update ${state.profile.preset.displayName} as a new profile revision.`;
 }
 
 export function familyLabel(family: RunFamily): string {

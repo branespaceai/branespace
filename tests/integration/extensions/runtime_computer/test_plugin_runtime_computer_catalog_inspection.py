@@ -25,6 +25,10 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_UNAVAILABLE_QUARANTINED,
     COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+    derive_computer_selection_id,
+)
 from tests.support.computer.runtime_mounts import (
     ARTIFACT_REVISION,
     HOST_GENERATION_ONE,
@@ -399,6 +403,177 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         )
         self.assertNotEqual(first_record, second_record)
         self.assertEqual(resolver_calls, 2)
+
+    def test_selection_is_stable_across_mounts_and_resolves_each_fresh_reference(
+        self,
+    ) -> None:
+        manager = _FakeSupervisorManager()
+        facet = _facet(resolver=_valid_resolver, with_handler=True)
+        with (
+            patch(
+                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            patch(
+                "branespace.app.services.plugin_runtime.computer_mount_state.uuid4",
+                side_effect=(
+                    HOST_GENERATION_ONE,
+                    HOST_GENERATION_TWO,
+                    RESOURCE_REFERENCE_ONE,
+                    RESOURCE_REFERENCE_TWO,
+                ),
+            ),
+            _patched_host_facts(),
+        ):
+            first_catalog = _mount((facet,))
+            second_catalog = _mount((facet,))
+            (first_record,) = _inspect(first_catalog)
+            (second_record,) = _inspect(second_catalog)
+            first_selection = first_catalog.resolve_current_selection_id_for_resource_reference(
+                resource_reference=first_record.descriptor.resource_reference,
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+            second_selection = second_catalog.resolve_current_selection_id_for_resource_reference(
+                resource_reference=second_record.descriptor.resource_reference,
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+
+            self.assertEqual(first_selection, second_selection)
+            self.assertEqual(
+                first_catalog.resolve_current_resource_reference_for_selection(
+                    selection_id=first_selection,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                ),
+                str(RESOURCE_REFERENCE_ONE),
+            )
+            self.assertEqual(
+                second_catalog.resolve_current_resource_reference_for_selection(
+                    selection_id=first_selection,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                ),
+                str(RESOURCE_REFERENCE_TWO),
+            )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                second_catalog.resolve_current_selection_id_for_resource_reference(
+                    resource_reference=first_record.descriptor.resource_reference,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                )
+
+        self.assertNotEqual(
+            first_record.descriptor.resource_reference,
+            second_record.descriptor.resource_reference,
+        )
+
+    def test_selection_resolution_rejects_unknown_unready_and_quarantined_resources(
+        self,
+    ) -> None:
+        manager = _FakeSupervisorManager()
+        with (
+            patch(
+                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            _patched_host_facts(),
+        ):
+            ready_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            (ready_record,) = _inspect(ready_catalog)
+            selection_id = ready_catalog.resolve_current_selection_id_for_resource_reference(
+                resource_reference=ready_record.descriptor.resource_reference,
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+            unknown = ComputerSelectionId("sha256:" + "f" * 64)
+
+            for candidate in (unknown, selection_id.value):
+                with (
+                    self.subTest(candidate=candidate),
+                    self.assertRaises(MountedComputerResourcesUnavailable),
+                ):
+                    ready_catalog.resolve_current_resource_reference_for_selection(
+                        selection_id=candidate,  # type: ignore[arg-type]
+                        durable_quarantined_physical_resource_lock_ids=(),
+                    )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                ready_catalog.resolve_current_selection_id_for_resource_reference(
+                    resource_reference=ready_record.descriptor.resource_reference,
+                    durable_quarantined_physical_resource_lock_ids=(
+                        computer_resource_physical_lock_id(),
+                    ),
+                )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                ready_catalog.resolve_current_resource_reference_for_selection(
+                    selection_id=selection_id,
+                    durable_quarantined_physical_resource_lock_ids=(
+                        computer_resource_physical_lock_id(),
+                    ),
+                )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                ready_catalog.prepare_resource_for_challenge(
+                    resource_reference=selection_id.value,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                )
+
+            unready_catalog = _mount((_facet(resolver=_valid_resolver),))
+            (unready_record,) = _inspect(unready_catalog)
+            expected_selection = derive_computer_selection_id(
+                provider_plugin_id=PLUGIN_ID,
+                provider_id=PROVIDER_ID,
+                provider_resource_id=_valid_resolver().provider_resource_id,
+            )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                unready_catalog.resolve_current_selection_id_for_resource_reference(
+                    resource_reference=unready_record.descriptor.resource_reference,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                unready_catalog.resolve_current_resource_reference_for_selection(
+                    selection_id=expected_selection,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                )
+
+    def test_selection_resolution_rejects_multiple_exact_matches(self) -> None:
+        collision = ComputerSelectionId("sha256:" + "e" * 64)
+        manager = _FakeSupervisorManager()
+        facets = (
+            _facet(
+                provider_id=_provider_id("selection_a"),
+                resolver=_valid_resolver,
+                with_handler=True,
+            ),
+            _facet(
+                provider_id=_provider_id("selection_b"),
+                resolver=_valid_resolver,
+                with_handler=True,
+            ),
+        )
+        with (
+            patch(
+                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            patch(
+                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "derive_computer_selection_id",
+                return_value=collision,
+            ),
+            _patched_host_facts(),
+        ):
+            catalog = _mount(facets)
+            records = _inspect(catalog)
+            self.assertEqual(len(records), 2)
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                catalog.resolve_current_resource_reference_for_selection(
+                    selection_id=collision,
+                    durable_quarantined_physical_resource_lock_ids=(),
+                )
+            for record in records:
+                with self.assertRaises(MountedComputerResourcesUnavailable):
+                    catalog.resolve_current_selection_id_for_resource_reference(
+                        resource_reference=record.descriptor.resource_reference,
+                        durable_quarantined_physical_resource_lock_ids=(),
+                    )
 
     def test_duplicate_generated_resource_reference_omits_the_later_alias(self) -> None:
         first_calls = 0

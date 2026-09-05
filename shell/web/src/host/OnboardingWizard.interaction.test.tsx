@@ -361,7 +361,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => inspectOnboarding.mock.calls.length === 2);
     await waitFor(() =>
       host.textContent?.includes(
-        "Core could not assemble the standard Agent runtime composition",
+        "Core could not assemble the default Agent profile",
       ),
     );
     await Promise.resolve();

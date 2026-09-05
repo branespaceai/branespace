@@ -69,3 +69,14 @@ class SequentialAgentRunCompositionPresetStore(Protocol):
     def get_default(self) -> AgentRunCompositionPresetDefault | None: ...
 
     def clear_default(self) -> None: ...
+
+
+class SequentialAgentRunCompositionPresetRevisionUse(Protocol):
+    """Read whether an exact preset revision is retained by active work."""
+
+    def has_nonterminal_for_preset_revision(
+        self,
+        *,
+        preset_id: str,
+        preset_revision: str,
+    ) -> bool: ...

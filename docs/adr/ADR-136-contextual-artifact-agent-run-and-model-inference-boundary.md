@@ -35,6 +35,17 @@ admitted by ADR-004. That import surface grants no artifact access,
 materialization, egress authority, routing, compatibility, or native encoding
 correctness.
 
+Amended in place on 2026-09-05 after a durable local Ollama/Qwen turn inherited
+exact UTF-8 source artifacts and the accepted image-only Ollama rule forced a
+deterministic rejection despite the selected model's text-inference support. A
+local Ollama-compatible provider may now offer one bounded native-prompt lane
+that deterministically serializes exact strict-UTF-8 `text/*` artifacts when
+the complete framed prompt is at most 262,144 UTF-8 bytes. Supported images
+retain their existing native image encoding; an oversized prompt, binary,
+malformed UTF-8, or other unsupported media rejects before provider access.
+This changes no contract identity, artifact custody, authority, egress,
+persistence, retry, or uncertain-outcome rule.
+
 ## Context
 
 ADR-132 admits bounded local artifact import but deliberately keeps the two
@@ -169,8 +180,30 @@ multimodal API. Compatibility is explicit and content-type-specific:
 
 - an OpenAI-compatible implementation may encode supported images as image
   input and supported documents as file input;
-- an Ollama-compatible implementation may encode only image media types that
-  its selected model and API accept; and
+- a local Ollama-compatible implementation may encode image media types that
+  its selected model and API accept through the existing native image path;
+- that local Ollama-compatible implementation may also offer one optional,
+  bounded provider-native prompt lane for an artifact whose normalized media
+  type begins with `text/` and whose exact bytes decode as strict UTF-8. The
+  exact final native prompt after framing every text artifact, including every
+  ordinary text block and separator, must be at most 262,144 UTF-8 bytes. This
+  bound applies only to a contextual request containing at least one text
+  artifact and is checked before requesting a connection or accessing provider
+  or model metadata. An oversized prompt returns the known sanitized
+  `request_rejected` failure. The provider never truncates to meet the bound;
+- within that bound, native prompt framing is deterministic, retains artifact
+  order, normalized display name and media type, and every decoded Unicode
+  scalar value, and performs no normalization, newline rewriting, lossy
+  replacement, truncation, or omission;
+- a text-artifact-only Ollama request requires the selected model's existing
+  text-completion support but not vision support. Any supported image in the
+  request retains the existing vision requirement. A binary or other non-text,
+  non-image artifact remains unsupported even if its bytes happen to decode as
+  UTF-8; and
+- a larger text artifact or an attachment requiring arbitrary inspection is
+  deterministically unsupported by this provider-native lane. Workspace-first
+  inspection requires a separate additive Agent profile and authority boundary;
+  this amendment creates no fallback or route to one; and
 - an enterprise provider may implement its own encoding while claiming the
   same exact contract and preserving the sealed identities.
 
@@ -178,6 +211,15 @@ Unsupported media, model incompatibility, malformed provider output, or a
 changed contract claim fails the turn before claiming success. No provider may
 silently replace an attachment with its filename, omit it, or describe it as
 consumed when it was not transmitted.
+
+The provider completes media classification, strict UTF-8 decoding, native
+prompt construction, and required model-capability checks before initiating
+its inference request. A deterministic rejection in that phase is a known,
+sanitized provider failure and must not become `outcome_unknown`, even though
+the host has already recorded metadata-only invocation intent. Once the native
+request may have been dispatched into provider custody, an interrupted or
+otherwise unprovable outcome remains uncertain; it must not be converted into a
+known failure or retried automatically.
 
 External provider artifacts import contextual contract objects only through
 `branespace.plugin_api.contracts.models.infer_contextual_v1`. The leaf exposes

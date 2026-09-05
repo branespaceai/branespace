@@ -74,24 +74,23 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
     SequentialAgentRunCompositionPresetQueryError,
     SequentialAgentRunCompositionPresetQueryNotFound,
-    create_sequential_agent_run_composition_preset_v4,
+    create_sequential_agent_run_composition_preset_v5,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
-    replace_sequential_agent_run_composition_preset_family_v4,
-    replace_sequential_agent_run_composition_preset_v4,
+    replace_sequential_agent_run_composition_preset_family_v5,
+    replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.commands import (
-    replace_sequential_agent_run_composition_preset_family_v3,
 )
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetValidationError,
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -1097,7 +1096,7 @@ def _ensure_standard_sequential_preset(
         ),
         None,
     )
-    computer = options.computer_options[0] if options.computer_options else None
+    computer = options.computer_options[0] if len(options.computer_options) == 1 else None
     if model is None or memory is None or computer is None:
         raise OnboardingCommandError(
             "standard agent runtime composition is not available.",
@@ -1114,7 +1113,7 @@ def _ensure_standard_sequential_preset(
 
     managed_preset_id = standard_sequential_preset_id(inference_preset_id)
     desired = {
-        "display_name": f"Standard agent — {model.model_id}",
+        "display_name": f"Agent — {model.model_id}",
         "agent_provider_id": SEQUENTIAL_AGENT_PROVIDER_ID,
         "agent_provider_plugin_id": AGENT_PLUGIN_ID,
         "model_provider_id": model.model_provider_id,
@@ -1125,76 +1124,104 @@ def _ensure_standard_sequential_preset(
         "memory_recall_provider_id": memory.memory_recall_provider_id,
         "memory_observe_provider_id": memory.memory_observe_provider_id,
         "memory_scope_id": memory.memory_scope_id,
-        "computer_resource_reference": computer.resource_reference,
+        "computer_selection_id": computer.computer_selection_id,
         **tool_selections,
     }
     listing = list_sequential_agent_run_composition_presets(home=home, limit=1)
+    created = False
     try:
         preset = get_sequential_agent_run_composition_preset(
             home=home,
             preset_id=managed_preset_id,
         )
     except SequentialAgentRunCompositionPresetQueryNotFound:
-        preset = create_sequential_agent_run_composition_preset_v4(
+        preset = create_sequential_agent_run_composition_preset_v5(
             home=home,
             **desired,
             command_origin=command_origin,
             actor_id=actor_id,
             preset_id_factory=lambda: managed_preset_id,
         ).preset
+        created = True
     else:
         if preset.status != "active" or preset.family not in {
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
             SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
         }:
             raise OnboardingCommandError(
                 "the managed standard sequential preset identity is unavailable.",
                 failure_code="managed_sequential_preset_unavailable",
             )
-        if preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
-            if (
-                listing.default is None
-                or listing.default.preset_id != preset.preset_id
-                or listing.default.preset_revision != preset.revision
-            ):
+        desired["display_name"] = preset.display_name
+        if (
+            listing.default is None
+            or listing.default.preset_id != preset.preset_id
+            or listing.default.preset_revision != preset.revision
+        ):
+            raise OnboardingCommandError(
+                "the managed sequential preset is not the current default.",
+                failure_code="managed_sequential_preset_unavailable",
+            )
+        if preset.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+            legacy_resource_reference = preset.computer_resource_reference
+            if legacy_resource_reference == computer.resource_reference:
+                legacy_selection_id = computer.computer_selection_id
+            else:
+                legacy_selection_id = _resolve_managed_v4_computer_selection_from_lineage(
+                    home=home,
+                    preset_id=preset.preset_id,
+                    preset_revision=preset.revision,
+                    computer_resource_reference=legacy_resource_reference,
+                )
+            if legacy_selection_id != computer.computer_selection_id:
                 raise OnboardingCommandError(
-                    "the historical managed sequential preset is not the current default.",
+                    "the managed sequential preset computer selection is unavailable.",
                     failure_code="managed_sequential_preset_unavailable",
                 )
-            if preset.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2:
-                preset = replace_sequential_agent_run_composition_preset_family_v3(
-                    home=home,
-                    preset_id=managed_preset_id,
-                    inference_preset_id=inference_preset_id,
-                    expected_revision=preset.revision,
-                    **desired,
-                    command_origin=command_origin,
-                    actor_id=actor_id,
-                ).preset
-            preset = replace_sequential_agent_run_composition_preset_family_v4(
+            preset = replace_sequential_agent_run_composition_preset_family_v5(
                 home=home,
                 preset_id=managed_preset_id,
-                inference_preset_id=inference_preset_id,
+                expected_revision=preset.revision,
+                display_name=preset.display_name,
+                agent_provider_id=preset.agent_provider_id,
+                agent_provider_plugin_id=preset.agent_provider_plugin_id,
+                model_provider_id=preset.model_provider_id,
+                model_provider_plugin_id=preset.model_provider_plugin_id,
+                model_id=preset.model_id,
+                memory_mode=preset.memory_mode,
+                memory_plugin_id=preset.memory_plugin_id,
+                memory_recall_provider_id=preset.memory_recall_provider_id,
+                memory_observe_provider_id=preset.memory_observe_provider_id,
+                memory_scope_id=preset.memory_scope_id,
+                computer_selection_id=computer.computer_selection_id,
+                image_generation_provider_id=preset.image_generation_provider_id,
+                image_generation_provider_plugin_id=(preset.image_generation_provider_plugin_id),
+                image_generation_model_id=preset.image_generation_model_id,
+                web_search_provider_id=preset.web_search_provider_id,
+                web_search_provider_plugin_id=preset.web_search_provider_plugin_id,
+                web_search_model_id=preset.web_search_model_id,
+                command_origin=command_origin,
+                actor_id=actor_id,
+            ).preset
+        elif preset.computer_selection_id != computer.computer_selection_id.value:
+            raise OnboardingCommandError(
+                "the managed sequential preset computer selection is unavailable.",
+                failure_code="managed_sequential_preset_unavailable",
+            )
+        elif any(
+            getattr(preset, field_name)
+            != (value.value if field_name == "computer_selection_id" else value)
+            for field_name, value in desired.items()
+        ):
+            preset = replace_sequential_agent_run_composition_preset_v5(
+                home=home,
+                preset_id=managed_preset_id,
                 expected_revision=preset.revision,
                 **desired,
                 command_origin=command_origin,
                 actor_id=actor_id,
             ).preset
-        elif any(getattr(preset, field_name) != value for field_name, value in desired.items()):
-            preset = replace_sequential_agent_run_composition_preset_v4(
-                home=home,
-                preset_id=managed_preset_id,
-                expected_revision=preset.revision,
-                **desired,
-                command_origin=command_origin,
-                actor_id=actor_id,
-            ).preset
-    if (
-        listing.default is None
-        or listing.default.preset_id != preset.preset_id
-        or listing.default.preset_revision != preset.revision
-    ):
+    if created:
         set_default_sequential_agent_run_composition_preset(
             home=home,
             preset_id=preset.preset_id,
@@ -1203,6 +1230,31 @@ def _ensure_standard_sequential_preset(
             actor_id=actor_id,
         )
     return preset.preset_id
+
+
+def _resolve_managed_v4_computer_selection_from_lineage(
+    *,
+    home: Path | None,
+    preset_id: str,
+    preset_revision: str,
+    computer_resource_reference: str,
+) -> ComputerSelectionId | None:
+    # Keep this import lazy: the lineage reader uses onboarding's provider
+    # catalog, while onboarding's public package imports this command module.
+    from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+        LegacyV4ComputerSelectionLineageUnavailable,
+        resolve_legacy_v4_computer_selection_from_managed_lineage,
+    )
+
+    try:
+        return resolve_legacy_v4_computer_selection_from_managed_lineage(
+            home=home,
+            preset_id=preset_id,
+            preset_revision=preset_revision,
+            computer_resource_reference=computer_resource_reference,
+        )
+    except LegacyV4ComputerSelectionLineageUnavailable:
+        return None
 
 
 def _standard_agent_tool_selections(

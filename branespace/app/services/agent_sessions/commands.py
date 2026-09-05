@@ -96,6 +96,7 @@ from branespace.kernel.domain.agents.composition_presets import (
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     SequentialAgentRunCompositionPresetValidationError,
     sequential_preset_family,
 )
@@ -2281,7 +2282,11 @@ class AgentSessionService:
         ):
             raise AgentSessionConflict("selected sequential run profile is not current and active.")
         family = sequential_preset_family(record.document)
-        if family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+        if family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+            raise AgentSessionConflict(
+                "selected sequential run profile's computer selection needs updating."
+            )
+        if family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
             raise AgentSessionConflict(
                 "selected sequential run profile is retained for inspection only."
             )

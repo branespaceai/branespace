@@ -22,7 +22,7 @@ from branespace.app.services.agent_sessions import (
 )
 from branespace.app.services.artifacts import import_artifact
 from branespace.app.services.sequential_agent_run_composition_presets import (
-    create_sequential_agent_run_composition_preset,
+    create_sequential_agent_run_composition_preset_v5,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
@@ -55,6 +55,7 @@ from branespace.surfaces.http.features.agent_sessions.routes import (
 )
 from tests.integration.agents.sessions.test_agent_sessions import (
     AUTHORITY_SCOPE,
+    TEST_COMPUTER_SELECTION_ID,
     _BlockingSuccessfulAgentRunCommand,
     configured_service,
 )
@@ -869,7 +870,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -882,7 +883,13 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             control = _SequentialControl()

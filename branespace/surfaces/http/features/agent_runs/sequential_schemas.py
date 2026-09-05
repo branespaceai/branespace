@@ -82,7 +82,8 @@ from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives i
     plain_object,
 )
 
-_COMPOSITION_OPTIONS_SCHEMA_ID = "agent.run.sequential.composition_options.v1"
+_COMPOSITION_OPTIONS_SCHEMA_ID = "agent.run.sequential.composition_options.v2"
+type ExactTwo = Annotated[int, Field(strict=True, ge=2, le=2)]
 
 
 class SequentialRunPrepareRequestSchema(StrictSchema):
@@ -317,6 +318,7 @@ class SequentialRunMemoryBoundOptionResponse(StrictSchema):
 
 
 class SequentialRunComputerOptionResponse(StrictSchema):
+    computer_selection_id: CanonicalSha256
     resource_reference: CanonicalUuid
     descriptor: dict[str, Any]
 
@@ -329,8 +331,8 @@ class SequentialRunComputerOptionResponse(StrictSchema):
 
 
 class SequentialRunCompositionOptionsResponse(StrictSchema):
-    schema_id: Literal["agent.run.sequential.composition_options.v1"]
-    schema_version: ExactOne
+    schema_id: Literal["agent.run.sequential.composition_options.v2"]
+    schema_version: ExactTwo
     execution_profile: Literal["agent.run.sequential.trusted_host.v1"]
     host_generation_id: CanonicalUuid
     agent_provider_id: Identifier
@@ -351,10 +353,13 @@ class SequentialRunCompositionOptionsResponse(StrictSchema):
                 )
                 for item in self.memory_bound_options
             ),
-            tuple((item.resource_reference,) for item in self.computer_options),
+            tuple((item.computer_selection_id,) for item in self.computer_options),
         )
         if any(values != tuple(sorted(set(values))) for values in identities):
             raise ValueError("composition options must be sorted and unique.")
+        resource_references = tuple(item.resource_reference for item in self.computer_options)
+        if len(resource_references) != len(set(resource_references)):
+            raise ValueError("computer option resource references must be unique.")
         return self
 
     @classmethod
@@ -387,6 +392,7 @@ class SequentialRunCompositionOptionsResponse(StrictSchema):
             descriptor = revalidate_computer_resource_descriptor(item.descriptor)
             computer_options.append(
                 {
+                    "computer_selection_id": item.computer_selection_id,
                     "resource_reference": item.resource_reference,
                     "descriptor": plain_object(
                         descriptor.payload,
@@ -397,7 +403,7 @@ class SequentialRunCompositionOptionsResponse(StrictSchema):
         response = cls.model_validate(
             {
                 "schema_id": _COMPOSITION_OPTIONS_SCHEMA_ID,
-                "schema_version": 1,
+                "schema_version": 2,
                 "execution_profile": projection.execution_profile,
                 "host_generation_id": projection.host_generation_id,
                 "agent_provider_id": projection.agent_provider_id,

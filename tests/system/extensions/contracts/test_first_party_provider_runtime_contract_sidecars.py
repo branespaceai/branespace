@@ -38,7 +38,7 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
             ),
             (
                 "ai.branespace.provider.ollama",
-                "0.1.11",
+                "0.1.12",
                 "ai.branespace.provider.ollama.local",
                 "ai.branespace.provider.ollama.embedding",
             ),

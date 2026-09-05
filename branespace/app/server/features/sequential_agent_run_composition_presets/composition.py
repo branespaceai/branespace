@@ -3,7 +3,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.services.computer_executions.queries import (
+    ComputerExecutionQueryUnavailableError,
+    durable_quarantined_computer_resource_lock_ids,
+)
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.plugin_runtime.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetAvailabilityResult,
     SequentialAgentRunCompositionPresetCommandConflict,
@@ -14,14 +24,25 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetQueryError,
     SequentialAgentRunCompositionPresetQueryNotFound,
     SequentialAgentRunCompositionPresetResult,
+    SequentialAgentRunCompositionPresetResultV5,
     clear_default_sequential_agent_run_composition_preset,
-    create_sequential_agent_run_composition_preset_v4,
+    create_sequential_agent_run_composition_preset_v5,
     delete_sequential_agent_run_composition_preset,
     get_sequential_agent_run_composition_preset,
     inspect_sequential_agent_run_composition_preset_availability,
     list_sequential_agent_run_composition_presets,
-    replace_sequential_agent_run_composition_preset_v4,
+    replace_sequential_agent_run_composition_preset_family_v5,
+    replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+)
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    ComputerResourceBindingValidationError,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
@@ -99,10 +120,11 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         return self._preset_projection(result)
 
     def create_preset(self, **document: object):
+        selection_id = self._current_computer_selection_id(document)
         return self._mutation(
-            lambda: create_sequential_agent_run_composition_preset_v4(
+            lambda: create_sequential_agent_run_composition_preset_v5(
                 home=self._app_home,
-                **document,
+                **_selection_document(document, selection_id=selection_id),
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=LOCAL_OPERATOR_ACTOR_ID,
             )
@@ -115,16 +137,68 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         expected_revision: str,
         **document: object,
     ):
+        current_family = self._current_family(preset_id)
+        selection_id = self._current_computer_selection_id(document)
+        replace = (
+            replace_sequential_agent_run_composition_preset_family_v5
+            if current_family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4
+            else replace_sequential_agent_run_composition_preset_v5
+        )
         return self._mutation(
-            lambda: replace_sequential_agent_run_composition_preset_v4(
+            lambda: replace(
                 home=self._app_home,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
-                **document,
+                **_selection_document(document, selection_id=selection_id),
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=LOCAL_OPERATOR_ACTOR_ID,
             )
         )
+
+    def _current_family(self, preset_id: str) -> str:
+        try:
+            return get_sequential_agent_run_composition_preset(
+                home=self._app_home,
+                preset_id=preset_id,
+            ).family
+        except SequentialAgentRunCompositionPresetQueryNotFound:
+            raise SequentialAgentRunCompositionPresetEndpointNotFound(
+                "sequential composition preset was not found."
+            ) from None
+        except SequentialAgentRunCompositionPresetQueryError:
+            raise SequentialAgentRunCompositionPresetEndpointUnavailable(
+                "sequential composition preset registry is unavailable."
+            ) from None
+
+    def _current_computer_selection_id(
+        self,
+        document: dict[str, object],
+    ) -> ComputerSelectionId:
+        resource_reference = document.get("computer_resource_reference")
+        if type(resource_reference) is not str:
+            raise SequentialAgentRunCompositionPresetEndpointRejected(
+                "sequential composition preset computer resource was rejected."
+            )
+        try:
+            quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+            return self._mounted_runtime.computer_resources.resolve_current_selection_id_for_resource_reference(
+                resource_reference=resource_reference,
+                durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+            )
+        except (
+            ComputerExecutionQueryUnavailableError,
+            PluginRuntimeOperationScopeUnavailable,
+        ):
+            raise SequentialAgentRunCompositionPresetEndpointUnavailable(
+                "sequential composition preset computer resource is unavailable."
+            ) from None
+        except (
+            ComputerResourceBindingValidationError,
+            MountedComputerResourcesUnavailable,
+        ):
+            raise SequentialAgentRunCompositionPresetEndpointRejected(
+                "sequential composition preset computer resource was rejected."
+            ) from None
 
     def delete_preset(
         self,
@@ -227,7 +301,8 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
 
     def _preset_projection(
         self,
-        result: SequentialAgentRunCompositionPresetResult,
+        result: SequentialAgentRunCompositionPresetResult
+        | SequentialAgentRunCompositionPresetResultV5,
     ) -> SequentialAgentRunCompositionPresetProjection:
         availability = inspect_sequential_agent_run_composition_preset_availability(
             result,
@@ -239,7 +314,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
 
 
 def _preset_projection(
-    result: SequentialAgentRunCompositionPresetResult,
+    result: SequentialAgentRunCompositionPresetResult | SequentialAgentRunCompositionPresetResultV5,
     availability: SequentialAgentRunCompositionPresetAvailabilityResult,
 ) -> SequentialAgentRunCompositionPresetProjection:
     return SequentialAgentRunCompositionPresetProjection(
@@ -257,7 +332,8 @@ def _preset_projection(
         memory_recall_provider_id=result.memory_recall_provider_id,
         memory_observe_provider_id=result.memory_observe_provider_id,
         memory_scope_id=result.memory_scope_id,
-        computer_resource_reference=result.computer_resource_reference,
+        computer_resource_reference=getattr(result, "computer_resource_reference", None),
+        computer_selection_id=getattr(result, "computer_selection_id", None),
         revision=result.revision,
         status=result.status,
         created_at=result.created_at,
@@ -288,6 +364,17 @@ def _preset_projection(
         ),
         web_search_model_id=getattr(result, "web_search_model_id", None),
     )
+
+
+def _selection_document(
+    document: dict[str, object],
+    *,
+    selection_id: ComputerSelectionId,
+) -> dict[str, object]:
+    selected = dict(document)
+    selected.pop("computer_resource_reference", None)
+    selected["computer_selection_id"] = selection_id
+    return selected
 
 
 def _default_projection(

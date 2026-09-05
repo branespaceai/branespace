@@ -11,6 +11,9 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     list_sequential_agent_run_composition_presets,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+    SQLiteAgentSessionTurnStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -25,11 +28,14 @@ from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDefault,
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     SequentialAgentRunCompositionPresetDocument,
     SequentialAgentRunCompositionPresetDocumentV2,
     SequentialAgentRunCompositionPresetDocumentV3,
+    SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
@@ -65,7 +71,7 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(
                     SequentialAgentRunCompositionPresetRevisionConflict,
-                    "exact current default",
+                    "requires an exact successor",
                 ):
                     service.replace_family(
                         preset_id=PRESET_ID,
@@ -121,7 +127,7 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                 self.assertEqual(store.get(PRESET_ID), original)
                 self.assertEqual(events.list_events(), ())
 
-    def test_v2_default_is_cas_replaced_by_v3_with_canonical_events(self) -> None:
+    def test_v2_default_cannot_transition_to_historical_v3(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
             created, original_default = _seed_historical_v2_default(
@@ -139,132 +145,82 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                     transactions=SQLiteUnitOfWork(connection),
                     revision_factory=lambda: "rev_44444444444444444444444444444444",
                 )
-                replaced_record = service.replace_family(
-                    preset_id=PRESET_ID,
-                    expected_revision=created.revision,
-                    document=SequentialAgentRunCompositionPresetDocumentV3(
-                        **_document_values("Fixture preset v3")
-                    ),
-                    timestamp="2026-08-30T10:02:00.000Z",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    actor_id=ACTOR_ID,
-                ).record
-                with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
+                with self.assertRaisesRegex(
+                    SequentialAgentRunCompositionPresetRevisionConflict,
+                    "requires an exact successor",
+                ):
                     service.replace_family(
                         preset_id=PRESET_ID,
                         expected_revision=created.revision,
                         document=SequentialAgentRunCompositionPresetDocumentV3(
-                            **_document_values("Stale replacement")
+                            **_document_values("Forbidden historical v3")
                         ),
-                        timestamp="2026-08-30T10:03:00.000Z",
+                        timestamp="2026-08-30T10:02:00.000Z",
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         actor_id=ACTOR_ID,
                     )
                 stored_events = events.list_events()
 
-            replaced = get_sequential_agent_run_composition_preset(
+            reread = get_sequential_agent_run_composition_preset(
                 home=app_home,
                 preset_id=PRESET_ID,
             )
             listing = list_sequential_agent_run_composition_presets(home=app_home)
 
-            self.assertEqual(
-                created.family,
-                "agent.run.composition_preset.sequential_trusted_host.v2",
-            )
-            self.assertEqual(
-                created.execution_profile,
-                "agent.run.sequential.conversation_tools_trusted_host.v3",
-            )
-            self.assertEqual(replaced.preset_id, created.preset_id)
-            self.assertEqual(replaced.revision, replaced_record.revision)
-            self.assertEqual(replaced.created_at, created.created_at)
-            self.assertNotEqual(replaced.revision, created.revision)
-            self.assertEqual(
-                replaced.family,
-                "agent.run.composition_preset.sequential_trusted_host.v3",
-            )
-            self.assertEqual(
-                replaced.execution_profile,
-                "agent.run.sequential.conversation_tools_trusted_host.v4",
-            )
-            self.assertEqual(listing.presets, (replaced,))
+            self.assertEqual(reread, created)
+            self.assertEqual(listing.presets, (created,))
             self.assertIsNotNone(original_default)
-            self.assertEqual(original_default.preset_revision, created.revision)
             self.assertIsNotNone(listing.default)
-            self.assertEqual(listing.default.preset_id, PRESET_ID)
-            self.assertEqual(listing.default.preset_revision, replaced.revision)
-            self.assertEqual(listing.default.set_at, "2026-08-30T10:02:00.000Z")
+            self.assertEqual(
+                listing.default.preset_id,
+                original_default.preset_id,
+            )
+            self.assertEqual(
+                listing.default.preset_revision,
+                original_default.preset_revision,
+            )
+            self.assertEqual(stored_events, ())
 
-            self.assertEqual(
-                tuple(event.event_type for event in stored_events),
-                (
-                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
-                ),
-            )
-            replacement_event, default_event = stored_events[-2:]
-            self.assertEqual(replacement_event.payload["preset_id"], PRESET_ID)
-            self.assertEqual(replacement_event.payload["revision"], replaced.revision)
-            self.assertEqual(replacement_event.payload["family"], replaced.family)
-            self.assertEqual(
-                replacement_event.payload["execution_profile"],
-                replaced.execution_profile,
-            )
-            self.assertEqual(default_event.payload["preset_id"], PRESET_ID)
-            self.assertEqual(default_event.payload["preset_revision"], replaced.revision)
-            self.assertEqual(default_event.payload["family"], replaced.family)
-            self.assertEqual(
-                {replacement_event.actor_id, default_event.actor_id},
-                {ACTOR_ID},
-            )
-            self.assertEqual(
-                {
-                    replacement_event.payload["command_origin"],
-                    default_event.payload["command_origin"],
-                },
-                {LOCAL_CLI_COMMAND_ORIGIN},
-            )
-
-            self.assertEqual(
-                get_sequential_agent_run_composition_preset(
-                    home=app_home,
-                    preset_id=PRESET_ID,
-                ),
-                replaced,
-            )
-            with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(SQLiteEventStore(connection).list_events(), stored_events)
-
-    def test_default_refresh_failure_rolls_back_family_projection_and_events(self) -> None:
+    def test_v3_default_cannot_transition_to_historical_v4(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
-            created, _ = _seed_historical_v2_default(
-                app_home,
-                revision="rev_33333333333333333333333333333333",
-                created_at="2026-08-30T11:00:00.000Z",
-                default_set_at="2026-08-30T11:01:00.000Z",
-            )
-
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+                created = store.create(
+                    preset_id=PRESET_ID,
+                    document=SequentialAgentRunCompositionPresetDocumentV3(
+                        **_document_values("Historical v3")
+                    ),
+                    revision="rev_33333333333333333333333333333333",
+                    timestamp="2026-08-30T11:00:00.000Z",
+                )
+                store.set_default(
+                    preset_id=PRESET_ID,
+                    preset_revision=created.revision,
+                    timestamp="2026-08-30T11:01:00.000Z",
+                )
+                connection.commit()
                 before_record = store.get(PRESET_ID)
                 before_default = store.get_default()
                 events = SQLiteEventStore(connection)
                 before_events = events.list_events()
                 service = SequentialAgentRunCompositionPresetService(
                     presets=_FailingDefaultStore(connection),
+                    revision_use=SQLiteAgentSessionTurnStore(connection),
                     events=events,
                     transactions=SQLiteUnitOfWork(connection),
                     revision_factory=lambda: "rev_44444444444444444444444444444444",
                 )
 
-                with self.assertRaisesRegex(RuntimeError, "injected default failure"):
+                with self.assertRaisesRegex(
+                    SequentialAgentRunCompositionPresetRevisionConflict,
+                    "requires an exact successor",
+                ):
                     service.replace_family(
                         preset_id=PRESET_ID,
                         expected_revision=created.revision,
-                        document=SequentialAgentRunCompositionPresetDocumentV3(
-                            **_document_values("Fixture preset v3")
+                        document=SequentialAgentRunCompositionPresetDocumentV4(
+                            **_document_values("Forbidden historical v4")
                         ),
                         timestamp="2026-08-30T11:02:00.000Z",
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -274,6 +230,97 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                 self.assertEqual(store.get(PRESET_ID), before_record)
                 self.assertEqual(store.get_default(), before_default)
                 self.assertEqual(events.list_events(), before_events)
+
+    def test_v5_default_replace_refresh_failure_rolls_back_projection_and_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = _initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+                original = store.create(
+                    preset_id=PRESET_ID,
+                    document=_v5_document("Current v5"),
+                    revision="rev_33333333333333333333333333333333",
+                    timestamp="2026-09-05T08:00:00.000Z",
+                )
+                store.set_default(
+                    preset_id=PRESET_ID,
+                    preset_revision=original.revision,
+                    timestamp="2026-09-05T08:01:00.000Z",
+                )
+                connection.commit()
+                before_default = store.get_default()
+                events = SQLiteEventStore(connection)
+                service = SequentialAgentRunCompositionPresetService(
+                    presets=_FailingDefaultStore(connection),
+                    revision_use=SQLiteAgentSessionTurnStore(connection),
+                    events=events,
+                    transactions=SQLiteUnitOfWork(connection),
+                    revision_factory=lambda: "rev_44444444444444444444444444444444",
+                )
+
+                with self.assertRaisesRegex(RuntimeError, "injected default failure"):
+                    service.replace(
+                        preset_id=PRESET_ID,
+                        expected_revision=original.revision,
+                        document=_v5_document("Updated v5"),
+                        timestamp="2026-09-05T08:02:00.000Z",
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        actor_id=ACTOR_ID,
+                    )
+
+                self.assertEqual(store.get(PRESET_ID), original)
+                self.assertEqual(store.get_default(), before_default)
+                self.assertEqual(events.list_events(), ())
+
+    def test_v5_exact_no_op_rejects_a_stale_same_profile_default_pointer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = _initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+                original = store.create(
+                    preset_id=PRESET_ID,
+                    document=_v5_document("Current v5"),
+                    revision="rev_33333333333333333333333333333333",
+                    timestamp="2026-09-05T09:00:00.000Z",
+                )
+                store.set_default(
+                    preset_id=PRESET_ID,
+                    preset_revision=original.revision,
+                    timestamp="2026-09-05T09:01:00.000Z",
+                )
+                connection.execute(
+                    "UPDATE agent_run_sequential_composition_preset_default "
+                    "SET preset_revision = ? WHERE singleton = 1",
+                    ("rev_22222222222222222222222222222222",),
+                )
+                connection.commit()
+                events = SQLiteEventStore(connection)
+                service = SequentialAgentRunCompositionPresetService(
+                    presets=store,
+                    revision_use=SQLiteAgentSessionTurnStore(connection),
+                    events=events,
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+
+                with self.assertRaisesRegex(
+                    SequentialAgentRunCompositionPresetRevisionConflict,
+                    "default revision changed",
+                ):
+                    service.replace(
+                        preset_id=PRESET_ID,
+                        expected_revision=original.revision,
+                        document=original.document,
+                        timestamp="2026-09-05T09:02:00.000Z",
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        actor_id=ACTOR_ID,
+                    )
+
+                self.assertEqual(store.get(PRESET_ID), original)
+                self.assertEqual(
+                    store.get_default().preset_revision,
+                    "rev_22222222222222222222222222222222",
+                )
+                self.assertEqual(events.list_events(), ())
 
 
 class _FailingDefaultStore(SQLiteSequentialAgentRunCompositionPresetStore):
@@ -347,6 +394,15 @@ def _document_values(display_name: str) -> dict[str, str | None]:
         "web_search_provider_plugin_id": "ai.branespace.provider.openai",
         "web_search_model_id": "gpt-5.6-terra",
     }
+
+
+def _v5_document(display_name: str) -> SequentialAgentRunCompositionPresetDocumentV5:
+    values = _document_values(display_name)
+    values.pop("computer_resource_reference")
+    return SequentialAgentRunCompositionPresetDocumentV5(
+        **values,
+        computer_selection_id=ComputerSelectionId("sha256:" + "1" * 64),
+    )
 
 
 if __name__ == "__main__":

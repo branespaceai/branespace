@@ -628,16 +628,16 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
   const sequentialPresetId =
     options.sequentialPresetId === undefined
       ? undefined
-      : requireIdentity(options.sequentialPresetId, "Sequential run profile identity");
+      : requireIdentity(options.sequentialPresetId, "Autonomous profile identity");
   const sequentialPresetRevision =
     options.sequentialPresetRevision === undefined
       ? undefined
       : requireIdentity(
           options.sequentialPresetRevision,
-          "Sequential run profile revision",
+          "Autonomous profile revision",
         );
   if ((sequentialPresetId === undefined) !== (sequentialPresetRevision === undefined)) {
-    throw new TypeError("Sequential run profile selection is incomplete.");
+    throw new TypeError("Autonomous profile selection is incomplete.");
   }
   const modelId =
     options.modelId === undefined

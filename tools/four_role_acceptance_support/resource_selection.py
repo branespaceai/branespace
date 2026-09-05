@@ -6,11 +6,12 @@ import json
 
 from tools.four_role_acceptance_support.base import (
     FourRoleAcceptanceError,
+    require_prefixed_sha256,
     required_mapping,
     required_uuid,
 )
 
-_HTTP_OPTION_FIELDS = frozenset(("resource_reference", "descriptor"))
+_HTTP_OPTION_FIELDS = frozenset(("computer_selection_id", "resource_reference", "descriptor"))
 _SAFE_DESCRIPTOR_VALUES = {
     "target_kind": "local_current_host",
     "platform_family": "macos",
@@ -86,6 +87,10 @@ def safe_resource_reference_from_http_options(options: object) -> str:
     option = required_mapping(options[0], "HTTP computer composition option")
     if frozenset(option) != _HTTP_OPTION_FIELDS:
         raise FourRoleAcceptanceError("HTTP composition did not expose one exact macOS resource.")
+    require_prefixed_sha256(
+        option.get("computer_selection_id"),
+        label="computer selection",
+    )
     reference = required_uuid(option.get("resource_reference"), label="resource")
     descriptor_reference = _safe_descriptor_resource_reference(option.get("descriptor"))
     if descriptor_reference != reference:

@@ -34,7 +34,7 @@ OPENAI_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.openai.embedding"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 
 OLLAMA_PLUGIN_ID = "ai.branespace.provider.ollama"
-OLLAMA_PLUGIN_VERSION = "0.1.11"
+OLLAMA_PLUGIN_VERSION = "0.1.12"
 OLLAMA_INFERENCE_PROVIDER_ID = "ai.branespace.provider.ollama.local"
 OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
 OLLAMA_CONNECTION_TYPE_ID = "ai.branespace.provider.ollama.connection.runtime"

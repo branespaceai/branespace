@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import branespace.app.services.sequential_agent_run_composition_presets as preset_commands
@@ -27,7 +28,10 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets impor
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocument,
     SequentialAgentRunCompositionPresetDocumentV2,
+    SequentialAgentRunCompositionPresetDocumentV3,
+    SequentialAgentRunCompositionPresetDocumentV4,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
@@ -83,7 +87,7 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
         self.assertIsNone(listing.default)
         self.assertEqual(events, ())
 
-    def test_kernel_rejects_new_v2_creation(self) -> None:
+    def test_kernel_rejects_create_and_replace_for_every_historical_family(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
@@ -94,18 +98,45 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
                     events=events,
                     transactions=SQLiteUnitOfWork(connection),
                 )
-                with self.assertRaisesRegex(
-                    SequentialAgentRunCompositionPresetRevisionConflict,
-                    "cannot be created",
-                ):
-                    service.create(
-                        preset_id=V2_PRESET_ID,
-                        document=_v2_document(),
-                        timestamp="2026-08-30T10:00:00.000Z",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        actor_id=ACTOR_ID,
-                    )
-                self.assertIsNone(store.get(V2_PRESET_ID))
+                for ordinal, document in enumerate(_historical_documents(), start=1):
+                    with self.subTest(document_type=type(document).__name__):
+                        existing_id = f"preset_{ordinal:032x}"
+                        new_id = f"preset_{ordinal + 16:032x}"
+                        revision = f"rev_{ordinal:032x}"
+                        existing = store.create(
+                            preset_id=existing_id,
+                            document=document,
+                            revision=revision,
+                            timestamp="2026-08-30T10:00:00.000Z",
+                        )
+                        connection.commit()
+
+                        with self.assertRaisesRegex(
+                            SequentialAgentRunCompositionPresetRevisionConflict,
+                            "cannot be created",
+                        ):
+                            service.create(
+                                preset_id=new_id,
+                                document=document,
+                                timestamp="2026-08-30T10:01:00.000Z",
+                                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                                actor_id=ACTOR_ID,
+                            )
+                        with self.assertRaisesRegex(
+                            SequentialAgentRunCompositionPresetRevisionConflict,
+                            "cannot be replaced",
+                        ):
+                            service.replace(
+                                preset_id=existing_id,
+                                expected_revision=revision,
+                                document=replace(document, display_name="Forbidden rewrite"),
+                                timestamp="2026-08-30T10:02:00.000Z",
+                                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                                actor_id=ACTOR_ID,
+                            )
+
+                        self.assertIsNone(store.get(new_id))
+                        self.assertEqual(store.get(existing_id), existing)
                 self.assertEqual(events.list_events(), ())
 
     def test_family_transition_rejects_arbitrary_identity(self) -> None:
@@ -144,6 +175,21 @@ def _seed_historical_v2(app_home: Path) -> None:
 def _v2_document() -> SequentialAgentRunCompositionPresetDocumentV2:
     return SequentialAgentRunCompositionPresetDocumentV2(
         **_document_values("Historical native tools")
+    )
+
+
+def _historical_documents() -> tuple[object, ...]:
+    values = _document_values("Historical profile")
+    v1_values = {
+        key: value
+        for key, value in values.items()
+        if not key.startswith(("image_generation_", "web_search_"))
+    }
+    return (
+        SequentialAgentRunCompositionPresetDocument(**v1_values),
+        SequentialAgentRunCompositionPresetDocumentV2(**values),
+        SequentialAgentRunCompositionPresetDocumentV3(**values),
+        SequentialAgentRunCompositionPresetDocumentV4(**values),
     )
 
 

@@ -12,11 +12,14 @@ from .commands import (
     create_sequential_agent_run_composition_preset,
     create_sequential_agent_run_composition_preset_v3,
     create_sequential_agent_run_composition_preset_v4,
+    create_sequential_agent_run_composition_preset_v5,
     delete_sequential_agent_run_composition_preset,
     replace_sequential_agent_run_composition_preset,
+    replace_sequential_agent_run_composition_preset_family_v4,
+    replace_sequential_agent_run_composition_preset_family_v5,
     replace_sequential_agent_run_composition_preset_v3,
     replace_sequential_agent_run_composition_preset_v4,
-    replace_sequential_agent_run_composition_preset_family_v4,
+    replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
 )
 from .dtos import (
@@ -30,6 +33,7 @@ from .dtos import (
     SequentialAgentRunCompositionPresetMutationResult,
     SequentialAgentRunCompositionPresetResult,
     SequentialAgentRunCompositionPresetResultV2,
+    SequentialAgentRunCompositionPresetResultV5,
 )
 from .queries import (
     SequentialAgentRunCompositionPresetQueryError,
@@ -55,10 +59,12 @@ __all__ = [
     "SequentialAgentRunCompositionPresetQueryNotFound",
     "SequentialAgentRunCompositionPresetResult",
     "SequentialAgentRunCompositionPresetResultV2",
+    "SequentialAgentRunCompositionPresetResultV5",
     "clear_default_sequential_agent_run_composition_preset",
     "create_sequential_agent_run_composition_preset",
     "create_sequential_agent_run_composition_preset_v3",
     "create_sequential_agent_run_composition_preset_v4",
+    "create_sequential_agent_run_composition_preset_v5",
     "delete_sequential_agent_run_composition_preset",
     "get_sequential_agent_run_composition_preset",
     "inspect_sequential_agent_run_composition_preset_availability",
@@ -66,6 +72,8 @@ __all__ = [
     "replace_sequential_agent_run_composition_preset",
     "replace_sequential_agent_run_composition_preset_v3",
     "replace_sequential_agent_run_composition_preset_v4",
+    "replace_sequential_agent_run_composition_preset_v5",
     "replace_sequential_agent_run_composition_preset_family_v4",
+    "replace_sequential_agent_run_composition_preset_family_v5",
     "set_default_sequential_agent_run_composition_preset",
 ]

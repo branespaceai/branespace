@@ -38,6 +38,10 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+)
 from tests.support.memory.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
     _activation,
@@ -78,6 +82,8 @@ def _build_dependency_fixture(
     model_behavior: str = "fixed",
     model_output_text: str | None = None,
     model_output_texts: tuple[str, ...] | None = None,
+    model_contextual: bool = False,
+    model_request_rejected: bool = False,
     with_memory_provider_database: bool = False,
     synchronous_memory_handlers: bool = False,
     with_retention_settings: bool = False,
@@ -85,6 +91,10 @@ def _build_dependency_fixture(
 ) -> tuple[_Fixture, Path]:
     if model_behavior not in {"fixed", "echo_last_input"}:
         raise ValueError("fixture model behavior is invalid")
+    if type(model_contextual) is not bool:
+        raise TypeError("fixture contextual-model flag is invalid")
+    if type(model_request_rejected) is not bool:
+        raise TypeError("fixture model-rejection flag is invalid")
     if model_output_text is not None and (
         type(model_output_text) is not str or not model_output_text
     ):
@@ -142,6 +152,8 @@ def _build_dependency_fixture(
         behavior=model_behavior,
         fixed_output_text=model_output_text,
         fixed_output_texts=model_output_texts,
+        contextual=model_contextual,
+        request_rejected=model_request_rejected,
     )
 
     install_enable_activate_plugin(
@@ -343,6 +355,8 @@ def _write_model_provider(
     behavior: str = "fixed",
     fixed_output_text: str | None = None,
     fixed_output_texts: tuple[str, ...] | None = None,
+    contextual: bool = False,
+    request_rejected: bool = False,
 ) -> None:
     plugin_dir = source_root / "memory_dependency_models"
     plugin_dir.mkdir(parents=True)
@@ -357,7 +371,10 @@ def _write_model_provider(
                 {
                     "name": MODEL_INFER_CAPABILITY_NAME,
                     "risk_class": "high",
-                    "contract_references": [_model_infer_contract_reference()],
+                    "contract_references": [
+                        _model_infer_contract_reference(),
+                        *([_model_infer_contextual_contract_reference()] if contextual else []),
+                    ],
                 }
             ],
             "requires": [],
@@ -375,12 +392,17 @@ def _write_model_provider(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    runtime_source = _model_runtime_source(
-        model_call_log,
-        behavior=behavior,
-        fixed_output_text=fixed_output_text,
-        fixed_output_texts=fixed_output_texts,
-    )
+    runtime_options = {
+        "behavior": behavior,
+        "fixed_output_text": fixed_output_text,
+        "fixed_output_texts": fixed_output_texts,
+    }
+    if contextual or request_rejected:
+        runtime_options.update(
+            contextual=contextual,
+            request_rejected=request_rejected,
+        )
+    runtime_source = _model_runtime_source(model_call_log, **runtime_options)
     (plugin_dir / "runtime.py").write_text(runtime_source, encoding="utf-8")
 
 
@@ -390,12 +412,41 @@ def _model_runtime_source(
     behavior: str = "fixed",
     fixed_output_text: str | None = None,
     fixed_output_texts: tuple[str, ...] | None = None,
+    contextual: bool = False,
+    request_rejected: bool = False,
 ) -> str:
     output_text = "retain" if fixed_output_text is None else fixed_output_text
     output_literal = json.dumps(output_text, ensure_ascii=True)
     output_sequence_literal = repr(fixed_output_texts)
+    provider_failure_import = (
+        "from branespace.plugin_api.runtime.provider_failure_v1 import (\n"
+        "    CapabilityProviderFailure,\n"
+        "    CapabilityProviderFailureCode,\n"
+        ")\n"
+        if request_rejected
+        else ""
+    )
+    provider_return = (
+        "    return CapabilityProviderFailure(\n"
+        "        CapabilityProviderFailureCode.REQUEST_REJECTED\n"
+        "    )"
+        if request_rejected
+        else '    return {"schema_version": 1, "output": [{"type": "text", "text": output_text}]}'
+    )
+    contextual_declaration = (
+        f"""    context.declare_provider_contract(
+        provider_id={MODEL_INFER_PROVIDER_ID!r},
+        steward_plugin_id={MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID!r},
+        contract_id={MODEL_INFER_CONTEXTUAL_CONTRACT_ID!r},
+        contract_digest={MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST!r},
+    )
+"""
+        if contextual
+        else ""
+    )
     return f"""from __future__ import annotations
 
+{provider_failure_import}
 CALL_LOG = {str(model_call_log)!r}
 BEHAVIOR = {behavior!r}
 OUTPUT_TEXTS = {output_sequence_literal}
@@ -413,7 +464,7 @@ def handle_model_infer(request):
         output_text = OUTPUT_TEXTS[call_ordinal]
     if BEHAVIOR == "echo_last_input":
         output_text = request.payload["input"][-1]["text"]
-    return {{"schema_version": 1, "output": [{{"type": "text", "text": output_text}}]}}
+{provider_return}
 
 
 def register(context):
@@ -429,7 +480,7 @@ def register(context):
         contract_id={MODEL_INFER_CONTRACT_ID!r},
         contract_digest={MODEL_INFER_CONTRACT_DIGEST!r},
     )
-    context.declare_model_inference_authority(
+{contextual_declaration}    context.declare_model_inference_authority(
         provider_id={MODEL_INFER_PROVIDER_ID!r},
         provider_class="deterministic_test",
         data_egress_class="none",
@@ -443,6 +494,14 @@ def _model_infer_contract_reference() -> dict[str, str]:
         "steward_plugin_id": MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
         "contract_id": MODEL_INFER_CONTRACT_ID,
         "contract_digest": MODEL_INFER_CONTRACT_DIGEST,
+    }
+
+
+def _model_infer_contextual_contract_reference() -> dict[str, str]:
+    return {
+        "steward_plugin_id": MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+        "contract_id": MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+        "contract_digest": MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     }
 
 

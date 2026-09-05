@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import math
 import struct
@@ -50,6 +51,10 @@ from branespace.plugin_api.contracts.models.infer_v1 import (
     ModelInferenceResponse,
     selected_model_id,
 )
+from branespace.plugin_api.runtime.provider_failure_v1 import (
+    CapabilityProviderFailure,
+    CapabilityProviderFailureCode,
+)
 
 OLLAMA_PLUGIN_ID = "ai.branespace.provider.ollama"
 OLLAMA_PROVIDER_ID = "ai.branespace.provider.ollama.local"
@@ -70,38 +75,89 @@ _OLLAMA_MAX_CATALOG_MODELS = 256
 _LOWER_HEX = frozenset("0123456789abcdef")
 _OLLAMA_MAX_STREAM_LINE_BYTES = 1024 * 1024
 _ACTIVITY_TEXT_DELTA_BYTES = 8 * 1024
+_OLLAMA_MAX_OUTPUT_TOKENS = (1 << 63) - 1
+_OLLAMA_CONTEXTUAL_TEXT_PROMPT_MAX_UTF8_BYTES = 256 * 1024
+_TEXT_ARTIFACT_FRAME_BEGIN = "----- BEGIN BRANESPACE UTF-8 ARTIFACT -----"
+_TEXT_ARTIFACT_FRAME_END = "----- END BRANESPACE UTF-8 ARTIFACT -----"
 
 
 class OllamaProviderRuntimeError(RuntimeError):
     """Raised for sanitized Ollama provider runtime failures."""
 
 
-def handle_model_infer(request, context):
-    model_request = _model_inference_request(request.payload)
-    model_id = selected_model_id(model_request.payload)
-    if model_id is None:
-        raise OllamaProviderRuntimeError("selected model id is unavailable")
-    connection = context.require_default_connection(OLLAMA_CONNECTION_TYPE_ID)
-    base_url = _ollama_base_url(connection.settings)
-    _require_current_ollama_local_model(
-        base_url=base_url,
-        model_id=model_id,
-        required_capability="completion",
-    )
-    if isinstance(model_request, ContextualModelInferenceRequest):
-        if any(
-            not block["media_type"].startswith("image/") for block in model_request.artifact_inputs
+class _OllamaRequestRejected(ValueError):
+    """Raised only before generation dispatch for invalid local inference input."""
+
+
+class _OllamaResourceUnavailable(OllamaProviderRuntimeError):
+    """Raised before generation dispatch when the selected local model cannot run."""
+
+
+class _OllamaModelInput:
+    __slots__ = ("images", "prompt")
+
+    def __init__(self, *, prompt: str, images: tuple[str, ...]) -> None:
+        if (
+            type(prompt) is not str
+            or type(images) is not tuple
+            or any(type(image) is not str for image in images)
         ):
-            raise OllamaProviderRuntimeError(
-                "the selected Ollama provider only accepts image attachments"
-            )
+            raise TypeError("invalid Ollama model input")
+        self.prompt = prompt
+        self.images = images
+
+
+def handle_model_infer(request, context):
+    try:
+        model_request = _model_inference_request(request.payload)
+        model_input = _ollama_model_input(model_request)
+        model_id = selected_model_id(model_request.payload)
+        if model_id is None:
+            raise _OllamaRequestRejected("selected model id is unavailable")
+        if len(model_id) > 255:
+            raise _OllamaRequestRejected("selected model id is unavailable")
+        _ollama_max_output_tokens(model_request)
+    except _OllamaRequestRejected:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.REQUEST_REJECTED)
+    except Exception:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
+
+    try:
+        connection = context.require_default_connection(OLLAMA_CONNECTION_TYPE_ID)
+    except Exception:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
+
+    try:
+        base_url = _ollama_base_url(connection.settings)
+        provider_payload = _ollama_request_payload(
+            model_request,
+            settings=connection.settings,
+            model_input=model_input,
+        )
+        activity_available = getattr(context, "activity_available", False) is True
+    except _OllamaRequestRejected:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.REQUEST_REJECTED)
+    except Exception:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
+
+    try:
         _require_current_ollama_local_model(
             base_url=base_url,
             model_id=model_id,
-            required_capability="vision",
+            required_capability="completion",
         )
-    provider_payload = _ollama_request_payload(model_request, settings=connection.settings)
-    if getattr(context, "activity_available", False) is True:
+        if model_input.images:
+            _require_current_ollama_local_model(
+                base_url=base_url,
+                model_id=model_id,
+                required_capability="vision",
+            )
+    except _OllamaResourceUnavailable:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.RESOURCE_UNAVAILABLE)
+    except Exception:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
+
+    if activity_available:
         provider_payload["stream"] = True
         provider_response = _post_ollama_streaming_json(
             url=f"{base_url}/generate",
@@ -522,9 +578,9 @@ def _require_current_ollama_local_model(
         model_id=model_id,
     )
     if digest is None:
-        raise OllamaProviderRuntimeError("provider model is unavailable")
+        raise _OllamaResourceUnavailable("provider model is unavailable")
     if expected_revision is not None and f"sha256:{digest}" != expected_revision:
-        raise OllamaProviderRuntimeError("provider model revision changed")
+        raise _OllamaResourceUnavailable("provider model revision changed")
 
     show_response = _post_ollama_json(
         url=f"{base_url}/show",
@@ -533,7 +589,7 @@ def _require_current_ollama_local_model(
     )
     _validate_ollama_local_model_details(show_response)
     if required_capability not in _ollama_model_capabilities(show_response):
-        raise OllamaProviderRuntimeError("provider model is unavailable")
+        raise _OllamaResourceUnavailable("provider model is unavailable")
 
     current_digest = _ollama_exact_model_digest(
         _get_ollama_json(
@@ -543,7 +599,7 @@ def _require_current_ollama_local_model(
         model_id=model_id,
     )
     if current_digest != digest:
-        raise OllamaProviderRuntimeError("provider model revision changed")
+        raise _OllamaResourceUnavailable("provider model revision changed")
     return digest, show_response
 
 
@@ -587,20 +643,24 @@ def _model_inference_request(payload):
         ContextualModelInferenceContractValidationError,
         ModelInferenceContractValidationError,
     ):
-        raise OllamaProviderRuntimeError("invalid model inference request") from None
+        raise _OllamaRequestRejected("invalid model inference request") from None
 
 
 def _ollama_request_payload(
     model_request: ModelInferenceRequest | ContextualModelInferenceRequest,
     *,
     settings: Mapping[str, Any],
+    model_input: _OllamaModelInput | None = None,
 ) -> dict[str, object]:
     model_id = selected_model_id(model_request.payload)
     if model_id is None:
         raise OllamaProviderRuntimeError("selected model id is unavailable")
+    exact_model_input = _ollama_model_input(model_request) if model_input is None else model_input
+    if type(exact_model_input) is not _OllamaModelInput:
+        raise OllamaProviderRuntimeError("invalid model inference request")
     payload: dict[str, object] = {
         "model": model_id,
-        "prompt": "\n\n".join(model_request.text_inputs),
+        "prompt": exact_model_input.prompt,
         "stream": False,
         # model.infer.v1 exposes one bounded final-text channel. Ollama enables
         # provider-specific thinking by default for supported models and counts
@@ -608,13 +668,13 @@ def _ollama_request_payload(
         # exhaust the caller's output budget before any response text exists.
         "think": False,
     }
-    if isinstance(model_request, ContextualModelInferenceRequest):
-        payload["images"] = [block["data"] for block in model_request.artifact_inputs]
+    if exact_model_input.images:
+        payload["images"] = list(exact_model_input.images)
 
     options: dict[str, object] = {}
-    generation = model_request.payload.get("generation")
-    if isinstance(generation, Mapping) and "max_output_tokens" in generation:
-        options["num_predict"] = generation["max_output_tokens"]
+    max_output_tokens = _ollama_max_output_tokens(model_request)
+    if max_output_tokens is not None:
+        options["num_predict"] = max_output_tokens
     if "temperature" in settings:
         options["temperature"] = _bounded_number_option(
             settings["temperature"],
@@ -632,6 +692,66 @@ def _ollama_request_payload(
     if options:
         payload["options"] = options
     return payload
+
+
+def _ollama_model_input(
+    model_request: ModelInferenceRequest | ContextualModelInferenceRequest,
+) -> _OllamaModelInput:
+    if type(model_request) not in (ModelInferenceRequest, ContextualModelInferenceRequest):
+        raise OllamaProviderRuntimeError("invalid model inference request")
+    prompt_parts: list[str] = []
+    images: list[str] = []
+    has_text_artifact = False
+    for block in model_request.payload["input"]:
+        if block["type"] == "text":
+            prompt_parts.append(block["text"])
+            continue
+        media_type = block["media_type"]
+        if media_type.startswith("image/"):
+            images.append(block["data"])
+            continue
+        if not media_type.startswith("text/"):
+            raise _OllamaRequestRejected("contextual artifact media type is unsupported")
+        has_text_artifact = True
+        try:
+            raw_content = base64.b64decode(block["data"], validate=True)
+            content = raw_content.decode("utf-8")
+        except binascii.Error, UnicodeDecodeError, ValueError:
+            raise _OllamaRequestRejected("contextual text artifact is not valid UTF-8") from None
+        prompt_parts.append(
+            "\n".join(
+                (
+                    _TEXT_ARTIFACT_FRAME_BEGIN,
+                    f"display_name: {json.dumps(block['display_name'], ensure_ascii=False)}",
+                    f"media_type: {json.dumps(media_type, ensure_ascii=False)}",
+                    f"content_utf8_bytes: {len(raw_content)}",
+                    "content:",
+                    content,
+                    _TEXT_ARTIFACT_FRAME_END,
+                )
+            )
+        )
+    prompt = "\n\n".join(prompt_parts)
+    if (
+        has_text_artifact
+        and len(prompt.encode("utf-8")) > _OLLAMA_CONTEXTUAL_TEXT_PROMPT_MAX_UTF8_BYTES
+    ):
+        raise _OllamaRequestRejected("contextual text prompt exceeds provider limit")
+    return _OllamaModelInput(prompt=prompt, images=tuple(images))
+
+
+def _ollama_max_output_tokens(
+    model_request: ModelInferenceRequest | ContextualModelInferenceRequest,
+) -> int | None:
+    if type(model_request) not in (ModelInferenceRequest, ContextualModelInferenceRequest):
+        raise OllamaProviderRuntimeError("invalid model inference request")
+    generation = model_request.payload.get("generation")
+    if not isinstance(generation, Mapping) or "max_output_tokens" not in generation:
+        return None
+    value = generation["max_output_tokens"]
+    if type(value) is not int or not 1 <= value <= _OLLAMA_MAX_OUTPUT_TOKENS:
+        raise _OllamaRequestRejected("max output token count exceeds provider limit")
+    return value
 
 
 def _ollama_embedding_request_payload(

@@ -10,6 +10,14 @@ Accepted on 2026-07-22 after review of the local-computer provider,
 agent-engine consumer, authority, cross-platform, and no-containment
 boundaries.
 
+Amended by ADR-163 on 2026-09-05 to add a separate opaque host-derived
+`computer_selection_id` for durable profile intent. It is privately derived
+from the exact provider-plugin, provider, and provider-resource tuple;
+`provider_resource_id` stays stable for the same logical selectable resource
+and changes when that identity changes. The existing `resource_reference`
+remains generation-local, non-authorizing, and mandatory for every direct
+preparation, approval, and execution operation; no stale alias is admitted.
+
 Normative companion: docs/adr/companions/2026-07-22-direct-supervised-computer-execution-contract.md
 
 Amends: ADR-034, ADR-040

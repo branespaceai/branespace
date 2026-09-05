@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
@@ -83,6 +84,30 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             events[:3],
             ["runtime.start", "runtime.reconcile", "wake.start"],
+        )
+
+    async def test_runtime_reconciles_recovered_turn_fences_before_dispatch(self) -> None:
+        events: list[str] = []
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=None,
+            agent_session_worker=_RecoveringAgentSessionWorker(events),
+            computer_executions=_LifecycleComputerExecution(events),
+            runtime_ready_reconciliation=lambda: events.append("runtime.reconcile"),
+        )
+
+        await lifespan.start()
+        await lifespan.stop()
+
+        self.assertEqual(
+            events[:5],
+            [
+                "runtime.start",
+                "runtime.reconcile",
+                "agent.recover",
+                "runtime.reconcile",
+                "agent.dispatch",
+            ],
         )
 
     async def test_relevance_maintenance_is_runtime_bound_and_stops_before_teardown(
@@ -608,6 +633,24 @@ class _LifecycleRelevanceMaintenanceWorker:
 
     def stop(self) -> None:
         self.events.append("relevance.stop")
+
+
+class _RecoveringAgentSessionWorker:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    async def start(
+        self,
+        *,
+        post_recovery_reconciliation: Callable[[], None] | None = None,
+    ) -> None:
+        self.events.append("agent.recover")
+        if post_recovery_reconciliation is not None:
+            post_recovery_reconciliation()
+        self.events.append("agent.dispatch")
+
+    async def stop(self) -> None:
+        self.events.append("agent.stop")
 
 
 class _LifecycleComputerExecution:

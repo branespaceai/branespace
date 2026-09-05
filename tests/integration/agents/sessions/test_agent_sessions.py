@@ -9,7 +9,6 @@ import uuid
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,8 +44,7 @@ from branespace.app.services.conversations.contracts import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
 from branespace.app.services.sequential_agent_run_composition_presets import (
-    create_sequential_agent_run_composition_preset_v3,
-    create_sequential_agent_run_composition_preset_v4,
+    create_sequential_agent_run_composition_preset_v5,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
@@ -59,6 +57,9 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
 from branespace.kernel.domain.agents.agent_run_artifacts import (
     AgentRunArtifactDraft,
     AgentRunArtifactPublication,
@@ -73,6 +74,9 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
     agent_run_execution_profile_is_contextual,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocumentV4,
 )
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
@@ -89,6 +93,9 @@ from branespace.kernel.domain.agents.session_turns import (
     AgentSessionTurnRecord,
     AgentSessionTurnState,
     new_worker_generation_id,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_invocations import (
@@ -112,20 +119,11 @@ CORE_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT / "plugins"
 AUTHORITY_SCOPE = "test:agent-sessions"
 PRESET_ID = "preset_11111111111111111111111111111111"
 WEB_PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000148"
-
-create_sequential_agent_run_composition_preset = partial(
-    create_sequential_agent_run_composition_preset_v3,
-    image_generation_provider_id=None,
-    image_generation_provider_plugin_id=None,
-    image_generation_model_id=None,
-    web_search_provider_id=None,
-    web_search_provider_plugin_id=None,
-    web_search_model_id=None,
-)
+TEST_COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("c" * 64))
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
-    def test_sequential_completion_publishes_with_optional_v4_tool_bindings(self) -> None:
+    def test_sequential_completion_publishes_with_optional_v5_tool_bindings(self) -> None:
         for tools_profile in (False, True):
             with self.subTest(tools_profile=tools_profile), tempfile.TemporaryDirectory() as tmpdir:
                 service, preset_id, preset_revision = configured_service(Path(tmpdir))
@@ -142,10 +140,10 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     "memory_recall_provider_id": "ai.example.memory.recall",
                     "memory_observe_provider_id": "ai.example.memory.observe",
                     "memory_scope_id": "default",
-                    "computer_resource_reference": ("00000000-0000-4000-8000-000000000147"),
+                    "computer_selection_id": TEST_COMPUTER_SELECTION_ID,
                     "command_origin": "local.cli",
                 }
-                sequential = create_sequential_agent_run_composition_preset_v3(
+                sequential = create_sequential_agent_run_composition_preset_v5(
                     **preset_kwargs,
                     image_generation_provider_id=(
                         "ai.example.model.image" if tools_profile else None
@@ -275,7 +273,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 service, preset_id, preset_revision = configured_service(Path(tmpdir))
-                sequential = create_sequential_agent_run_composition_preset(
+                sequential = create_sequential_agent_run_composition_preset_v5(
                     home=service.app_home,
                     display_name="Sequential uncertainty test",
                     agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -288,7 +286,13 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     memory_recall_provider_id="ai.example.memory.recall",
                     memory_observe_provider_id="ai.example.memory.observe",
                     memory_scope_id="default",
-                    computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                    computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                    image_generation_provider_id=None,
+                    image_generation_provider_plugin_id=None,
+                    image_generation_model_id=None,
+                    web_search_provider_id=None,
+                    web_search_provider_plugin_id=None,
+                    web_search_model_id=None,
                     command_origin="local.cli",
                 ).preset
                 created = service.create_session(
@@ -348,11 +352,10 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 )
                 self.assertEqual(reopened.state, AgentSessionTurnState.RUNNING.value)
 
-    def test_v3_sequential_preset_uses_v4_tools_profile_for_new_turn(self) -> None:
+    def test_retained_v4_sequential_preset_is_rejected_for_a_new_turn(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset_v3(
-                home=service.app_home,
+            document = SequentialAgentRunCompositionPresetDocumentV4(
                 display_name="Standard agent with native tools",
                 agent_provider_id="ai.example.agent.sequential_trusted_host",
                 agent_provider_plugin_id="ai.example.agent",
@@ -371,45 +374,43 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 web_search_provider_id=None,
                 web_search_provider_plugin_id=None,
                 web_search_model_id=None,
-                command_origin="local.cli",
-            ).preset
+            )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                sequential = SQLiteSequentialAgentRunCompositionPresetStore(connection).create(
+                    preset_id="preset_22222222222222222222222222222222",
+                    document=document,
+                    revision="rev_33333333333333333333333333333333",
+                    timestamp="2026-09-05T10:00:00.000Z",
+                )
+                connection.commit()
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-v2-create",
+                idempotency_key="retained-sequential-v4-create",
             )
-            submission = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                web_presenter_preacceptance=lambda: None,
-                model_id=None,
-                text_blocks=("Use the selected native tools when needed.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-v2-submit",
-            )
-            claimed = service.claim_next_turn(
-                generation_id=new_worker_generation_id(),
-            )
+            with self.assertRaisesRegex(
+                AgentSessionConflict,
+                "computer selection needs updating",
+            ):
+                service.submit_turn(
+                    session_id=created.session.session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    sequential_preset_id=sequential.preset_id,
+                    sequential_preset_revision=sequential.revision,
+                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+                    web_presenter_preacceptance=lambda: None,
+                    model_id=None,
+                    text_blocks=("Use the selected native tools when needed.",),
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key="retained-sequential-v4-submit",
+                )
 
-        self.assertFalse(submission.duplicate)
-        self.assertIsNotNone(claimed)
-        assert claimed is not None
-        self.assertEqual(
-            claimed.execution_profile,
-            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-        )
-        self.assertEqual(claimed.selection.preset_id, sequential.preset_id)
-        self.assertEqual(claimed.selection.preset_revision, sequential.revision)
-
-    def test_explicit_standard_v4_sequential_preset_is_sealed_for_the_turn(self) -> None:
+    def test_explicit_standard_v5_sequential_preset_is_sealed_for_the_turn(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset_v3(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -422,7 +423,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference=("00000000-0000-4000-8000-000000000147"),
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
                 image_generation_provider_id=None,
                 image_generation_provider_plugin_id=None,
                 image_generation_model_id=None,
@@ -744,7 +745,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -757,7 +758,13 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             created = service.create_session(
@@ -1754,7 +1761,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset_v4(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -1767,7 +1774,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
                 image_generation_provider_id=None,
                 image_generation_provider_plugin_id=None,
                 image_generation_model_id=None,
@@ -1842,7 +1849,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_sequential_worker_reports_a_safe_computer_approval_expiry(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -1855,7 +1862,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             created = service.create_session(
@@ -1927,7 +1940,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_sequential_worker_does_not_strand_an_unpublishable_success(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -1940,7 +1953,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             created = service.create_session(
@@ -2010,7 +2029,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_sequential_worker_preserves_transaction_completion_uncertainty(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -2023,7 +2042,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             created = service.create_session(
@@ -2122,7 +2147,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -2135,7 +2160,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             created = service.create_session(
@@ -2245,7 +2276,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         for conflict_kind in ("duplicate_name", "combined_count"):
             with self.subTest(conflict_kind=conflict_kind), tempfile.TemporaryDirectory() as tmpdir:
                 service, preset_id, preset_revision = configured_service(Path(tmpdir))
-                sequential = create_sequential_agent_run_composition_preset_v3(
+                sequential = create_sequential_agent_run_composition_preset_v5(
                     home=service.app_home,
                     display_name="Standard agent with native tools",
                     agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -2258,7 +2289,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     memory_recall_provider_id="ai.example.memory.recall",
                     memory_observe_provider_id="ai.example.memory.observe",
                     memory_scope_id="default",
-                    computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                    computer_selection_id=TEST_COMPUTER_SELECTION_ID,
                     image_generation_provider_id="ai.example.model.image",
                     image_generation_provider_plugin_id="ai.example.model",
                     image_generation_model_id="example-model",
@@ -2380,7 +2411,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset(
+            sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
                 agent_provider_id="ai.example.agent.default",
@@ -2393,7 +2424,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 memory_recall_provider_id="ai.example.memory.recall",
                 memory_observe_provider_id="ai.example.memory.observe",
                 memory_scope_id="default",
-                computer_resource_reference="00000000-0000-4000-8000-000000000147",
+                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
                 command_origin="local.cli",
             ).preset
             content = b"exact accepted image bytes"
@@ -2458,7 +2495,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     "run_id": prior_result.lifecycle.run_id,
                     "move_id": prior_result.lifecycle.move_id,
                     "output": [{"type": "text", "text": "Prior answer"}],
-                    "artifacts": [],
                 },
                 agent_run_invocation_id=prior_result.invocation_id,
                 model_invocation_terminal_event_id=prior_result.model_terminal_event_id,
@@ -2861,7 +2897,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     "run_id": first_lifecycle.run_id,
                     "move_id": first_lifecycle.move_id,
                     "output": [{"type": "text", "text": "a" * 6_001}],
-                    "artifacts": [],
                 },
                 agent_run_invocation_id=first_result.invocation_id,
                 model_invocation_terminal_event_id=(first_result.model_terminal_event_id),
@@ -3430,7 +3465,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                         "run_id": unrelated_lifecycle.run_id,
                         "move_id": unrelated_lifecycle.move_id,
                         "output": [{"type": "text", "text": "unrelated output"}],
-                        "artifacts": [],
                     },
                     agent_run_invocation_id=unrelated.invocation_id,
                     model_invocation_terminal_event_id=(unrelated.model_terminal_event_id),
@@ -3531,7 +3565,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             "run_id": lifecycle.run_id,
                             "move_id": lifecycle.move_id,
                             "output": [{"type": "text", "text": "must not commit"}],
-                            "artifacts": [],
                         },
                         agent_run_invocation_id=result.invocation_id,
                         model_invocation_terminal_event_id=terminal_event_id,
@@ -3672,7 +3705,7 @@ def _create_qwen_sequential_preset(
     *,
     agent_provider_plugin_id: str = "ai.example.agent",
 ):
-    return create_sequential_agent_run_composition_preset_v4(
+    return create_sequential_agent_run_composition_preset_v5(
         home=service.app_home,
         display_name="Local Qwen",
         agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -3685,7 +3718,7 @@ def _create_qwen_sequential_preset(
         memory_recall_provider_id=None,
         memory_observe_provider_id=None,
         memory_scope_id=None,
-        computer_resource_reference="00000000-0000-4000-8000-000000000147",
+        computer_selection_id=TEST_COMPUTER_SELECTION_ID,
         image_generation_provider_id=None,
         image_generation_provider_plugin_id=None,
         image_generation_model_id=None,
@@ -3751,7 +3784,6 @@ def _completed_turn_and_claimed_successor(
             "run_id": lifecycle.run_id,
             "move_id": lifecycle.move_id,
             "output": [{"type": "text", "text": "Completed answer"}],
-            "artifacts": [],
         },
         agent_run_invocation_id=result.invocation_id,
         model_invocation_terminal_event_id=result.model_terminal_event_id,
@@ -3952,7 +3984,6 @@ class _SuccessfulAgentRunCommand:
                 "run_id": lifecycle.run_id,
                 "move_id": lifecycle.move_id,
                 "output": [{"type": "text", "text": "durable model output"}],
-                "artifacts": [],
             }
             if self.result_state == "completed"
             else None

@@ -67,7 +67,11 @@ class _RelevanceMaintenanceLifecycle(Protocol):
 
 
 class _AgentSessionLifecycle(Protocol):
-    async def start(self) -> object: ...
+    async def start(
+        self,
+        *,
+        post_recovery_reconciliation: Callable[[], None] | None = None,
+    ) -> object: ...
 
     async def stop(self) -> object: ...
 
@@ -170,7 +174,9 @@ class AppServerLifespan:
             if self._relevance_maintenance_worker is not None:
                 await asyncio.to_thread(self._relevance_maintenance_worker.start)
             if self._agent_session_worker is not None:
-                await self._agent_session_worker.start()
+                await self._agent_session_worker.start(
+                    post_recovery_reconciliation=self._runtime_ready_reconciliation,
+                )
             if self._memory_wake_worker is not None:
                 await self._memory_wake_worker.start()
         except BaseException:

@@ -22,10 +22,14 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+    revalidate_computer_selection_id,
+)
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
-SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID = "agent.run.sequential.composition_options.v1"
-SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_VERSION = 1
+SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID = "agent.run.sequential.composition_options.v2"
+SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_VERSION = 2
 SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MODEL_OPTIONS = MODEL_PROVIDER_OPTIONS_MAX_OPTIONS
 SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MEMORY_CANDIDATES = 256
 SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON = (
@@ -132,14 +136,20 @@ class SequentialRunMemoryBoundCompositionOption:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunComputerCompositionOption:
+    computer_selection_id: ComputerSelectionId
     resource_reference: str
     descriptor: ComputerResourceDescriptor
 
     def __post_init__(self) -> None:
-        reference = _canonical_uuid(self.resource_reference)
-        descriptor = revalidate_computer_resource_descriptor(self.descriptor)
+        try:
+            selection_id = revalidate_computer_selection_id(self.computer_selection_id)
+            reference = _canonical_uuid(self.resource_reference)
+            descriptor = revalidate_computer_resource_descriptor(self.descriptor)
+        except Exception:
+            raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON) from None
         if descriptor.resource_reference != reference:
             raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
+        object.__setattr__(self, "computer_selection_id", selection_id)
         object.__setattr__(self, "resource_reference", reference)
         object.__setattr__(self, "descriptor", descriptor)
 
@@ -147,6 +157,7 @@ class SequentialRunComputerCompositionOption:
     def payload(self) -> Any:
         return freeze_json_like(
             {
+                "computer_selection_id": self.computer_selection_id.value,
                 "resource_reference": self.resource_reference,
                 "descriptor": self.descriptor.payload,
             }
@@ -221,10 +232,14 @@ class SequentialRunCompositionOptions:
             option_type=SequentialRunComputerCompositionOption,
             maximum=COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
             snapshot=lambda option: SequentialRunComputerCompositionOption(
+                computer_selection_id=object.__getattribute__(
+                    option,
+                    "computer_selection_id",
+                ),
                 resource_reference=object.__getattribute__(option, "resource_reference"),
                 descriptor=object.__getattribute__(option, "descriptor"),
             ),
-            identity=lambda option: (option.resource_reference,),
+            identity=lambda option: (option.computer_selection_id.value,),
         )
 
     @property

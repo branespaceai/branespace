@@ -173,14 +173,22 @@ class AgentSessionWorker:
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
 
-    async def start(self) -> None:
+    async def start(
+        self,
+        *,
+        post_recovery_reconciliation: Callable[[], None] | None = None,
+    ) -> None:
         if self._task is not None:
             raise RuntimeError("agent session worker is already started.")
         if self._stopping:
             raise RuntimeError("agent session worker is already stopped.")
         self._event_loop = asyncio.get_running_loop()
         await asyncio.to_thread(self._service.reconcile_pending_content_deletions)
-        await asyncio.to_thread(self._service.reconcile_interrupted_turns)
+        recovery = await asyncio.to_thread(self._service.reconcile_interrupted_turns)
+        # Recovery can release durable revision fences. Complete dependent
+        # reconciliation before this worker is able to claim queued work.
+        if post_recovery_reconciliation is not None and recovery.outcome_unknown_turn_ids:
+            await asyncio.to_thread(post_recovery_reconciliation)
         self._task = asyncio.create_task(
             self._run(),
             name="branespace-agent-session-worker",

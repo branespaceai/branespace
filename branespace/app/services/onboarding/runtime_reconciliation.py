@@ -9,7 +9,8 @@ from branespace.app.services.agent_run_composition_presets import (
     list_agent_run_composition_presets,
 )
 from branespace.app.services.computer_executions.queries import (
-    list_mounted_computer_resources,
+    ComputerExecutionQueryUnavailableError,
+    durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.model_embedding_target_presets import (
     ModelEmbeddingTargetPresetQueryError,
@@ -25,23 +26,43 @@ from branespace.app.services.plugin_management.settings.commands import (
     PluginSettingsContractResolutionError,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.plugin_runtime.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.app.services.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetCommandError,
+    SequentialAgentRunCompositionPresetQueryError,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
-    replace_sequential_agent_run_composition_preset_family_v4,
-    replace_sequential_agent_run_composition_preset_v4,
-    set_default_sequential_agent_run_composition_preset,
+    replace_sequential_agent_run_composition_preset_family_v5,
+    replace_sequential_agent_run_composition_preset_v5,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.commands import (
-    replace_sequential_agent_run_composition_preset_family_v3,
+from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+    LegacyV4ComputerSelectionLineageUnavailable,
+    resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+    AgentSessionTurnReadError,
+    has_nonterminal_agent_turn_for_sequential_preset_revision,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    ComputerResourceBindingValidationError,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+    parse_computer_selection_id,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.secrets import SecretVault
@@ -72,6 +93,136 @@ StandardSequentialPresetReconciliationState = Literal[
     "not_managed",
     "blocked",
 ]
+
+
+def reconcile_sequential_preset_computer_selections(
+    *,
+    home: Path | None,
+    mounted_runtime: MountedPluginRuntime,
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+) -> bool:
+    """Migrate each independently provable unfenced v4 profile to durable v5 intent."""
+
+    try:
+        turn_database_path = database_path(resolve_home(home))
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=home)
+    except ComputerExecutionQueryUnavailableError, OSError, ValueError:
+        return False
+
+    changed = False
+    after_preset_id: str | None = None
+    while True:
+        try:
+            listing = list_sequential_agent_run_composition_presets(
+                home=home,
+                limit=100,
+                after_preset_id=after_preset_id,
+            )
+        except SequentialAgentRunCompositionPresetQueryError:
+            return changed
+        for preset in listing.presets:
+            if (
+                preset.status != "active"
+                or preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4
+            ):
+                continue
+            try:
+                if has_nonterminal_agent_turn_for_sequential_preset_revision(
+                    path=turn_database_path,
+                    preset_id=preset.preset_id,
+                    preset_revision=preset.revision,
+                ):
+                    continue
+            except AgentSessionTurnReadError:
+                continue
+            selection_id = _resolve_legacy_v4_computer_selection(
+                home=home,
+                mounted_runtime=mounted_runtime,
+                preset=preset,
+                quarantine_ids=quarantine_ids,
+            )
+            if selection_id is None:
+                continue
+            try:
+                result = replace_sequential_agent_run_composition_preset_family_v5(
+                    home=home,
+                    preset_id=preset.preset_id,
+                    expected_revision=preset.revision,
+                    display_name=preset.display_name,
+                    agent_provider_id=preset.agent_provider_id,
+                    agent_provider_plugin_id=preset.agent_provider_plugin_id,
+                    model_provider_id=preset.model_provider_id,
+                    model_provider_plugin_id=preset.model_provider_plugin_id,
+                    model_id=preset.model_id,
+                    memory_mode=preset.memory_mode,
+                    memory_plugin_id=preset.memory_plugin_id,
+                    memory_recall_provider_id=preset.memory_recall_provider_id,
+                    memory_observe_provider_id=preset.memory_observe_provider_id,
+                    memory_scope_id=preset.memory_scope_id,
+                    computer_selection_id=selection_id,
+                    image_generation_provider_id=preset.image_generation_provider_id,
+                    image_generation_provider_plugin_id=(
+                        preset.image_generation_provider_plugin_id
+                    ),
+                    image_generation_model_id=preset.image_generation_model_id,
+                    web_search_provider_id=preset.web_search_provider_id,
+                    web_search_provider_plugin_id=preset.web_search_provider_plugin_id,
+                    web_search_model_id=preset.web_search_model_id,
+                    command_origin=command_origin,
+                )
+            except SequentialAgentRunCompositionPresetCommandError:
+                continue
+            changed = result.changed or changed
+        next_after_preset_id = listing.next_after_preset_id
+        if next_after_preset_id is None:
+            return changed
+        after_preset_id = next_after_preset_id
+
+
+def _resolve_legacy_v4_computer_selection(
+    *,
+    home: Path | None,
+    mounted_runtime: MountedPluginRuntime,
+    preset: object,
+    quarantine_ids: tuple[str, ...],
+) -> ComputerSelectionId | None:
+    resource_reference = getattr(preset, "computer_resource_reference", None)
+    if type(resource_reference) is not str:
+        return None
+    try:
+        return (
+            mounted_runtime.computer_resources.resolve_current_selection_id_for_resource_reference(
+                resource_reference=resource_reference,
+                durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+            )
+        )
+    except (
+        ComputerResourceBindingValidationError,
+        MountedComputerResourcesUnavailable,
+        PluginRuntimeOperationScopeUnavailable,
+    ):
+        pass
+    try:
+        selection_id = resolve_legacy_v4_computer_selection_from_managed_lineage(
+            home=home,
+            preset_id=preset.preset_id,
+            preset_revision=preset.revision,
+            computer_resource_reference=resource_reference,
+        )
+    except LegacyV4ComputerSelectionLineageUnavailable:
+        return None
+    try:
+        mounted_runtime.computer_resources.resolve_current_resource_reference_for_selection(
+            selection_id=selection_id,
+            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+        )
+    except (
+        ComputerResourceBindingValidationError,
+        MountedComputerResourcesUnavailable,
+        PluginRuntimeOperationScopeUnavailable,
+    ):
+        return None
+    return selection_id
 
 
 def reconcile_standard_sequential_preset_resource(
@@ -128,6 +279,8 @@ def reconcile_standard_sequential_preset_resource_state(
     )
     if sequential_listing.default.preset_revision != sequential.revision:
         return "blocked"
+    if sequential.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
+        return "blocked"
     roots = tuple(Path(root) for root in plugin_source_roots)
     try:
         tool_selections = resolve_standard_agent_tool_selections(
@@ -156,17 +309,41 @@ def reconcile_standard_sequential_preset_resource_state(
         or providers[0].provider_plugin_id != LOCAL_COMPUTER_PLUGIN_ID
     ):
         return "blocked"
-    resources = tuple(
-        resource
-        for resource in list_mounted_computer_resources(
-            home=home,
-            catalog=mounted_runtime.computer_resources,
+    try:
+        computer_selection_id = parse_computer_selection_id(sequential.computer_selection_id)
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=home)
+        mounted_runtime.computer_resources.resolve_current_resource_reference_for_selection(
+            selection_id=computer_selection_id,
+            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
         )
-        if resource.execution_ready
-    )
-    if len(resources) != 1:
+    except (
+        ComputerExecutionQueryUnavailableError,
+        ComputerResourceBindingValidationError,
+        MountedComputerResourcesUnavailable,
+        PluginRuntimeOperationScopeUnavailable,
+    ):
         return "blocked"
-    resource_reference = resources[0].descriptor.resource_reference
+
+    desired_display_name = _managed_display_name(sequential, inference=inference)
+    needs_preset_replace = not _matches_v5_standard(
+        preset=sequential,
+        inference=inference,
+        display_name=desired_display_name,
+        computer_selection_id=computer_selection_id,
+        tool_selections=tool_selections,
+    )
+    if needs_preset_replace:
+        try:
+            turn_database_path = database_path(resolve_home(home))
+            revision_in_use = has_nonterminal_agent_turn_for_sequential_preset_revision(
+                path=turn_database_path,
+                preset_id=sequential.preset_id,
+                preset_revision=sequential.revision,
+            )
+        except AgentSessionTurnReadError, OSError, ValueError:
+            return "blocked"
+        if revision_in_use:
+            return "blocked"
 
     memory_state = _reconcile_standard_memory_settings(
         home=home,
@@ -180,60 +357,29 @@ def reconcile_standard_sequential_preset_resource_state(
 
     current = sequential
     changed = memory_state == "changed"
-    while not _matches_v4_standard(
-        preset=current,
-        inference=inference,
-        resource_reference=resource_reference,
-        tool_selections=tool_selections,
-    ):
-        replace = {
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2: (
-                replace_sequential_agent_run_composition_preset_family_v3
-            ),
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3: (
-                replace_sequential_agent_run_composition_preset_family_v4
-            ),
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4: (
-                replace_sequential_agent_run_composition_preset_v4
-            ),
-        }[current.family]
-        current = replace(
-            home=home,
-            preset_id=current.preset_id,
-            **(
-                {"inference_preset_id": inference.preset_id}
-                if replace
-                in {
-                    replace_sequential_agent_run_composition_preset_family_v3,
-                    replace_sequential_agent_run_composition_preset_family_v4,
-                }
-                else {}
-            ),
-            expected_revision=current.revision,
-            display_name=current.display_name,
-            agent_provider_id=current.agent_provider_id,
-            agent_provider_plugin_id=current.agent_provider_plugin_id,
-            model_provider_id=current.model_provider_id,
-            model_provider_plugin_id=current.model_provider_plugin_id,
-            model_id=current.model_id,
-            memory_mode=current.memory_mode,
-            memory_plugin_id=current.memory_plugin_id,
-            memory_recall_provider_id=current.memory_recall_provider_id,
-            memory_observe_provider_id=current.memory_observe_provider_id,
-            memory_scope_id=current.memory_scope_id,
-            computer_resource_reference=resource_reference,
-            **tool_selections,
-            command_origin=command_origin,
-        ).preset
-        changed = True
-    default = sequential_listing.default
-    if default.preset_id != current.preset_id or default.preset_revision != current.revision:
-        set_default_sequential_agent_run_composition_preset(
-            home=home,
-            preset_id=current.preset_id,
-            expected_revision=current.revision,
-            command_origin=command_origin,
-        )
+    if needs_preset_replace:
+        try:
+            replace_sequential_agent_run_composition_preset_v5(
+                home=home,
+                preset_id=current.preset_id,
+                expected_revision=current.revision,
+                display_name=desired_display_name,
+                agent_provider_id=current.agent_provider_id,
+                agent_provider_plugin_id=current.agent_provider_plugin_id,
+                model_provider_id=current.model_provider_id,
+                model_provider_plugin_id=current.model_provider_plugin_id,
+                model_id=current.model_id,
+                memory_mode=current.memory_mode,
+                memory_plugin_id=current.memory_plugin_id,
+                memory_recall_provider_id=current.memory_recall_provider_id,
+                memory_observe_provider_id=current.memory_observe_provider_id,
+                memory_scope_id=current.memory_scope_id,
+                computer_selection_id=computer_selection_id,
+                **tool_selections,
+                command_origin=command_origin,
+            )
+        except SequentialAgentRunCompositionPresetCommandError:
+            return "blocked"
         changed = True
     return "changed" if changed else "current"
 
@@ -320,11 +466,7 @@ def _is_standard_default(
     )
     if not common:
         return False
-    if getattr(sequential, "family", None) not in {
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
-    }:
+    if getattr(sequential, "family", None) != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
         return False
     return _role_is_standard(
         preset=sequential,
@@ -337,26 +479,35 @@ def _is_standard_default(
     )
 
 
-def _matches_v4_standard(
+def _matches_v5_standard(
     *,
     preset: object,
     inference: object,
-    resource_reference: str,
+    display_name: str,
+    computer_selection_id: ComputerSelectionId,
     tool_selections: dict[str, str | None],
 ) -> bool:
     return (
-        getattr(preset, "family", None) == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4
+        getattr(preset, "family", None) == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
         and _is_standard_default(
             sequential=preset,
             inference=inference,
             tool_selections=tool_selections,
         )
-        and preset.computer_resource_reference == resource_reference
+        and preset.display_name == display_name
+        and preset.computer_selection_id == computer_selection_id.value
         and all(
             getattr(preset, field_name, None) == value
             for field_name, value in tool_selections.items()
         )
     )
+
+
+def _managed_display_name(preset: object, *, inference: object) -> str:
+    legacy_name = f"Standard agent — {inference.model_id}"
+    if preset.display_name == legacy_name:
+        return f"Agent — {inference.model_id}"
+    return preset.display_name
 
 
 def _role_is_standard(

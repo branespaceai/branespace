@@ -124,7 +124,10 @@ export function SystemRunProfileEditor(props: {
               controller.setAgentProviderId(event.currentTarget.value);
               if (props.family === "sequential") {
                 controller.invalidateSequentialOptions();
-                void controller.discoverSequentialOptions(false);
+                void controller.discoverSequentialOptions(
+                  false,
+                  props.createMode,
+                );
               }
             }}
           >
@@ -150,6 +153,7 @@ export function SystemRunProfileEditor(props: {
             <SequentialFields
               controller={controller}
               disabled={disabled()}
+              allowDefaultComputerSelection={props.createMode}
             />
           }
         >
@@ -269,6 +273,7 @@ export function SystemRunProfileEditor(props: {
 function SequentialFields(props: {
   readonly controller: SystemProfilesController;
   readonly disabled: boolean;
+  readonly allowDefaultComputerSelection: boolean;
 }) {
   const controller = props.controller;
   return (
@@ -411,7 +416,7 @@ function SequentialFields(props: {
           fallback={
             <input
               aria-label="Computer resource"
-              value={controller.computerResourceReference()}
+              value={controller.computerSelectionId()}
               placeholder="Load compatible resources"
               disabled
             />
@@ -419,15 +424,18 @@ function SequentialFields(props: {
         >
           <select
             aria-label="Computer resource"
-            value={controller.computerResourceReference()}
+            value={controller.computerSelectionId()}
             disabled={props.disabled}
             onChange={(event) =>
-              controller.setComputerResourceReference(event.currentTarget.value)
+              controller.setComputerSelectionId(event.currentTarget.value)
             }
           >
+            <option value="" disabled>
+              Choose a computer resource
+            </option>
             <For each={controller.sequentialOptions()?.computerOptions ?? []}>
               {(option) => (
-                <option value={option.resourceReference}>
+                <option value={option.computerSelectionId}>
                   {computerOptionLabel(option)}
                 </option>
               )}
@@ -450,6 +458,7 @@ function SequentialFields(props: {
           onClick={() =>
             void controller.discoverSequentialOptions(
               controller.memoryMode() === "bound",
+              props.allowDefaultComputerSelection,
             )
           }
         >
@@ -473,7 +482,7 @@ function editorReady(
     return false;
   }
   if (family === "model-only") return true;
-  if (!controller.computerResourceReference()) return false;
+  if (!controller.computerSelectionId()) return false;
   return (
     controller.memoryMode() === "disabled" ||
     (!!controller.memoryRecallProviderId() &&

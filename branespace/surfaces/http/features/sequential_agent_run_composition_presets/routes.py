@@ -39,6 +39,7 @@ from .schemas import (
     SequentialAgentRunCompositionPresetResponseV2,
     SequentialAgentRunCompositionPresetResponseV3,
     SequentialAgentRunCompositionPresetResponseV4,
+    SequentialAgentRunCompositionPresetResponseV5,
 )
 
 router = APIRouter(
@@ -172,6 +173,7 @@ async def post_sequential_agent_run_composition_preset(
         | SequentialAgentRunCompositionPresetResponseV2
         | SequentialAgentRunCompositionPresetResponseV3
         | SequentialAgentRunCompositionPresetResponseV4
+        | SequentialAgentRunCompositionPresetResponseV5
     ),
 )
 async def get_sequential_agent_run_composition_preset(
@@ -213,6 +215,8 @@ async def put_sequential_agent_run_composition_preset(
         )
     except SequentialAgentRunCompositionPresetEndpointConflict:
         raise_http_error(409, "Sequential composition preset revision conflict.")
+    except SequentialAgentRunCompositionPresetEndpointNotFound:
+        raise_http_error(404, "Sequential composition preset was not found.")
     except SequentialAgentRunCompositionPresetEndpointRejected:
         raise_http_error(422, "Sequential composition preset command was rejected.")
     except SequentialAgentRunCompositionPresetEndpointOutcomeUnknown:

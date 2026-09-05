@@ -175,7 +175,7 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
             )
         )
         manifests_by_id = {record.manifest.id: record.manifest for record in self.discovery.records}
-        self.assertEqual(manifests_by_id["ai.branespace.provider.ollama"].version, "0.1.11")
+        self.assertEqual(manifests_by_id["ai.branespace.provider.ollama"].version, "0.1.12")
         self.assertEqual(manifests_by_id["ai.branespace.provider.openai"].version, "0.1.12")
 
     def test_core_models_is_a_steward_and_not_a_source_provider(self) -> None:

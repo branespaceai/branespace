@@ -32,6 +32,7 @@ import type {
 import type {
   SequentialCompositionPresetList,
   SequentialCompositionPresetV4,
+  SequentialCompositionPresetV5,
 } from "../../contracts/onboarding";
 const pdfPreviewMocks = vi.hoisted(() => ({
   openLocalPdfPreview: vi.fn(),
@@ -239,8 +240,8 @@ describe("Agentic workspace interaction boundary", () => {
       invalidate = listener;
       return { dispose: vi.fn() };
     });
-    const existingProfile = sequentialPresetV4();
-    const configuredProfile = sequentialPresetV4({
+    const existingProfile = sequentialPresetV5();
+    const configuredProfile = sequentialPresetV5({
       presetId: QWEN_SEQUENTIAL_PRESET_ID,
       revision: QWEN_SEQUENTIAL_PRESET_REVISION,
       displayName: "local qwen3.8 27b mxfp8",
@@ -300,8 +301,8 @@ describe("Agentic workspace interaction boundary", () => {
       invalidate = listener;
       return { dispose: vi.fn() };
     });
-    const firstProfile = sequentialPresetV4({ displayName: "Initial profile" });
-    const secondProfile = sequentialPresetV4({
+    const firstProfile = sequentialPresetV5({ displayName: "Initial profile" });
+    const secondProfile = sequentialPresetV5({
       presetId: `preset_${"7".repeat(32)}`,
       revision: `rev_${"7".repeat(32)}`,
       displayName: "Memory-off variant",
@@ -3640,7 +3641,7 @@ describe("Agentic workspace interaction boundary", () => {
       .mockResolvedValue(completedSubmission());
     const { host } = await renderAgentic({ submitModelOnlyRun });
 
-    await waitFor(() => host.textContent?.includes("Standard agent — gpt-5.6"));
+    await waitFor(() => host.textContent?.includes("Agent profile — gpt-5.6"));
     const profile = await waitForElement<HTMLSelectElement>(
       host,
       ".agentic-field--profile select",
@@ -3648,9 +3649,9 @@ describe("Agentic workspace interaction boundary", () => {
     expect(profile.value).toBe(SEQUENTIAL_PRESET_ID);
     expect(Array.from(profile.options).map((option) => option.textContent)).toEqual([
       "Choose a saved run profile",
-      "Standard agent — gpt-5.6 · gpt-5.6 · Default",
-      "Standard agent — gpt-5.5 · gpt-5.5",
-      "Standard agent — gpt-4.1 · gpt-4.1",
+      "Agent profile — gpt-5.6 · gpt-5.6 · Default",
+      "Agent profile — gpt-5.5 · gpt-5.5",
+      "Agent profile — gpt-4.1 · gpt-4.1",
     ]);
     expect(profile.options[1]?.textContent).not.toContain("ai.branespace");
     expect(host.textContent).toContain("Model gpt-5.6");
@@ -3678,10 +3679,10 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
   test("shows and submits a newly created local Qwen autonomous profile exactly", async () => {
-    const openAiProfile = sequentialPresetV4({
+    const openAiProfile = sequentialPresetV5({
       displayName: "OpenAI tools",
     });
-    const qwenProfile = sequentialPresetV4({
+    const qwenProfile = sequentialPresetV5({
       presetId: QWEN_SEQUENTIAL_PRESET_ID,
       revision: QWEN_SEQUENTIAL_PRESET_REVISION,
       displayName: "local qwen3.8 27b mxfp8",
@@ -3794,10 +3795,10 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
   test("keeps same-model autonomous variants distinct through selection and submission", async () => {
-    const standard = sequentialPresetV4({
+    const standard = sequentialPresetV5({
       displayName: "Standard autonomous",
     });
-    const memoryOff = sequentialPresetV4({
+    const memoryOff = sequentialPresetV5({
       presetId: `preset_${"7".repeat(32)}`,
       revision: `rev_${"7".repeat(32)}`,
       displayName: "Weather recovery - Memory off",
@@ -3854,7 +3855,7 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
   test("shows a sequential profile without a companion but never inspects or substitutes it", async () => {
-    const qwenProfile = sequentialPresetV4({
+    const qwenProfile = sequentialPresetV5({
       presetId: QWEN_SEQUENTIAL_PRESET_ID,
       revision: QWEN_SEQUENTIAL_PRESET_REVISION,
       displayName: "local qwen3.8 27b mxfp8",
@@ -3910,7 +3911,7 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
   test("fails closed when same-plugin companion Agent identities are ambiguous", async () => {
-    const qwenProfile = sequentialPresetV4({
+    const qwenProfile = sequentialPresetV5({
       presetId: QWEN_SEQUENTIAL_PRESET_ID,
       revision: QWEN_SEQUENTIAL_PRESET_REVISION,
       displayName: "local qwen3.8 27b mxfp8",
@@ -3956,21 +3957,10 @@ describe("Agentic workspace interaction boundary", () => {
     expect(queryButton(host, "Send")?.disabled).toBe(true);
   });
 
-  test("forces a retained v1 autonomous profile unavailable even if advertised available", async () => {
-    const current = sequentialPresetV4({
+  test("forces a historical v4 autonomous profile unavailable even if advertised available", async () => {
+    const retained = sequentialPresetV4({
       displayName: "Retained autonomous profile",
     });
-    const retained = {
-      ...current,
-      family: "agent.run.composition_preset.sequential_trusted_host.v1" as const,
-      executionProfile: "agent.run.sequential.trusted_host.v1" as const,
-      imageGenerationProviderId: null,
-      imageGenerationProviderPluginId: null,
-      imageGenerationModelId: null,
-      webSearchProviderId: null,
-      webSearchProviderPluginId: null,
-      webSearchModelId: null,
-    };
     const inspectModelOnlyRunAuthority = vi.fn<
       AgenticViewOperations["inspectModelOnlyRunAuthority"]
     >();
@@ -3989,7 +3979,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(profile.value).toBe(retained.presetId);
     expect(profile.options[1]?.textContent).toContain("Unavailable");
     expect(host.textContent).toContain(
-      "retained autonomous-profile format can be inspected",
+      "historical autonomous profile can be inspected",
     );
     expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
@@ -5355,7 +5345,7 @@ describe("Agentic workspace interaction boundary", () => {
       "Authorization required",
     );
     expect(authorityPrompt.textContent).toContain(
-      "complete exact set required by the selected sequential profile",
+      "complete exact set required by the selected autonomous profile",
     );
     expect(authorityPrompt.textContent).toContain(
       "Each grant persists independently until revoked",
@@ -5372,7 +5362,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
     expect(host.textContent).toContain(
-      "Every grant required by this exact sequential profile is active",
+      "Every grant required by this exact autonomous profile is active",
     );
     expect(authorityPrompt.hidden).toBe(true);
     expect(authorityPrompt.open).toBe(false);
@@ -5809,7 +5799,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(inspectModelOnlyRunAuthority.mock.calls[0]?.[0].selection.executionProfile)
       .toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
     expect(host.textContent).toContain(
-      "complete exact set required by the selected sequential profile",
+      "complete exact set required by the selected autonomous profile",
     );
     expect(queryButton(host, "Send")?.disabled).toBe(true);
 
@@ -5841,7 +5831,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
     expect(host.textContent).toContain(
-      "complete exact set required by the selected sequential profile",
+      "complete exact set required by the selected autonomous profile",
     );
 
     queryButton(host, "Authorize this profile")?.click();
@@ -5926,7 +5916,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("Profile unavailable");
     expect(host.textContent).toContain("Run profile unavailable");
     expect(host.textContent).toContain(
-      "This is a runtime-binding problem, not an authorization decision.",
+      "This is a profile-binding problem, not an authorization decision.",
     );
     expect(host.textContent).not.toContain(
       "Core requires an explicit decision for this exact profile",
@@ -5946,8 +5936,8 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => host.textContent?.includes("Run profile needs repair"));
 
     expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("System → Onboarding Wizard");
-    expect(host.textContent).toContain("apply the current setup");
+    expect(host.textContent).toContain("System → Profiles");
+    expect(host.textContent).toContain("choose the intended current bindings");
     expect(host.textContent).not.toContain(
       "The Core projection is unavailable or invalid",
     );
@@ -5959,7 +5949,7 @@ describe("Agentic workspace interaction boundary", () => {
     const send = queryButton(host, "Send");
     expect(send?.disabled).toBe(true);
     expect(send?.dataset.uiTooltip).toBe(
-      "Repair this run profile in System → Onboarding Wizard",
+      "Review this run profile in System → Profiles",
     );
   });
 
@@ -7203,11 +7193,11 @@ function defaultSequentialCatalog(): SequentialCompositionPresetList {
     revision: string,
     modelId: string,
   ) => ({
-    family: "agent.run.composition_preset.sequential_trusted_host.v4" as const,
+    family: "agent.run.composition_preset.sequential_trusted_host.v5" as const,
     executionProfile:
       "agent.run.sequential.conversation_tools_trusted_host.v4" as const,
     presetId,
-    displayName: `Standard agent — ${modelId}`,
+    displayName: `Agent profile — ${modelId}`,
     agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
     agentProviderPluginId: AGENT_PLUGIN,
     modelProviderId: MODEL_PROVIDER,
@@ -7218,7 +7208,7 @@ function defaultSequentialCatalog(): SequentialCompositionPresetList {
     memoryRecallProviderId: null,
     memoryObserveProviderId: null,
     memoryScopeId: null,
-    computerResourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+    computerSelectionId: `sha256:${"a".repeat(64)}`,
     imageGenerationProviderId: null,
     imageGenerationProviderPluginId: null,
     imageGenerationModelId: null,
@@ -7240,7 +7230,7 @@ function defaultSequentialCatalog(): SequentialCompositionPresetList {
 }
 
 function toolSequentialCatalog(): SequentialCompositionPresetList {
-  const candidate = sequentialPresetV4({
+  const candidate = sequentialPresetV5({
     memoryMode: "bound",
     memoryPluginId: "ai.branespace.memory",
     memoryRecallProviderId: "ai.branespace.memory.recall",
@@ -7259,13 +7249,19 @@ function toolSequentialCatalog(): SequentialCompositionPresetList {
   };
 }
 
-function sequentialPresetV4(
-  overrides: Partial<SequentialCompositionPresetV4> = {},
-): SequentialCompositionPresetV4 {
-  const legacy = defaultSequentialCatalog().presets[0]!;
+function sequentialPresetV5(
+  overrides: Partial<SequentialCompositionPresetV5> = {},
+): SequentialCompositionPresetV5 {
+  const current = defaultSequentialCatalog().presets[0];
+  if (
+    current === undefined ||
+    current.family !== "agent.run.composition_preset.sequential_trusted_host.v5"
+  ) {
+    throw new Error("Expected a current autonomous profile fixture.");
+  }
   return {
-    ...legacy,
-    family: "agent.run.composition_preset.sequential_trusted_host.v4",
+    ...current,
+    family: "agent.run.composition_preset.sequential_trusted_host.v5",
     executionProfile:
       "agent.run.sequential.conversation_tools_trusted_host.v4",
     imageGenerationProviderId: null,
@@ -7274,6 +7270,41 @@ function sequentialPresetV4(
     webSearchProviderId: null,
     webSearchProviderPluginId: null,
     webSearchModelId: null,
+    ...overrides,
+  };
+}
+
+function sequentialPresetV4(
+  overrides: Partial<SequentialCompositionPresetV4> = {},
+): SequentialCompositionPresetV4 {
+  const current = sequentialPresetV5();
+  return {
+    presetId: current.presetId,
+    displayName: current.displayName,
+    agentProviderId: current.agentProviderId,
+    agentProviderPluginId: current.agentProviderPluginId,
+    modelProviderId: current.modelProviderId,
+    modelProviderPluginId: current.modelProviderPluginId,
+    modelId: current.modelId,
+    memoryMode: current.memoryMode,
+    memoryPluginId: current.memoryPluginId,
+    memoryRecallProviderId: current.memoryRecallProviderId,
+    memoryObserveProviderId: current.memoryObserveProviderId,
+    memoryScopeId: current.memoryScopeId,
+    family: "agent.run.composition_preset.sequential_trusted_host.v4",
+    executionProfile:
+      "agent.run.sequential.conversation_tools_trusted_host.v4",
+    computerResourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+    imageGenerationProviderId: current.imageGenerationProviderId,
+    imageGenerationProviderPluginId:
+      current.imageGenerationProviderPluginId,
+    imageGenerationModelId: current.imageGenerationModelId,
+    webSearchProviderId: current.webSearchProviderId,
+    webSearchProviderPluginId: current.webSearchProviderPluginId,
+    webSearchModelId: current.webSearchModelId,
+    revision: current.revision,
+    availability: current.availability,
+    availabilityReason: current.availabilityReason,
     ...overrides,
   };
 }

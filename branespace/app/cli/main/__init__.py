@@ -531,8 +531,6 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
         return argv[2] not in {
             "list",
             "show",
-            "create",
-            "replace",
             "delete",
             "set-default",
             "clear-default",

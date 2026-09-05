@@ -25,6 +25,10 @@ from branespace.kernel.domain.computer.resources.resource_declarations import (
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceInspectionRecord,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+    revalidate_computer_selection_id,
+)
 
 from .computer_challenge_preparation_handoff import (
     _deposit_prepared_computer_resource_from_catalog,
@@ -349,6 +353,44 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         )
         return self._run_in_operation_scope(
             lambda: self._inspection_records(durable_quarantine_ids=durable_quarantine_ids)
+        )
+
+    def resolve_current_selection_id_for_resource_reference(
+        self,
+        *,
+        resource_reference: str,
+        durable_quarantined_physical_resource_lock_ids: Iterable[str],
+    ) -> ComputerSelectionId:
+        """Resolve one current ready reference to non-authorizing durable intent."""
+
+        exact_resource_reference = _resource_reference(resource_reference)
+        durable_quarantine_ids = _quarantine_snapshot(
+            durable_quarantined_physical_resource_lock_ids
+        )
+        return self._run_in_operation_scope(
+            lambda: self._resolve_current_selection_id_for_resource_reference(
+                resource_reference=exact_resource_reference,
+                durable_quarantine_ids=durable_quarantine_ids,
+            )
+        )
+
+    def resolve_current_resource_reference_for_selection(
+        self,
+        *,
+        selection_id: ComputerSelectionId,
+        durable_quarantined_physical_resource_lock_ids: Iterable[str],
+    ) -> str:
+        """Resolve durable intent uniquely to one ready current-generation reference."""
+
+        exact_selection_id = _computer_selection_id(selection_id)
+        durable_quarantine_ids = _quarantine_snapshot(
+            durable_quarantined_physical_resource_lock_ids
+        )
+        return self._run_in_operation_scope(
+            lambda: self._resolve_current_resource_reference_for_selection(
+                selection_id=exact_selection_id,
+                durable_quarantine_ids=durable_quarantine_ids,
+            )
         )
 
     def prepare_resource(
@@ -976,6 +1018,15 @@ def _resource_reference(value: object) -> str:
     try:
         return _canonical_uuid(value)
     except ValueError:
+        raise MountedComputerResourcesUnavailable(
+            MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+        ) from None
+
+
+def _computer_selection_id(value: object) -> ComputerSelectionId:
+    try:
+        return revalidate_computer_selection_id(value)
+    except Exception:
         raise MountedComputerResourcesUnavailable(
             MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
         ) from None

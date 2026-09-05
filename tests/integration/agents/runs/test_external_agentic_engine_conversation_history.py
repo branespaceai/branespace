@@ -302,6 +302,7 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
                 shell_origin="http://127.0.0.1:5173",
                 presenter_registry=object(),  # type: ignore[arg-type]
                 runtime_snapshot=runtime,
+                computer_resources=object(),  # type: ignore[arg-type]
                 challenge_custody=object(),  # type: ignore[arg-type]
                 command_coordinator=object(),  # type: ignore[arg-type]
                 generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),

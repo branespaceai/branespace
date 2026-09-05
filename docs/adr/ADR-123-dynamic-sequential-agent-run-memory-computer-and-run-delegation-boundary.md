@@ -6,6 +6,15 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-163 on 2026-09-05. Current composition-options v2 adds an opaque
+restart-stable computer selection id beside each live resource reference; v1 is
+an exact historical identity outside current registration. A v5 durable profile
+resolves that id to exactly one ready current binding and then seals this ADR's
+unchanged fresh generation-local reference, plan, authority, and approvals. One
+computer participant per Run never implies one resource in the runtime, and no
+selection by sole availability or fallback is admitted. A closed v4 bridge
+exists only for one-time migration and an already accepted nonterminal turn.
+
 Amended by ADR-135 to admit one separately owned, non-authorizing durable
 composition-preset family for this exact sequential trusted-host execution
 profile. Every Run still performs this ADR's complete resolution, plan,

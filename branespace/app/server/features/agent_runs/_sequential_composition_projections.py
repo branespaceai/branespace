@@ -110,6 +110,7 @@ def sequential_run_composition_options_projection_from_result(
         ),
         computer_options=tuple(
             SequentialRunComputerOptionProjection(
+                computer_selection_id=item.computer_selection_id.value,
                 resource_reference=item.resource_reference,
                 descriptor=item.descriptor,
             )

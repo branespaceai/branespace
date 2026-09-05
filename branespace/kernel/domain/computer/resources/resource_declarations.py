@@ -137,6 +137,16 @@ class ComputerResourceAffordances:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ComputerResourceDescriptorDeclaration:
+    """Provider-authored declaration for one logical selectable resource.
+
+    ``provider_resource_id`` is private provider identity, not display data or
+    authority. A conforming provider must return the same value for the same
+    logical selectable resource across resolver calls, mounted generations,
+    process restarts, and provider artifact upgrades, and must use a different
+    value when that logical identity changes. ``provider_principal_revision``
+    remains a separate generation-local drift sentinel.
+    """
+
     schema_id: str
     provider_resource_id: str
     provider_principal_revision: str

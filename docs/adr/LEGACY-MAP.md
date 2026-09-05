@@ -155,9 +155,10 @@ They must never be reused for a new contract or semantic meaning.
 | `agent.run.request.sequential_conversation_contextual.v2` | Reserved historical request schema | ADR-148 |
 | `agent.run.composition_preset.sequential_trusted_host.v2` | Reserved historical preset family | ADR-148 |
 | `agent.run.composition_preset.sequential_trusted_host.v3` | Reserved historical preset family | ADR-148 |
+| `agent.run.composition_preset.sequential_trusted_host.v4` | Reserved legacy preset family with only ADR-163's closed migration and nonterminal-turn compatibility | ADR-163 |
 
 ## Numbering
 
 The current corpus and this map form one identity namespace. The next eligible
-number is `163`. A later consolidation may add entries, but it must never
+number is `164`. A later consolidation may add entries, but it must never
 remove a reservation or assign an existing current or legacy number again.

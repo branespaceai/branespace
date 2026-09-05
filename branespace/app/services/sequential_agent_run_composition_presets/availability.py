@@ -19,6 +19,7 @@ from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -33,8 +34,8 @@ from .dtos import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE,
+    SequentialAgentRunCompositionPresetAnyResult,
     SequentialAgentRunCompositionPresetAvailabilityResult,
-    SequentialAgentRunCompositionPresetResult,
 )
 
 PRESET_DELETED_REASON = "The sequential composition preset is deleted."
@@ -45,12 +46,13 @@ MODEL_PLUGIN_DRIFT_REASON = "The model provider is owned by a different plugin."
 MODEL_UNAVAILABLE_REASON = "The selected model is unavailable from the exact provider."
 MEMORY_UNAVAILABLE_REASON = "The selected Memory binding is unavailable."
 COMPUTER_UNAVAILABLE_REASON = "The selected computer resource is unavailable."
+COMPUTER_SELECTION_UPDATE_REQUIRED_REASON = "Computer selection needs updating."
 IMAGE_GENERATION_UNAVAILABLE_REASON = "The selected image-generation provider is unavailable."
 WEB_SEARCH_UNAVAILABLE_REASON = "The selected web-search provider is unavailable."
 
 
 def inspect_sequential_agent_run_composition_preset_availability(
-    preset: SequentialAgentRunCompositionPresetResult,
+    preset: SequentialAgentRunCompositionPresetAnyResult,
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
@@ -59,7 +61,9 @@ def inspect_sequential_agent_run_composition_preset_availability(
 ) -> SequentialAgentRunCompositionPresetAvailabilityResult:
     if preset.status != "active":
         return _unavailable(PRESET_DELETED_REASON)
-    if preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+    if preset.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
+        return _unavailable(COMPUTER_SELECTION_UPDATE_REQUIRED_REASON)
+    if preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
         return _unavailable(PRESET_RETAINED_REASON)
     roots = tuple(plugin_source_roots)
     candidates: tuple[SequentialRunMemoryScopeCandidate, ...] = ()
@@ -148,11 +152,18 @@ def inspect_sequential_agent_run_composition_preset_availability(
             )
         except SequentialMemoryChildAuthorityUnavailable:
             return _unavailable(MEMORY_UNAVAILABLE_REASON)
-    if not any(
-        option.resource_reference == preset.computer_resource_reference
+    matching_computer_options = tuple(
+        option
         for option in options.computer_options
-    ):
+        if option.computer_selection_id.value == preset.computer_selection_id
+    )
+    if not matching_computer_options:
         return _unavailable(COMPUTER_UNAVAILABLE_REASON)
+    if len(matching_computer_options) != 1:
+        return SequentialAgentRunCompositionPresetAvailabilityResult(
+            state=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
+            reason=OPTIONS_INDETERMINATE_REASON,
+        )
     if (
         getattr(preset, "image_generation_provider_id", None) is not None
         and resolve_agent_tool_provider_option(

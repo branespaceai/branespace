@@ -33,6 +33,9 @@ from branespace.app.services.plugin_runtime import OnboardingRuntimeExpansionErr
 from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetQueryNotFound,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 COMMANDS = "branespace.app.services.onboarding.commands"
@@ -757,6 +760,7 @@ class OnboardingCommandTests(unittest.TestCase):
             embedding_settings={},
             embedding_secret_values={},
         )
+        computer_selection_id = ComputerSelectionId("sha256:" + "1" * 64)
         options = SimpleNamespace(
             model_options=(
                 SimpleNamespace(
@@ -773,7 +777,10 @@ class OnboardingCommandTests(unittest.TestCase):
                 ),
             ),
             computer_options=(
-                SimpleNamespace(resource_reference="11111111-1111-4111-8111-111111111111"),
+                SimpleNamespace(
+                    computer_selection_id=computer_selection_id,
+                    resource_reference="11111111-1111-4111-8111-111111111111",
+                ),
             ),
         )
         inference_preset_id = f"preset_{'d' * 32}"
@@ -843,7 +850,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 },
             ) as resolve_tools,
             patch(
-                f"{COMMANDS}.create_sequential_agent_run_composition_preset_v4",
+                f"{COMMANDS}.create_sequential_agent_run_composition_preset_v5",
                 return_value=SimpleNamespace(preset=preset),
             ) as create,
             patch(f"{COMMANDS}.set_default_sequential_agent_run_composition_preset") as set_default,
@@ -884,8 +891,8 @@ class OnboardingCommandTests(unittest.TestCase):
             "ai.branespace.provider.openai.web_search",
         )
         self.assertEqual(
-            create.call_args.kwargs["computer_resource_reference"],
-            "11111111-1111-4111-8111-111111111111",
+            create.call_args.kwargs["computer_selection_id"],
+            computer_selection_id,
         )
         self.assertEqual(create.call_args.kwargs["preset_id_factory"](), managed_preset_id)
         list_presets.assert_called_once_with(home=None, limit=1)
@@ -896,6 +903,68 @@ class OnboardingCommandTests(unittest.TestCase):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id="local.node.operator",
         )
+
+    def test_standard_sequential_profile_rejects_ambiguous_computer_options(self) -> None:
+        plan = compile_onboarding_plan(
+            inference_provider_key="openai",
+            inference_model_id="gpt-5.5",
+            inference_settings={},
+            inference_secret_values={"api_key": "test-only-secret"},
+            embedding_provider_key="ollama",
+            embedding_model_id="pplx-embed-context-v1-4B",
+            embedding_settings={},
+            embedding_secret_values={},
+        )
+        options = SimpleNamespace(
+            model_options=(
+                SimpleNamespace(
+                    model_provider_id="ai.branespace.provider.openai.default",
+                    model_id="gpt-5.5",
+                ),
+            ),
+            memory_bound_options=(
+                SimpleNamespace(
+                    memory_plugin_id="ai.branespace.memory.local_vector",
+                    memory_recall_provider_id=("ai.branespace.memory.local_vector.recall"),
+                    memory_observe_provider_id=("ai.branespace.memory.local_vector.observe"),
+                    memory_scope_id="default",
+                ),
+            ),
+            computer_options=(
+                SimpleNamespace(
+                    computer_selection_id=ComputerSelectionId("sha256:" + "1" * 64),
+                    resource_reference="11111111-1111-4111-8111-111111111111",
+                ),
+                SimpleNamespace(
+                    computer_selection_id=ComputerSelectionId("sha256:" + "2" * 64),
+                    resource_reference="22222222-2222-4222-8222-222222222222",
+                ),
+            ),
+        )
+
+        with (
+            patch(
+                f"{COMMANDS}.query_sequential_run_composition_options",
+                return_value=SimpleNamespace(
+                    state=SequentialRunCompositionOptionsState.READY,
+                    options=options,
+                ),
+            ),
+            patch(f"{COMMANDS}.resolve_standard_agent_tool_selections") as resolve_tools,
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            onboarding_commands._ensure_standard_sequential_preset(
+                home=None,
+                roots=(),
+                plan=plan,
+                inference_preset_id=f"preset_{'d' * 32}",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+                mounted_runtime=SimpleNamespace(),
+            )
+
+        self.assertEqual(raised.exception.failure_code, "runtime_composition_unavailable")
+        resolve_tools.assert_not_called()
 
     def test_standard_sequential_profile_replaces_only_its_managed_identity(
         self,
@@ -912,16 +981,17 @@ class OnboardingCommandTests(unittest.TestCase):
         )
         inference_preset_id = f"preset_{'d' * 32}"
         managed_preset_id = standard_sequential_preset_id(inference_preset_id)
+        computer_selection_id = ComputerSelectionId("sha256:" + "2" * 64)
         current = SimpleNamespace(
             preset_id=managed_preset_id,
-            display_name="Standard agent — gpt-5.5",
+            display_name="My local research agent",
             agent_provider_id=(
                 "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
             ),
             agent_provider_plugin_id="ai.branespace.core.agentic_engine",
             model_provider_id="ai.branespace.provider.openai.default",
             model_provider_plugin_id="ai.branespace.provider.openai",
-            model_id="gpt-5.5",
+            model_id="legacy-model",
             memory_mode="bound",
             memory_plugin_id="ai.branespace.memory.local_vector",
             memory_recall_provider_id="ai.branespace.memory.local_vector.recall",
@@ -931,26 +1001,19 @@ class OnboardingCommandTests(unittest.TestCase):
             image_generation_provider_id=None,
             image_generation_provider_plugin_id=None,
             image_generation_model_id=None,
-            web_search_provider_id=None,
-            web_search_provider_plugin_id=None,
-            web_search_model_id=None,
-            family="agent.run.composition_preset.sequential_trusted_host.v2",
+            web_search_provider_id="legacy.search",
+            web_search_provider_plugin_id="legacy.plugin",
+            web_search_model_id="legacy-model",
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
             revision=f"rev_{'a' * 32}",
             status="active",
         )
-        updated_v3 = SimpleNamespace(
-            **{
-                **vars(current),
-                "computer_resource_reference": ("22222222-2222-4222-8222-222222222222"),
-                "family": "agent.run.composition_preset.sequential_trusted_host.v3",
-                "revision": f"rev_{'b' * 32}",
-            }
-        )
         updated = SimpleNamespace(
             **{
-                **vars(updated_v3),
-                "family": "agent.run.composition_preset.sequential_trusted_host.v4",
-                "revision": f"rev_{'c' * 32}",
+                **vars(current),
+                "computer_selection_id": computer_selection_id.value,
+                "family": "agent.run.composition_preset.sequential_trusted_host.v5",
+                "revision": f"rev_{'b' * 32}",
             }
         )
         options = SimpleNamespace(
@@ -969,7 +1032,10 @@ class OnboardingCommandTests(unittest.TestCase):
                 ),
             ),
             computer_options=(
-                SimpleNamespace(resource_reference="22222222-2222-4222-8222-222222222222"),
+                SimpleNamespace(
+                    computer_selection_id=computer_selection_id,
+                    resource_reference="22222222-2222-4222-8222-222222222222",
+                ),
             ),
         )
         empty_tools = {
@@ -998,14 +1064,14 @@ class OnboardingCommandTests(unittest.TestCase):
                 return_value=current,
             ),
             patch(
-                f"{COMMANDS}.replace_sequential_agent_run_composition_preset_family_v3",
-                return_value=SimpleNamespace(preset=updated_v3),
-            ) as replace_v3,
+                f"{COMMANDS}._resolve_managed_v4_computer_selection_from_lineage",
+                return_value=computer_selection_id,
+            ) as resolve_legacy_selection,
             patch(
-                f"{COMMANDS}.replace_sequential_agent_run_composition_preset_family_v4",
+                f"{COMMANDS}.replace_sequential_agent_run_composition_preset_family_v5",
                 return_value=SimpleNamespace(preset=updated),
-            ) as replace_v4,
-            patch(f"{COMMANDS}.create_sequential_agent_run_composition_preset_v4") as create,
+            ) as replace_v5,
+            patch(f"{COMMANDS}.create_sequential_agent_run_composition_preset_v5") as create,
             patch(
                 f"{COMMANDS}.list_sequential_agent_run_composition_presets",
                 return_value=SimpleNamespace(
@@ -1029,22 +1095,327 @@ class OnboardingCommandTests(unittest.TestCase):
 
         self.assertEqual(preset_id, managed_preset_id)
         create.assert_not_called()
-        self.assertEqual(replace_v3.call_args.kwargs["preset_id"], managed_preset_id)
         self.assertEqual(
-            replace_v4.call_args.kwargs["expected_revision"],
-            updated_v3.revision,
+            replace_v5.call_args.kwargs["expected_revision"],
+            current.revision,
         )
         self.assertEqual(
-            replace_v4.call_args.kwargs["computer_resource_reference"],
-            updated.computer_resource_reference,
+            replace_v5.call_args.kwargs["computer_selection_id"],
+            computer_selection_id,
         )
-        set_default.assert_called_once_with(
+        self.assertEqual(
+            replace_v5.call_args.kwargs["display_name"],
+            current.display_name,
+        )
+        self.assertEqual(
+            replace_v5.call_args.kwargs["model_id"],
+            current.model_id,
+        )
+        self.assertEqual(
+            replace_v5.call_args.kwargs["web_search_provider_id"],
+            current.web_search_provider_id,
+        )
+        resolve_legacy_selection.assert_called_once_with(
             home=None,
-            preset_id=managed_preset_id,
-            expected_revision=updated.revision,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            actor_id="local.node.operator",
+            preset_id=current.preset_id,
+            preset_revision=current.revision,
+            computer_resource_reference=current.computer_resource_reference,
         )
+        set_default.assert_not_called()
+
+    def test_standard_sequential_profile_leaves_unproven_v4_unchanged(self) -> None:
+        plan = compile_onboarding_plan(
+            inference_provider_key="openai",
+            inference_model_id="gpt-5.5",
+            inference_settings={},
+            inference_secret_values={"api_key": "test-only-secret"},
+            embedding_provider_key="ollama",
+            embedding_model_id="pplx-embed-context-v1-4B",
+            embedding_settings={},
+            embedding_secret_values={},
+        )
+        inference_preset_id = f"preset_{'d' * 32}"
+        managed_preset_id = standard_sequential_preset_id(inference_preset_id)
+        current = SimpleNamespace(
+            preset_id=managed_preset_id,
+            display_name="Agent — gpt-5.5",
+            agent_provider_id=(
+                "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+            ),
+            agent_provider_plugin_id="ai.branespace.core.agentic_engine",
+            model_provider_id="ai.branespace.provider.openai.default",
+            model_provider_plugin_id="ai.branespace.provider.openai",
+            model_id="gpt-5.5",
+            memory_mode="bound",
+            memory_plugin_id="ai.branespace.memory.local_vector",
+            memory_recall_provider_id="ai.branespace.memory.local_vector.recall",
+            memory_observe_provider_id="ai.branespace.memory.local_vector.observe",
+            memory_scope_id="default",
+            computer_resource_reference="11111111-1111-4111-8111-111111111111",
+            image_generation_provider_id=None,
+            image_generation_provider_plugin_id=None,
+            image_generation_model_id=None,
+            web_search_provider_id=None,
+            web_search_provider_plugin_id=None,
+            web_search_model_id=None,
+            family="agent.run.composition_preset.sequential_trusted_host.v4",
+            revision=f"rev_{'a' * 32}",
+            status="active",
+        )
+        computer_selection_id = ComputerSelectionId("sha256:" + "2" * 64)
+        options = SimpleNamespace(
+            model_options=(
+                SimpleNamespace(
+                    model_provider_id="ai.branespace.provider.openai.default",
+                    model_id="gpt-5.5",
+                ),
+            ),
+            memory_bound_options=(
+                SimpleNamespace(
+                    memory_plugin_id="ai.branespace.memory.local_vector",
+                    memory_recall_provider_id=("ai.branespace.memory.local_vector.recall"),
+                    memory_observe_provider_id=("ai.branespace.memory.local_vector.observe"),
+                    memory_scope_id="default",
+                ),
+            ),
+            computer_options=(
+                SimpleNamespace(
+                    computer_selection_id=computer_selection_id,
+                    resource_reference="22222222-2222-4222-8222-222222222222",
+                ),
+            ),
+        )
+
+        with (
+            patch(
+                f"{COMMANDS}.query_sequential_run_composition_options",
+                return_value=SimpleNamespace(
+                    state=SequentialRunCompositionOptionsState.READY,
+                    options=options,
+                ),
+            ),
+            patch(
+                f"{COMMANDS}.resolve_standard_agent_tool_selections",
+                return_value={
+                    "image_generation_provider_id": None,
+                    "image_generation_provider_plugin_id": None,
+                    "image_generation_model_id": None,
+                    "web_search_provider_id": None,
+                    "web_search_provider_plugin_id": None,
+                    "web_search_model_id": None,
+                },
+            ),
+            patch(
+                f"{COMMANDS}.get_sequential_agent_run_composition_preset",
+                return_value=current,
+            ),
+            patch(
+                f"{COMMANDS}._resolve_managed_v4_computer_selection_from_lineage",
+                return_value=None,
+            ) as resolve_legacy_selection,
+            patch(
+                f"{COMMANDS}.replace_sequential_agent_run_composition_preset_family_v5"
+            ) as replace_v5,
+            patch(
+                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(
+                    default=SimpleNamespace(
+                        preset_id=current.preset_id,
+                        preset_revision=current.revision,
+                    )
+                ),
+            ),
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            onboarding_commands._ensure_standard_sequential_preset(
+                home=None,
+                roots=(),
+                plan=plan,
+                inference_preset_id=inference_preset_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+                mounted_runtime=SimpleNamespace(),
+            )
+
+        self.assertEqual(
+            raised.exception.failure_code,
+            "managed_sequential_preset_unavailable",
+        )
+        resolve_legacy_selection.assert_called_once_with(
+            home=None,
+            preset_id=current.preset_id,
+            preset_revision=current.revision,
+            computer_resource_reference=current.computer_resource_reference,
+        )
+        replace_v5.assert_not_called()
+
+    def test_standard_sequential_profile_preserves_existing_v5_identity(self) -> None:
+        plan = compile_onboarding_plan(
+            inference_provider_key="openai",
+            inference_model_id="gpt-5.5",
+            inference_settings={},
+            inference_secret_values={"api_key": "test-only-secret"},
+            embedding_provider_key="ollama",
+            embedding_model_id="pplx-embed-context-v1-4B",
+            embedding_settings={},
+            embedding_secret_values={},
+        )
+        inference_preset_id = f"preset_{'d' * 32}"
+        managed_preset_id = standard_sequential_preset_id(inference_preset_id)
+        current = SimpleNamespace(
+            preset_id=managed_preset_id,
+            display_name="My local research agent",
+            family="agent.run.composition_preset.sequential_trusted_host.v5",
+            computer_selection_id="sha256:" + "1" * 64,
+            revision=f"rev_{'a' * 32}",
+            status="active",
+        )
+        options = SimpleNamespace(
+            model_options=(
+                SimpleNamespace(
+                    model_provider_id="ai.branespace.provider.openai.default",
+                    model_id="gpt-5.5",
+                ),
+            ),
+            memory_bound_options=(
+                SimpleNamespace(
+                    memory_plugin_id="ai.branespace.memory.local_vector",
+                    memory_recall_provider_id=("ai.branespace.memory.local_vector.recall"),
+                    memory_observe_provider_id=("ai.branespace.memory.local_vector.observe"),
+                    memory_scope_id="default",
+                ),
+            ),
+            computer_options=(
+                SimpleNamespace(
+                    computer_selection_id=ComputerSelectionId("sha256:" + "2" * 64),
+                    resource_reference="22222222-2222-4222-8222-222222222222",
+                ),
+            ),
+        )
+
+        with (
+            patch(
+                f"{COMMANDS}.query_sequential_run_composition_options",
+                return_value=SimpleNamespace(
+                    state=SequentialRunCompositionOptionsState.READY,
+                    options=options,
+                ),
+            ),
+            patch(
+                f"{COMMANDS}.resolve_standard_agent_tool_selections",
+                return_value={
+                    "image_generation_provider_id": None,
+                    "image_generation_provider_plugin_id": None,
+                    "image_generation_model_id": None,
+                    "web_search_provider_id": None,
+                    "web_search_provider_plugin_id": None,
+                    "web_search_model_id": None,
+                },
+            ),
+            patch(
+                f"{COMMANDS}.get_sequential_agent_run_composition_preset",
+                return_value=current,
+            ),
+            patch(f"{COMMANDS}.replace_sequential_agent_run_composition_preset_v5") as replace_v5,
+            patch(
+                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(
+                    default=SimpleNamespace(
+                        preset_id=current.preset_id,
+                        preset_revision=current.revision,
+                    )
+                ),
+            ),
+            self.assertRaises(OnboardingCommandError) as raised,
+        ):
+            onboarding_commands._ensure_standard_sequential_preset(
+                home=None,
+                roots=(),
+                plan=plan,
+                inference_preset_id=inference_preset_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+                mounted_runtime=SimpleNamespace(),
+            )
+
+        self.assertEqual(
+            raised.exception.failure_code,
+            "managed_sequential_preset_unavailable",
+        )
+        replace_v5.assert_not_called()
+
+        current = SimpleNamespace(
+            preset_id=managed_preset_id,
+            display_name="My local research agent",
+            agent_provider_id=(
+                "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+            ),
+            agent_provider_plugin_id="ai.branespace.core.agentic_engine",
+            model_provider_id="ai.branespace.provider.openai.default",
+            model_provider_plugin_id="ai.branespace.provider.openai",
+            model_id="gpt-5.5",
+            memory_mode="bound",
+            memory_plugin_id="ai.branespace.memory.local_vector",
+            memory_recall_provider_id="ai.branespace.memory.local_vector.recall",
+            memory_observe_provider_id="ai.branespace.memory.local_vector.observe",
+            memory_scope_id="default",
+            computer_selection_id="sha256:" + "2" * 64,
+            image_generation_provider_id=None,
+            image_generation_provider_plugin_id=None,
+            image_generation_model_id=None,
+            web_search_provider_id=None,
+            web_search_provider_plugin_id=None,
+            web_search_model_id=None,
+            family="agent.run.composition_preset.sequential_trusted_host.v5",
+            revision=f"rev_{'b' * 32}",
+            status="active",
+        )
+        with (
+            patch(
+                f"{COMMANDS}.query_sequential_run_composition_options",
+                return_value=SimpleNamespace(
+                    state=SequentialRunCompositionOptionsState.READY,
+                    options=options,
+                ),
+            ),
+            patch(
+                f"{COMMANDS}.resolve_standard_agent_tool_selections",
+                return_value={
+                    "image_generation_provider_id": None,
+                    "image_generation_provider_plugin_id": None,
+                    "image_generation_model_id": None,
+                    "web_search_provider_id": None,
+                    "web_search_provider_plugin_id": None,
+                    "web_search_model_id": None,
+                },
+            ),
+            patch(
+                f"{COMMANDS}.get_sequential_agent_run_composition_preset",
+                return_value=current,
+            ),
+            patch(f"{COMMANDS}.replace_sequential_agent_run_composition_preset_v5") as replace_v5,
+            patch(
+                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(
+                    default=SimpleNamespace(
+                        preset_id=current.preset_id,
+                        preset_revision=current.revision,
+                    )
+                ),
+            ),
+        ):
+            preset_id = onboarding_commands._ensure_standard_sequential_preset(
+                home=None,
+                roots=(),
+                plan=plan,
+                inference_preset_id=inference_preset_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+                mounted_runtime=SimpleNamespace(),
+            )
+
+        self.assertEqual(preset_id, managed_preset_id)
+        replace_v5.assert_not_called()
 
 
 def plugin_entry(*, enabled: bool, lifecycle_version: str) -> SimpleNamespace:

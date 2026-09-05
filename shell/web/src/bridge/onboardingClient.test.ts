@@ -253,8 +253,8 @@ describe("onboarding trusted route client", () => {
       }
       if (path.startsWith("/api/v1/agent-runs/sequential/composition-options?")) {
         return {
-          schema_id: "agent.run.sequential.composition_options.v1",
-          schema_version: 1,
+          schema_id: "agent.run.sequential.composition_options.v2",
+          schema_version: 2,
           execution_profile: "agent.run.sequential.trusted_host.v1",
           host_generation_id: "00000000-0000-4000-8000-000000000001",
           agent_provider_id:
@@ -278,6 +278,7 @@ describe("onboarding trusted route client", () => {
           ],
           computer_options: [
             {
+              computer_selection_id: `sha256:${"a".repeat(64)}`,
               resource_reference: "00000000-0000-4000-8000-000000000002",
               descriptor: {
                 display_label: "This Mac",
@@ -328,6 +329,9 @@ describe("onboarding trusted route client", () => {
     expect(options.computerOptions[0]?.descriptor.display_label).toBe(
       "This Mac",
     );
+    expect(options.computerOptions[0]?.computerSelectionId).toBe(
+      `sha256:${"a".repeat(64)}`,
+    );
     expect(get.mock.calls[1]?.[0]).toContain(
       "memory_scope_id=research",
     );
@@ -345,6 +349,12 @@ describe("onboarding trusted route client", () => {
       memoryObserveProviderId: "ai.branespace.memory.default.observe",
       memoryScopeId: "research",
       computerResourceReference: "00000000-0000-4000-8000-000000000002",
+      imageGenerationProviderId: null,
+      imageGenerationProviderPluginId: null,
+      imageGenerationModelId: null,
+      webSearchProviderId: null,
+      webSearchProviderPluginId: null,
+      webSearchModelId: null,
     });
     expect(post.mock.calls[0]?.[0]).toBe(
       "/api/v1/agent-run-sequential-composition-presets",
@@ -354,28 +364,35 @@ describe("onboarding trusted route client", () => {
       memory_scope_id: "research",
       computer_resource_reference:
         "00000000-0000-4000-8000-000000000002",
+      image_generation_provider_id: null,
+      image_generation_provider_plugin_id: null,
+      image_generation_model_id: null,
+      web_search_provider_id: null,
+      web_search_provider_plugin_id: null,
+      web_search_model_id: null,
     });
   });
 
-  test("parses the current v4 preset family while retaining v1-v3 history", async () => {
+  test("parses the current v5 preset family while retaining v1-v4 history", async () => {
     const v1 = sequentialPreset();
     const v2 = sequentialPresetV2();
     const v3 = sequentialPresetV3();
     const v4 = sequentialPresetV4();
-    const v5 = sequentialPresetV5();
+    const retainedV4 = sequentialPresetV5();
+    const currentV5 = sequentialPresetV6();
     const client: TrustedRouteClient = {
       get: vi.fn(async () => ({
         family: "agent.run.composition_preset.sequential_trusted_host.v1",
         execution_profile: "agent.run.sequential.trusted_host.v1",
         limit: 100,
-        returned_count: 5,
+        returned_count: 6,
         next_after_preset_id: null,
         default: {
-          preset_id: v5.preset_id,
-          preset_revision: v5.revision,
+          preset_id: currentV5.preset_id,
+          preset_revision: currentV5.revision,
           set_at: "2026-08-29T00:00:00.000Z",
         },
-        presets: [v1, v2, v3, v4, v5],
+        presets: [v1, v2, v3, v4, retainedV4, currentV5],
       })),
       post: vi.fn(),
       postBinary: vi.fn(),
@@ -388,7 +405,7 @@ describe("onboarding trusted route client", () => {
       client,
     ).listSequentialCompositionPresets();
 
-    expect(catalog.defaultPresetId).toBe(v5.preset_id);
+    expect(catalog.defaultPresetId).toBe(currentV5.preset_id);
     expect(catalog.presets[0]).toMatchObject({
       family: "agent.run.composition_preset.sequential_trusted_host.v1",
       imageGenerationProviderId: null,
@@ -423,6 +440,14 @@ describe("onboarding trusted route client", () => {
       family: "agent.run.composition_preset.sequential_trusted_host.v4",
       executionProfile:
         "agent.run.sequential.conversation_tools_trusted_host.v4",
+      imageGenerationProviderId: "ai.branespace.provider.openai.image",
+      webSearchProviderId: "ai.branespace.provider.openai.web_search",
+    });
+    expect(catalog.presets[5]).toMatchObject({
+      family: "agent.run.composition_preset.sequential_trusted_host.v5",
+      executionProfile:
+        "agent.run.sequential.conversation_tools_trusted_host.v4",
+      computerSelectionId: `sha256:${"b".repeat(64)}`,
       imageGenerationProviderId: "ai.branespace.provider.openai.image",
       webSearchProviderId: "ai.branespace.provider.openai.web_search",
     });
@@ -492,6 +517,12 @@ describe("onboarding trusted route client", () => {
       memoryObserveProviderId: null,
       memoryScopeId: null,
       computerResourceReference: "00000000-0000-4000-8000-000000000002",
+      imageGenerationProviderId: null,
+      imageGenerationProviderPluginId: null,
+      imageGenerationModelId: null,
+      webSearchProviderId: null,
+      webSearchProviderPluginId: null,
+      webSearchModelId: null,
     } as const;
     const operations = createOnboardingOperations(client);
     const operation = operations.createSequentialCompositionPreset(input);
@@ -699,5 +730,19 @@ function sequentialPresetV5() {
     family: "agent.run.composition_preset.sequential_trusted_host.v4",
     preset_id: "preset_55555555555555555555555555555555",
     revision: "rev_55555555555555555555555555555555",
+  };
+}
+
+function sequentialPresetV6() {
+  const {
+    computer_resource_reference: _computerResourceReference,
+    ...retainedV4
+  } = sequentialPresetV5();
+  return {
+    ...retainedV4,
+    family: "agent.run.composition_preset.sequential_trusted_host.v5",
+    computer_selection_id: `sha256:${"b".repeat(64)}`,
+    preset_id: "preset_66666666666666666666666666666666",
+    revision: "rev_66666666666666666666666666666666",
   };
 }

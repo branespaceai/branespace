@@ -77,6 +77,7 @@ _DIGEST_3 = "sha256:" + ("3" * 64)
 _DIGEST_4 = "sha256:" + ("4" * 64)
 _DIGEST_5 = "sha256:" + ("5" * 64)
 _DIGEST_6 = "sha256:" + ("6" * 64)
+_COMPUTER_SELECTION_ID = "sha256:" + ("a" * 64)
 
 
 def _id(ordinal: int) -> str:
@@ -316,8 +317,8 @@ class SequentialHttpContractSchemaTests(unittest.TestCase):
                 )
 
         composition = {
-            "schema_id": "agent.run.sequential.composition_options.v1",
-            "schema_version": 1,
+            "schema_id": "agent.run.sequential.composition_options.v2",
+            "schema_version": 2,
             "execution_profile": "agent.run.sequential.trusted_host.v1",
             "host_generation_id": _id(1),
             "agent_provider_id": "agent.example",
@@ -447,6 +448,7 @@ class SequentialHttpContractSchemaTests(unittest.TestCase):
             ),
             computer_options=(
                 SequentialRunComputerOptionProjection(
+                    computer_selection_id=_COMPUTER_SELECTION_ID,
                     resource_reference=descriptor.resource_reference,
                     descriptor=descriptor,
                 ),
@@ -454,6 +456,11 @@ class SequentialHttpContractSchemaTests(unittest.TestCase):
         )
         response = SequentialRunCompositionOptionsResponse.from_projection(projection)
         self.assertTrue(response.memory_disabled_available)
+        self.assertEqual(response.schema_version, 2)
+        self.assertEqual(
+            response.computer_options[0].computer_selection_id,
+            _COMPUTER_SELECTION_ID,
+        )
         self.assertEqual(
             response.computer_options[0].resource_reference, descriptor.resource_reference
         )
@@ -462,6 +469,16 @@ class SequentialHttpContractSchemaTests(unittest.TestCase):
         duplicate["model_options"] *= 2
         with self.assertRaises(ValidationError):
             SequentialRunCompositionOptionsResponse.model_validate(duplicate)
+
+        duplicate_computer = response.model_dump(mode="json")
+        duplicate_computer["computer_options"] *= 2
+        with self.assertRaises(ValidationError):
+            SequentialRunCompositionOptionsResponse.model_validate(duplicate_computer)
+
+        malformed_selection = response.model_dump(mode="json")
+        malformed_selection["computer_options"][0]["computer_selection_id"] = "sha256:" + ("A" * 64)
+        with self.assertRaises(ValidationError):
+            SequentialRunCompositionOptionsResponse.model_validate(malformed_selection)
 
         for invalid_scope in (
             "invalid scope",

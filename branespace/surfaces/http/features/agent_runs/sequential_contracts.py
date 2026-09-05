@@ -150,6 +150,7 @@ class SequentialRunMemoryBoundOptionProjection:
 
 @dataclass(frozen=True, slots=True)
 class SequentialRunComputerOptionProjection:
+    computer_selection_id: str
     resource_reference: str
     descriptor: ComputerResourceDescriptor
 

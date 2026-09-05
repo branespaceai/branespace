@@ -16,6 +16,7 @@ from .contracts import (
 _PRESET_ID_PATTERN = r"^preset_[0-9a-f]{32}$"
 _REVISION_PATTERN = r"^rev_[0-9a-f]{32}$"
 _CANONICAL_UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_SHA256_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 
 class SequentialAgentRunCompositionPresetDocumentRequest(BaseModel):
@@ -148,6 +149,7 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
         | SequentialAgentRunCompositionPresetResponseV2
         | SequentialAgentRunCompositionPresetResponseV3
         | SequentialAgentRunCompositionPresetResponseV4
+        | SequentialAgentRunCompositionPresetResponseV5
     ):
         if projection.family == "agent.run.composition_preset.sequential_trusted_host.v2":
             return SequentialAgentRunCompositionPresetResponseV2(**asdict(projection))
@@ -155,6 +157,8 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
             return SequentialAgentRunCompositionPresetResponseV3(**asdict(projection))
         if projection.family == "agent.run.composition_preset.sequential_trusted_host.v4":
             return SequentialAgentRunCompositionPresetResponseV4(**asdict(projection))
+        if projection.family == "agent.run.composition_preset.sequential_trusted_host.v5":
+            return SequentialAgentRunCompositionPresetResponseV5(**asdict(projection))
         return cls(**asdict(projection))
 
 
@@ -224,6 +228,37 @@ class SequentialAgentRunCompositionPresetResponseV4(SequentialAgentRunCompositio
     family: Literal["agent.run.composition_preset.sequential_trusted_host.v4"]
 
 
+class SequentialAgentRunCompositionPresetResponseV5(BaseModel):
+    family: Literal["agent.run.composition_preset.sequential_trusted_host.v5"]
+    execution_profile: Literal["agent.run.sequential.conversation_tools_trusted_host.v4"]
+    preset_id: str
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: Literal["disabled", "bound"]
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_selection_id: str = Field(pattern=_SHA256_PATTERN)
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+    revision: str
+    status: Literal["active", "deleted"]
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+    availability: Literal["available", "unavailable", "indeterminate"]
+    availability_reason: str | None
+
+
 class SequentialAgentRunCompositionPresetDefaultResponse(BaseModel):
     preset_id: str
     preset_revision: str
@@ -247,6 +282,7 @@ class SequentialAgentRunCompositionPresetMutationResponse(BaseModel):
         | SequentialAgentRunCompositionPresetResponseV2
         | SequentialAgentRunCompositionPresetResponseV3
         | SequentialAgentRunCompositionPresetResponseV4
+        | SequentialAgentRunCompositionPresetResponseV5
     )
     changed: bool
 
@@ -294,6 +330,7 @@ class SequentialAgentRunCompositionPresetListResponse(BaseModel):
         | SequentialAgentRunCompositionPresetResponseV2
         | SequentialAgentRunCompositionPresetResponseV3
         | SequentialAgentRunCompositionPresetResponseV4
+        | SequentialAgentRunCompositionPresetResponseV5
     ]
 
     @classmethod

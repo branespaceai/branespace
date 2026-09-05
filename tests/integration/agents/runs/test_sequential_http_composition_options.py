@@ -20,6 +20,9 @@ from branespace.app.services.agent_runs.sequential.composition_option_values imp
     SequentialRunComputerCompositionOption,
     SequentialRunModelCompositionOption,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+)
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
@@ -46,6 +49,7 @@ MEMORY_RECALL_PROVIDER_ID = "ai.branespace.memory.local_vector.recall"
 MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.memory.local_vector.observe"
 MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
 MEMORY_SCOPE_ID = "agent.memory.scope.personal.v1"
+COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("a" * 64))
 
 
 class SequentialHttpCompositionOptionsTests(unittest.TestCase):
@@ -69,6 +73,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             memory_bound_options=(),
             computer_options=(
                 SequentialRunComputerCompositionOption(
+                    computer_selection_id=COMPUTER_SELECTION_ID,
                     resource_reference=descriptor.resource_reference,
                     descriptor=descriptor,
                 ),
@@ -154,8 +159,9 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(
             payload["schema_id"],
-            "agent.run.sequential.composition_options.v1",
+            "agent.run.sequential.composition_options.v2",
         )
+        self.assertEqual(payload["schema_version"], 2)
         self.assertEqual(payload["agent_provider_id"], AGENT_PROVIDER_ID)
         self.assertTrue(payload["memory_disabled_available"])
         self.assertEqual(payload["memory_bound_options"], [])
@@ -169,6 +175,10 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                     "model_data_egress_class": "local_process",
                 }
             ],
+        )
+        self.assertEqual(
+            payload["computer_options"][0]["computer_selection_id"],
+            COMPUTER_SELECTION_ID.value,
         )
         self.assertEqual(
             payload["computer_options"][0]["resource_reference"],
@@ -430,6 +440,7 @@ def _ready_projection(*, memory_bound: bool = False) -> SequentialRunComposition
         ),
         computer_options=(
             SequentialRunComputerOptionProjection(
+                computer_selection_id=COMPUTER_SELECTION_ID.value,
                 resource_reference=descriptor.resource_reference,
                 descriptor=descriptor,
             ),

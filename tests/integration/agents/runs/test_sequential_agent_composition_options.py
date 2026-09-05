@@ -39,6 +39,9 @@ from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrant
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    derive_computer_selection_id,
+)
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.support.agents.sequential_runtime import (
@@ -231,7 +234,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 },
             )
             self.assertEqual(payload["schema_id"], SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID)
-            self.assertEqual(payload["schema_version"], 1)
+            self.assertEqual(payload["schema_version"], 2)
             self.assertEqual(
                 payload["execution_profile"],
                 AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -272,7 +275,19 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             )
             self.assertEqual(len(payload["computer_options"]), 1)
             computer = payload["computer_options"][0]
-            self.assertEqual(set(computer), {"resource_reference", "descriptor"})
+            self.assertEqual(
+                set(computer),
+                {"computer_selection_id", "resource_reference", "descriptor"},
+            )
+            binding = fixture.computer_resource.binding
+            self.assertEqual(
+                computer["computer_selection_id"],
+                derive_computer_selection_id(
+                    provider_plugin_id=binding["provider_plugin_id"],
+                    provider_id=binding["provider_id"],
+                    provider_resource_id=binding["provider_resource_id"],
+                ).value,
+            )
             self.assertEqual(
                 computer["resource_reference"],
                 computer["descriptor"]["resource_reference"],

@@ -21,6 +21,10 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
+    revalidate_computer_selection_id,
+)
 from branespace.kernel.domain.substrate.events import validate_payload
 
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY = (
@@ -52,6 +56,15 @@ SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V4 = (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
 )
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CONTEXTUAL_EXECUTION_PROFILE_V4 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5 = (
+    "agent.run.composition_preset.sequential_trusted_host.v5"
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V5 = (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
+)
+SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CONTEXTUAL_EXECUTION_PROFILE_V5 = (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
 )
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE = (
@@ -206,11 +219,110 @@ class SequentialAgentRunCompositionPresetDocumentV4(SequentialAgentRunCompositio
         SequentialAgentRunCompositionPresetDocumentV2.__post_init__(self)
 
 
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunCompositionPresetDocumentV5:
+    """Current preset family with restart-stable computer selection intent."""
+
+    display_name: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    memory_mode: SequentialAgentRunMemoryMode
+    memory_plugin_id: str | None
+    memory_recall_provider_id: str | None
+    memory_observe_provider_id: str | None
+    memory_scope_id: str | None
+    computer_selection_id: ComputerSelectionId
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "display_name",
+            _bounded_text("display_name", self.display_name, MAX_DISPLAY_NAME_BYTES),
+        )
+        for field_name in (
+            "agent_provider_id",
+            "agent_provider_plugin_id",
+            "model_provider_id",
+            "model_provider_plugin_id",
+            "model_id",
+        ):
+            object.__setattr__(
+                self,
+                field_name,
+                _bounded_text(field_name, getattr(self, field_name), MAX_SELECTION_BYTES),
+            )
+        try:
+            memory_mode = SequentialAgentRunMemoryMode(self.memory_mode)
+        except (TypeError, ValueError) as exc:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "memory_mode is invalid."
+            ) from exc
+        object.__setattr__(self, "memory_mode", memory_mode)
+        memory_fields = (
+            "memory_plugin_id",
+            "memory_recall_provider_id",
+            "memory_observe_provider_id",
+            "memory_scope_id",
+        )
+        if memory_mode is SequentialAgentRunMemoryMode.DISABLED:
+            if any(getattr(self, field_name) is not None for field_name in memory_fields):
+                raise SequentialAgentRunCompositionPresetValidationError(
+                    "disabled Memory requires every Memory selection to be null."
+                )
+        else:
+            for field_name in memory_fields:
+                value = getattr(self, field_name)
+                if value is None:
+                    raise SequentialAgentRunCompositionPresetValidationError(
+                        "bound Memory requires every Memory selection."
+                    )
+                object.__setattr__(
+                    self,
+                    field_name,
+                    _bounded_text(field_name, value, MAX_SELECTION_BYTES),
+                )
+        try:
+            selection_id = revalidate_computer_selection_id(self.computer_selection_id)
+        except ValueError as exc:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "computer_selection_id is invalid."
+            ) from exc
+        object.__setattr__(self, "computer_selection_id", selection_id)
+        _validate_optional_provider_selection(
+            self,
+            role="image generation",
+            field_names=(
+                "image_generation_provider_id",
+                "image_generation_provider_plugin_id",
+                "image_generation_model_id",
+            ),
+        )
+        _validate_optional_provider_selection(
+            self,
+            role="web search",
+            field_names=(
+                "web_search_provider_id",
+                "web_search_provider_plugin_id",
+                "web_search_model_id",
+            ),
+        )
+
+
 SequentialAgentRunCompositionPresetAnyDocument = (
     SequentialAgentRunCompositionPresetDocument
     | SequentialAgentRunCompositionPresetDocumentV2
     | SequentialAgentRunCompositionPresetDocumentV3
     | SequentialAgentRunCompositionPresetDocumentV4
+    | SequentialAgentRunCompositionPresetDocumentV5
 )
 
 
@@ -237,6 +349,7 @@ class SequentialAgentRunCompositionPresetRecord:
             SequentialAgentRunCompositionPresetDocumentV2,
             SequentialAgentRunCompositionPresetDocumentV3,
             SequentialAgentRunCompositionPresetDocumentV4,
+            SequentialAgentRunCompositionPresetDocumentV5,
         }:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "document must be a supported sequential composition preset document."
@@ -277,6 +390,40 @@ def sequential_preset_snapshot_payload(
             "snapshot event requires an active preset."
         )
     document = record.document
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+        return _event_payload(
+            {
+                "family": sequential_preset_family(document),
+                "execution_profile": sequential_preset_execution_profile(document),
+                "preset_id": record.preset_id,
+                "display_name": document.display_name,
+                "agent_provider_id": document.agent_provider_id,
+                "agent_provider_plugin_id": document.agent_provider_plugin_id,
+                "model_provider_id": document.model_provider_id,
+                "model_provider_plugin_id": document.model_provider_plugin_id,
+                "model_id": document.model_id,
+                "memory_mode": document.memory_mode.value,
+                "memory_plugin_id": document.memory_plugin_id,
+                "memory_recall_provider_id": document.memory_recall_provider_id,
+                "memory_observe_provider_id": document.memory_observe_provider_id,
+                "memory_scope_id": document.memory_scope_id,
+                "computer_selection_id": document.computer_selection_id.value,
+                "image_generation_provider_id": document.image_generation_provider_id,
+                "image_generation_provider_plugin_id": (
+                    document.image_generation_provider_plugin_id
+                ),
+                "image_generation_model_id": document.image_generation_model_id,
+                "web_search_provider_id": document.web_search_provider_id,
+                "web_search_provider_plugin_id": document.web_search_provider_plugin_id,
+                "web_search_model_id": document.web_search_model_id,
+                "revision": record.revision,
+                "status": record.status.value,
+                "created_at": record.created_at,
+                "updated_at": record.updated_at,
+                "deleted_at": None,
+                "command_origin": validate_command_origin(command_origin),
+            }
+        )
     if type(document) in {
         SequentialAgentRunCompositionPresetDocumentV2,
         SequentialAgentRunCompositionPresetDocumentV3,
@@ -410,6 +557,8 @@ def sequential_preset_family(
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3
     if type(document) is SequentialAgentRunCompositionPresetDocumentV4:
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
     )
@@ -421,6 +570,7 @@ def validate_sequential_preset_family(value: Any) -> str:
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     }:
         raise SequentialAgentRunCompositionPresetValidationError(
             "sequential composition preset family is invalid."
@@ -439,6 +589,8 @@ def sequential_preset_execution_profile(
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V3
     if type(document) is SequentialAgentRunCompositionPresetDocumentV4:
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V4
+    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+        return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V5
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
     )
@@ -471,7 +623,8 @@ def _bounded_text(field_name: str, value: Any, maximum_bytes: int) -> str:
 def _validate_optional_provider_selection(
     document: SequentialAgentRunCompositionPresetDocumentV2
     | SequentialAgentRunCompositionPresetDocumentV3
-    | SequentialAgentRunCompositionPresetDocumentV4,
+    | SequentialAgentRunCompositionPresetDocumentV4
+    | SequentialAgentRunCompositionPresetDocumentV5,
     *,
     role: str,
     field_names: tuple[str, str, str],

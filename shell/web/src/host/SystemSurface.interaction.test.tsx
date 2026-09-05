@@ -22,6 +22,7 @@ import { SystemSurface } from "./SystemSurface";
 
 const PLUGIN_ID = "ai.branespace.example";
 const DIGEST = `sha256:${"a".repeat(64)}`;
+const COMPUTER_SELECTION_ID = `sha256:${"b".repeat(64)}`;
 const SEQUENTIAL_AGENT_PROVIDER_ID =
   "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host";
 const activeDisposers: Array<() => void> = [];
@@ -1574,6 +1575,7 @@ describe("SystemSurface Core projection boundary", () => {
         memoryBoundOptions: [],
         computerOptions: [
           {
+            computerSelectionId: COMPUTER_SELECTION_ID,
             resourceReference: "00000000-0000-4000-8000-000000000002",
             descriptor: {
               display_label: "This Mac",
@@ -1675,6 +1677,12 @@ describe("SystemSurface Core projection boundary", () => {
       memoryObserveProviderId: null,
       memoryScopeId: null,
       computerResourceReference: "00000000-0000-4000-8000-000000000002",
+      imageGenerationProviderId: null,
+      imageGenerationProviderPluginId: null,
+      imageGenerationModelId: null,
+      webSearchProviderId: null,
+      webSearchProviderPluginId: null,
+      webSearchModelId: null,
       signal: expect.any(AbortSignal),
     });
     refreshPending.resolve({
@@ -1686,16 +1694,19 @@ describe("SystemSurface Core projection boundary", () => {
     expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
   });
 
-  test("keeps current native-tool sequential presets read-only in the legacy editor", async () => {
+  test("edits a current autonomous profile while preserving native-tool bindings", async () => {
     const preset = nativeToolSequentialCompositionPreset();
     const replaceSequentialCompositionPreset = vi.fn<
       OnboardingOperations["replaceSequentialCompositionPreset"]
-    >();
+    >().mockResolvedValue(preset);
     const operations = onboardingOperations({
       listSequentialCompositionPresets: vi.fn().mockResolvedValue({
         defaultPresetId: preset.presetId,
         presets: [preset],
       }),
+      listSequentialCompositionOptions: vi
+        .fn()
+        .mockResolvedValue(sequentialCompositionOptions()),
       replaceSequentialCompositionPreset,
       listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
         defaultPresetId: null,
@@ -1710,16 +1721,102 @@ describe("SystemSurface Core projection boundary", () => {
       `[data-profile-id="${preset.presetId}"]`,
     );
 
-    expect(row.textContent).toContain("Native-tool bindings are read-only here");
+    expect(row.textContent).not.toContain("managed");
+    clickButton(row, `Edit ${preset.displayName}`);
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    await waitFor(() => editor.textContent?.includes("This Mac"));
+    clickButton(editor, "Save changes");
+
+    await waitFor(() => replaceSequentialCompositionPreset.mock.calls.length === 1);
+    expect(replaceSequentialCompositionPreset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetId: preset.presetId,
+        expectedRevision: preset.revision,
+        computerResourceReference:
+          "00000000-0000-4000-8000-000000000002",
+        imageGenerationProviderId: preset.imageGenerationProviderId,
+        imageGenerationProviderPluginId:
+          preset.imageGenerationProviderPluginId,
+        imageGenerationModelId: preset.imageGenerationModelId,
+        webSearchProviderId: preset.webSearchProviderId,
+        webSearchProviderPluginId: preset.webSearchProviderPluginId,
+        webSearchModelId: preset.webSearchModelId,
+      }),
+    );
+  });
+
+  test("requires an explicit computer choice when repairing a stale v4 profile", async () => {
+    const preset = legacyV4SequentialCompositionPreset();
+    const current = nativeToolSequentialCompositionPreset();
+    const replaceSequentialCompositionPreset = vi
+      .fn<OnboardingOperations["replaceSequentialCompositionPreset"]>()
+      .mockResolvedValue({ ...current, presetId: preset.presetId });
+    const options = sequentialCompositionOptions();
+    const alternateSelectionId = `sha256:${"c".repeat(64)}`;
+    const operations = onboardingOperations({
+      listSequentialCompositionPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [preset],
+      }),
+      listSequentialCompositionOptions: vi.fn().mockResolvedValue({
+        ...options,
+        computerOptions: [
+          ...options.computerOptions,
+          {
+            ...options.computerOptions[0]!,
+            computerSelectionId: alternateSelectionId,
+            resourceReference: "00000000-0000-4000-8000-000000000003",
+            descriptor: {
+              ...options.computerOptions[0]!.descriptor,
+              display_label: "Other Mac",
+            },
+          },
+        ],
+      }),
+      replaceSequentialCompositionPreset,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: null,
+        presets: [],
+      }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+
+    clickButton(host, "Profiles");
+    const row = await waitForElement<HTMLElement>(
+      host,
+      `[data-profile-id="${preset.presetId}"]`,
+    );
     expect(
       row.querySelector(`[aria-label="Edit ${preset.displayName}"]`),
+    ).not.toBeNull();
+    expect(
+      row.querySelector(`[aria-label="Make default ${preset.displayName}"]`),
     ).toBeNull();
-    clickButton(row, `View details for ${preset.displayName}`);
-    const details = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    expect(details.textContent).toContain(
-      "managed by onboarding and runtime compatibility",
+    clickButton(row, `Edit ${preset.displayName}`);
+    const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
+    const computer = await waitForElement<HTMLSelectElement>(
+      editor,
+      'select[aria-label="Computer resource"]',
     );
-    expect(replaceSequentialCompositionPreset).not.toHaveBeenCalled();
+    expect(computer.value).toBe("");
+    expect(buttonByLabel(editor, "Save changes").disabled).toBe(true);
+
+    computer.value = alternateSelectionId;
+    computer.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(buttonByLabel(editor, "Save changes").disabled).toBe(false);
+    clickButton(editor, "Save changes");
+
+    await waitFor(() => replaceSequentialCompositionPreset.mock.calls.length === 1);
+    expect(replaceSequentialCompositionPreset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetId: preset.presetId,
+        expectedRevision: preset.revision,
+        computerResourceReference:
+          "00000000-0000-4000-8000-000000000003",
+        imageGenerationProviderId: preset.imageGenerationProviderId,
+        webSearchProviderId: preset.webSearchProviderId,
+      }),
+    );
   });
 });
 
@@ -1974,8 +2071,9 @@ function settingsSnapshot(
 
 function sequentialCompositionPreset() {
   return {
-    family: "agent.run.composition_preset.sequential_trusted_host.v1" as const,
-    executionProfile: "agent.run.sequential.trusted_host.v1" as const,
+    family: "agent.run.composition_preset.sequential_trusted_host.v5" as const,
+    executionProfile:
+      "agent.run.sequential.conversation_tools_trusted_host.v4" as const,
     presetId: "preset_11111111111111111111111111111111",
     displayName: "Research workstation",
     agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
@@ -1988,7 +2086,7 @@ function sequentialCompositionPreset() {
     memoryRecallProviderId: null,
     memoryObserveProviderId: null,
     memoryScopeId: null,
-    computerResourceReference: "00000000-0000-4000-8000-000000000002",
+    computerSelectionId: COMPUTER_SELECTION_ID,
     imageGenerationProviderId: null,
     imageGenerationProviderPluginId: null,
     imageGenerationModelId: null,
@@ -2004,9 +2102,6 @@ function sequentialCompositionPreset() {
 function nativeToolSequentialCompositionPreset() {
   return {
     ...sequentialCompositionPreset(),
-    family: "agent.run.composition_preset.sequential_trusted_host.v3" as const,
-    executionProfile:
-      "agent.run.sequential.conversation_tools_trusted_host.v4" as const,
     displayName: "Native tools workstation",
     imageGenerationProviderId: "ai.branespace.provider.openai.image",
     imageGenerationProviderPluginId: "ai.branespace.provider.openai",
@@ -2014,6 +2109,46 @@ function nativeToolSequentialCompositionPreset() {
     webSearchProviderId: "ai.branespace.provider.openai.web_search",
     webSearchProviderPluginId: "ai.branespace.provider.openai",
     webSearchModelId: "gpt-5.6",
+  };
+}
+
+function legacyV4SequentialCompositionPreset() {
+  const { computerSelectionId: _computerSelectionId, ...current } =
+    nativeToolSequentialCompositionPreset();
+  return {
+    ...current,
+    family: "agent.run.composition_preset.sequential_trusted_host.v4" as const,
+    computerResourceReference: "00000000-0000-4000-8000-000000000099",
+    availability: "unavailable" as const,
+    availabilityReason: "Computer selection needs updating.",
+  };
+}
+
+function sequentialCompositionOptions() {
+  return {
+    hostGenerationId: "00000000-0000-4000-8000-000000000001",
+    agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
+    modelOptions: [
+      {
+        modelProviderId: "ai.branespace.provider.openai.default",
+        modelId: "gpt-5.6",
+        modelProviderClass: "remote_service",
+        modelDataEgressClass: "external",
+      },
+    ],
+    memoryDisabledAvailable: true,
+    memoryBoundOptions: [],
+    computerOptions: [
+      {
+        computerSelectionId: COMPUTER_SELECTION_ID,
+        resourceReference: "00000000-0000-4000-8000-000000000002",
+        descriptor: {
+          display_label: "This Mac",
+          platform_family: "macos",
+          architecture: "arm64",
+        },
+      },
+    ],
   };
 }
 

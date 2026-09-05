@@ -438,7 +438,8 @@ def assert_http_composition_options(
     body = required_mapping(body_value, "composition options")
     if (
         status != 200
-        or body.get("schema_id") != "agent.run.sequential.composition_options.v1"
+        or body.get("schema_id") != "agent.run.sequential.composition_options.v2"
+        or body.get("schema_version") != 2
         or body.get("agent_provider_id") != AGENT_PROVIDER_ID
     ):
         raise FourRoleAcceptanceError("HTTP composition options are invalid.")

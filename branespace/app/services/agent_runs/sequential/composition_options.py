@@ -58,6 +58,7 @@ from branespace.app.services.agent_runs.sequential.preparation import (
     _exact_worker_facet,
 )
 from branespace.app.services.computer_executions.queries import (
+    durable_quarantined_computer_resource_lock_ids,
     list_mounted_computer_resources,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
@@ -582,6 +583,7 @@ def _computer_options(
 ) -> tuple[str, tuple[SequentialRunComputerCompositionOption, ...]]:
     catalog = mounted_runtime.computer_resources
     records = list_mounted_computer_resources(home=app_home, catalog=catalog)
+    durable_quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=app_home)
     host_generation_id = _canonical_uuid(catalog.host_generation_id)
     if type(records) is not tuple or len(records) > COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
@@ -600,13 +602,20 @@ def _computer_options(
         if descriptor.resource_reference in seen:
             raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
         seen.add(descriptor.resource_reference)
+        selection_id = catalog.resolve_current_selection_id_for_resource_reference(
+            resource_reference=descriptor.resource_reference,
+            durable_quarantined_physical_resource_lock_ids=durable_quarantine_ids,
+        )
         options.append(
             SequentialRunComputerCompositionOption(
+                computer_selection_id=selection_id,
                 resource_reference=descriptor.resource_reference,
                 descriptor=descriptor,
             )
         )
-    return host_generation_id, tuple(sorted(options, key=lambda option: option.resource_reference))
+    return host_generation_id, tuple(
+        sorted(options, key=lambda option: option.computer_selection_id.value)
+    )
 
 
 def _source_root_snapshot(value: object) -> tuple[Path, ...]:

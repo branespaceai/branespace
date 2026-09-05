@@ -5,6 +5,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+    SQLiteAgentSessionTurnStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_database,
@@ -21,8 +24,12 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocument,
     SequentialAgentRunCompositionPresetDocumentV3,
     SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetValidationError,
     SequentialAgentRunMemoryMode,
+)
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -276,6 +283,67 @@ def create_sequential_agent_run_composition_preset_v4(
     )
 
 
+def create_sequential_agent_run_composition_preset_v5(
+    *,
+    home: Path | None,
+    display_name: str,
+    agent_provider_id: str,
+    agent_provider_plugin_id: str,
+    model_provider_id: str,
+    model_provider_plugin_id: str,
+    model_id: str,
+    memory_mode: str,
+    memory_plugin_id: str | None,
+    memory_recall_provider_id: str | None,
+    memory_observe_provider_id: str | None,
+    memory_scope_id: str | None,
+    computer_selection_id: ComputerSelectionId,
+    image_generation_provider_id: str | None,
+    image_generation_provider_plugin_id: str | None,
+    image_generation_model_id: str | None,
+    web_search_provider_id: str | None,
+    web_search_provider_plugin_id: str | None,
+    web_search_model_id: str | None,
+    command_origin: str | None,
+    actor_id: str | None = None,
+    preset_id_factory: Callable[[], str] = new_preset_id,
+    clock: Callable[[], datetime] = _utc_now,
+) -> SequentialAgentRunCompositionPresetMutationResult:
+    _require_command(
+        CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+        command_origin,
+        actor_id,
+    )
+    document = _document_v5(
+        display_name=display_name,
+        agent_provider_id=agent_provider_id,
+        agent_provider_plugin_id=agent_provider_plugin_id,
+        model_provider_id=model_provider_id,
+        model_provider_plugin_id=model_provider_plugin_id,
+        model_id=model_id,
+        memory_mode=memory_mode,
+        memory_plugin_id=memory_plugin_id,
+        memory_recall_provider_id=memory_recall_provider_id,
+        memory_observe_provider_id=memory_observe_provider_id,
+        memory_scope_id=memory_scope_id,
+        computer_selection_id=computer_selection_id,
+        image_generation_provider_id=image_generation_provider_id,
+        image_generation_provider_plugin_id=image_generation_provider_plugin_id,
+        image_generation_model_id=image_generation_model_id,
+        web_search_provider_id=web_search_provider_id,
+        web_search_provider_plugin_id=web_search_provider_plugin_id,
+        web_search_model_id=web_search_model_id,
+    )
+    return _create_document(
+        home=home,
+        document=document,
+        command_origin=command_origin,
+        actor_id=actor_id,
+        preset_id_factory=preset_id_factory,
+        clock=clock,
+    )
+
+
 def replace_sequential_agent_run_composition_preset(
     *,
     home: Path | None,
@@ -459,6 +527,71 @@ def replace_sequential_agent_run_composition_preset_v4(
     )
 
 
+def replace_sequential_agent_run_composition_preset_v5(
+    *,
+    home: Path | None,
+    preset_id: str,
+    expected_revision: str,
+    display_name: str,
+    agent_provider_id: str,
+    agent_provider_plugin_id: str,
+    model_provider_id: str,
+    model_provider_plugin_id: str,
+    model_id: str,
+    memory_mode: str,
+    memory_plugin_id: str | None,
+    memory_recall_provider_id: str | None,
+    memory_observe_provider_id: str | None,
+    memory_scope_id: str | None,
+    computer_selection_id: ComputerSelectionId,
+    image_generation_provider_id: str | None,
+    image_generation_provider_plugin_id: str | None,
+    image_generation_model_id: str | None,
+    web_search_provider_id: str | None,
+    web_search_provider_plugin_id: str | None,
+    web_search_model_id: str | None,
+    command_origin: str | None,
+    actor_id: str | None = None,
+    clock: Callable[[], datetime] = _utc_now,
+) -> SequentialAgentRunCompositionPresetMutationResult:
+    _require_command(
+        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+        command_origin,
+        actor_id,
+    )
+    document = _document_v5(
+        display_name=display_name,
+        agent_provider_id=agent_provider_id,
+        agent_provider_plugin_id=agent_provider_plugin_id,
+        model_provider_id=model_provider_id,
+        model_provider_plugin_id=model_provider_plugin_id,
+        model_id=model_id,
+        memory_mode=memory_mode,
+        memory_plugin_id=memory_plugin_id,
+        memory_recall_provider_id=memory_recall_provider_id,
+        memory_observe_provider_id=memory_observe_provider_id,
+        memory_scope_id=memory_scope_id,
+        computer_selection_id=computer_selection_id,
+        image_generation_provider_id=image_generation_provider_id,
+        image_generation_provider_plugin_id=image_generation_provider_plugin_id,
+        image_generation_model_id=image_generation_model_id,
+        web_search_provider_id=web_search_provider_id,
+        web_search_provider_plugin_id=web_search_provider_plugin_id,
+        web_search_model_id=web_search_model_id,
+    )
+    return _mutation(
+        home=home,
+        operation=lambda service: service.replace(
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            document=document,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        ),
+    )
+
+
 def replace_sequential_agent_run_composition_preset_family_v3(
     *,
     home: Path | None,
@@ -579,6 +712,71 @@ def replace_sequential_agent_run_composition_preset_family_v4(
         memory_observe_provider_id=memory_observe_provider_id,
         memory_scope_id=memory_scope_id,
         computer_resource_reference=computer_resource_reference,
+        image_generation_provider_id=image_generation_provider_id,
+        image_generation_provider_plugin_id=image_generation_provider_plugin_id,
+        image_generation_model_id=image_generation_model_id,
+        web_search_provider_id=web_search_provider_id,
+        web_search_provider_plugin_id=web_search_provider_plugin_id,
+        web_search_model_id=web_search_model_id,
+    )
+    return _mutation(
+        home=home,
+        operation=lambda service: service.replace_family(
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            document=document,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        ),
+    )
+
+
+def replace_sequential_agent_run_composition_preset_family_v5(
+    *,
+    home: Path | None,
+    preset_id: str,
+    expected_revision: str,
+    display_name: str,
+    agent_provider_id: str,
+    agent_provider_plugin_id: str,
+    model_provider_id: str,
+    model_provider_plugin_id: str,
+    model_id: str,
+    memory_mode: str,
+    memory_plugin_id: str | None,
+    memory_recall_provider_id: str | None,
+    memory_observe_provider_id: str | None,
+    memory_scope_id: str | None,
+    computer_selection_id: ComputerSelectionId,
+    image_generation_provider_id: str | None,
+    image_generation_provider_plugin_id: str | None,
+    image_generation_model_id: str | None,
+    web_search_provider_id: str | None,
+    web_search_provider_plugin_id: str | None,
+    web_search_model_id: str | None,
+    command_origin: str | None,
+    actor_id: str | None = None,
+    clock: Callable[[], datetime] = _utc_now,
+) -> SequentialAgentRunCompositionPresetMutationResult:
+    _require_command(
+        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+        command_origin,
+        actor_id,
+    )
+    document = _document_v5(
+        display_name=display_name,
+        agent_provider_id=agent_provider_id,
+        agent_provider_plugin_id=agent_provider_plugin_id,
+        model_provider_id=model_provider_id,
+        model_provider_plugin_id=model_provider_plugin_id,
+        model_id=model_id,
+        memory_mode=memory_mode,
+        memory_plugin_id=memory_plugin_id,
+        memory_recall_provider_id=memory_recall_provider_id,
+        memory_observe_provider_id=memory_observe_provider_id,
+        memory_scope_id=memory_scope_id,
+        computer_selection_id=computer_selection_id,
         image_generation_provider_id=image_generation_provider_id,
         image_generation_provider_plugin_id=image_generation_provider_plugin_id,
         image_generation_model_id=image_generation_model_id,
@@ -796,6 +994,15 @@ def _document_v4(**values: object) -> SequentialAgentRunCompositionPresetDocumen
         raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
 
 
+def _document_v5(**values: object) -> SequentialAgentRunCompositionPresetDocumentV5:
+    try:
+        normalized = dict(values)
+        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
+        return SequentialAgentRunCompositionPresetDocumentV5(**normalized)
+    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
+        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
+
+
 def _require_command(
     command_name: str,
     command_origin: str | None,
@@ -826,6 +1033,7 @@ class _composition:
     def __enter__(self) -> SequentialAgentRunCompositionPresetService:
         return SequentialAgentRunCompositionPresetService(
             presets=SQLiteSequentialAgentRunCompositionPresetStore(self._connection),
+            revision_use=SQLiteAgentSessionTurnStore(self._connection),
             events=SQLiteEventStore(self._connection),
             transactions=SQLiteUnitOfWork(self._connection),
         )

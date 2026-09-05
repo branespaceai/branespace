@@ -189,17 +189,17 @@ ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105 -> ADR-134 -> ADR-136 -> ADR
                                                                -> ADR-140 -> ADR-143 -> ADR-155
 
 composite providers, durable agent runs, and plugin-owned Memory
-ADR-115 -> ADR-116 -> ADR-121 -> ADR-123 -> ADR-134 -> ADR-136 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148
+ADR-115 -> ADR-116 -> ADR-121 -> ADR-123 -> ADR-134 -> ADR-136 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148 -> ADR-163
                                              -> ADR-137
                     -> ADR-149
 
 contract-specific Agentic and embedding composition presets
 ADR-097 -> ADR-116 -> ADR-127 -> ADR-128
-                    -> ADR-123 -> ADR-135 -> ADR-146 -> ADR-147 -> ADR-148
+                    -> ADR-123 -> ADR-135 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-163
                     -> ADR-131
 
 plugin-owned computer execution
-ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147
+ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147 -> ADR-163
 
 plugin-authored domain records, spatial semantics, and inert presentation
 ADR-004 -> ADR-064 -> ADR-150 -> ADR-151 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-155 -> ADR-158 -> ADR-161
@@ -211,11 +211,13 @@ ADR-140 -> ADR-151 -> ADR-154 -> ADR-155 -> ADR-156 -> ADR-157 -> ADR-158 -> ADR
 ```
 
 ADR-148's terminal position in the conversation, native-tool, and artifact
-lanes means that compatible ordinary durable conversations select its additive
-text-v4/contextual-v5 tool-capable profiles through current composition-preset
-family v4. Contextual v4/request-schema v2, tool-capable v2/v3 profiles, and
-preset families v2/v3 remain
+lanes means that compatible ordinary durable conversations use its additive
+text-v4/contextual-v5 tool-capable profiles. ADR-163 terminates the
+composition-preset and computer-selection lanes with current preset family v5;
+it changes no ADR-148 execution package. Contextual v4/request-schema v2,
+tool-capable v2/v3 profiles, and preset families v2/v3 remain
 immutable historical coordinates outside live registration and new binding.
+Preset family v4 is separately retained under ADR-163's exact legacy rules.
 ADR-148 does not supersede or widen ADR-147's first-published v1 conversation
 profiles; it makes them exact historical-only coordinates. ADR-123's generic
 sequential/contextual v1 contracts remain live, byte-exact, and available to
@@ -394,7 +396,9 @@ profile: safe runtime resource resolution, private binding, token-keyed plan
 commitment, `local.cli` controlling-terminal approval, exact one-attempt
 ordering, alias-collapsed durable quarantine, CLI/HTTP parity, and the dedicated
 provider-supervisor registration gate. It does not admit Run delegation or an
-agent computer role.
+agent computer role. ADR-163 adds a separate opaque restart-stable selection id
+for durable profile intent while preserving the generation-local resource
+reference as the mandatory direct-operation and anti-replay handle.
 
 ADR-123 admits the distinct synchronous
 `agent.run.sequential.trusted_host.v1` profile: plugin-owned semantic
@@ -416,7 +420,10 @@ conformance only for their exact coordinates. They do not amend or broaden the
 accepted architecture by themselves. ADR-147 therefore leaves that generic
 package unchanged and allocates separate conversation-specific profiles and
 request schemas for ordinary durable turns rather than passing conversation
-metadata through the generic request contract.
+metadata through the generic request contract. ADR-163 resolves a durable
+computer selection to one exact current resource before this complete binding
+flow; one selected computer per Run does not imply one resource in the runtime
+and never authorizes sole-availability fallback.
 
 ADR-124 admits one shared kernel construction-flow family for bounded,
 synchronous, one-shot, linear transformation of immutable candidate
@@ -454,10 +461,12 @@ decision creates a universal profile table or precedence lattice.
 
 ADR-135 adds a separate event-first preset family only for ADR-123's exact
 sequential trusted-host execution profile. It retains intended agent,
-inference/model, optional Memory, and computer-resource selections plus one
-family-local default. The preset is configuration only: every Run still
-resolves current participants and obtains ADR-123's fresh exact authority and
-approvals. It does not change or reuse the model-only or embedding families.
+inference/model, optional Memory, and logical computer-resource selections plus
+one family-local default. ADR-163's current family v5 stores a host-derived
+restart-stable computer selection rather than an expired mounted-generation
+reference. The preset is configuration only: every Run still resolves current
+participants and obtains ADR-123's fresh exact authority and approvals. It does
+not change or reuse the model-only or embedding families.
 
 ADR-129 admits multiple durable local plugin-registry source authorities and
 the first bounded anonymous discovery/catalog protocol. The official registry
@@ -529,7 +538,17 @@ ADR-136 admits the separate attachment-aware
 contracts. A durable turn seals exact artifact/version/content identities and
 one exact recipient confirmation; Core revalidates and materializes bounded
 bytes only after current authority, while the existing text-only profiles stay
-unchanged. ADR-137 adds a bounded Core-owned transient live-activity stream for
+unchanged. Its 2026-09-05 in-place amendment permits a local Ollama-compatible
+provider to serialize exact strict-UTF-8 `text/*` artifacts deterministically
+through an optional provider-native lane only when the complete framed prompt
+is at most 262,144 UTF-8 bytes, without changing its native image path. An
+oversized prompt, non-image binary, malformed UTF-8, or unsupported media
+rejects as a known failure before provider access; the provider never
+truncates. Larger or arbitrary inspection is unsupported by this lane and
+requires a future additive Agent profile and separately authorized workspace or
+computer-inspection boundary; there is no current fallback. No attachment may
+be silently omitted, and uncertainty after possible provider custody remains
+uncertain. ADR-137 adds a bounded Core-owned transient live-activity stream for
 actual provider output deltas and sanitized engine/tool progress. Activity is
 not durable truth, fake replay, or raw chain-of-thought; final messages and
 lifecycle facts remain canonical.
@@ -652,14 +671,16 @@ bound.
 ADR-146 makes local Memory and the local macOS computer standard onboarding
 foundations, admits one exact resource-bearing monotonic generation expansion,
 configures Memory from the selected model targets, and creates a complete
-default sequential preset. Its 2026-08-27 in-place amendment eventfully rebinds
-only that exact standard default to a new generation's sole ready local
-computer before conversation workers start; custom or ambiguous selections are
-never substituted. Its 2026-08-29 correction inherits ADR-133's exact
+default sequential preset. ADR-163 replaces its per-restart resource-reference
+rewrite with the same stable computer selection used by every Profile. The old
+v4 reference may support one eventful exact-lineage migration, but only while
+no nonterminal turn retains that profile revision; ambiguity is never
+substituted. Its 2026-08-29 correction inherits ADR-133's exact
 delta-closure rule for a pre-mounted unrelated registration-only runtime. It
 also derives one deterministic managed preset id from the exact inference
 default and makes that id, never document shape, the sole ownership proof for
-startup and post-credential reconciliation. Optional unconfigured tools are
+bounded onboarding and post-credential reconciliation, not a distinct product
+profile lifecycle. Optional unconfigured tools are
 omitted; a newly ready role may be added only to that managed default, while a
 bound role that loses credentials remains stored and makes the preset
 unavailable. Credential follow-up reports only ADR-074's sanitized state and
@@ -717,11 +738,13 @@ current `image.generate.v2` and unchanged `web.search.v1`; immutable image v1
 remains available only to exact historical bindings. Each has its own exact
 provider, model, egress, and connection authority and one typed Agent role in
 the current text-v4/contextual-v5 conversation pair; there is no generic tool
-or capability invoker. Current managed configuration uses preset family v4.
-Families v2/v3 map only to immutable historical profiles and cannot
-be newly registered, bound, or defaulted. The deterministic managed-default
-upgrade is eventful and occurs only after every exact current bound provider is
-ready; custom or partial states are untouched. Image v2 carries at most eleven
+or capability invoker. ADR-163's current managed and user-authored
+configuration uses preset family v5. Family v4 is exact legacy state subject
+only to ADR-163's one-time lineage-proved migration and narrow compatibility
+for an already accepted nonterminal turn; families v2/v3 remain immutable
+historical profiles. The deterministic managed-default upgrade remains
+eventful and occurs only after every exact current bound provider is ready;
+ambiguous or partial states are untouched. Image v2 carries at most eleven
 canonical chunks and 8,388,608 joined
 bytes, while ADR-144's generic 786,432-byte/2-MiB artifact limits remain exact.
 Image bytes remain Run-scoped until they converge through ADR-144's existing
@@ -734,6 +757,27 @@ checked without reading secret values or returning refs. Onboarding omits an
 unconfigured optional role and may add it later only through ADR-146's managed
 identity reconciliation; a credential loss makes a bound preset unavailable
 without silently rewriting it. Selection grants no effect.
+
+ADR-163 separates durable logical computer selection from ADR-122's
+generation-local operation handle. Current sequential preset family v5 stores
+the host-derived `computer_selection_id`, privately bound to the exact
+provider-plugin, provider, and provider-resource tuple, and resolves it to one
+ready current reference before every Run. The provider-owned resource id stays
+stable only for the same logical selectable resource. New submissions require
+v5. A v4 profile may migrate once from an exact live reference, or from the
+conjunction of canonical ADR-146 managed-reference lineage and fully validated
+canonical `kernel.job.created` binding(s) for that same reference that yield one
+exact provider tuple, when no nonterminal turn retains its revision. Either
+legacy fact alone is insufficient; an already accepted turn may use the same
+closed proof only to finish.
+Direct computer APIs accept no legacy alias. Every profile has the same restart
+lifecycle, and the onboarding-managed identity remains internal rather than a
+separate product type. After v5 migration, only that exact managed identity may
+separately modernize `Standard agent — {same model}` to `Agent — {same model}`
+once; this may be one additional first-upgrade event, never restart churn. No
+selection or migration grants authority. The standalone CLI has no custody of
+the running host's generation-local resource references, so it retains profile
+read, delete, and default administration but cannot create or complete-replace.
 
 ADR-141 admits one domain-agnostic, construction-only
 `construction.transform` capability and typed runtime registration marker.
@@ -772,7 +816,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `163`.
+permanently reserved. The next eligible number is `164`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

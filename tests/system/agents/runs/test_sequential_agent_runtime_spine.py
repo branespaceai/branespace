@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import tempfile
 import unittest
@@ -36,11 +38,19 @@ from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
 from branespace.app.services.agent_runs.sequential.terminalization import (
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
 )
+from branespace.app.services.agent_sessions.dtos import (
+    AgentSessionTurnSelectionView,
+    AgentSessionTurnView,
+)
+from branespace.app.services.agent_sessions.provider_failures import (
+    read_agent_session_turn_provider_failure_code,
+)
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
@@ -62,6 +72,9 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+)
+from branespace.kernel.domain.models.model_invocations import (
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.support.agents.sequential_runtime import (
@@ -193,6 +206,141 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
                     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
                 ],
+            )
+
+    def test_contextual_provider_request_rejection_is_a_known_failed_lifecycle(
+        self,
+    ) -> None:
+        artifact_bytes = b"int main(void) { return 0; }\n"
+        artifact = {
+            "type": "artifact",
+            "artifact_id": "11111111-1111-4111-8111-111111111111",
+            "artifact_version_id": "22222222-2222-4222-8222-222222222222",
+            "content_object_id": hashlib.sha256(artifact_bytes).hexdigest(),
+            "display_name": "hello_world.c",
+            "media_type": "text/x-c",
+            "size_bytes": len(artifact_bytes),
+            "encoding": "base64",
+            "data": base64.b64encode(artifact_bytes).decode("ascii"),
+        }
+        source = (
+            "def handle(request, context):\n"
+            "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+            "    context.invoke_bound_model_inference(layout=base, generation={})\n"
+            "    raise RuntimeError('typed rejection must stop the worker')\n"
+        )
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+                artifact_inputs=(artifact,),
+                model_request_rejected=True,
+            ) as arranged,
+        ):
+            result = SequentialAgentRunCoordinator().execute(arranged.custody)
+
+            self.assertEqual(
+                (result.state, result.reason_code),
+                ("failed", "model_inference_failed"),
+            )
+            self.assertIsNone(result.response)
+            self.assertEqual(
+                arranged.model_call_log.read_text(encoding="utf-8").splitlines(),
+                ["model.infer called"],
+            )
+            self._assert_runtime_terminal(
+                arranged.app_home,
+                job_id=result.job_id,
+                run_id=result.run_id,
+                job_state=JobState.FAILED,
+                run_state=RunState.FAILED,
+                move_states=(MoveState.FAILED,),
+            )
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                facts = SQLiteEventStore(connection).list_events_by_type(
+                    event_types=(
+                        MODEL_INVOCATION_FAILED_EVENT_TYPE,
+                        CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    )
+                )
+            model_terminal = next(
+                event for event in facts if event.event_type == MODEL_INVOCATION_FAILED_EVENT_TYPE
+            )
+            model_trace = next(
+                event
+                for event in facts
+                if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                and event.payload["capability_name"] == "model.infer"
+            )
+            self.assertEqual(
+                model_terminal.payload["request_schema_id"],
+                "model.infer.request.contextual.v1",
+            )
+            self.assertEqual(
+                model_terminal.payload["provider_error_reason"],
+                "request_rejected",
+            )
+            self.assertEqual(
+                model_trace.payload["provider_error_reason"],
+                "request_rejected",
+            )
+            inspection = SequentialAgentRunInspector(
+                SQLiteSequentialInspectionSnapshotReader(app_home=arranged.app_home)
+            ).inspect(job_id=result.job_id)
+            self.assertIsNotNone(
+                inspection.record,
+                (inspection.classification, inspection.reason_code),
+            )
+            assert inspection.record is not None
+            self.assertEqual(
+                read_agent_session_turn_provider_failure_code(
+                    app_home=arranged.app_home,
+                    turn=AgentSessionTurnView(
+                        turn_id="33333333-3333-4333-8333-333333333333",
+                        session_id="44444444-4444-4444-8444-444444444444",
+                        state="failed",
+                        revision=3,
+                        selection=AgentSessionTurnSelectionView(
+                            preset_id="preset_" + ("a" * 32),
+                            preset_revision="rev_" + ("b" * 32),
+                            preset_display_name="Contextual fixture",
+                            agent_provider_id=arranged.binding.payload["agent_provider_id"],
+                            agent_provider_plugin_id=arranged.binding.payload[
+                                "agent_provider_plugin_id"
+                            ],
+                            model_provider_id=arranged.binding.payload["model_provider_id"],
+                            model_provider_plugin_id=arranged.binding.payload[
+                                "model_provider_plugin_id"
+                            ],
+                            model_id=arranged.binding.payload["model_id"],
+                        ),
+                        submitted_message_id=("55555555-5555-4555-8555-555555555555"),
+                        submitted_text_blocks=("goal",),
+                        submitted_content_error=None,
+                        attachments=(),
+                        attachment_egress_confirmed=True,
+                        output_message_id=None,
+                        output_text_blocks=(),
+                        output_content_error=None,
+                        output_artifacts=(),
+                        output_artifacts_error=None,
+                        agent_run_invocation_id=inspection.record["invocation_id"],
+                        job_id=result.job_id,
+                        run_id=result.run_id,
+                        move_id=None,
+                        reason_code="model_inference_failed",
+                        reason="The sequential Agent Run did not complete this turn.",
+                        accepted_event_sequence=1,
+                        latest_event_sequence=1,
+                        created_at="2026-09-05T10:00:00.000Z",
+                        updated_at="2026-09-05T10:00:00.000Z",
+                        started_at="2026-09-05T10:00:00.000Z",
+                        terminal_at="2026-09-05T10:00:00.000Z",
+                    ),
+                ),
+                "request_rejected",
             )
 
     def test_private_content_is_absent_from_core_sqlite_inspection_and_logs(self) -> None:

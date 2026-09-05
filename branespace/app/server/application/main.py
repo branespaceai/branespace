@@ -11,6 +11,7 @@ from types import FrameType
 from typing import Any
 from urllib.parse import urlsplit
 
+import branespace.app.services.agent_sessions as agent_sessions
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.features.agent_run_composition_presets.composition import (
@@ -151,11 +152,6 @@ from branespace.app.services.agent_runs.sequential.sqlite_http_command_metadata 
 from branespace.app.services.agent_runs.sequential.sqlite_http_response_construction_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from branespace.app.services.agent_sessions import (
-    AgentSessionActivityHub,
-    AgentSessionService,
-    read_agent_session_turn_provider_failure_code,
-)
 from branespace.app.services.agent_sessions.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
@@ -194,6 +190,7 @@ from branespace.app.services.memory.revectorizations.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
 from branespace.app.services.onboarding.runtime_reconciliation import (
+    reconcile_sequential_preset_computer_selections,
     reconcile_standard_sequential_preset_resource,
 )
 from branespace.app.services.plugin_registry_sources import (
@@ -319,11 +316,11 @@ def create_server_app(
         plugin_source_roots=source_roots,
         runtime_loading_result=mounted_runtime,
     )
-    agent_session_service = AgentSessionService(
+    agent_session_service = agent_sessions.AgentSessionService(
         app_home=app_home,
         plugin_source_roots=source_roots,
     )
-    agent_session_activity_hub = AgentSessionActivityHub()
+    agent_session_activity_hub = agent_sessions.AgentSessionActivityHub()
     shell_authority_handoff_command = None
     shell_authority_handoff_registry = None
     shell_authority_handoff_url = None
@@ -522,6 +519,7 @@ def create_server_app(
             shell_origin=trusted_shell_origin,
             presenter_registry=web_shell_presenter_registry,
             runtime_snapshot=current_runtime_loading_result(mounted_runtime),
+            computer_resources=mounted_runtime.computer_resources,
             challenge_custody=sequential_http_challenge_custody,
             command_coordinator=sequential_http_commands,
             generated_artifact_handoff=sequential_generated_artifact_handoff,
@@ -546,11 +544,23 @@ def create_server_app(
         worker=agent_session_worker,
         sequential_control=agent_session_sequential_runner,
         activity_hub=agent_session_activity_hub,
-        provider_failure_code_reader=lambda turn: read_agent_session_turn_provider_failure_code(
-            app_home=app_home,
-            turn=turn,
+        provider_failure_code_reader=agent_sessions.AgentSessionProviderFailureCodeReader(
+            app_home=app_home
         ),
     )
+
+    def reconcile_runtime_ready_profiles() -> None:
+        reconcile_sequential_preset_computer_selections(
+            home=app_home,
+            mounted_runtime=mounted_runtime,
+        )
+        if reconcile_standard_agentic_foundation_on_start:
+            reconcile_standard_sequential_preset_resource(
+                home=app_home,
+                mounted_runtime=mounted_runtime,
+                plugin_source_roots=source_roots,
+            )
+
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
@@ -565,17 +575,7 @@ def create_server_app(
         web_shell_presenter_registry=web_shell_presenter_registry,
         sequential_http_challenge_custody=sequential_http_challenge_custody,
         sequential_http_execution_lanes=sequential_http_execution_lanes,
-        runtime_ready_reconciliation=(
-            lambda: (
-                reconcile_standard_sequential_preset_resource(
-                    home=app_home,
-                    mounted_runtime=mounted_runtime,
-                    plugin_source_roots=source_roots,
-                )
-                if reconcile_standard_agentic_foundation_on_start
-                else None
-            )
-        ),
+        runtime_ready_reconciliation=reconcile_runtime_ready_profiles,
     )
     services = HttpServices(
         status_service=local_status_service(

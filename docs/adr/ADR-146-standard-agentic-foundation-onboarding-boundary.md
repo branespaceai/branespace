@@ -10,6 +10,20 @@ Accepted on 2026-08-27 after manual product testing showed that a completed
 first-run wizard could leave the Agentic Engine without Memory or a computer
 resource and therefore unable to perform ordinary complex work.
 
+Amended by ADR-163 on 2026-09-05. Current managed onboarding creates family v5
+with the same restart-stable computer selection used by every Profile, so an
+ordinary restart no longer rewrites its resource field or revision. The
+deterministic managed identity remains only an internal ownership proof for
+bounded onboarding reconciliation, not a different product lifecycle. Its
+historical resource-reference lineage contributes to the closed one-time v4
+migration only together with fully revalidated canonical `kernel.job.created`
+binding(s) for that same reference that yield one exact provider tuple, subject
+to nonterminal-turn fencing. Neither fact authorizes sole-resource inference.
+After the exact deterministic managed default reaches v5, a separate idempotent
+compare-and-swap may modernize only `Standard agent — {same model}` to
+`Agent — {same model}`. It may append one additional first-upgrade event; custom
+names and profiles remain untouched, and ordinary restarts append no event.
+
 Amends: ADR-133, ADR-135
 
 Builds on ADR-016, ADR-040, ADR-042, ADR-118, ADR-121, ADR-122, ADR-123,

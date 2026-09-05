@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 7888
-test_id_sha256 = "65c20663a559c7a8d7545c58e71e8584543ca9086951f370763358c391abcab5"
+test_count = 7951
+test_id_sha256 = "740556cd23e44f43e3392762657e0b4f3a8ff2392c66a4c7fb6885650f413cc1"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 1940
-test_id_sha256 = "e2120c7c07344930a587033ac186153ea9a8e796f1c3ac944edf74bdf3431d8b"
+test_count = 1981
+test_id_sha256 = "d22ba8fc00424552ee9c00f34f2c79f89d50d7b2e4827f3ad59845b38b1acebd"
 
 [lanes.contract]
 test_count = 630
 test_id_sha256 = "8dec757688b5494cb09f14983c26f7f1588894ca646f4b83d5aa98622585a0dc"
 
 [lanes.architecture]
-test_count = 411
-test_id_sha256 = "e992408e49cc08c8f69a6449d97ea4e66b0863c9dec2c819a72fde02228bcf6c"
+test_count = 413
+test_id_sha256 = "f0c2aeca5bb3c38b3ccadec6ff0fc2f814e11f56f5b3fa6d85f8fc41c0e9ee55"
 
 [lanes.fast]
-test_count = 2981
-test_id_sha256 = "b3365d54764e13bf7046f51455621047785e8a0dc212afb2c248d6ab1dcaed9f"
+test_count = 3024
+test_id_sha256 = "92420383ae6ea56361fdd0e1ac874428bfc914729bc457dd3c2f0f6fd9b323c0"
 
 [lanes.integration]
-test_count = 4162
-test_id_sha256 = "89a24cdb076378434a97b3993b0fd58d9237256d46afd9f391b5c2ba0e40870f"
+test_count = 4178
+test_id_sha256 = "67081b3b287762e35491791161b729ceeeafe4904d3393bd795a9fa68989b1ec"
 
 [lanes.system]
-test_count = 744
-test_id_sha256 = "1ec69c2ac6fe13c0ce5845285b4e1a230955a295b636718e8bfbce866972c4ea"
+test_count = 748
+test_id_sha256 = "9a02bcd9cb6e201d077663bb2de5431b2e779255d2fad40f1b46cf691c885da7"
 
 [lanes.extended]
-test_count = 4906
-test_id_sha256 = "a77373d6a17a0abe39d23e89929fcb68e471cb21a93362dc724adb481d3182e9"
+test_count = 4926
+test_id_sha256 = "6cd70e5ce5c449be477c9f0a54b26fae0a46d952ed9f0013ac23c67101f012ce"
 
 [lanes.live]
 test_count = 1
@@ -80,6 +80,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.architecture.repository.test_accepted_runtime_contract_adrs" = "architecture"
 "tests.architecture.repository.test_accepted_sandboxed_plugin_view_adr" = "architecture"
 "tests.architecture.repository.test_accepted_semantic_snapshot_adr" = "architecture"
+"tests.architecture.repository.test_accepted_stable_computer_selection_adr" = "architecture"
 "tests.architecture.repository.test_architecture_guard" = "architecture"
 "tests.architecture.repository.test_import_and_core_boundaries" = "architecture"
 "tests.architecture.repository.test_project_metadata" = "architecture"
@@ -208,6 +209,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.runs.test_sequential_agent_public_bound_preparation" = "integration"
 "tests.integration.agents.runs.test_sequential_agent_public_preparation" = "integration"
 "tests.integration.agents.runs.test_sequential_agent_run_composition_preset_family_v3" = "integration"
+"tests.integration.agents.runs.test_sequential_agent_run_composition_preset_v5_store" = "integration"
 "tests.integration.agents.runs.test_sequential_agent_run_composition_presets" = "integration"
 "tests.integration.agents.runs.test_sequential_agent_run_composition_presets_v2" = "integration"
 "tests.integration.agents.runs.test_sequential_agent_semantic_start_admission" = "integration"
@@ -277,6 +279,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.sessions.test_conversation_history_limits" = "integration"
 "tests.integration.agents.sessions.test_http_agent_sessions" = "integration"
 "tests.integration.agents.sessions.test_http_sequential_presenter_preflight" = "integration"
+"tests.integration.agents.sessions.test_nonterminal_profile_revision_fence" = "integration"
 "tests.integration.artifacts.test_artifact_import" = "integration"
 "tests.integration.artifacts.test_http_artifact_import" = "integration"
 "tests.integration.capabilities.bindings.test_capability_admission_inspection" = "integration"
@@ -516,6 +519,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.onboarding.test_first_run_runtime_expansion" = "integration"
 "tests.integration.onboarding.test_http_onboarding" = "integration"
 "tests.integration.onboarding.test_onboarding_status" = "integration"
+"tests.integration.onboarding.test_sequential_preset_startup_reconciliation" = "integration"
 "tests.integration.plugin_views.test_http_plugin_views" = "integration"
 "tests.integration.plugin_views.test_plugin_view_catalog" = "integration"
 "tests.integration.relevance.test_host_projection_coordination_sqlite" = "integration"
@@ -664,6 +668,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.system.substrate.persistence.test_offline_node_snapshots" = "system"
 "tests.system.substrate.persistence.test_sequential_composition_preset_v2_migration" = "system"
 "tests.system.substrate.persistence.test_sequential_composition_preset_v3_migration" = "system"
+"tests.system.substrate.persistence.test_sequential_composition_preset_v5_migration" = "system"
 "tests.system.substrate.status.test_local_status" = "system"
 "tests.unit.agents.memory_aware.test_memory_aware_agent_context" = "unit"
 "tests.unit.agents.memory_aware.test_memory_aware_agent_model_context" = "unit"
@@ -698,6 +703,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.runtime.test_web_shell_supervisor" = "unit"
 "tests.unit.app.server.test_relevance_federation_composition" = "unit"
 "tests.unit.app.server.test_web_shell_core_child" = "unit"
+"tests.unit.app.services.agent_run_composition_presets.test_legacy_computer_selection" = "unit"
 "tests.unit.app.services.agent_run_composition_presets.test_sequential_agent_run_composition_preset_availability" = "unit"
 "tests.unit.app.services.agent_sessions.test_agent_session_activity" = "unit"
 "tests.unit.app.services.agent_sessions.test_agent_session_provider_failures" = "unit"
@@ -750,6 +756,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.computer.executions.test_computer_execution_supervision_transient_contracts" = "unit"
 "tests.unit.computer.resources.test_computer_resource_bindings" = "unit"
 "tests.unit.computer.resources.test_computer_resource_declarations" = "unit"
+"tests.unit.computer.resources.test_computer_resource_selections" = "unit"
 "tests.unit.connections.test_bound_provider_connection_context" = "unit"
 "tests.unit.connections.test_connection_binding_digest" = "unit"
 "tests.unit.connections.test_connections_domain" = "unit"

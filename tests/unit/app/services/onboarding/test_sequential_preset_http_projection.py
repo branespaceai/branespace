@@ -106,6 +106,7 @@ def _projection(
         memory_observe_provider_id="ai.branespace.memory.local_vector.observe",
         memory_scope_id="default",
         computer_resource_reference="11111111-1111-4111-8111-111111111111",
+        computer_selection_id=None,
         revision=f"rev_{'a' * 32}",
         status="active",
         created_at="2026-08-29T00:00:00.000000Z",
