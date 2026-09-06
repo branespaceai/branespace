@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 8214
-test_id_sha256 = "a1a12df131ec5f5e0436f603753e45987cdd6087535a4fccaaf6750af0079143"
+test_count = 8233
+test_id_sha256 = "4f4b4612f3158147bf4375d77e8d524f91d7cea9a825ab8646f0d5626fa3e286"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2019
-test_id_sha256 = "d795cfdde443d8e0e0d83adc42907199bb10212665378827d0a0e13a97b6ab70"
+test_count = 2020
+test_id_sha256 = "488d715abe6bfc3064ce6f438b18ae7dd0d064fdac707b870ba6621c00805bff"
 
 [lanes.contract]
 test_count = 714
@@ -16,20 +16,20 @@ test_count = 428
 test_id_sha256 = "9ab48408d59a93ffd3f1978aa0ae1ffc37eaaca7e003eb98a3cb0df978a85b11"
 
 [lanes.fast]
-test_count = 3161
-test_id_sha256 = "b10ad9fef204e13b03dd27201fa32b9fa641a2b89eed3cd2ad1f8dc76f1eaa1b"
+test_count = 3162
+test_id_sha256 = "03cf4c05c8f15a39da56a2049a0fdd4c59c38e330af4d9c9700787a5c88561fe"
 
 [lanes.integration]
-test_count = 4302
-test_id_sha256 = "33540bf92352edd77c494b684e49eebc7e2ecb2499ae00941a5e4ce762322809"
+test_count = 4320
+test_id_sha256 = "11f7baea062598f07083fb2f7994790af171a6752b27ad4df27b5f980146bcce"
 
 [lanes.system]
 test_count = 750
 test_id_sha256 = "2404d9c3574a8dd9d2f185e6e9ec01e1a4cc68a5d3e3674da6e551604dfce6f6"
 
 [lanes.extended]
-test_count = 5052
-test_id_sha256 = "37902b0f3e1e69f9e19bc9d2340b9383520e8b16385d084d48069dd06732816c"
+test_count = 5070
+test_id_sha256 = "10248691ca3e1c797946bc9c7837930e8c55e17cdd32cc936020c7c2433ff4c9"
 
 [lanes.live]
 test_count = 1
@@ -165,6 +165,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.function_tools.test_http_presets" = "integration"
 "tests.integration.agents.function_tools.test_invocation_journal" = "integration"
 "tests.integration.agents.function_tools.test_local_execution" = "integration"
+"tests.integration.agents.function_tools.test_model_move_limits" = "integration"
+"tests.integration.agents.function_tools.test_model_moves" = "integration"
 "tests.integration.agents.function_tools.test_model_preparation" = "integration"
 "tests.integration.agents.function_tools.test_operation_approval_store" = "integration"
 "tests.integration.agents.function_tools.test_operation_presenter" = "integration"

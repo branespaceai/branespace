@@ -21,7 +21,7 @@ class RetainedSequentialDispatchTests(unittest.TestCase):
                 - AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES
             )
         )
-        self.assertEqual(len(recorded_only), 6)
+        self.assertEqual(len(recorded_only), 7)
         service = _RetainedProfileService()
         command = _UnexpectedCommand()
         sequential_runner = _UnexpectedSequentialRunner()
@@ -47,7 +47,7 @@ class RetainedSequentialDispatchTests(unittest.TestCase):
 
         self.assertEqual(command.invocation_count, 0)
         self.assertEqual(sequential_runner.invocation_count, 0)
-        self.assertEqual(len(service.failures), 6)
+        self.assertEqual(len(service.failures), len(recorded_only))
         self.assertEqual(
             {failure["reason_code"] for failure in service.failures},
             {"retained_sequential_profile"},

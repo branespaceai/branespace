@@ -7,10 +7,16 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, final
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    FUNCTION_TOOLS_PROFILE,
+    MODEL_TOOLS_SCOPE_ID,
+)
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MAX_PROVIDER_RESULT_BYTES,
     AGENT_RUN_SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
-    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_INTENT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID,
@@ -44,6 +50,11 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_REQUEST_SCHEMA_ID
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+)
+from branespace.kernel.domain.models.model_inference_tools import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
 
 AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = 16
@@ -439,12 +450,29 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
     ):
         text(field_name, value[field_name])
     sha256("model_authority_scope_digest", value["model_authority_scope_digest"])
-    if value["request_schema_id"] not in {
-        MODEL_INFER_REQUEST_SCHEMA_ID,
-        MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
-    }:
-        raise AgentRunSequentialContractValidationError("request_schema_id is unsupported.")
-    literal("response_schema_id", value["response_schema_id"], "model.infer.response.v1")
+    tool_contract = {
+        FUNCTION_TOOLS_PROFILE: (MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID, MODEL_TOOLS_SCOPE_ID),
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
+            MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+            CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+        ),
+    }.get(value["execution_profile"])
+    if tool_contract is not None:
+        request, authority = tool_contract
+        literal("request_schema_id", value["request_schema_id"], request)
+        literal(
+            "response_schema_id", value["response_schema_id"], MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
+        )
+        literal(
+            "model_authority_scope_schema_id", value["model_authority_scope_schema_id"], authority
+        )
+    else:
+        if value["request_schema_id"] not in {
+            MODEL_INFER_REQUEST_SCHEMA_ID,
+            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        }:
+            raise AgentRunSequentialContractValidationError("request_schema_id is unsupported.")
+        literal("response_schema_id", value["response_schema_id"], "model.infer.response.v1")
     durable_flags(value)
     return freeze(value)
 

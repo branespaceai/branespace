@@ -326,15 +326,63 @@ checkout and installed homes available for session/embedding retests.
   pass together (nine tests, 11.081 seconds). Changed-file Ruff, formatting,
   and whitespace pass. Discovery finds 8,214 tests in 863 modules. No real model
   call, credential access, or qualification occurred.
+- The private tool-aware model effect now executes the exact prepared mounted
+  handler through the existing capability membrane, with fresh model and actual
+  result-source grants before materialization and dispatch. It joins the exact
+  Job, Run, worker generation, binding, custody owner, provider artifact, and
+  explicit text/contextual contract. The contextual path requires accepted
+  private artifact blocks; the outer session must still prove their custody and
+  egress. Shared durable model facts admit the additive profiles without opening
+  legacy dispatch or the old model callback. Definitions, inputs, outputs,
+  arguments, artifact bytes, and tool exchanges do not enter these facts.
+- Tool-aware model Moves use the canonical Run prefix, including intervening
+  settled tool Moves. Intent commits and strict readback precede a provider
+  effect; terminal model metadata, the safe capability trace, causal relation,
+  and Move transition commit before private response release. Lost intent or
+  settlement acknowledgement, an uncertain provider return, or worker delivery
+  loss prevents response release and replay. A source grant revoked after tool
+  success blocks disclosure to a still-authorized model. Review additionally
+  found and fixed handler substitution under identical metadata and a copied
+  tool Move borrowing another Move's valid settlement. The latter reproduced
+  against the first implementation and passed after checking exact Move/Run/Job
+  identity against the canonical invocation record.
+- Model execution R&D checks cover 18 scenarios across the two new modules.
+  The initial complete run of `python -B -m unittest
+  tests.integration.agents.function_tools.test_model_moves
+  tests.integration.agents.function_tools.test_model_move_limits` passed its
+  then-current 16 cases (146.668 seconds). After review, the limits module plus
+  `FunctionToolModelMoveTests.test_actual_tool_move_and_private_result_feed_the_next_exact_model`
+  passed five cases (45.197 seconds). Final affected-source checks of the real
+  round trip, mixed response rejection, uncertain membrane return, original
+  mounted catalog scenario, and retained dispatch passed six cases (36.549
+  seconds). The new copied-Move regression and the real round trip passed
+  together (two cases, 18.840 seconds). The exact new/legacy model metadata
+  contract module passed 16 cases (0.010 seconds). All commands used the
+  worktree's `.venv/bin/python`; per-run outputs are retained in disposable
+  `/private/tmp/branespace-mcp-model-moves-*.log` files.
+- The final bound-model, model-fact, accepted-ADR, and repository architecture
+  modules passed 23 checks (11.200 seconds). The broader 49-check run had two
+  baseline failures: the existing application-service layout inventory omits
+  older packages, and its DTO import guard rejects unchanged runtime descriptor
+  imports. Both reproduce from immutable checkpoint `52157a92`; this slice does
+  not relax that policy or inventory unrelated packages. The existing retained
+  dispatch assertion was corrected from six to seven already-recorded-only
+  profiles; the live and retained profile sets are unchanged. The final test
+  inventory discovers 8,233 tests in 865 modules, without executing the full
+  suite. Changed-file Ruff, formatting, whitespace, and structural policy pass.
+  These checks used real staged/activated/mounted deterministic fixture
+  providers and disposable databases, with no live model or credential access.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
   allowance consumption. The admission service requires an outer host
   currentness closure; its deterministic fixed-collection scope fixture is not
   a production generic typed-scope resolver. It currently admits only the
-  secretless local lane. Local execution is demonstrated with a registered
-  deterministic read handler; the spawned worker fixture separately proves
-  proposal, host custody, observation, and subsequent model disclosure.
+  secretless local lane. Actual mounted model and local tool execution now form
+  one private model/tool/model round trip; the spawned worker fixture separately
+  proves proposal, host custody, observation, and subsequent model disclosure.
+  Joining both through a production v2 host session with all retained roles and
+  context-egress authority remains pending.
   Full conversation dispatch and readiness, MCP networking, OAuth lifecycle,
   Shell profile controls, and the remaining HTTP/CLI authority/inspection flows
   remain unimplemented. Existing installed profiles and homes are unchanged.

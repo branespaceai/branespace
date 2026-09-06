@@ -1,0 +1,747 @@
+"""Actual mounted model and Agent registration, scoped grants, and SQLite model Moves.
+
+The outer session is an explicit fixture: production retained-role/egress
+composition is not claimed by these tests. No paid model or secret is used.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import tempfile
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
+)
+from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+    SequentialAgentModelCallbackIdentity,
+    SequentialAgentModelCallbackUnavailable,
+    SequentialAgentModelLayoutReference,
+    SequentialAgentResolvedModelLayout,
+)
+from branespace.app.services.agent_tools.function_tool_admission import (
+    FunctionToolLeafScope,
+    FunctionToolRunAdmission,
+    FunctionToolRuntimeEvidence,
+)
+from branespace.app.services.agent_tools.function_tool_custody import (
+    RunToolCustody,
+    ToolCustodyError,
+)
+from branespace.app.services.agent_tools.function_tool_local_execution import (
+    LocalFunctionToolExecutor,
+    LocalToolSettlement,
+)
+from branespace.app.services.agent_tools.function_tool_model_execution import (
+    _BoundFunctionToolModel,
+)
+from branespace.app.services.agent_tools.function_tool_model_moves import FunctionToolModelMoves
+from branespace.app.services.agent_tools.function_tool_model_preparation import (
+    prepare_function_tool_model,
+)
+from branespace.app.services.agent_tools.function_tool_operations import (
+    FunctionToolInvocationJournal,
+)
+from branespace.app.services.agent_tools.function_tool_preparation import (
+    resolve_typed_tool_projection,
+)
+from branespace.app.services.plugin_runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
+    SQLiteToolOperationApprovalStore,
+)
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.operations import RunToolLimits
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AgentRunSequentialRuntimeRequirementDescriptor,
+    agent_run_sequential_contract_digest,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.runtime.service import RuntimeService
+from tests.contract.tools.test_run_approvals import DIGEST, approval_payload
+from tests.contract.tools.test_worker_session_v2 import function_session_binding
+from tests.integration.agents.function_tools import test_tool_options as fixture
+from tests.integration.agents.function_tools.test_saved_presets import document
+from tests.support.extensions.contract_sidecars import base_manifest_data
+from tools.repository_paths import REPOSITORY_ROOT
+
+AGENT_PLUGIN = "ai.branespace.fixture.function_agent"
+AGENT_PROVIDER = AGENT_PLUGIN + ".default"
+PRIVATE_INPUT = "model input must never be durable"
+PRIVATE_OUTPUT = "private model response"
+PRIVATE_TOOL_RESULT = "private collection result"
+
+
+class _OuterSession:
+    """Fixture-only retained-role and egress boundary; never a production session."""
+
+    def __init__(self):
+        self.current = True
+        self.delivery = True
+
+    def require_callback_delegation_revision(self, **values):
+        if not self.current:
+            raise ValueError("private stale session")
+        return 1
+
+    def model_effect_currentness(self, **values):
+        return None if self.current else "authority_denied"
+
+    def callback_delivery_is_current(self, **values):
+        return self.delivery and self.current
+
+
+class FunctionToolModelMoveTests(unittest.TestCase):
+    def setUp(self, *, profile=FUNCTION_TOOLS_PROFILE, artifacts=()):
+        # Staged code reads only a disposable fixture control file. Changing a
+        # response does not mutate registered source/artifact identity.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.control = Path(temporary.name).resolve() / "model.json"
+        self.tool_handler_source = f"""
+def handle(request):
+    return {{"schema_version": 1, "text": {PRIVATE_TOOL_RESULT!r}, "private_trace": "discarded private tool trace"}}
+"""
+        self.model_handler_source = f"""
+import json
+def handle(request, context):
+    destination = Path({str(self.control)!r})
+    value = json.loads(destination.read_text())
+    with destination.with_suffix(".calls").open("a") as out:
+        value_json = json.dumps(dict(request.payload),
+            default=lambda item: dict(item) if hasattr(item, "items") else list(item))
+        out.write(value_json + "\\n")
+    if value == "raise":
+        raise RuntimeError("private provider error")
+    return value
+"""
+        fixture.FunctionToolOptionsTests.setUp(self)
+        self.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "assistant",
+                "assistant_text": PRIVATE_OUTPUT,
+                "stop_reason": "complete",
+            }
+        )
+        self.profile, self.artifacts = profile, artifacts
+        requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+            provider_id=AGENT_PROVIDER, provider_plugin_id=AGENT_PLUGIN, execution_profile=profile
+        )
+        agent_ref = {
+            "steward_plugin_id": "ai.branespace.core.agent_runtime",
+            "contract_id": self.profile,
+            "contract_digest": agent_run_sequential_contract_digest(self.profile),
+        }
+        model_ref = {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": requirement.payload["model_contract_id"],
+            "contract_digest": requirement.payload["model_contract_digest"],
+        }
+        shutil.copytree(
+            REPOSITORY_ROOT / "plugins" / "core.agent_runtime", self.root / "core.agent_runtime"
+        )
+        manifest = base_manifest_data(
+            plugin_id=AGENT_PLUGIN,
+            plugin_type="provider",
+            entrypoints={"python": "runtime:register"},
+            capabilities={
+                "provides": [
+                    {"name": "agent.run", "risk_class": "high", "contract_references": [agent_ref]}
+                ],
+                "requires": ["model.infer"],
+                "contract_requirements": [{"name": "model.infer", "accepts": [model_ref]}],
+            },
+        )
+        manifest["runtime_artifacts"] = ["runtime.py", "worker.py"]
+        fixture._install(
+            self.root,
+            self.home,
+            AGENT_PLUGIN,
+            manifest,
+            f"""
+def register(context):
+    context.provide_capability(provider_id={AGENT_PROVIDER!r}, capability_name="agent.run", risk_class="high")
+    context.declare_provider_contract(provider_id={AGENT_PROVIDER!r}, **{agent_ref!r})
+    context.declare_agent_run_worker_handler(provider_id={AGENT_PROVIDER!r},
+        execution_profile={self.profile!r}, staged_module_name="worker",
+        handler_name="handle", host_derived_tool_leaf_requirements=True)
+""",
+            extra_files={
+                "worker.py": "def handle(request, context):\n"
+                '    raise AssertionError("Fixture worker is not launched.")\n'
+            },
+        )
+        asyncio.run(self.mounted.stop())
+        runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))
+        self.mounted = mount_plugin_runtime(
+            home=self.home, source_roots=(self.root,), loading_result=runtime
+        )
+        self.evidence = FunctionToolRuntimeEvidence(
+            runtime,
+            tuple(
+                ActivatedPluginManifest(
+                    plugin_id=item.plugin_id,
+                    manifest=(
+                        manifest := PluginManifest.from_mapping(
+                            json.loads((self.root / item.plugin_id / "plugin.json").read_text())
+                        )
+                    ),
+                    name=manifest.name,
+                    version=manifest.version,
+                    manifest_path=self.root / item.plugin_id / "plugin.json",
+                    manifest_digest=manifest_contract_digest(manifest),
+                    runtime_artifact_revision=item.runtime_artifact_revision,
+                )
+                for item in runtime.activated_manifest_digests
+                if (self.root / item.plugin_id / "plugin.json").exists()
+            ),
+        )
+        catalog = fixture.FunctionToolOptionsCatalog(
+            home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted
+        )
+        self.addCleanup(catalog.close)
+        query = fixture.QUERY | {"model_contract_id": requirement.payload["model_contract_id"]}
+        snapshot = catalog.issue(**query)
+        self.bindings = catalog.resolve(
+            tool_options_snapshot_id=snapshot.tool_options_snapshot_id,
+            binding_ids=[snapshot.options[0].binding_id],
+            **query,
+        )
+        self.document = replace(
+            document(execution_profile=profile),
+            agent_provider_id=AGENT_PROVIDER,
+            agent_provider_plugin_id=AGENT_PLUGIN,
+            model_provider_id=fixture.MODEL_PROVIDER,
+            model_provider_plugin_id=fixture.MODEL_PLUGIN,
+            model_id=fixture.MODEL_ID,
+            function_tool_bindings=self.bindings,
+        )
+        self.prepared_model = prepare_function_tool_model(
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
+            document=self.document,
+        )
+        value = function_session_binding(profile)
+        for key in (
+            "agent_provider_id",
+            "agent_provider_plugin_id",
+            "model_provider_id",
+            "model_provider_plugin_id",
+            "model_id",
+        ):
+            value[key] = getattr(self.document, key)
+        for prefix, plugin in (("agent", AGENT_PLUGIN), ("model", fixture.MODEL_PLUGIN)):
+            activation = next(
+                item for item in runtime.activated_manifest_digests if item.plugin_id == plugin
+            )
+            value[prefix + "_manifest_digest"] = activation.manifest_digest
+            value[prefix + "_runtime_artifact_revision"] = activation.runtime_artifact_revision
+        self.scope = self.prepared_model.authority_scope
+        value.update(
+            model_authority_scope_digest=self.scope.digest,
+            model_tools_authority_scope=to_json_compatible(self.scope.payload),
+            function_tool_bindings=[
+                to_json_compatible(item.payload) for item in self.bindings.bindings
+            ],
+            function_tool_binding_set_digest=self.bindings.digest,
+            runtime_requirement_digest=AgentRunSequentialRuntimeRequirementDescriptor(
+                provider_id=AGENT_PROVIDER,
+                provider_plugin_id=AGENT_PLUGIN,
+                execution_profile=self.profile,
+            ).digest,
+        )
+        self.binding = SequentialAgentRunBinding(value)
+        self.connection = connect_database(database_path(self.home))
+        self.addCleanup(self.connection.close)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.store, self.events = (
+            SQLiteRuntimeStore(self.connection),
+            SQLiteEventStore(self.connection),
+        )
+        self.runtime = RuntimeService(
+            runtime=self.store, events=self.events, transactions=self.transactions
+        )
+        job = self.runtime.create_job(
+            job_type="agent.run", payload={"schema_version": 1}, actor_id="local.node.operator"
+        )
+        self.job = self.runtime.transition_job(
+            job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
+        )
+        run = self.runtime.create_run(job_id=job.id, actor_id="local.node.operator")
+        self.run = self.runtime.transition_run(
+            run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
+        )
+        self.worker = str(uuid4())
+        self.outer = _OuterSession()
+        self.leaf = FunctionToolLeafScope(
+            "document.read.authority_scope.v1",
+            {
+                "schema_version": 1,
+                "provider_id": fixture.PROVIDER,
+                "collection_id": "fixture.documents",
+                "access": "read_only",
+            },
+        )
+        self.admission = FunctionToolRunAdmission(
+            connection=self.connection,
+            transactions=self.transactions,
+            binding=self.binding,
+            job_id=job.id,
+            run_id=run.id,
+            worker_generation=self.worker,
+            leaf_scopes=(self.leaf,),
+            read_current_boundary=self.current_boundary,
+        )
+        self.addCleanup(self.admission.close)
+        self.grants = SQLiteScopedPermissionGrantStore(self.connection)
+        with self.transactions.transaction() as scope:
+            for capability, risk, authority in (
+                ("model.infer", RiskClass.HIGH, self.scope),
+                ("document.read", RiskClass.LOW, self.leaf),
+                ("agent.run.tool_use", RiskClass.CRITICAL, self.admission.agent_use_scopes[0]),
+            ):
+                self.grants.grant(
+                    caller_plugin_id=AGENT_PLUGIN,
+                    capability_name=capability,
+                    risk_class=risk,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope=authority.payload,
+                    authority_scope_digest=authority.digest,
+                    granted_by="local.node.operator",
+                )
+            self.requirements = self.admission.derive_requirements(scope=scope)
+        self.now = datetime(2026, 9, 6, 12, tzinfo=UTC)
+        self.deadline = (self.now + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.custody = RunToolCustody(
+            bindings=self.bindings,
+            run_id=run.id,
+            worker_generation=self.worker,
+            model_scope=self.scope,
+            tool_scopes=self.admission.agent_use_scopes,
+            expires_at=self.deadline,
+        )
+        self.identity = SequentialAgentModelCallbackIdentity(
+            invocation_id=str(uuid4()),
+            job_id=job.id,
+            run_id=run.id,
+            initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli").payload,
+            agent_provider_id=AGENT_PROVIDER,
+            agent_provider_plugin_id=AGENT_PLUGIN,
+            binding_digest=self.binding.digest,
+            authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
+            authority_scope_digest="sha256:" + "1" * 64,
+            delegation_id=str(uuid4()),
+            delegation_scope_digest="sha256:" + "2" * 64,
+            delegation_revision_at_admission=1,
+            model_provider_id=fixture.MODEL_PROVIDER,
+            model_provider_plugin_id=fixture.MODEL_PLUGIN,
+            model_id=fixture.MODEL_ID,
+            model_authority_scope_schema_id=self.scope.schema_id,
+            model_authority_scope_digest=self.scope.digest,
+            memory_mode="disabled",
+            worker_generation_id=self.worker,
+            execution_profile=self.profile,
+        )
+        self.bound = _BoundFunctionToolModel(**self.bound_arguments())
+        self.moves = FunctionToolModelMoves(
+            connection=self.connection,
+            bound=self.bound,
+            deadline=self.deadline,
+            utc_now=lambda: self.now,
+        )
+        self.addCleanup(self.moves.close)
+
+    def current_boundary(self, scope, selected):
+        self.transactions.require_active_for_connection(scope, connection=self.connection)
+        if not self.outer.current:
+            raise ValueError("private outer boundary")
+        self.assertTrue(set(selected) <= {item.digest for item in self.bindings.bindings})
+        return self.evidence
+
+    def bound_arguments(self):
+        return dict(
+            artifact_inputs=self.artifacts,
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            document=self.document,
+            prepared=self.prepared_model,
+            admission=self.admission,
+            custody=self.custody,
+            identity=self.identity,
+            session=self.outer,
+            connection=self.connection,
+            transactions=self.transactions,
+        )
+
+    def set_response(self, response):
+        self.control.write_text(json.dumps(response))
+
+    def invoke(self, **changes):
+        return self.moves.invoke(
+            **(
+                dict(
+                    layout=SequentialAgentResolvedModelLayout(
+                        references=(SequentialAgentModelLayoutReference("base", 0),),
+                        text_inputs=(PRIVATE_INPUT,),
+                    ),
+                    generation={},
+                    transcript=self.custody.transcript_handle(),
+                )
+                | changes
+            )
+        )
+
+    def requests(self):
+        path = self.control.with_suffix(".calls")
+        return (
+            []
+            if not path.exists()
+            else [json.loads(line) for line in path.read_text().splitlines()]
+        )
+
+    def revoke_model(self):
+        with self.transactions.transaction():
+            self.grants.revoke(
+                caller_plugin_id=AGENT_PLUGIN,
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=self.scope.schema_id,
+                authority_scope_digest=self.scope.digest,
+                revoked_by="local.node.operator",
+            )
+
+    def test_model_revocation_before_admission_creates_no_move_or_disclosure(self):
+        self.revoke_model()
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.invoke()
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.store.list_moves_for_run(self.run.id), ())
+
+    def test_late_revocation_before_handler_settles_known_failure_without_provider_call(self):
+        release = self.custody.release_for_model
+
+        def revoke_after_release(*args, **kwargs):
+            value = release(*args, **kwargs)
+            self.revoke_model()
+            return value
+
+        with (
+            patch.object(self.custody, "release_for_model", side_effect=revoke_after_release),
+            self.assertRaises(SequentialAgentModelCallbackUnavailable),
+        ):
+            self.invoke()
+        self.assertEqual(self.requests(), [])
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
+
+    def test_lost_intent_ack_preserves_running_prefix_without_provider_call(self):
+        read = self.moves._events.get_event
+        with (
+            patch.object(
+                self.moves._events,
+                "get_event",
+                side_effect=lambda key: read(key) if self.connection.in_transaction else None,
+            ),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.invoke()
+        self.assertEqual(self.requests(), [])
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
+
+    def test_lost_terminal_ack_never_releases_or_replays_known_response(self):
+        read = self.moves._relations.get_relation
+        with (
+            patch.object(
+                self.moves._relations,
+                "get_relation",
+                side_effect=lambda key: read(key) if self.connection.in_transaction else None,
+            ),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.COMPLETED)
+        with self.assertRaises(ToolCustodyError):
+            self.custody.transcript_handle()
+        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_cross_run_or_worker_custody_cannot_be_attached_to_identical_model(self):
+        for run_id, worker in ((str(uuid4()), self.worker), (self.run.id, str(uuid4()))):
+            custody = RunToolCustody(
+                bindings=self.bindings,
+                run_id=run_id,
+                worker_generation=worker,
+                model_scope=self.scope,
+                tool_scopes=self.admission.agent_use_scopes,
+                expires_at=self.deadline,
+            )
+            with self.assertRaises(ToolCustodyError):
+                _BoundFunctionToolModel(**(self.bound_arguments() | {"custody": custody}))
+            custody.close()
+        self.assertEqual(self.requests(), [])
+
+    def test_mixed_response_is_invalid_and_persists_no_private_provider_fields(self):
+        self.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "assistant",
+                "assistant_text": PRIVATE_OUTPUT,
+                "stop_reason": "complete",
+                "proposal": {
+                    "tool_alias": "tool_0001",
+                    "arguments_json": "private malformed argument",
+                },
+            }
+        )
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
+        payload = json.dumps(
+            [to_json_compatible(event.payload) for event in self.events.list_events()]
+        )
+        self.assertNotIn(PRIVATE_OUTPUT, payload)
+        self.assertNotIn("private malformed argument", payload)
+
+    def test_sanitized_batch_rejection_completes_model_move_without_tool_move(self):
+        self.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "malformed_proposal",
+                "malformed_reason": "proposal_batch_unsupported",
+            }
+        )
+        result = self.invoke()
+        self.assertIs(result.move.state, MoveState.COMPLETED)
+        self.assertEqual(result.response.payload["response_kind"], "malformed_proposal")
+        self.assertEqual(self.store.list_moves_for_run(self.run.id), (result.move,))
+
+    def test_stale_available_option_never_creates_a_move(self):
+        self.unavailable.touch()
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.invoke()
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.store.list_moves_for_run(self.run.id), ())
+
+    def test_session_loss_after_settlement_suppresses_response_and_erases_custody(self):
+        self.outer.delivery = False
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.COMPLETED)
+        with self.assertRaises(ToolCustodyError):
+            self.custody.transcript_handle()
+
+    def test_real_mounted_model_completes_two_serial_moves_before_releasing_private_response(self):
+        for ordinal in (1, 2):
+            result = self.invoke()
+            self.assertEqual(result.response.payload["assistant_text"], PRIVATE_OUTPUT)
+            self.assertEqual(result.move.sequence, ordinal)
+            self.assertIs(result.move.state, MoveState.COMPLETED)
+        self.assertEqual(len(self.requests()), 2)
+        self.assertEqual(self.requests()[0]["tool_exchange"], [])
+        self.assertEqual(self.requests()[0]["model"], {"requested_model_id": fixture.MODEL_ID})
+        self.assertEqual(
+            self.requests()[0]["tool_definition_set_digest"],
+            self.scope.payload["tool_context"]["tool_definition_set_digest"],
+        )
+        payload = json.dumps(
+            [to_json_compatible(event.payload) for event in self.events.list_events()]
+        )
+        for private in (PRIVATE_INPUT, PRIVATE_OUTPUT, '"tool_definitions"', '"tool_exchange"'):
+            self.assertNotIn(private, payload)
+        self.assertEqual(
+            len(
+                self.events.list_events_by_type(event_types=("kernel.model.invocation.completed",))
+            ),
+            2,
+        )
+
+    def execute_proposed_tool(self):
+        arguments = {"document_id": "private-request-marker"}
+        self.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {"tool_alias": "tool_0001", "arguments_json": json.dumps(arguments)},
+            }
+        )
+        source = self.invoke()
+        call_id = str(uuid4())
+        proposal = self.custody.admit_proposal(
+            source_model_move_id=source.move.id,
+            model_call_id=call_id,
+            **source.response.payload["proposal"],
+        )
+        binding = self.bindings.bindings[0]
+        raw = approval_payload()
+        raw.update(
+            approval_id=str(uuid4()),
+            challenge_id=str(uuid4()),
+            nonce=str(uuid4()),
+            job_id=self.job.id,
+            run_id=self.run.id,
+            worker_generation=self.worker,
+            source_model_move_id=source.move.id,
+            proposal_id=call_id,
+            saved_profile_tool_binding_set_digest=self.bindings.digest,
+            saved_profile_tool_binding_digest=binding.digest,
+            agent_use_scope_digest=self.admission.agent_use_scopes[0].digest,
+            leaf_scope_digest=self.leaf.digest,
+            leaf_consumer_requirement_digest=self.requirements[0].digest,
+            provider={key: binding.payload[key] for key in raw["provider"]},
+            destination_model={
+                "provider_id": self.identity.model_provider_id,
+                "provider_plugin_id": self.identity.model_provider_plugin_id,
+                "model_id": self.identity.model_id,
+                "authority_scope_schema_id": self.scope.schema_id,
+                "authority_scope_digest": self.scope.digest,
+            },
+            canonical_request_digest=binding.request_commitment(arguments),
+            issued_at=self.now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            deadline=self.deadline,
+        )
+        prepared = ToolOperationApproval(raw)
+        approved = prepared.transition(
+            "approved",
+            expected_revision=1,
+            now=raw["issued_at"],
+            presenter_decision_proof_digest=DIGEST,
+        )
+        approvals = SQLiteToolOperationApprovalStore(
+            self.connection, transactions=self.transactions
+        )
+        with self.transactions.transaction() as scope:
+            approvals.create_prepared(scope=scope, approval=prepared)
+            approvals.compare_and_set(
+                scope=scope,
+                expected=prepared,
+                replacement=approved,
+                transitioned_at=raw["issued_at"],
+            )
+        journal = FunctionToolInvocationJournal(
+            connection=self.connection,
+            transactions=self.transactions,
+            bindings=self.bindings,
+            limits=RunToolLimits.from_bindings(
+                self.bindings, issued_at=raw["issued_at"], deadline=self.deadline
+            ),
+            run_id=self.run.id,
+            worker_generation=self.worker,
+            requirements=self.requirements,
+            agent_use_scopes=self.admission.agent_use_scopes,
+            leaf_scopes=((self.leaf.schema_id, self.leaf.digest),),
+            model_scope=self.scope,
+            require_current=self.admission.require_current,
+            utc_now=lambda: self.now,
+        )
+        self.addCleanup(journal.close)
+        projection = resolve_typed_tool_projection(
+            self.evidence.runtime, projection_id=binding.payload["projection_id"]
+        )
+        executor = LocalFunctionToolExecutor(
+            bindings=self.bindings,
+            custody=self.custody,
+            journal=journal,
+            prepared=((projection, lambda response: LocalToolSettlement("succeeded")),),
+        )
+        self.addCleanup(executor.close)
+        result = executor.invoke(
+            proposal=proposal.handle,
+            tool=proposal.tool,
+            arguments=proposal.arguments,
+            approval=approved,
+        )
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[-1].state, MoveState.COMPLETED)
+        return result
+
+    def test_actual_tool_move_and_private_result_feed_the_next_exact_model(self):
+        self.execute_proposed_tool()
+        self.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "assistant",
+                "assistant_text": PRIVATE_OUTPUT,
+                "stop_reason": "complete",
+            }
+        )
+        result = self.invoke()
+        self.assertEqual(result.move.sequence, 3)
+        self.assertEqual(
+            [move.move_type for move in self.store.list_moves_for_run(self.run.id)],
+            [
+                "agent.run.model_inference.v1",
+                "agent.run.tool_invocation.v1",
+                "agent.run.model_inference.v1",
+            ],
+        )
+        exchange = self.requests()[-1]["tool_exchange"]
+        self.assertEqual([entry["kind"] for entry in exchange], ["proposal", "success"])
+        self.assertEqual(
+            json.loads(exchange[-1]["canonical_json_content"]), {"text": PRIVATE_TOOL_RESULT}
+        )
+        self.assertNotIn("discarded private tool trace", repr(exchange))
+        payload = json.dumps(
+            [to_json_compatible(event.payload) for event in self.events.list_events()]
+        )
+        for marker in (
+            PRIVATE_INPUT,
+            PRIVATE_OUTPUT,
+            PRIVATE_TOOL_RESULT,
+            "private-request-marker",
+            "discarded private tool trace",
+        ):
+            self.assertNotIn(marker, payload)
+
+    def test_revoked_result_source_cannot_be_disclosed_to_a_still_authorized_model(self):
+        self.execute_proposed_tool()
+        with self.transactions.transaction():
+            self.grants.revoke(
+                caller_plugin_id=AGENT_PLUGIN,
+                capability_name="document.read",
+                risk_class=RiskClass.LOW,
+                authority_scope_schema_id=self.leaf.schema_id,
+                authority_scope_digest=self.leaf.digest,
+                revoked_by="local.node.operator",
+            )
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertEqual(len(self.store.list_moves_for_run(self.run.id)), 2)
+
+    def test_provider_exception_preserves_running_move_and_prohibits_retry(self):
+        self.set_response("raise")
+        with self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
+        self.assertEqual(self.store.get_run(self.run.id), self.run)
+        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)

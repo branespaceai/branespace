@@ -216,6 +216,25 @@ class RunToolCustody:
             for handle, binding in self._tools.items()
         )
 
+    def require_run_binding(
+        self,
+        *,
+        run_id: str,
+        worker_generation: str,
+        bindings: SavedToolBindingSet,
+        model_scope: ModelToolsAuthorityScope,
+    ) -> None:
+        """Reject cross-Run material even when both Runs selected identical tools and model."""
+        self._check()
+        if (
+            (run_id, worker_generation) != (self._run_id, self._worker_generation)
+            or type(bindings) is not SavedToolBindingSet
+            or type(model_scope) is not ModelToolsAuthorityScope
+            or bindings != self._bindings
+            or model_scope != self._model_scope
+        ):
+            raise ToolCustodyError("tool_custody_binding_invalid")
+
     def transcript_handle(self) -> ToolTranscriptHandle:
         self._check()
         return self._transcript_handle

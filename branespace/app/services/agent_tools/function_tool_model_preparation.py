@@ -85,7 +85,11 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
             mounted_runtime=mounted_runtime,
             document=document,
         )
-        if current.generation is not self.generation or current != self:
+        if (
+            current.generation is not self.generation
+            or current.handler is not self.handler
+            or current != self
+        ):
             raise FunctionToolModelUnavailable("function_tool_model_stale")
 
 

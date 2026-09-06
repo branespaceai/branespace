@@ -176,6 +176,28 @@ class FunctionToolRunAdmission:
     def model_scope(self) -> ModelToolsAuthorityScope:
         return self._model_scope
 
+    def require_model_session(
+        self,
+        *,
+        connection: Any,
+        transactions: SQLiteUnitOfWork,
+        binding_digest: str,
+        job_id: str,
+        run_id: str,
+        worker_generation: str,
+    ) -> SequentialAgentRunBinding:
+        """Join host-private custody to this exact owner; grants still require a fresh check."""
+        if (
+            self._closed
+            or get_ident() != self._owner_thread
+            or connection is not self._connection
+            or transactions is not self._transactions
+            or (binding_digest, job_id, run_id, worker_generation)
+            != (self._binding.digest, self._job_id, self._run_id, self._worker_generation)
+        ):
+            raise FunctionToolAdmissionError("tool_model_session_invalid")
+        return self._binding
+
     def derive_requirements(
         self, *, scope: TransactionScope
     ) -> tuple[ToolLeafConsumerRequirement, ...]:

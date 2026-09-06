@@ -71,14 +71,19 @@ QUERY = {
 }
 
 
-def _install(root, home, plugin_id, manifest, source):
+def _install(root, home, plugin_id, manifest, source, *, extra_files=None):
     folder = root / plugin_id
     folder.mkdir(parents=True)
     (folder / "runtime.py").write_text(source)
+    for name, content in (extra_files or {}).items():
+        (folder / name).write_text(content)
     path = folder / "plugin.json"
     path.write_text(json.dumps(manifest))
     stage = stage_plugin_runtime_artifacts(
-        app_home=home, plugin_id=plugin_id, source_root=folder, artifact_paths=("runtime.py",)
+        app_home=home,
+        plugin_id=plugin_id,
+        source_root=folder,
+        artifact_paths=("runtime.py", *(extra_files or {})),
     )
     install_and_activate(
         app_home=home,
@@ -99,6 +104,14 @@ class FunctionToolOptionsTests(unittest.TestCase):
         self.root = self.directory / "plugins"
         shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.models", self.root / "core.models")
         family, policy, projection = provider_declarations()
+        tool_handler_source = getattr(
+            self,
+            "tool_handler_source",
+            (
+                "def handle(request):\n"
+                '    raise AssertionError("Catalogs must never invoke a tool.")'
+            ),
+        )
         _install(
             self.root,
             self.home,
@@ -117,8 +130,7 @@ def register(context):
             PROVIDER_PLUGIN,
             manifest_data(PROVIDER_PLUGIN),
             f"""
-def handle(request):
-    raise AssertionError("Catalogs must never invoke a tool.")
+{tool_handler_source}
 def register(context):
     context.provide_capability(provider_id={PROVIDER!r}, capability_name="document.read",
         risk_class="low", handler=handle)
@@ -154,6 +166,14 @@ def register(context):
         )
         model_manifest["runtime_artifacts"] = ["runtime.py"]
         self.unavailable = self.directory / "model-unavailable"
+        model_handler_source = getattr(
+            self,
+            "model_handler_source",
+            (
+                "def handle(request, context):\n"
+                '    raise AssertionError("Catalogs must never invoke a model.")'
+            ),
+        )
         _install(
             self.root,
             self.home,
@@ -162,8 +182,7 @@ def register(context):
             f"""
 from pathlib import Path
 from branespace.plugin_api.runtime.agent_tool_contributions_v1 import ModelToolContractCompatibility
-def handle(request, context):
-    raise AssertionError("Catalogs must never invoke a model.")
+{model_handler_source}
 def options(query, context):
     return {{"schema_id": "model.provider_options.v1", "provider_id": {MODEL_PROVIDER!r},
         "capability_name": "model.infer", "options": [{{"model_id": {MODEL_ID!r},

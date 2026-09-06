@@ -26,6 +26,8 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     AgentRunSequentialMoveMetadata,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     agent_run_sequential_execution_profile_is_contextual,
@@ -41,6 +43,11 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+)
+from branespace.kernel.domain.models.model_inference_tools import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
@@ -135,7 +142,7 @@ class SequentialAgentModelCallbackIdentity:
             raise ValueError("delegation_revision_at_admission is invalid.")
         if self.memory_mode not in {"disabled", "bound"}:
             raise ValueError("memory_mode must be disabled or bound.")
-        if self.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+        if self.execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
             raise ValueError("execution_profile is not a supported sequential profile.")
         if self.model_provider_plugin_id == self.agent_provider_plugin_id:
             raise ValueError("the bound leaf model must be owned by another plugin.")
@@ -384,6 +391,21 @@ def model_inference_intent_payload(
     child_model_invocation_id: str,
     selection_event_id: str,
 ) -> Mapping[str, Any]:
+    contextual = agent_run_sequential_execution_profile_is_contextual(identity.execution_profile)
+    function_tools = identity.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    request_schema = (
+        (
+            MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID
+            if contextual
+            else MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID
+        )
+        if function_tools
+        else (
+            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
+            if contextual
+            else MODEL_INFER_REQUEST_SCHEMA_ID
+        )
+    )
     return AgentRunSequentialModelInferenceIntent(
         {
             "schema_id": "agent.run.sequential.model_inference_intent.v1",
@@ -406,14 +428,12 @@ def model_inference_intent_payload(
             "authority_scope_digest": identity.authority_scope_digest,
             "model_authority_scope_schema_id": identity.model_authority_scope_schema_id,
             "model_authority_scope_digest": identity.model_authority_scope_digest,
-            "request_schema_id": (
-                MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
-                if agent_run_sequential_execution_profile_is_contextual(
-                    identity.execution_profile
-                )
-                else MODEL_INFER_REQUEST_SCHEMA_ID
+            "request_schema_id": request_schema,
+            "response_schema_id": (
+                MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
+                if function_tools
+                else MODEL_INFER_RESPONSE_SCHEMA_ID
             ),
-            "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
             "payload_persisted": False,
             "response_data_persisted": False,
         }
@@ -426,7 +446,8 @@ def require_child_matches_identity(
 ) -> None:
     scope = child.authority_scope.payload
     if (
-        child.caller_activation.plugin_id != identity.agent_provider_plugin_id
+        identity.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES
+        or child.caller_activation.plugin_id != identity.agent_provider_plugin_id
         or child.provider.provider_id != identity.model_provider_id
         or child.provider.provider_plugin_id != identity.model_provider_plugin_id
         or child.authority_scope.schema_id != identity.model_authority_scope_schema_id

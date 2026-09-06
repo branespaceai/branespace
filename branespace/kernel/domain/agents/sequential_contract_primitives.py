@@ -15,6 +15,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_initiator_payload,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -321,7 +322,12 @@ def required_true(field_name: str, value: Any) -> None:
 
 
 def profile(payload: Mapping[str, Any]) -> None:
-    if payload["execution_profile"] not in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
+    # Parsing the additive profiles' durable facts does not publish them through
+    # legacy admission, delegation, inspection, or retained-session dispatch.
+    if payload["execution_profile"] not in (
+        AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES
+        | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ):
         raise AgentRunSequentialContractValidationError("execution_profile is unsupported.")
 
 

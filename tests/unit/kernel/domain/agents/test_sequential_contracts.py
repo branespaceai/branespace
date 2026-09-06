@@ -471,6 +471,68 @@ class SequentialContractTests(unittest.TestCase):
         with self.assertRaises(AgentRunSequentialContractValidationError):
             validate_agent_run_sequential_model_inference_intent_payload(invalid)
 
+    def test_function_tool_model_facts_require_exact_profile_contract_and_scope(self) -> None:
+        from branespace.kernel.domain.agent_tools.authority import (
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+            FUNCTION_TOOLS_PROFILE,
+            MODEL_TOOLS_SCOPE_ID,
+        )
+        from branespace.kernel.domain.agents.sequential_requirements import (
+            AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
+        )
+
+        for profile, request, scope in (
+            (FUNCTION_TOOLS_PROFILE, "model.infer.request.tools.v1", MODEL_TOOLS_SCOPE_ID),
+            (
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                "model.infer.request.contextual_tools.v1",
+                CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+            ),
+        ):
+            with self.subTest(profile=profile):
+                intent = _model_intent() | {
+                    "execution_profile": profile,
+                    "request_schema_id": request,
+                    "response_schema_id": "model.infer.response.tools.v1",
+                    "model_authority_scope_schema_id": scope,
+                }
+                self.assertEqual(
+                    validate_agent_run_sequential_model_inference_intent_payload(intent), intent
+                )
+                self.assertNotIn(profile, AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES)
+                for field, invalid in (
+                    ("request_schema_id", "model.infer.request.v1"),
+                    (
+                        "request_schema_id",
+                        "model.infer.request.contextual_tools.v1"
+                        if profile == FUNCTION_TOOLS_PROFILE
+                        else "model.infer.request.tools.v1",
+                    ),
+                    ("response_schema_id", "model.infer.response.v1"),
+                    ("model_authority_scope_schema_id", "model.infer.authority_scope.v1"),
+                    (
+                        "model_authority_scope_schema_id",
+                        CONTEXTUAL_MODEL_TOOLS_SCOPE_ID
+                        if profile == FUNCTION_TOOLS_PROFILE
+                        else MODEL_TOOLS_SCOPE_ID,
+                    ),
+                    ("execution_profile", AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE),
+                ):
+                    with (
+                        self.subTest(field=field, invalid=invalid),
+                        self.assertRaises(AgentRunSequentialContractValidationError),
+                    ):
+                        validate_agent_run_sequential_model_inference_intent_payload(
+                            intent | {field: invalid}
+                        )
+                self.assertEqual(
+                    validate_agent_run_sequential_model_input_selection_payload(
+                        _selection() | {"execution_profile": profile}
+                    )["execution_profile"],
+                    profile,
+                )
+
     def test_terminal_closure_enforces_tail_and_reason_grammar(self) -> None:
         self.assertEqual(
             validate_agent_run_sequential_terminal_closure_payload(_terminal_closure(tail=True))[

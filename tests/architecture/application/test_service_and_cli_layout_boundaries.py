@@ -181,6 +181,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         specialized_public_modules_by_package = {
+            Path("app/services/agent_tools"): {
+                "__init__.py",
+                "bound_invocations.py",
+                "function_tool_admission.py",
+                "function_tool_custody.py",
+                "function_tool_local_execution.py",
+                "function_tool_model_execution.py",
+                "function_tool_model_moves.py",
+                "function_tool_model_preparation.py",
+                "function_tool_operations.py",
+                "function_tool_options.py",
+                "function_tool_preparation.py",
+                "function_tool_protocol.py",
+                "function_tool_worker_context.py",
+                "provider_options.py",
+            },
             Path("app/services/plugin_registry"): {
                 "__init__.py",
                 "client.py",
@@ -203,6 +219,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "availability.py",
             },
             Path("app/services/sequential_agent_run_composition_presets"): {
+                "function_tools.py",
                 "availability.py",
             },
             Path("app/services/model_embedding_target_presets"): {
