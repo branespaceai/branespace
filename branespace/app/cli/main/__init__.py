@@ -521,10 +521,13 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
         "memory-authority",
         "presets",
         "sequential-presets",
+        "function-tool-presets",
         "-h",
         "--help",
     }:
         return True
+    if argv[1] == "function-tool-presets":
+        return len(argv) >= 3 and argv[2] not in {"list", "show", "delete", "-h", "--help"}
     if argv[1] in {"presets", "sequential-presets"}:
         if len(argv) < 3:
             return False

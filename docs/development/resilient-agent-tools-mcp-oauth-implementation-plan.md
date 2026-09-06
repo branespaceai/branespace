@@ -263,6 +263,21 @@ checkout and installed homes available for session/embedding retests.
   shrank from 1,016 to 1,013 lines, and its exception ceiling was narrowed to
   match. The inventory discovers 8,196 tests in 861 modules; discovery is not
   release qualification. Changed-file Ruff, formatting, and whitespace pass.
+- Standalone `agent-runs function-tool-presets list|show|delete` now uses the
+  same transport-neutral profile service, without mounting providers. Saved
+  intent is emitted as quoted JSON with the same public tool labels and
+  effect/egress summaries; detailed schemas and invocation coordinates are
+  omitted. Deletion preserves revision and nonterminal-turn fences and records
+  the `local.cli` command origin and operator. Malformed arguments receive
+  the existing sanitized parse error. ADR-163 keeps create/complete-replace
+  on the mounted host, and the new family cannot become the legacy default.
+- CLI R&D checks pass: five new read/delete, pagination/isolation, revision,
+  parser, and terminal-label scenarios (8.687 seconds); two existing legacy
+  preset CLI tests (8.635 seconds); and four repository/CLI-permission
+  architecture checks (11.009 seconds). Changed-file Ruff, formatting, and
+  whitespace pass. The inventory discovers 8,201 tests in 862 modules.
+  These checks use disposable databases, without model calls or credential
+  access. Shell profile controls and full Run admission remain pending.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
@@ -273,7 +288,7 @@ checkout and installed homes available for session/embedding retests.
   deterministic read handler; the spawned worker fixture separately proves
   proposal, host custody, observation, and subsequent model disclosure.
   Full conversation dispatch and readiness, MCP networking, OAuth lifecycle,
-  CLI/Shell profile controls, and the remaining HTTP authority/inspection flows
+  Shell profile controls, and the remaining HTTP/CLI authority/inspection flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
   initialization. Gateway implementation must choose and test exact supported
@@ -3153,8 +3168,6 @@ branespace connections update CONNECTION_ID --display-name NAME \
   --settings-json DOCUMENT --secret-refs-json DOCUMENT
 branespace agent-runs function-tool-presets list
 branespace agent-runs function-tool-presets show PRESET_ID
-branespace agent-runs function-tool-presets create
-branespace agent-runs function-tool-presets replace PRESET_ID
 branespace agent-runs function-tool-presets delete PRESET_ID
 branespace agent-runs function-tool-inspect JOB_ID
 branespace agent-runs function-tool-approval show JOB_ID
@@ -3215,10 +3228,14 @@ branespace connections disconnect CONNECTION_ID \
   --consumer-binding CONSUMER_BINDING_ID
 ```
 
-The separate `function-tool-presets create|replace` commands accept repeatable
-exact `--tool-binding` selectors plus one
-`--tool-options-snapshot-id`, or a closed stdin document with those same
-fields. They do not widen the legacy `sequential-presets` command grammar.
+The standalone `function-tool-presets` family exposes `list`, `show`, and
+revision-checked `delete`, with closed, quoted JSON output for saved public
+intent. ADR-163 requires current mounted-generation custody for creation and
+complete replacement; those operations use the hosted profile surface and its
+exact snapshot/ordered-binding-ID request. The standalone CLI cannot submit a
+saved binding or computer selection as a substitute for that custody. The new
+family has no legacy default command and does not widen the existing
+`sequential-presets` grammar.
 `remote-clients list` prints the immutable client-options snapshot and opaque
 binding ids for the exact `--source`; the connection remains a committed parent
 derived by Core and is never the source selector. `select` or `clear` is always explicit, including when list returns
