@@ -154,6 +154,27 @@ checkout and installed homes available for session/embedding retests.
   belonged to a class whose setup requires the frozen non-worktree checkout,
   and it rejected this R&D worktree before executing that proof. No qualifier
   was bypassed or dependent repository repinned.
+- Provider-native adapters now implement both exact tool-aware packages in the
+  isolated Ollama and OpenAI repositories. Ollama uses nonstreaming `/api/chat`,
+  with an explicit claim for `qwen3.8:27b-mxfp8` and current local
+  `tags`/`show`/`tags` custody before disclosure. OpenAI uses fresh Responses
+  requests with storage, parallel calls, and reasoning disabled, preserving
+  optional arguments through explicit `strict: false`. Its finite claims cover
+  the five existing recommended inference model IDs, with literal response
+  alias resolutions. Neither adapter infers compatibility from model names or
+  account discovery. Both validate definitions/exchange before provider access,
+  preserve result trust and host correlation, and reject a whole mixed or
+  multiple-call response without returning a native call ID or argument prefix.
+- Ollama passed 54 focused tests (8.154 seconds); OpenAI passed 58 (1.416
+  seconds), including offline translation, currentness/invalid-input guards,
+  closed malformed evidence, registration, legacy inference/native behavior,
+  and two stateless requests through the actual transport processes to
+  disposable loopback peers. Changed-file Ruff, full provider formatting, and
+  whitespace checks pass. Initial failures identified a text/contextual
+  validator mismatch and a test-only HTTPS endpoint redirect; both were fixed
+  and their exact scenarios rerun. No live model, account credential, installed
+  daemon, or release verifier was used. Provider checkpoints are Ollama
+  `2a11789` and OpenAI `e47195e`; their frozen release inventories are deferred.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
@@ -163,8 +184,8 @@ checkout and installed homes available for session/embedding retests.
   secretless local lane. Local execution is demonstrated with a registered
   deterministic read handler; the spawned worker fixture separately proves
   proposal, host custody, observation, and subsequent model disclosure.
-  Full conversation dispatch, provider-native
-  model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
+  Full conversation dispatch, saved-profile selection,
+  MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
   initialization. Gateway implementation must choose and test exact supported
