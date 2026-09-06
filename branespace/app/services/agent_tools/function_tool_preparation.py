@@ -13,6 +13,7 @@ from branespace.app.services.plugin_runtime.dtos import (
 from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
 from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding
+from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
 from branespace.kernel.domain.agent_tools.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
@@ -37,6 +38,74 @@ class ResolvedTypedToolProjection:
     provider: ActiveCapabilityProviderDescriptor
     handler: ProviderHandlerReference
     sidecar: ProviderContractSidecarResult
+
+    def saved_secretless_binding(
+        self,
+        *,
+        binding_id: str,
+        snapshot_id: str,
+        ordinal: int,
+        model_compatibility_digest: str,
+        model_options_observation_digest: str,
+    ) -> SavedToolBinding:
+        """Materialize admitted declaration metadata; the host must prove the secretless lane."""
+        definition = AgentToolDefinition.create(
+            tool_alias=f"tool_{ordinal:04d}",
+            public_name=self.projection.payload["public_name"],
+            public_description=self.projection.payload["public_description"],
+            arguments_schema=self.family.request_projection.arguments_schema,
+        )
+        binding = SavedToolBinding(
+            {
+                "schema_id": "agent.tool.binding.v1",
+                "schema_version": 1,
+                "binding_id": binding_id,
+                "ordinal": ordinal,
+                "source_class": "typed_capability",
+                "source_id": self.provider.provider_plugin_id,
+                **self.projection.payload,
+                "provider_plugin_id": self.provider.provider_plugin_id,
+                "activated_manifest_digest": self.provider_contribution.activated_manifest_digest,
+                "runtime_artifact_revision": self.provider_contribution.runtime_artifact_revision,
+                "steward_activated_manifest_digest": self.steward_contribution.activated_manifest_digest,
+                "steward_runtime_artifact_revision": self.steward_contribution.runtime_artifact_revision,
+                **{key: value for key, value in definition.payload.items() if key != "tool_alias"},
+                "result_schema_digest": self.family.response_projection.payload[
+                    "result_schema_digest"
+                ],
+                "result_schema_canonical_json": self.family.response_projection.result_schema.canonical_json,
+                "effective_policy": self.effective_policy,
+                "authentication_class": "none",
+                "model_tool_compatibility_digest": model_compatibility_digest,
+                "model_options_observation_digest": model_options_observation_digest,
+                "tool_options_snapshot_id": snapshot_id,
+                **dict.fromkeys(
+                    (
+                        "remote_tool_id",
+                        "remote_source_binding_digest",
+                        "remote_client_binding_digest",
+                        "connection_binding_digest",
+                        "client_registration_selection_digest",
+                        "authorization_binding_digest",
+                        "protected_resource_digest",
+                        "oauth_resource_indicator_digest",
+                        "resource_endpoint_binding_digest",
+                        "oauth_protected_resource_compatibility_digest",
+                        "oauth_protected_resource_network_policy_digest",
+                        "bearer_response_guard_digest",
+                        "recipient_confidentiality_acceptance_digest",
+                        "remote_endpoint_projection_digest",
+                        "endpoint_digest",
+                        "observed_catalog_digest",
+                        "observed_catalog_revision",
+                        "observed_remote_definition_digest",
+                        "remote_client_options_snapshot_id",
+                    )
+                ),
+            }
+        )
+        self.require_saved_binding(binding)
+        return binding
 
     def require_saved_binding(self, binding: SavedToolBinding) -> None:
         """Compare all projection evidence; connection/options/scopes remain separate checks."""

@@ -196,6 +196,30 @@ checkout and installed homes available for session/embedding retests.
   not an exhaustive run. Mounted-option snapshot admission, new-family public
   commands and readiness, and conversation dispatch are still pending. These
   checks used disposable databases and did not change an installed home.
+- The host now issues bounded `agent.tool.options_snapshot.v1` selections for
+  the implemented secretless, context-free, local read-only typed lane. Each
+  snapshot joins current steward/provider declarations, staged activation
+  identity, one exact model/tool compatibility declaration, and a fresh model
+  option observation. Resolution compares the mounted and fresh runtime
+  contributions under the runtime's operation lifetime fence. Catalog limits
+  are 256 options, 2 MiB per snapshot, 16 retained snapshots, and 60 seconds;
+  no live snapshot is evicted to admit another. Selection accepts only issued
+  IDs, explicit order, and the matching model/contract and preset revision.
+  Unknown/duplicate/mixed IDs reject before provider work. Observed source or
+  model failure invalidates the snapshot; runtime replacement, closure, or
+  expiry cannot reuse it. Empty selection remains explicit. No tool, inference,
+  grant, credential, or leaf authority is acquired by inspection or selection.
+- Nine catalog scenarios passed with actual staged/activated/mounted fixture
+  plugins: the initial seven-test run took 60.853 seconds; two additional
+  scenarios plus 13 existing contribution/binding checks passed in 26.832
+  seconds. Repository policy and the exact selection-to-persistence scenario
+  passed together (two tests, 19.430 seconds); the final bounded-count and
+  stopped/source-drift scenarios passed again (two tests, 17.266 seconds).
+  Ruff, formatting, and whitespace checks pass. The first fixture run exposed
+  noncanonical temporary source paths; resolving those paths restored real
+  activation without bypassing it. The inventory now discovers 8,179 tests in
+  859 modules. New-family public command/HTTP/CLI/Shell wiring, current mounted
+  computer selection on save, and remote/OAuth catalog lanes remain pending.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
