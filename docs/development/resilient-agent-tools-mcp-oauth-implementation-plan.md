@@ -109,15 +109,37 @@ checkout and installed homes available for session/embedding retests.
   and repository architecture checks. Changed-file Ruff and the architecture
   guard pass (3,039 source files, 431 packages, 341 warnings); no exception
   allowance increased. Inventory discovery is 8,135 tests in 855 modules.
+- Registered local execution now exercises an exact context-free, secretless,
+  read-only handler with the sealed Agent caller and registered contract. The
+  dispatch marker is committed and read back before the handler runs. A host
+  reader interprets that exact contract's settlement evidence. Private response
+  projection and transcript validation finish before durable settlement, and
+  opaque handles become visible only after settlement is acknowledged. Unknown
+  or malformed provider evidence leaves the running prefix unresolved without
+  a retry. A lost settlement acknowledgement preserves the canonical known
+  fact while erasing unpublished result material.
+- Known failures permit a fresh approved proposal when recovery allows it.
+  Disablement applies to the exact tool in both custody and the durable ledger.
+  Model release checks every actual successful result source; a revoked tool
+  with only failure evidence does not block unrelated work, while revocation
+  still withholds successful private results from that source.
+- This slice passed 52 final focused regression tests (277.905 seconds), plus
+  29 architecture/contract checks (11.174 seconds). Coverage includes real
+  registered execution, grant revocation, known failure and a subsequent call,
+  dispatch and settlement acknowledgement loss, and private result custody.
+  Changed-file Ruff and the architecture guard pass (3,041 source files, 431
+  packages, 341 warnings); no exception allowance increased. Inventory discovery
+  is 8,151 tests in 856 modules, not execution of the complete suite.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
-  preparation, registered provider execution/settlement, and Run-delegated
+  preparation, the broader provider execution lanes, and Run-delegated
   allowance consumption. The admission service requires an outer host
   currentness closure; its deterministic fixed-collection scope fixture is not
   a production generic typed-scope resolver. It currently admits only the
-  secretless local lane and performs no provider effect. The spawned worker fixture
-  proves proposal, host custody, observation, and subsequent model disclosure,
-  but performs no leaf effect. Conversation dispatch, provider-native
+  secretless local lane. Local execution is demonstrated with a registered
+  deterministic read handler; the spawned worker fixture separately proves
+  proposal, host custody, observation, and subsequent model disclosure.
+  Conversation dispatch, provider-native
   model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and

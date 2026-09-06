@@ -331,6 +331,11 @@ class SQLiteToolInvocationStore:
             for item in previous
             if item.reservation.approval.payload["saved_profile_tool_binding_digest"] == binding
         ]
+        if any(
+            item.settlement["recovery"] in ("tool_disabled_for_run", "user_action_required")
+            for item in selected
+        ):
+            raise ToolInvocationPersistenceError("tool_disabled_for_run")
         per_tool = next(item for item in limits["per_tool"] if item["binding_digest"] == binding)
         for records, bounds in ((previous, limits), (selected, per_tool)):
             if (

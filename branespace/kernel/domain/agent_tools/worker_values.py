@@ -202,7 +202,12 @@ class ToolObservation:
             dict(frame.payload)
             | {
                 "schema_id": TOOL_OBSERVATION_SCHEMA_ID,
-                "recovery": "repair_arguments",
+                "recovery": {
+                    "repair": "repair_arguments",
+                    "continue": "engine_may_replan",
+                    "disable_tool": "tool_disabled_for_run",
+                    "stop": "stop",
+                }[frame.payload["recovery"]],
             }
         )
 

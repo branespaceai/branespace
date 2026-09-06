@@ -1,0 +1,307 @@
+"""Finite local typed-tool execution, with durable settlement before disclosure.
+
+This initial lane accepts context-free, secretless, read-only providers only.
+The outer host supplies exact prepared routes and capability-specific typed
+settlement readers. Readers are host policy, never provider contributions.
+Unknown or malformed settlement evidence leaves the running prefix unresolved.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from threading import get_ident
+from typing import Any
+
+from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody
+from branespace.app.services.agent_tools.function_tool_operations import (
+    FunctionToolInvocationJournal,
+)
+from branespace.app.services.agent_tools.function_tool_preparation import (
+    ResolvedTypedToolProjection,
+)
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.exchange import ModelToolResultFrame
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES
+from branespace.kernel.domain.agent_tools.worker_values import (
+    ToolHandle,
+    ToolInvocationResult,
+    ToolObservation,
+    ToolProposalHandle,
+)
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+    CapabilityInvocationResponseEnvelope,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+
+class LocalToolExecutionError(RuntimeError):
+    """Closed integrity failure before provider dispatch."""
+
+
+class LocalToolSettlementUnavailable(RuntimeError):
+    """Known provider evidence could not be published; inspect the journal, never replay."""
+
+
+class ToolInvocationOutcomeUnknown(RuntimeError):
+    """The caller must stop, erase worker custody, and preserve the running prefix."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class LocalToolSettlement:
+    """Host-interpreted existing contract evidence, not a provider failure label."""
+
+    settlement: str
+    failure_kind: str | None = None
+    recovery: str = "engine_may_replan"
+    diagnostic_code: str | None = None
+
+    def __post_init__(self):
+        self.observation(model_call_id="11111111-1111-4111-8111-111111111111", alias="tool_0001")
+
+    def observation(self, *, model_call_id: str, alias: str) -> ToolObservation:
+        return ToolObservation(
+            {
+                "schema_id": "agent.run.sequential.tool_observation.v1",
+                "schema_version": 1,
+                "model_call_id": model_call_id,
+                "tool_alias": alias,
+                "settlement": self.settlement,
+                "failure_kind": self.failure_kind,
+                "effect_certainty": "no_effect",
+                "stage": "response",
+                "recovery": self.recovery,
+                "diagnostic_code": self.diagnostic_code,
+            }
+        )
+
+
+class LocalFunctionToolExecutor:
+    def __init__(
+        self,
+        *,
+        bindings: SavedToolBindingSet,
+        custody: RunToolCustody,
+        journal: FunctionToolInvocationJournal,
+        prepared: tuple[
+            tuple[
+                ResolvedTypedToolProjection,
+                Callable[[Mapping[str, Any]], LocalToolSettlement | None],
+            ],
+            ...,
+        ],
+    ) -> None:
+        if (
+            type(bindings) is not SavedToolBindingSet
+            or type(custody) is not RunToolCustody
+            or type(journal) is not FunctionToolInvocationJournal
+            or type(prepared) is not tuple
+            or len(prepared) != len(bindings.bindings)
+        ):
+            raise LocalToolExecutionError("local_tool_execution_binding_invalid")
+        self._prepared = {}
+        for binding, pair in zip(bindings.bindings, prepared, strict=True):
+            if type(pair) is not tuple or len(pair) != 2:
+                raise LocalToolExecutionError("local_tool_execution_binding_invalid")
+            resolved, reader = pair
+            if type(resolved) is not ResolvedTypedToolProjection or not callable(reader):
+                raise LocalToolExecutionError("local_tool_execution_binding_invalid")
+            resolved.require_saved_binding(binding)
+            if (
+                resolved.handler.accepts_context is not False
+                or binding.payload["authentication_class"] != "none"
+                or binding.payload["connection_binding_digest"] is not None
+                or resolved.effective_policy["effect_floor"] != "read_only"
+                or resolved.effective_policy["data_egress_floor"] != "none"
+                or resolved.effective_policy["settlement_evidence_class"] != "contract_typed"
+            ):
+                raise LocalToolExecutionError("local_tool_execution_lane_unavailable")
+            self._prepared[binding.digest] = resolved, reader
+        self._custody, self._journal = custody, journal
+        self._thread, self._busy, self._closed = get_ident(), False, False
+
+    def invoke(
+        self,
+        *,
+        proposal: ToolProposalHandle,
+        tool: ToolHandle,
+        arguments: Mapping[str, Any],
+        approval: ToolOperationApproval,
+        result_limit_bytes: int = MAX_RESULT_BYTES,
+    ) -> ToolInvocationResult:
+        if self._closed or self._busy or get_ident() != self._thread:
+            raise LocalToolExecutionError("local_tool_execution_unavailable")
+        self._busy = True
+        try:
+            # Snapshot before any callback. Nothing model-authored selects a
+            # provider, authority scope, host context, or settlement reader.
+            arguments = bounded_json_value(arguments)
+            binding, commitment, model_move, model_call = self._custody.require_proposal(
+                proposal,
+                tool=tool,
+                arguments=arguments,
+            )
+            if (
+                type(approval) is not ToolOperationApproval
+                or approval.payload["canonical_request_digest"] != commitment
+                or approval.payload["source_model_move_id"] != model_move
+                or approval.payload["proposal_id"] != model_call
+                or approval.payload["saved_profile_tool_binding_digest"] != binding.digest
+                or binding.digest not in self._prepared
+            ):
+                raise LocalToolExecutionError("local_tool_proposal_substituted")
+            resolved, reader = self._prepared[binding.digest]
+            request = resolved.family.request_projection.materialize_request(arguments)
+            seal = self._journal.reserve(
+                approval=approval,
+                arguments=arguments,
+                result_limit_bytes=result_limit_bytes,
+            )
+            reservation = self._journal.inspect(seal).reservation
+            invocation_id, move_id = (
+                reservation.payload["invocation_id"],
+                reservation.payload["move_id"],
+            )
+            envelope = CapabilityInvocationRequestEnvelope(
+                invocation_id=invocation_id,
+                command_name="agent.run.tool_use",
+                command_origin=approval.payload["presenter_origin"],
+                caller_plugin_id=self._journal.caller_for(seal),
+                capability_name=binding.payload["capability_name"],
+                requested_provider_id=resolved.provider.provider_id,
+                selected_provider_id=resolved.provider.provider_id,
+                selected_provider_plugin_id=resolved.provider.provider_plugin_id,
+                selected_capability_name=resolved.provider.capability_name,
+                selected_risk_class=resolved.provider.risk_class.value,
+                payload=request,
+            )
+            try:
+                self._journal.mark_dispatch_started(seal)
+            except Exception:
+                try:
+                    self._journal.require_not_dispatched(seal)
+                except Exception:
+                    self._unknown()
+                return self._settle(
+                    seal,
+                    proposal,
+                    move_id,
+                    ToolObservation(
+                        {
+                            "schema_id": "agent.run.sequential.tool_observation.v1",
+                            "schema_version": 1,
+                            "model_call_id": model_call,
+                            "tool_alias": binding.definition.payload["tool_alias"],
+                            "settlement": "failed",
+                            "failure_kind": "unavailable",
+                            "effect_certainty": "no_effect",
+                            "stage": "binding",
+                            "recovery": "tool_disabled_for_run",
+                            "diagnostic_code": "dispatch_not_started",
+                        }
+                    ),
+                    None,
+                )
+            try:
+                raw = resolved.handler.handler(envelope)
+                if type(raw) is CapabilityInvocationResponseEnvelope:
+                    if (
+                        raw.invocation_id,
+                        raw.provider_id,
+                        raw.provider_plugin_id,
+                        raw.capability_name,
+                    ) != (
+                        invocation_id,
+                        resolved.provider.provider_id,
+                        resolved.provider.provider_plugin_id,
+                        resolved.provider.capability_name,
+                    ):
+                        self._unknown()
+                    raw = raw.data
+                raw = bounded_json_value(raw)
+                projected = resolved.family.response_projection.project_result(raw)
+                settlement = reader(raw)
+                if type(settlement) is not LocalToolSettlement:
+                    self._unknown()
+                observation = settlement.observation(
+                    model_call_id=model_call,
+                    alias=binding.definition.payload["tool_alias"],
+                )
+                content = canonical_json_bytes(projected).decode("utf-8")
+                frame = None
+                if observation.payload["settlement"] == "succeeded":
+                    if len(content.encode("utf-8")) > result_limit_bytes:
+                        observation = LocalToolSettlement(
+                            "failed",
+                            "response_invalid",
+                            diagnostic_code="response_invalid",
+                        ).observation(
+                            model_call_id=model_call, alias=binding.definition.payload["tool_alias"]
+                        )
+                    else:
+                        frame = ModelToolResultFrame(
+                            {
+                                "schema_version": 1,
+                                "model_call_id": model_call,
+                                "tool_alias": binding.definition.payload["tool_alias"],
+                                "settlement": "succeeded",
+                                "content_class": "canonical_json",
+                                "canonical_json_content": content,
+                            }
+                        )
+            except ToolInvocationOutcomeUnknown:
+                raise
+            except BaseException:
+                self._unknown()
+            return self._settle(seal, proposal, move_id, observation, frame)
+        finally:
+            self._busy = False
+
+    def _settle(self, seal, proposal, move_id, observation, frame):
+        try:
+            staged = self._custody.prepare_known_result(
+                proposal,
+                source_move_id=move_id,
+                frame=frame if frame is not None else observation.to_model_frame(),
+            )
+            self._journal.settle(
+                seal,
+                observation=observation,
+                result_bytes=0
+                if frame is None
+                else len(frame.payload["canonical_json_content"].encode("utf-8")),
+            )
+            result, transcript = self._custody.publish_known_result(staged)
+            return ToolInvocationResult(observation, result, transcript)
+        except BaseException:
+            self._closed = True
+            self._custody.close()
+            self._journal.close()
+            raise LocalToolSettlementUnavailable("local_tool_settlement_unavailable") from None
+
+    def _unknown(self):
+        self._closed = True
+        self._custody.close()
+        self._journal.close()
+        raise ToolInvocationOutcomeUnknown("tool_invocation_outcome_unknown") from None
+
+    def close(self) -> None:
+        if get_ident() != self._thread or self._busy:
+            raise LocalToolExecutionError("local_tool_execution_unavailable")
+        self._closed = True
+        self._prepared.clear()
+
+    def __repr__(self):
+        return "<private local function tool executor>"
+
+    def __reduce__(self):
+        raise TypeError("local_tool_executor_is_nonserializable")
+
+    def __copy__(self):
+        raise TypeError("local_tool_executor_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("local_tool_executor_is_identity_only")

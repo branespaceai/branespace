@@ -94,7 +94,8 @@ class FunctionToolRunAdmission:
     ``read_current_boundary`` is a host composition closure, never a contributed
     callable. It must prove the live worker/outer binding, exact options and
     source/artifact trust, and each supplied existing leaf scope before returning
-    current runtime and source evidence. It receives no model arguments. A
+    current runtime and source evidence for the requested binding-digest tuple
+    (empty for model-only checks). It receives no model arguments. A
     missing capability-specific scope preparer makes this closure fail closed.
     """
 
@@ -108,7 +109,9 @@ class FunctionToolRunAdmission:
         run_id: str,
         worker_generation: str,
         leaf_scopes: tuple[FunctionToolLeafScope, ...],
-        read_current_boundary: Callable[[TransactionScope], FunctionToolRuntimeEvidence],
+        read_current_boundary: Callable[
+            [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
+        ],
     ) -> None:
         if (
             type(binding) is not SequentialAgentRunBinding
@@ -225,21 +228,42 @@ class FunctionToolRunAdmission:
             canonical_request_digest=value["canonical_request_digest"],
         )
 
-    def require_model_release(self, *, scope: TransactionScope) -> None:
-        """Every transcript release needs all original source scopes current."""
+    def require_model_release(
+        self, *, scope: TransactionScope, source_binding_digests: tuple[str, ...]
+    ) -> None:
+        """Recheck the model and every actual result source; a disabled unused tool cannot block others."""
         if self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
-        self._check(scope=scope, selected=None)
+        if (
+            type(source_binding_digests) is not tuple
+            or len(source_binding_digests) > len(self._bindings.bindings)
+            or any(type(item) is not str for item in source_binding_digests)
+            or len(set(source_binding_digests)) != len(source_binding_digests)
+            or not set(source_binding_digests) <= {item.digest for item in self._bindings.bindings}
+        ):
+            raise FunctionToolAdmissionError("tool_result_source_binding_invalid")
+        self._check(scope=scope, selected=None, model_only=True)
+        for binding_digest in source_binding_digests:
+            self._check(scope=scope, selected=binding_digest)
 
     def _check(
-        self, *, scope: TransactionScope, selected: str | None
+        self, *, scope: TransactionScope, selected: str | None, model_only: bool = False
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         self._checking = True
         try:
-            evidence = self._read_current_boundary(scope)
+            selected_bindings = (
+                ()
+                if model_only
+                else (
+                    tuple(item.digest for item in self._bindings.bindings)
+                    if selected is None
+                    else (selected,)
+                )
+            )
+            evidence = self._read_current_boundary(scope, selected_bindings)
             if type(evidence) is not FunctionToolRuntimeEvidence:
                 raise FunctionToolAdmissionError("tool_runtime_evidence_invalid")
             runtime = evidence.runtime
@@ -260,7 +284,7 @@ class FunctionToolRunAdmission:
             for binding, use, leaf in zip(
                 self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
             ):
-                if selected is not None and binding.digest != selected:
+                if model_only or (selected is not None and binding.digest != selected):
                     continue
                 found = True
                 resolved = resolve_typed_tool_projection(

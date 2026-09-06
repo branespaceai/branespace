@@ -278,6 +278,12 @@ class FunctionToolInvocationJournal:
             raise ToolInvocationJournalError("tool_invocation_seal_invalid")
         return self._record
 
+    def caller_for(self, seal: _InvocationSeal) -> str:
+        """Attribution comes from the sealed Agent consumer, never the leaf provider."""
+        record = self.inspect(seal)
+        binding_digest = record.reservation.approval.payload["saved_profile_tool_binding_digest"]
+        return self._authority[binding_digest][0].payload["agent_provider_plugin_id"]
+
     def mark_dispatch_started(self, seal: _InvocationSeal) -> ToolInvocationRecord:
         record = self.inspect(seal)
         if self._consumed:
@@ -302,6 +308,18 @@ class FunctionToolInvocationJournal:
             return dispatched
         finally:
             self._busy = False
+
+    def require_not_dispatched(self, seal: _InvocationSeal) -> ToolInvocationRecord:
+        """Prove absence from the ledger, never from a stale process-local record.
+
+        A dispatch-marker commit may have succeeded before its acknowledgement
+        was lost. That case cannot become a fabricated no-effect settlement.
+        """
+        expected = self.inspect(seal)
+        current = self._store.get(expected.reservation.payload["invocation_id"])
+        if current != expected or current.dispatch is not None:
+            raise ToolInvocationJournalError("tool_dispatch_absence_unproven")
+        return current
 
     def settle(
         self,

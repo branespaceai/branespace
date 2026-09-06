@@ -66,6 +66,33 @@ class _Result:
     response_admission_digest: str | None
 
 
+class _KnownResultSeal:
+    """One host-owned staged result, released only after known settlement commits."""
+
+    __slots__ = ()
+
+    def __copy__(self):
+        raise TypeError("tool_known_result_seal_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("tool_known_result_seal_is_identity_only")
+
+    def __reduce__(self):
+        raise TypeError("tool_known_result_seal_is_nonserializable")
+
+    def __repr__(self) -> str:
+        return "<private staged tool result>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _StagedKnownResult:
+    proposal: ToolProposalHandle
+    transcript: tuple[Mapping[str, Any], ...]
+    result: _Result | None
+    stop_tools: bool
+    disabled_binding_digest: str | None
+
+
 class _ReleaseSeal:
     __slots__ = ("_consumed", "_digest")
 
@@ -157,6 +184,7 @@ class RunToolCustody:
             raise ToolCustodyError("tool_custody_binding_invalid")
         self._closed = False
         self._tools_stopped = False
+        self._disabled_bindings: set[str] = set()
         self._proposal_count = 0
         self._disclosure_ordinal = 0
         self._tools = {ToolHandle(): item for item in bindings.bindings}
@@ -165,6 +193,7 @@ class RunToolCustody:
         }
         self._definitions = [item.definition.payload for item in bindings.bindings]
         self._pending: dict[ToolProposalHandle, _Proposal] = {}
+        self._staged_result: tuple[_KnownResultSeal, _StagedKnownResult] | None = None
         self._results: dict[ToolResultHandle, _Result] = {}
         self._transcript: list[Mapping[str, Any]] = []
         self._correlations: set[str] = set()
@@ -191,6 +220,12 @@ class RunToolCustody:
         self._check()
         return self._transcript_handle
 
+    def result_source_binding_digests(self) -> tuple[str, ...]:
+        """Host-only metadata used to recheck every successful result's source."""
+        self._check()
+        sources = {item.binding.digest for item in self._results.values()}
+        return tuple(item.digest for item in self._bindings.bindings if item.digest in sources)
+
     def _start_proposal(self, model_call_id: str) -> None:
         self._check()
         require_correlation_id(model_call_id)
@@ -213,6 +248,10 @@ class RunToolCustody:
             return self._reject(model_call_id, "unknown", "unknown_tool_alias")
         tool = self._aliases[tool_alias]
         binding = self._tools[tool]
+        if binding.digest in self._disabled_bindings:
+            return self._reject(
+                model_call_id, tool_alias, "tool_unavailable", recovery="disable_tool"
+            )
         schema = AgentToolArgumentsSchema.from_canonical_json(
             binding.payload["arguments_schema_canonical_json"]
         )
@@ -249,7 +288,9 @@ class RunToolCustody:
         self._start_proposal(model_call_id)
         return self._reject(model_call_id, "unknown", diagnostic_code)
 
-    def _reject(self, correlation: str, alias: str, code: str) -> ModelToolObservationFrame:
+    def _reject(
+        self, correlation: str, alias: str, code: str, *, recovery: str = "repair"
+    ) -> ModelToolObservationFrame:
         frame = ModelToolObservationFrame(
             {
                 "schema_version": 1,
@@ -259,7 +300,7 @@ class RunToolCustody:
                 "failure_kind": "rejected",
                 "effect_certainty": "no_effect",
                 "stage": "proposal",
-                "recovery": "repair",
+                "recovery": recovery,
                 "diagnostic_code": code,
             }
         )
@@ -297,7 +338,32 @@ class RunToolCustody:
         frame: ModelToolResultFrame | ModelToolObservationFrame,
         response_admission_digest: str | None = None,
     ) -> tuple[ToolResultHandle | None, ToolTranscriptHandle]:
+        """Compatibility helper for a host that already proved known settlement."""
+        seal = self.prepare_known_result(
+            proposal,
+            source_move_id=source_move_id,
+            frame=frame,
+            response_admission_digest=response_admission_digest,
+        )
+        return self.publish_known_result(seal)
+
+    def prepare_known_result(
+        self,
+        proposal: ToolProposalHandle,
+        *,
+        source_move_id: str,
+        frame: ModelToolResultFrame | ModelToolObservationFrame,
+        response_admission_digest: str | None = None,
+    ) -> _KnownResultSeal:
+        """Validate and stage all bytes before a durable settlement transaction.
+
+        This publishes neither a result handle nor a transcript change. If
+        settlement fails or its commit is uncertain, close custody and never
+        publish the staged material. Staging grants no release authority.
+        """
         self._check()
+        if self._staged_result is not None:
+            raise ToolCustodyError("tool_known_result_already_staged")
         require_correlation_id(source_move_id)
         if type(proposal) is not ToolProposalHandle or proposal not in self._pending:
             raise ToolCustodyError("tool_proposal_handle_invalid")
@@ -332,8 +398,14 @@ class RunToolCustody:
             },
             dict(frame.payload) | {"kind": "success" if success else "failure"},
         ]
-        self._append(entries)
-        handle = None
+        try:
+            transcript = tuple(
+                validate_tool_exchange(self._transcript + entries, self._definitions)
+            )
+        except AgentToolContractValidationError:
+            self.close()
+            raise ToolCustodyError("tool_transcript_invalid_or_exhausted") from None
+        result = None
         if success:
             material = {
                 "schema_id": "agent.run.sequential.tool_result_material.v1",
@@ -346,17 +418,50 @@ class RunToolCustody:
                 "response_admission_digest": response_admission_digest,
                 "frame": frame.payload,
             }
-            handle = ToolResultHandle()
-            self._results[handle] = _Result(
+            result = _Result(
                 pending.binding,
                 source_move_id,
                 frame,
                 tool_value_digest("agent.run.sequential.tool_result_material.v1", material),
                 response_admission_digest,
             )
-        elif frame.payload["recovery"] == "stop":
-            self._tools_stopped = True
-        del self._pending[proposal]
+        seal = _KnownResultSeal()
+        self._staged_result = (
+            seal,
+            _StagedKnownResult(
+                proposal,
+                transcript,
+                result,
+                not success and frame.payload["recovery"] == "stop",
+                pending.binding.digest
+                if not success and frame.payload["recovery"] == "disable_tool"
+                else None,
+            ),
+        )
+        return seal
+
+    def publish_known_result(
+        self, seal: _KnownResultSeal
+    ) -> tuple[ToolResultHandle | None, ToolTranscriptHandle]:
+        """Host-only publication after acknowledged durable settlement/readback."""
+        self._check()
+        if (
+            self._staged_result is None
+            or seal is not self._staged_result[0]
+            or self._staged_result[1].proposal not in self._pending
+        ):
+            raise ToolCustodyError("tool_known_result_seal_invalid")
+        staged = self._staged_result[1]
+        handle = None
+        if staged.result is not None:
+            handle = ToolResultHandle()
+            self._results[handle] = staged.result
+        self._transcript = list(staged.transcript)
+        self._tools_stopped = self._tools_stopped or staged.stop_tools
+        if staged.disabled_binding_digest is not None:
+            self._disabled_bindings.add(staged.disabled_binding_digest)
+        del self._pending[staged.proposal]
+        self._staged_result = None
         return handle, self._transcript_handle
 
     def _append(self, entries: list[Mapping[str, Any]]) -> None:
@@ -461,6 +566,8 @@ class RunToolCustody:
             raise ToolCustodyError("tool_custody_unavailable")
         self._closed = True
         self._pending.clear()
+        self._disabled_bindings.clear()
+        self._staged_result = None
         self._results.clear()
         self._transcript.clear()
         self._correlations.clear()

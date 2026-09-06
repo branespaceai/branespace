@@ -10,10 +10,16 @@ from uuid import uuid4
 from branespace.app.services.agent_tools.function_tool_custody import (
     RunToolCustody,
     ToolCustodyError,
+    _KnownResultSeal,
     _ReleaseSeal,
 )
-from branespace.kernel.domain.agent_tools.authority import ModelToolsAuthorityScope
+from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.authority import (
+    ModelToolsAuthorityScope,
+    ToolUseAuthorityScope,
+)
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
 from branespace.kernel.domain.agent_tools.exchange import (
     ModelToolObservationFrame,
     ModelToolResultFrame,
@@ -21,9 +27,11 @@ from branespace.kernel.domain.agent_tools.exchange import (
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.agent_tools.worker_values import (
     ToolHandle,
+    ToolObservation,
     ToolProposalHandle,
     ToolResultHandle,
     ToolTranscriptHandle,
+    ValidatedToolProposal,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -142,6 +150,118 @@ class RunToolCustodyTests(unittest.TestCase):
             first[1]["kind"] = "system"
         with self.assertRaises(ToolCustodyError):
             self.release(custody, model, scopes, 3)
+
+    def test_staged_result_has_no_handle_or_disclosable_transcript_until_publication(self):
+        custody, model, scopes = custody_fixture()
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        staged = custody.prepare_known_result(
+            proposal.handle,
+            source_move_id=str(uuid4()),
+            frame=success(call),
+        )
+        self.assertFalse(custody._results)
+        self.assertEqual(custody._transcript, [])
+        with self.assertRaises(ToolCustodyError):
+            self.release(custody, model, scopes)
+        for operation in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(TypeError):
+                operation(staged)
+        with self.assertRaisesRegex(ToolCustodyError, "seal_invalid"):
+            custody.publish_known_result(_KnownResultSeal())
+        result, _ = custody.publish_known_result(staged)
+        self.assertIs(type(result), ToolResultHandle)
+        self.assertEqual(
+            [item["kind"] for item in self.release(custody, model, scopes)], ["proposal", "success"]
+        )
+        with self.assertRaisesRegex(ToolCustodyError, "seal_invalid"):
+            custody.publish_known_result(staged)
+
+    def test_invalid_staged_projection_does_not_publish_or_remove_the_proposal(self):
+        custody, _, _ = custody_fixture()
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        with self.assertRaises(AgentToolContractValidationError):
+            custody.prepare_known_result(
+                proposal.handle,
+                source_move_id=str(uuid4()),
+                frame=success(call, {"text": False}),
+            )
+        self.assertIn(proposal.handle, custody._pending)
+        self.assertIsNone(custody._staged_result)
+        self.assertFalse(custody._results)
+
+    def test_lost_custody_erases_staged_material_and_prevents_cross_run_publication(self):
+        custody, _, _ = custody_fixture()
+        other, _, _ = custody_fixture()
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        staged = custody.prepare_known_result(
+            proposal.handle,
+            source_move_id=str(uuid4()),
+            frame=success(call),
+        )
+        with self.assertRaisesRegex(ToolCustodyError, "seal_invalid"):
+            other.publish_known_result(staged)
+        custody.close()
+        self.assertIsNone(custody._staged_result)
+        with self.assertRaisesRegex(ToolCustodyError, "unavailable"):
+            custody.publish_known_result(staged)
+
+    def test_disabled_tool_is_rejected_for_the_run_while_another_tool_stays_usable(self):
+        first = SavedToolBinding(typed_binding_payload())
+        second_payload = typed_binding_payload()
+        second_payload.update(
+            binding_id=str(uuid4()), ordinal=2, projection_id="ai.branespace.fixture.reader.second"
+        )
+        definition = AgentToolDefinition.create(
+            tool_alias="tool_0002",
+            public_name=second_payload["public_name"],
+            public_description=second_payload["public_description"],
+            arguments_schema=AgentToolArgumentsSchema.from_canonical_json(
+                first.payload["arguments_schema_canonical_json"]
+            ),
+        )
+        second_payload.update(
+            {key: value for key, value in definition.payload.items() if key != "tool_alias"}
+        )
+        bindings = SavedToolBindingSet((first, SavedToolBinding(second_payload)))
+        base = tool_scope(bindings)
+        scopes = tuple(
+            ToolUseAuthorityScope.from_binding_set(
+                execution_profile=base.payload["execution_profile"],
+                agent_provider=base.payload["agent_provider"],
+                bindings=bindings,
+                binding_id=binding.payload["binding_id"],
+            )
+            for binding in bindings.bindings
+        )
+        custody = RunToolCustody(
+            bindings=bindings,
+            model_scope=model_scope(bindings),
+            tool_scopes=scopes,
+            run_id=str(uuid4()),
+            worker_generation=str(uuid4()),
+            expires_at=EXPIRES,
+        )
+        self.addCleanup(custody.close)
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        custody.admit_known_result(
+            proposal.handle,
+            source_move_id=str(uuid4()),
+            frame=ModelToolObservationFrame(
+                dict(failure(call).payload) | {"recovery": "disable_tool"}
+            ),
+        )
+        rejected = propose(custody)
+        self.assertIs(type(rejected), ModelToolObservationFrame)
+        self.assertEqual(
+            ToolObservation.proposal_rejection(rejected).payload["recovery"],
+            "tool_disabled_for_run",
+        )
+        self.assertFalse(custody._pending)
+        self.assertIs(type(propose(custody, tool_alias="tool_0002")), ValidatedToolProposal)
 
     def test_handles_cannot_be_copied_serialized_forged_or_borrowed_across_runs(self):
         custody, _, _ = custody_fixture()

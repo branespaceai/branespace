@@ -428,6 +428,24 @@ class ToolInvocationJournalTests(unittest.TestCase):
             [MoveState.COMPLETED] * 4,
         )
 
+    def test_a_disabled_tool_cannot_reserve_again_even_with_fresh_approval(self):
+        first = self.reserve()
+        self.journal.mark_dispatch_started(first)
+        self.journal.settle(
+            first,
+            observation=ToolObservation(
+                dict(self.observation().payload) | {"recovery": "tool_disabled_for_run"}
+            ),
+        )
+        self.next_proposal()
+        approved = self.approve()
+        before = tuple(event.id for event in self.events.list_events())
+        with self.assertRaisesRegex(ToolInvocationPersistenceError, "tool_disabled_for_run"):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 3)
+
     def test_waiting_for_authority_cannot_consume_an_expired_approval(self):
         approved = self.approve()
 

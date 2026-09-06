@@ -12,6 +12,7 @@ import pickle
 import unittest
 from dataclasses import replace
 from datetime import datetime
+from unittest.mock import patch
 
 from branespace.app.runtime.agent_run_worker_recipe import AgentRunSequentialWorkerLaunchRecipe
 from branespace.app.services.agent_tools.function_tool_admission import (
@@ -71,8 +72,11 @@ from tests.integration.extensions.runtime_core import (
 from tests.support.extensions.contract_sidecars import base_manifest_data
 
 
-def registered_evidence():
+def registered_evidence(*, tool_handler=contributions.handle, document_package=None):
     """Use real registration/materialization, including the explicit v2 opt-in."""
+    if document_package is not None:
+        with patch.object(contributions, "package_payload", lambda: document_package):
+            return registered_evidence(tool_handler=tool_handler)
     session = function_session_binding()
     contexts, activated = {}, {}
     family, policy, projection = contributions.provider_declarations()
@@ -142,7 +146,7 @@ def registered_evidence():
         provider_id=contributions.PROVIDER,
         capability_name="document.read",
         risk_class="low",
-        handler=contributions.handle,
+        handler=tool_handler,
     )
     reader.declare_provider_contract(
         provider_id=contributions.PROVIDER,
@@ -349,8 +353,9 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             read_current_boundary=self.current_boundary,
         )
 
-    def current_boundary(self, scope):
+    def current_boundary(self, scope, selected_bindings):
         self.transactions.require_active_for_connection(scope, connection=self.connection)
+        self.assertTrue(set(selected_bindings) <= {item.digest for item in self.bindings.bindings})
         self.calls.append("outer_worker_and_fixed_collection_currentness")
         if self.boundary_failure:
             raise ValueError("private-boundary-diagnostic")
@@ -604,13 +609,17 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         self.grant()
         self.derive()
         with self.transactions.transaction() as scope:
-            self.gate.require_model_release(scope=scope)
+            self.gate.require_model_release(
+                scope=scope, source_binding_digests=(self.bindings.bindings[0].digest,)
+            )
         self.revoke_leaf()
         with (
             self.transactions.transaction() as scope,
             self.assertRaisesRegex(FunctionToolAdmissionError, "tool_scoped_grant_required"),
         ):
-            self.gate.require_model_release(scope=scope)
+            self.gate.require_model_release(
+                scope=scope, source_binding_digests=(self.bindings.bindings[0].digest,)
+            )
 
     def test_reentrant_foreign_and_serialized_gate_cannot_be_used(self):
         self.grant()
@@ -622,7 +631,9 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         for operation in (copy.copy, copy.deepcopy, pickle.dumps):
             with self.assertRaises(TypeError):
                 operation(self.gate)
-        self.gate._read_current_boundary = lambda scope: self.gate.derive_requirements(scope=scope)
+        self.gate._read_current_boundary = lambda scope, _: self.gate.derive_requirements(
+            scope=scope
+        )
         with self.assertRaisesRegex(FunctionToolAdmissionError, "tool_run_admission_unavailable"):
             self.derive()
         self.gate.close()
