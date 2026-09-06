@@ -116,6 +116,9 @@ Old contracts, scopes, and ABI remain byte-exact, with no inference fallback.
 
 ### Authority and informed approval
 
+Approval transition events retain the exact content-free record and its digest;
+the current approval table is a replayable projection of those events.
+
 The exact Engine plugin remains caller and grant holder. Every tool passes the
 providerless Agent-use gate and the ordinary registered leaf contract, policy,
 provider currentness, connection, and exact five-field scoped grant checks.

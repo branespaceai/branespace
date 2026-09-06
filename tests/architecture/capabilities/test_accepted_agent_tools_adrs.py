@@ -15,6 +15,12 @@ from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_schema_digest,
     capability_semantic_profile_digest,
 )
+from tests.contract.tools.test_binding_authority import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+    typed_binding_payload,
+)
+from tests.contract.tools.test_run_approvals import approval_payload, leaf_requirement
 from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
 from tools.repository_paths import REPOSITORY_ROOT
 
@@ -112,6 +118,35 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             ]
             self.assertEqual(matching, [row["package"]])
             self.assertEqual(manifest["entrypoints"], {})
+
+    def test_saved_binding_and_approval_records_match_the_exact_companion(self) -> None:
+        binding = SavedToolBinding(typed_binding_payload())
+        section = (
+            companion(159)
+            .split("## Frozen scope-free saved binding records\n", 1)[1]
+            .split("\n## ", 1)[0]
+        )
+        declaration = re.search(r"```text\n(.*?)\n```", section, re.DOTALL).group(1)
+        self.assertEqual(
+            set(binding.payload), {line.split(" |", 1)[0] for line in declaration.splitlines()}
+        )
+        fields = json_section(159, "Frozen Run approval and consumer records")
+        requirement = leaf_requirement(SavedToolBindingSet((binding,)))
+        approval = approval_payload()
+        for identity, value in (
+            ("agent.run.tool_leaf_consumer_requirement.v1", requirement.payload),
+            ("agent.run.tool_operation_approval.v1", approval),
+            ("agent.run.tool_operation_approval.v1/provider", approval["provider"]),
+            (
+                "agent.run.tool_operation_approval.v1/destination_model",
+                approval["destination_model"],
+            ),
+        ):
+            with self.subTest(identity=identity):
+                self.assertEqual(fields[identity], sorted(value))
+        self.assertIn(
+            "record_digest, record, run_id, source_model_move_id, transitioned_at", companion(159)
+        )
 
     def test_model_arrays_are_closed_bounded_fields_without_dynamic_objects(self) -> None:
         for row in json_section(159, "Frozen public package inventory"):

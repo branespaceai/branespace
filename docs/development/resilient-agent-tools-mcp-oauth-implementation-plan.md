@@ -30,25 +30,38 @@ checkout and installed homes available for session/embedding retests.
   activation and never acquires invoke authority. Generic invocation/tracing
   rejects the MCP/OAuth operations; manifests and the capability registry reject
   a provider or static requirement for the providerless host gate.
-- Focused verification: 182 tests passed (29.728 seconds), including the new
+- Focused verification: 207 tests passed (95.355 seconds), including the new
   validators, generic-path exclusions, packaged runtime activation/disablement,
   preserved model/embedding/native package identities, existing native-tool
   selection, ADR checks, and repository architecture policy. The relocated
   native registration methods retain identical ASTs and both existing native
   roles stage without invocation. Ruff and architecture checks pass.
-- Inventory validation discovers 8,044 tests in 844 modules; this is discovery,
+- Inventory validation discovers 8,069 tests in 847 modules; this is discovery,
   not execution of the complete suite. The explicit inventory and its structural
   test now agree, including the previously stale baseline counters.
 - Mechanical integration clarifications preserve the existing durable scope
   hashing algorithm, fix exact typed projection and per-model compatibility
   record shapes, and derive provider-policy release commitments in Core. No
   frozen public capability-package bytes were changed.
-- Next within Phase 1: saved bindings and authority scopes, operation approvals,
-  private result/transcript custody, the dedicated Run/Move coordinator, and
-  deterministic effect/settlement fixtures. The current fixture proves
-  declaration publication only. Conversation dispatch, provider-native model
-  adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows remain
-  unimplemented. Existing installed profiles and homes are unchanged.
+- Scope-free saved binding records and ordered roots, the distinct model/tool/
+  MCP/v3-context authority scopes, exact Run/worker leaf-consumer records, and
+  finite approval/delegation state rules are implemented. Operation approval
+  events preserve their complete closed content-free records. Migration 0043
+  adds a replayable approval projection and initial approval brane; restart,
+  rebuild, stale-writer CAS, exact idempotency, single pending approval, rollback
+  and live-parent checks pass on disposable databases. Ordinary approval CAS
+  rejects consumption until atomic invocation reservation is connected.
+- Schema and migration verification ran 47 focused tests: 46 passed initially;
+  one historical migration-0035 assertion was already one migration behind and
+  now uses the actual remaining count. Its focused rerun passed. No installed
+  database or home was migrated.
+- Next within Phase 1: binding/provider-context v2 wiring, private result/
+  transcript custody, trusted presenter proof verification, atomic approval/
+  budget/Move/intent/seal consumption, the dedicated Run/Move coordinator, and
+  deterministic effect/settlement fixtures. The packaged runtime fixture still
+  proves declaration publication only. Conversation dispatch, provider-native
+  model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
+  remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
   initialization. Gateway implementation must choose and test exact supported
   protocol revisions explicitly; it must not inherit an implicit old-session
@@ -187,6 +200,8 @@ by the Accepted ADR companions. Those coordinates govern this inventory.
 | Contextual semantic profile | `agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v1` |
 | Preset family | `agent.run.composition_preset.sequential_function_tools_trusted_host.v1` |
 | Sealed binding | `agent.run.sequential.binding.v2` |
+| Scope-free saved tool selection | `agent.tool.binding.v1` |
+| Ordered saved tool-selection root | `agent.tool.binding_set.v1` |
 | Worker context | `agent.run.sequential.provider_context.v2` |
 | Worker callback error | `agent.run.sequential.callback_error.v2` |
 | Tool definition | `agent.run.sequential.bound_tool_definition.v1` |

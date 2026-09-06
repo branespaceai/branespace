@@ -49,6 +49,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                     "agent_run_sequential_delegations",
                     "agent_run_sequential_move_prefixes",
                     "agent_run_sequential_supervised_challenges",
+                    "agent_tool_operation_approvals",
                     "branes",
                     "connection_defaults",
                     "connections",

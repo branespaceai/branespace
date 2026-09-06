@@ -1,5 +1,6 @@
 """Pure Agent-tool values and validation. Importing this leaf grants no authority."""
 
+from branespace.kernel.domain.agent_tools.approvals import ToolDelegationAllowance
 from branespace.kernel.domain.agent_tools.arguments import (
     AgentToolArgumentsSchema,
     normalize_agent_tool_arguments_schema,
@@ -42,6 +43,7 @@ __all__ = (
     "AgentToolProviderPolicy",
     "AgentToolRequestProjection",
     "AgentToolResponseProjection",
+    "ToolDelegationAllowance",
     "combine_agent_tool_policy",
     "normalize_agent_tool_arguments_schema",
     "tool_definition_set_digest",

@@ -1,0 +1,274 @@
+"""Transactional Agent-tool approval projections rebuilt from closed event records."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.approvals import (
+    TOOL_APPROVAL_EVENT_SOURCE,
+    TOOL_APPROVAL_EVENT_TYPE,
+    TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+    ToolOperationApproval,
+    replay_tool_approval_transition,
+    tool_approval_transition_fact,
+)
+from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.primitives import (
+    AgentToolContractValidationError,
+    require_correlation_id,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.ports.transactions import TransactionScope
+
+
+class ToolApprovalPersistenceError(RuntimeError):
+    """No raw database, record or proposal values cross this failure boundary."""
+
+
+class ToolApprovalCompareAndSetError(ToolApprovalPersistenceError):
+    """The caller's expected approval revision no longer matches canonical state."""
+
+
+class SQLiteToolOperationApprovalStore:
+    def __init__(self, connection: sqlite3.Connection, *, transactions: SQLiteUnitOfWork) -> None:
+        self._connection = connection
+        self._transactions = transactions
+        self._events = SQLiteEventStore(connection)
+        self._branes = SQLiteBraneStore(connection)
+
+    def get_by_id(self, approval_id: str) -> ToolOperationApproval | None:
+        require_correlation_id(approval_id)
+        with self._read_boundary():
+            canonical, latest, first = self._lineage(approval_id)
+            row = self._connection.execute(
+                "SELECT * FROM agent_tool_operation_approvals WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
+            if canonical is None:
+                if row is not None:
+                    raise ToolApprovalPersistenceError("approval_event_lineage_missing")
+                return None
+            self._require_brane(approval_id, first)
+            if row is None:
+                raise ToolApprovalPersistenceError("approval_projection_missing")
+            projected = ToolOperationApproval(
+                parse_bounded_json(row["record_json"], maximum_bytes=16_384, require_canonical=True)
+            )
+            if (
+                projected.payload != canonical.payload
+                or row["source_event_id"] != latest
+                or row["record_digest"] != canonical.digest
+                or any(
+                    row[key] != canonical.payload[key]
+                    for key in (
+                        "approval_id",
+                        "run_id",
+                        "source_model_move_id",
+                        "state",
+                        "revision",
+                    )
+                )
+            ):
+                raise ToolApprovalPersistenceError("approval_projection_mismatch")
+            return canonical
+
+    def create_prepared(
+        self, *, scope: TransactionScope, approval: ToolOperationApproval
+    ) -> ToolOperationApproval:
+        with self._mutation(scope):
+            if (
+                type(approval) is not ToolOperationApproval
+                or approval.payload["state"] != "prepared"
+            ):
+                raise ToolApprovalPersistenceError("approval_initial_state_invalid")
+            existing = self.get_by_id(approval.payload["approval_id"])
+            if existing is not None:
+                _, _, first = self._lineage(approval.payload["approval_id"])
+                event = self._events.get_event(first)
+                if event is None or event.payload["record_digest"] != approval.digest:
+                    raise ToolApprovalCompareAndSetError("approval_identity_reused")
+                return existing
+            self._require_live_parents(approval)
+            event = self._events.append(
+                event_type=TOOL_APPROVAL_EVENT_TYPE,
+                source=TOOL_APPROVAL_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=tool_approval_transition_fact(
+                    None, approval, transitioned_at=approval.payload["issued_at"]
+                ),
+            )
+            self._branes.create_brane(
+                brane_id=approval.payload["approval_id"],
+                brane_type=TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+                source_event_id=event.id,
+            )
+            self._insert_projection(approval, event.id)
+            return self._readback(approval)
+
+    def compare_and_set(
+        self,
+        *,
+        scope: TransactionScope,
+        expected: ToolOperationApproval,
+        replacement: ToolOperationApproval,
+        transitioned_at: str,
+    ) -> ToolOperationApproval:
+        with self._mutation(scope):
+            if (
+                type(expected) is not ToolOperationApproval
+                or type(replacement) is not ToolOperationApproval
+            ):
+                raise ToolApprovalPersistenceError("approval_record_invalid")
+            expected.require_successor(replacement, now=transitioned_at)
+            if replacement.payload["state"] == "consumed":
+                raise ToolApprovalPersistenceError(
+                    "approval_consumption_requires_atomic_invocation_reservation"
+                )
+            current = self.get_by_id(expected.payload["approval_id"])
+            if current is None or current.payload != expected.payload:
+                raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
+            if replacement.payload["state"] == "approved":
+                self._require_live_parents(replacement)
+            event = self._events.append(
+                event_type=TOOL_APPROVAL_EVENT_TYPE,
+                source=TOOL_APPROVAL_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=tool_approval_transition_fact(
+                    expected, replacement, transitioned_at=transitioned_at
+                ),
+            )
+            changed = self._connection.execute(
+                """UPDATE agent_tool_operation_approvals
+                   SET state = ?, revision = ?, record_digest = ?, record_json = ?, source_event_id = ?
+                   WHERE approval_id = ? AND revision = ? AND record_digest = ?""",
+                (
+                    replacement.payload["state"],
+                    replacement.payload["revision"],
+                    replacement.digest,
+                    self._record_json(replacement),
+                    event.id,
+                    expected.payload["approval_id"],
+                    expected.payload["revision"],
+                    expected.digest,
+                ),
+            )
+            if changed.rowcount != 1:
+                raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
+            return self._readback(replacement)
+
+    def rebuild_projection(
+        self, *, scope: TransactionScope, approval_id: str
+    ) -> ToolOperationApproval:
+        """Replay without granting, approving, dispatching, or renewing anything."""
+        require_correlation_id(approval_id)
+        with self._mutation(scope):
+            canonical, latest, first = self._lineage(approval_id)
+            if canonical is None:
+                raise ToolApprovalPersistenceError("approval_event_lineage_missing")
+            brane = self._branes.get_brane(approval_id)
+            if brane is None:
+                self._branes.create_brane(
+                    brane_id=approval_id,
+                    brane_type=TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+                    source_event_id=first,
+                )
+            else:
+                self._require_brane(approval_id, first)
+            self._connection.execute(
+                "DELETE FROM agent_tool_operation_approvals WHERE approval_id = ?", (approval_id,)
+            )
+            self._insert_projection(canonical, latest)
+            return self._readback(canonical)
+
+    def _lineage(
+        self, approval_id: str
+    ) -> tuple[ToolOperationApproval | None, str | None, str | None]:
+        rows = self._connection.execute(
+            """SELECT id, payload_json FROM events WHERE source = ? AND event_type = ?
+               AND json_extract(payload_json, '$.approval_id') = ? ORDER BY sequence LIMIT 4""",
+            (TOOL_APPROVAL_EVENT_SOURCE, TOOL_APPROVAL_EVENT_TYPE, approval_id),
+        ).fetchall()
+        if len(rows) > 3:
+            raise ToolApprovalPersistenceError("approval_event_lineage_invalid")
+        current = None
+        for row in rows:
+            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
+            current = replay_tool_approval_transition(current, fact)
+            if current.payload["approval_id"] != approval_id:
+                raise ToolApprovalPersistenceError("approval_event_lineage_invalid")
+        return current, rows[-1]["id"] if rows else None, rows[0]["id"] if rows else None
+
+    def _require_brane(self, approval_id: str, first_event_id: str | None) -> None:
+        brane = self._branes.get_brane(approval_id)
+        if (
+            brane is None
+            or brane.brane_type != TOOL_OPERATION_APPROVAL_SCHEMA_ID
+            or brane.source_event_id != first_event_id
+        ):
+            raise ToolApprovalPersistenceError("approval_brane_mismatch")
+
+    def _require_live_parents(self, approval: ToolOperationApproval) -> None:
+        value = approval.payload
+        row = self._connection.execute(
+            """SELECT j.id FROM jobs j JOIN runs r ON r.job_id = j.id JOIN moves m ON m.run_id = r.id
+               WHERE j.id = ? AND r.id = ? AND m.id = ? AND j.state = 'running' AND r.state = 'running'
+               AND m.state = 'completed' AND m.move_type = 'agent.run.model_inference.v1'""",
+            (value["job_id"], value["run_id"], value["source_model_move_id"]),
+        ).fetchone()
+        if row is None:
+            raise ToolApprovalPersistenceError("approval_parent_not_live")
+
+    def _insert_projection(self, approval: ToolOperationApproval, event_id: str) -> None:
+        value = approval.payload
+        self._connection.execute(
+            """INSERT INTO agent_tool_operation_approvals
+               (approval_id, run_id, source_model_move_id, state, revision, record_digest, record_json, source_event_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                value["approval_id"],
+                value["run_id"],
+                value["source_model_move_id"],
+                value["state"],
+                value["revision"],
+                approval.digest,
+                self._record_json(approval),
+                event_id,
+            ),
+        )
+
+    @staticmethod
+    def _record_json(approval: ToolOperationApproval) -> str:
+        return canonical_json_bytes(approval.payload).decode("utf-8")
+
+    def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
+        persisted = self.get_by_id(expected.payload["approval_id"])
+        if persisted is None or persisted.payload != expected.payload:
+            raise ToolApprovalPersistenceError("approval_readback_uncertain")
+        return persisted
+
+    @contextmanager
+    def _read_boundary(self) -> Iterator[None]:
+        try:
+            yield
+        except sqlite3.Error, AgentToolContractValidationError, KeyError, TypeError:
+            raise ToolApprovalPersistenceError("approval_persistence_unavailable") from None
+
+    @contextmanager
+    def _mutation(self, scope: TransactionScope) -> Iterator[None]:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        with self._read_boundary():
+            self._connection.execute("SAVEPOINT agent_tool_approval_mutation")
+            try:
+                yield
+                self._connection.execute("RELEASE SAVEPOINT agent_tool_approval_mutation")
+            except BaseException:
+                try:
+                    self._connection.execute("ROLLBACK TO SAVEPOINT agent_tool_approval_mutation")
+                    self._connection.execute("RELEASE SAVEPOINT agent_tool_approval_mutation")
+                except sqlite3.Error:
+                    raise ToolApprovalPersistenceError("approval_rollback_uncertain") from None
+                raise

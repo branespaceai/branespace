@@ -3298,6 +3298,118 @@ bounded untrusted canonical data. Failure requires failure_code and forbids all
 result fields. Post-dispatch failure under unclassified_remote is unknown,
 even with correlated error evidence; no failure frame or retry is released.
 
+## Frozen scope-free saved binding records
+
+The saved record is `agent.tool.binding.v1`, with `schema_version=1`.
+Its digest is H(`agent.tool.binding.v1`, the entire closed record). The
+binding-set root remains H(`agent.tool.binding_set.v1`, the ordered records).
+These are data records, not capability packages or grants. The exact fields
+are:
+
+```text
+schema_id
+schema_version
+binding_id
+ordinal
+source_class
+source_id
+projection_id | null
+remote_tool_id | null
+remote_source_binding_digest | null
+remote_client_binding_digest | null
+provider_id
+provider_plugin_id
+capability_name
+contract_steward_plugin_id
+contract_id
+contract_digest
+activated_manifest_digest
+runtime_artifact_revision
+steward_activated_manifest_digest | null
+steward_runtime_artifact_revision | null
+public_name
+public_description
+arguments_schema_digest
+arguments_schema_canonical_json
+definition_digest
+result_schema_digest | null
+result_schema_canonical_json | null
+request_projection_digest | null
+response_projection_digest | null
+agent_tool_contract_policy_digest | null
+agent_tool_policy_digest
+effective_policy
+authentication_class
+connection_binding_digest | null
+client_registration_selection_digest | null
+authorization_binding_digest | null
+protected_resource_digest | null
+oauth_resource_indicator_digest | null
+resource_endpoint_binding_digest | null
+oauth_protected_resource_compatibility_digest | null
+oauth_protected_resource_network_policy_digest | null
+bearer_response_guard_digest | null
+recipient_confidentiality_acceptance_digest | null
+remote_endpoint_projection_digest | null
+endpoint_digest | null
+observed_catalog_digest | null
+observed_catalog_revision | null
+observed_remote_definition_digest | null
+model_tool_compatibility_digest
+model_options_observation_digest
+tool_options_snapshot_id
+remote_client_options_snapshot_id | null
+```
+
+`binding_id` and option-snapshot ids are canonical host-issued UUIDs. Ordinals
+are contiguous integers from one through the selected set's length, at most
+32; booleans are not integers. Binding ids and exact source/tool selections
+are unique in a set. Every member commits the same aggregate tool-options
+snapshot and exact model compatibility/observation. The empty set is valid.
+The bounded saved record is at most 65,536 canonical UTF-8 bytes, and its set
+at most 2,097,152 bytes under the existing 4,096-node bound. Definition material
+retains its independent, stricter aggregate disclosure bound.
+
+The public definition is reconstructed from the ordinal's host alias and the
+five stored definition fields; its digest must validate. A remote binding also
+validates the distinct observed remote definition against its stored name,
+description and schema. A typed record contains its exact projected result
+schema and digest; the two result-schema fields are jointly null or present
+for the remote lane, and the initial schema-less catalog lane leaves them null.
+`effective_policy` is exactly the nine previously frozen policy-class fields
+plus `risk_floor`, after the closed policy intersection. It supplies no new
+policy authority.
+
+The projection, both projection digests, contract-policy digest, and steward
+release coordinates are non-null exactly for typed tools. Remote source/client,
+endpoint projection/endpoint, observed catalog revision/digest, observed remote
+definition, remote-client snapshot, and remote tool id are non-null exactly for
+MCP. Catalog revision is a positive integer. The remote invoke package remains
+the exact Core-tools coordinate; neither the catalog package nor a substitute
+provider package can occupy it. Typed steward release coordinates identify the
+independent activation that admitted the projections and contract policy; the
+inert Core-tools MCP steward has no invented runtime activation.
+
+`authentication_class` is exactly `none | static_bearer | oauth_bearer` and
+reflects the independently admitted source or typed compatibility path. Typed
+static-bearer selections are ineligible. Every MCP selection and every OAuth
+selection has a connection binding; a secretless typed selection may have a
+connection binding. All OAuth, typed-only OAuth, and bearer fields use the
+same exact presence matrix as the Agent-use scope above. No credential,
+authority scope, grant, Run, worker, proposal, request commitment, approval,
+delegation allowance, budget, or invocation/release seal is a saved field.
+Options/preparation/currentness services must independently validate every
+parent; successfully parsing this record proves only its closed structure.
+
+The model scopes' `definition_disclosure_class` and `result_disclosure_class`
+are the fixed literals `untrusted_tool_definitions` and
+`untrusted_tool_results`, respectively. The corresponding Agent-use flow
+fields use the same literals. `arguments_to_tool_class` is the exact admitted
+tool `data_egress_floor`; MCP fixes it to `external_provider`. These labels
+classify the governed flows and never change the provider, recipient, scope
+root, or grant. In the v3 context scope, `canonical_scope` is the complete
+validated model-tools scope object, with its separately checked scope digest.
+
 ## Frozen typed projection records
 
 Both inert projection records have exactly `schema_id`, `schema_version=1`,
@@ -3342,6 +3454,170 @@ and release coordinates from its enclosing active contribution and verifies
 the exact provider sidecar. No wildcard, general native-tool flag, or model-name
 heuristic supplies compatibility.
 
+## Frozen Run approval and consumer records
+
+The following field inventories close the metadata records described above.
+The slash-qualified entries describe nested objects, not new schema identities.
+All three top-level records carry their exact schema id and integer version 1.
+Parsing or constructing one supplies no grant, presenter proof, or dispatch
+permission. Only the dedicated host path can join them to current authority.
+
+```json
+{
+  "agent.run.tool_leaf_consumer_requirement.v1": [
+    "agent_activated_manifest_digest",
+    "agent_plugin_version",
+    "agent_provider_id",
+    "agent_provider_plugin_id",
+    "agent_runtime_artifact_revision",
+    "agent_worker_facet_digest",
+    "capability_name",
+    "contract_digest",
+    "contract_id",
+    "contract_steward_plugin_id",
+    "execution_profile",
+    "job_id",
+    "run_id",
+    "saved_profile_tool_binding_digest",
+    "saved_profile_tool_binding_set_digest",
+    "schema_id",
+    "schema_version",
+    "source_class",
+    "worker_generation"
+  ],
+  "agent.run.tool_operation_approval.v1": [
+    "agent_use_scope_digest",
+    "approval_id",
+    "authentication_class",
+    "authorization_binding_digest",
+    "bearer_response_guard_digest",
+    "call_ordinal",
+    "canonical_request_digest",
+    "challenge_id",
+    "client_registration_selection_digest",
+    "connection_binding_digest",
+    "data_egress_class",
+    "deadline",
+    "destination_model",
+    "effect_class",
+    "endpoint_digest",
+    "execution_profile",
+    "issued_at",
+    "job_id",
+    "leaf_consumer_requirement_digest",
+    "leaf_scope_digest",
+    "leaf_scope_schema_id",
+    "nonce",
+    "oauth_protected_resource_compatibility_digest",
+    "oauth_protected_resource_network_policy_digest",
+    "oauth_resource_indicator_digest",
+    "presenter_decision_proof_digest",
+    "presenter_origin",
+    "presenter_session_id",
+    "proposal_id",
+    "protected_resource_digest",
+    "provider",
+    "recipient_confidentiality_acceptance_digest",
+    "resource_endpoint_binding_digest",
+    "result_disclosure_class",
+    "revision",
+    "run_id",
+    "saved_profile_tool_binding_digest",
+    "saved_profile_tool_binding_set_digest",
+    "schema_id",
+    "schema_version",
+    "source_class",
+    "source_model_move_id",
+    "state",
+    "trusted_rendering_digest",
+    "worker_generation"
+  ],
+  "agent.run.tool_operation_approval.v1/provider": [
+    "activated_manifest_digest",
+    "capability_name",
+    "contract_digest",
+    "contract_id",
+    "contract_steward_plugin_id",
+    "provider_id",
+    "provider_plugin_id",
+    "runtime_artifact_revision"
+  ],
+  "agent.run.tool_operation_approval.v1/destination_model": [
+    "authority_scope_digest",
+    "authority_scope_schema_id",
+    "model_id",
+    "provider_id",
+    "provider_plugin_id"
+  ],
+  "agent.run.tool_delegation_allowance.v1": [
+    "data_egress_class",
+    "deadline",
+    "destination_digest",
+    "effect_class",
+    "execution_profile",
+    "issued_at",
+    "maximum_call_count",
+    "nonce",
+    "presenter_decision_proof_digest",
+    "presenter_origin",
+    "presenter_session_id",
+    "rendered_request_digests",
+    "request_commitments",
+    "saved_profile_tool_binding_digest",
+    "saved_profile_tool_binding_set_digest",
+    "schema_id",
+    "schema_version"
+  ]
+}
+```
+
+Job, Run, worker-generation, approval, challenge, source-model-Move, proposal,
+presenter-session, and nonce coordinates are canonical host-issued UUIDs.
+The worker generation is the exact live worker instance, not a restart-stable
+provider id. Release and worker-facet digests must match that instance's
+activation. The leaf requirement contains no leaf provider selector, payload,
+argument commitment, grant, operation approval, Move, or seal. A requirement
+for another profile, caller, Run, worker, release, binding root, or exact leaf
+package cannot substitute for the selected Run's requirement.
+
+The approval's provider and destination-model objects have the exact nested
+field sets above. Its complete record is bounded to 16,384 canonical UTF-8
+bytes. Model scope identity is fixed by the execution profile. Source,
+authentication, connection, OAuth and bearer commitments use the saved binding's
+closed presence matrix; endpoint_digest is non-null for MCP and null for typed
+selections, whose destination is already committed by their exact capability
+and connection/resource bindings. Effect, egress, request, and model-recipient
+commitments must join the separately derived saved binding, Agent-use scope,
+leaf scope, consumer requirement, validated proposal and tool-aware model scope.
+No approval operation constructs or widens any of those scopes or grants.
+
+Prepared revision is 1, approved and denied revision is 2, and consumed revision
+is 3. Expired/invalidated revision is 2 after prepared or 3 after approved.
+Every Web decision carries its verified proof digest; revision 3 retains that
+same digest after approval. A prepared or directly expired/invalidated Web
+record has no decision proof. The verified controlling-terminal branch always
+has a null Web-proof digest. Both branches bind the exact host-issued presenter
+lifetime id. Parent changes require invalidation, not replacement of a pending
+record's fields. A transition CAS preserves every commitment except the state,
+revision, and the proof first recorded by the decision.
+
+Times are UTC RFC 3339 seconds. An operation approval's deadline is strictly
+later than issuance and at most 120 seconds after it. Decisions and consumption
+require issuance <= now < deadline; explicit expiry requires now >= deadline.
+Independent parent loss may invalidate earlier. The event records the exact
+transition time. Expiry, invalidation, denial, and consumption are terminal.
+
+A delegation allowance is bounded to 16,384 canonical UTF-8 bytes. It contains
+one through 32 unique exact request commitments, with one trusted rendered-
+request digest at each matching ordinal, and a maximum call count from one
+through 32. Its destination_digest equals its saved-profile tool-binding digest,
+which already commits the entire exact leaf destination. Admission additionally
+requires that binding to be typed, effectively read-only and run_delegated, with
+matching egress. No raw requests or renderings are persisted in this metadata
+record. Its host presenter validates those transient materials before approval.
+The separately sealed Run deadline and currentness checks bound its lifetime;
+a matching request digest alone confers no allowance or leaf authority.
+
 ## Frozen durable event and CAS rules
 
 Every event uses the existing substrate envelope and one closed metadata payload.
@@ -3361,12 +3637,22 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.remote_source.deleted | source_brane_id, expected_revision | exact nondeleted predecessor; revision=expected+1; terminal logical deletion |
 | kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest | complete admitted catalog; bearer admission required exactly for bearer source |
 | kernel.agent_tool.catalog.rejected | operation_id, source_binding_digest, client_binding_digest, diagnostic_code | one terminal catalog outcome; no rejected content or content digest |
-| kernel.agent_tool.operation_approval.transitioned | approval_id, expected_revision, from_state, to_state, record_digest, run_id, source_model_move_id | closed approval graph; initial prepared revision=1 has expected_revision=0/from_state=null |
+| kernel.agent_tool.operation_approval.transitioned | approval_id, expected_revision, from_state, to_state, record_digest, record, run_id, source_model_move_id, transitioned_at | closed approval graph; initial prepared revision=1 has expected_revision=0/from_state=null |
 | kernel.agent_tool.invocation.reserved | invocation_id, run_id, move_id, source_model_move_id, binding_digest, request_commitment_digest, approval_record_digest, allowance_digest, leaf_requirement_digest, operation_seal_digest, call_ordinal | exactly one approval/allowance digest nonnull; atomic budget/Move/intent/consumption |
 | kernel.agent_tool.invocation.dispatch_started | invocation_id, run_id, move_id, expected_revision, dispatch_fence_digest, credential_use_fence_digest | one-use exact revision/currentness; fence committed before credential or bytes; credential fence null iff no OAuth |
 | kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
 | kernel.agent_tool.proposal.rejected | run_id, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code | completed source model Move; no tool Move; unknown alias uses binding_digest=null |
 | kernel.agent_tool.recipient_acceptance.invalidated | source_binding_digest, acceptance_digest, expected_revision, diagnostic_code | exact current acceptance; only credential_reflection_blocked; atomic dependent readiness fence |
+
+For approval transitions, `record` is the complete closed content-free approval
+record and `record_digest` must match it. The initial event creates its subject
+brane at `approval_id`, with brane type `agent.run.tool_operation_approval.v1`,
+in the same transaction. Later events advance that brane's event-derived
+projection. Replay validates every predecessor and exact immutable commitment;
+a digest-only event cannot reconstruct a record and is not an eligible format.
+`transitioned_at` is the host-observed UTC RFC 3339 seconds used for that state
+transition. Its event envelope may be committed later. Projection rebuild
+neither approves, renews, dispatches, nor recovers private proposal material.
 
 Approval records follow only prepared->approved->consumed, prepared->denied,
 and prepared/approved->expired/invalidated. Consumed/denied/expired/invalidated

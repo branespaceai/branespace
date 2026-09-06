@@ -235,6 +235,9 @@ private result custody, and known-settlement receipts. Old packages, preset
 families, and the legacy global default stay exact. Known tool failure may be
 useful Agent evidence; possible unconfirmed tool effects leave the running
 Job/Run/Move unclosed and terminalize the turn as outcome_unknown without replay.
+The exact companion closes scope-free saved bindings, Run consumer requirements,
+and content-free approval records. Approval transition events carry that closed
+metadata and its digest so current approval state remains replayable.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,
