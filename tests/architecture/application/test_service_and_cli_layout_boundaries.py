@@ -185,6 +185,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "bound_invocations.py",
                 "function_tool_admission.py",
+                "function_tool_agent_preparation.py",
                 "function_tool_custody.py",
                 "function_tool_local_execution.py",
                 "function_tool_model_execution.py",

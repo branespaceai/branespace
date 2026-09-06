@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from threading import get_ident
 from typing import Any
 
+from branespace.app.services.agent_tools.function_tool_agent_preparation import (
+    require_function_tool_model_consumer,
+)
 from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
@@ -37,9 +40,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
 )
 from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
 from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AgentRunSequentialRuntimeRequirementDescriptor,
-    agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -414,55 +415,21 @@ class FunctionToolRunAdmission:
             risk=provider.risk_class,
         )
         _require_sidecar(runtime, value, "agent", "agent.run")
-        model_reference = (
-            value["model_contract_steward_plugin_id"],
-            value["model_contract_id"],
-            value["model_contract_digest"],
-        )
-        accepted = [
-            item
-            for item in activated.manifest.capabilities.contract_requirements
-            if item.name == "model.infer"
-        ]
-        if (
-            "model.infer" not in activated.manifest.capabilities.requires
-            or "model.infer"
-            not in runtime.active_capabilities.required_by_plugin(activated.plugin_id)
-            or len(accepted) != 1
-            or model_reference
-            not in {
-                (item.steward_plugin_id, item.contract_id, item.contract_digest)
-                for item in accepted[0].accepts
-            }
-        ):
-            raise FunctionToolAdmissionError("tool_model_consumer_requirement_missing")
-        accepted_models = {
-            (item.steward_plugin_id, item.contract_id, item.contract_digest)
-            for item in accepted[0].accepts
-        }
-        for provided in activated.manifest.capabilities.provides:
-            if provided.name != "agent.run":
-                continue
-            for reference in provided.contract_references:
-                if reference.contract_id not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
-                    continue
-                required = AgentRunSequentialRuntimeRequirementDescriptor(
+        try:
+            if "model.infer" not in runtime.active_capabilities.required_by_plugin(
+                activated.plugin_id
+            ):
+                raise ValueError
+            require_function_tool_model_consumer(
+                activated.manifest,
+                AgentRunSequentialRuntimeRequirementDescriptor(
                     provider_id=provider.provider_id,
                     provider_plugin_id=provider.provider_plugin_id,
-                    execution_profile=reference.contract_id,
-                ).payload
-                if (
-                    reference.steward_plugin_id != "ai.branespace.core.agent_runtime"
-                    or reference.contract_digest
-                    != agent_run_sequential_contract_digest(reference.contract_id)
-                    or (
-                        "ai.branespace.core.models",
-                        required["model_contract_id"],
-                        required["model_contract_digest"],
-                    )
-                    not in accepted_models
-                ):
-                    raise FunctionToolAdmissionError("tool_model_consumer_requirement_missing")
+                    execution_profile=value["execution_profile"],
+                ),
+            )
+        except ValueError:
+            raise FunctionToolAdmissionError("tool_model_consumer_requirement_missing") from None
         facets = [
             item
             for item in runtime.agent_run_sequential_worker_facets

@@ -372,6 +372,28 @@ checkout and installed homes available for session/embedding retests.
   suite. Changed-file Ruff, formatting, whitespace, and structural policy pass.
   These checks used real staged/activated/mounted deterministic fixture
   providers and disposable databases, with no live model or credential access.
+- Function-tool Agent preparation now joins the saved Agent and prepared model
+  to the exact mounted v2 worker facet, independently inspected source and
+  staged artifact, Agent package sidecar, and static model consumer declaration.
+  Every claimed function-tool Agent package must accept its corresponding exact
+  model package; preparation and Run admission share this rule. It retains the
+  actual mounted launch recipe, rejects missing/conflicting facets and ordinary
+  Agent handlers, and invalidates on source/artifact, handler-entrypoint, or
+  mounted-owner drift. It acquires no authority and does not start a worker.
+  A separately requested disposable low-level child launch proves that the
+  prepared v2 recipe reaches ready and closes with clean termination evidence,
+  without semantic start or provider effects.
+- Agent preparation R&D passed `python -B -m unittest
+  tests.integration.agents.function_tools.test_agent_preparation` (eight cases,
+  65.227 seconds) and the complete `test_run_admission` module (ten cases, 86.161
+  seconds). The first focused run found two fixture errors, an empty artifact
+  and omitted manifest entrypoint; both were corrected before the complete run.
+  Repository policy, accepted tool ADR checks, and the actual model/tool/model
+  scenario passed together (13 cases, 20.137 seconds). Changed-file Ruff,
+  formatting, and whitespace checks pass. Test discovery finds 8,241 cases in
+  866 modules; no exhaustive suite, installed home, live model, API credential,
+  or release qualification was used. The production session, profile revision,
+  retained-role, leaf-scope, and context-egress joins remain pending.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
