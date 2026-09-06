@@ -209,10 +209,14 @@ authority-affine relevance and multimodal semantic material
 ADR-004 -> ADR-064 -> ADR-156 -> ADR-157 -> ADR-158 -> ADR-161
 ADR-065 -> ADR-079 -> ADR-121 -> ADR-157 -> ADR-161
 ADR-140 -> ADR-151 -> ADR-154 -> ADR-155 -> ADR-156 -> ADR-157 -> ADR-158 -> ADR-161
+
+finite Profile-bound Agent tools and external authorization
+ADR-004 -> ADR-117 -> ADR-123 -> ADR-148 -> ADR-163 -> ADR-159
+ADR-074 -> ADR-040 -> ADR-159 -> ADR-160
 ```
 
-ADR-148's terminal position in the conversation, native-tool, and artifact
-lanes means that compatible ordinary durable conversations use its additive
+ADR-148's existing conversation, native-tool, and artifact lanes retain the
+compatible ordinary durable conversation defaults using its additive
 text-v4/contextual-v5 tool-capable profiles. ADR-163 terminates the
 composition-preset and computer-selection lanes with current preset family v5;
 it changes no ADR-148 execution package. Contextual v4/request-schema v2,
@@ -223,6 +227,24 @@ ADR-148 does not supersede or widen ADR-147's first-published v1 conversation
 profiles; it makes them exact historical-only coordinates. ADR-123's generic
 sequential/contextual v1 contracts remain live, byte-exact, and available to
 their already-admitted explicit CLI/HTTP callers.
+
+ADR-159 adds opt-in function-tool Profiles with stable computer selection,
+finite explicit typed/MCP bindings, a host-owned providerless critical broker,
+additive model contracts and worker v2, exact per-operation argument approval,
+private result custody, and known-settlement receipts. Old packages, preset
+families, and the legacy global default stay exact. Known tool failure may be
+useful Agent evidence; possible unconfirmed tool effects leave the running
+Job/Run/Move unclosed and terminalize the turn as outcome_unknown without replay.
+
+ADR-160 separately governs exact OAuth authorization and custody, fixed activated
+first-party effects, trusted immutable registration, two distinct approvals,
+proactive single-flight refresh, and conservative local-only reconciliation.
+Exact-instance typed/MCP contexts serialize credential use with mutation and
+require recipient-confidentiality acceptance plus raw/normalized bearer-response
+admission. Authorization never substitutes for capability, Profile, operation,
+or model-egress authority. ADR-162 presenter lifetime and ADR-164 controlled
+rollover still apply. Architecture acceptance is not implementation or release
+qualification evidence.
 
 ADR-097 distinguishes installed multiplicity, durable binding profiles, and
 operation-scoped plans. A deterministic binding may select one provider or an
@@ -822,9 +844,6 @@ backend-plugin initiation remain unadmitted.
 ## Proposed Decisions
 
 - ADR-142: Public Release Publication And Provenance Boundary
-- ADR-159: Profile-Bound Agent Tools And Resilient Invocation Boundary
-- ADR-160: OAuth Connection Authorization And Reauthorization Lifecycle
-  Boundary
 
 Every Proposed ADR must appear here. A proposal must be added or removed in the
 same change that creates it or changes its status.

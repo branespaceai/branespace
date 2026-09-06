@@ -74,6 +74,8 @@ Amended by ADR-145 on 2026-08-26. The trusted Shell now proposes bounded exact
 inputs and outputs from completed turns by default, while Core continues to
 seal and revalidate accepted turn attachments as durable input truth.
 
+Amended by ADR-159 on 2026-09-06: function-tool turns add event-derived metadata receipts and an orthogonal completed_with_tool_limitations presentation; possible unconfirmed tool effects terminalize only the turn as outcome_unknown with running Job/Run/Move preserved.
+
 ## Context
 
 Branespace already has durable conversations, messages, objects, Agent Run

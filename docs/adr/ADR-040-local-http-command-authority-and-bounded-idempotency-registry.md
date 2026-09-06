@@ -108,6 +108,10 @@ rollover. This is not a caller-selectable restart command, generic runtime
 control, lifecycle retry, or activation rollback; an unsupervised development
 Core continues to require an honestly reported manual restart.
 
+Amended by ADR-159 on 2026-09-06: dedicated tools/source/catalog/Profile commands and exact tool-operation approval gain bounded idempotency and live CLI/Web presenter proofs; HTTP bearer authority and raw Booleans never supply argument consent.
+
+Amended by ADR-160 on 2026-09-06: typed OAuth commands use separate metadata-discovery and browser-ceremony approvals, option snapshots, authenticated phase-specific presenter proofs and bounded idempotency; neither phase nor HTTP bearer substitutes for the other.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served

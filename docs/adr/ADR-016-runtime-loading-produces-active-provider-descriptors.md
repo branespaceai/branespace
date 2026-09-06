@@ -23,6 +23,8 @@ requires process reconciliation. The old mounted generation remains immutable;
 generic load, reload, replacement, unload, and plugin-controlled restart remain
 unavailable.
 
+Amended by ADR-159 on 2026-09-06: only ai.branespace.core.remote_tool_catalog_caller is admitted as a source-only declarative mcp.catalog.read caller with no provider, stewardship, runtime entrypoint, or mcp.tool.invoke authority; runtime rollover remains governed by ADR-164.
+
 ## Context
 
 An activated manifest proves that the local node admitted a release's

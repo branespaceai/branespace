@@ -72,6 +72,10 @@ for the plugin-local domain-record contract. It exposes only closed identities,
 values, bounds, and validators; runtime database contexts remain unavailable
 and no storage, connection, network, or authority surface is admitted.
 
+Amended by ADR-159 on 2026-09-06: the absolute generic-invoker exclusion gains only the finite saved-Profile broker and eight closed versioned plugin API leaves; plugins still communicate through exact kernel contracts, never private services.
+
+Amended by ADR-160 on 2026-09-06: only two closed OAuth plugin API leaves expose exact metadata-only effect packages and operation-affine private context/transport/result-sink protocols; activated fixed first-party handlers own wire behavior, with no private coordinator imports.
+
 ## Context
 
 branespace must allow plugins to complement, substitute, and compose with one

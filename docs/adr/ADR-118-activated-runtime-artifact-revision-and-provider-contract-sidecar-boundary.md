@@ -30,6 +30,8 @@ mathematical vector-space identity. The paired ADR-121 amendment governs use
 of that digest and exact legacy-vector compatibility; neither amendment treats
 the declaration as semantic, transitive-dependency, or remote-service proof.
 
+Amended by ADR-159 on 2026-09-06: tool projections, policy sidecars and per-model tools compatibility stage atomically with their exact provider/package/runtime generation; these facets cannot replace existing source compatibility or provider-contract evidence.
+
 ## Context
 
 ADR-117 source packages and compatibility references identify plugin-release

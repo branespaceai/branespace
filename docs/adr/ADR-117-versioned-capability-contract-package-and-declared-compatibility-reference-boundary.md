@@ -42,6 +42,8 @@ most one Recall over the original input; it does not impose a pre-strategy
 Recall. This is the single first `0.1.3` publication, implements the amended
 grammar, is not a second architecture amendment, and remains non-authorizing.
 
+Amended by ADR-159 on 2026-09-06: only agent.run.tool_leaf_consumer_requirement.v1 replaces this Engine release's static leaf requirement after exact Run/worker/authority sealing; provider source references, runtime sidecars and grants still intersect, and the outer schema language is unchanged.
+
 ## Context
 
 An unversioned capability family such as `model.infer` or `agent.run` is enough

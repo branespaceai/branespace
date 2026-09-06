@@ -4,19 +4,41 @@ Date: 2026-09-04
 
 Status: non-authoritative R&D implementation plan
 
-Depends on review and acceptance of:
+Architecture authority is now the jointly Accepted ADR-159 and ADR-160 and
+only their exact declared companions. This implementation plan remains
+non-authoritative; its sequence and historical review checkpoints cannot widen
+those decisions.
 
-- ADR-159, Profile-Bound Agent Tools And Resilient Invocation Boundary; and
-- ADR-160, OAuth Connection Authorization And Reauthorization Lifecycle
-  Boundary.
+## R&D Progress — 2026-09-06
 
-This plan does not accept either proposal and does not authorize implementation
-under the current architecture. Once the owner approves the decisions, the
-first implementation step is one atomic architecture-governance change that
-creates and declares the required exact companions, reduces both review copies
-to their durable choices and tradeoffs, accepts both ADRs, and adds their
-reciprocal amendments and executable invariants. None of those acceptance
-elements may land independently.
+Work is isolated on `codex/mcp-tools` from Core `8552351a`, leaving the current
+checkout and installed homes available for session/embedding retests.
+
+- Phase 0: joint architecture acceptance complete. The two concise decisions,
+  exact mechanical companions, ten frozen package/component coordinates,
+  canonical/PKCE/endpoint vectors, reciprocal amendments, stable computer
+  selection, Current Decision Spine, and security disclosure are aligned.
+- Verified: 45 focused architecture tests pass with
+  `python -B -m unittest tests.architecture.repository.test_project_metadata
+  tests.architecture.repository.test_accepted_stable_computer_selection_adr
+  tests.architecture.repository.test_accepted_native_tool_adr
+  tests.architecture.repository.test_accepted_agent_tools_adrs`.
+  `ruff check tests/architecture/repository/test_accepted_agent_tools_adrs.py`
+  passes. `python -B tools/test_tiers.py validate` inventories 7,983 tests;
+  discovery alone does not execute product tests. Updating the inventory also
+  repairs pre-existing drift: an unlisted committed supervisor restart-safety
+  module and stale test totals. Eight architecture tests are new in this slice.
+- Next: Phase 1 closed validators, immutable values, exact public leaves, inert
+  steward packages, and deterministic local tool behavior. No runtime handler,
+  route, connection, credential, installed home, or release artifact has changed.
+- Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
+  initialization. Gateway implementation must choose and test exact supported
+  protocol revisions explicitly; it must not inherit an implicit old-session
+  assumption or fallback/replay after an effect. This remains edge protocol
+  behavior within the accepted capability packages.
+
+No product suite, external provider invocation, canonical qualification, plugin
+repin, or release build was performed for this documentation/invariant slice.
 
 ## Outcome
 
@@ -43,8 +65,8 @@ provider data.
 
 ## Owner Review Checkpoints
 
-Implementation should not begin until these twelve choices are explicitly
-accepted:
+The jointly accepted decisions resolve these twelve review choices; retain
+them here as the implementation checklist:
 
 1. A new Agent profile receives one tightly bounded exception to the current
    generic-invoker prohibition: only a finite, exact, profile-selected set of
@@ -121,8 +143,8 @@ or read durable storage directly.
 
 ## Exact Contract Inventory
 
-The acceptance pass should freeze these identities or deliberately rename them
-before code uses them.
+The exact identities, schemas, limits, semantic bytes, and digests are frozen
+by the Accepted ADR companions. Those coordinates govern this inventory.
 
 ### Model and Agent profiles
 
@@ -1314,7 +1336,7 @@ implementation.
 Add validators and immutable values first:
 
 - `branespace/kernel/domain/models/model_inference_tools.py`;
-- `branespace/plugin_api/contracts/models/infer_tools_v1.py`;
+- `branespace/plugin_api/contracts/model_infer_tools_v1.py`;
 - `branespace/kernel/domain/agents/sequential_function_tool_bindings.py`;
 - additive v2 parsing in `sequential_session_metadata.py`;
 - additive values in `sequential_worker_contracts.py`; and

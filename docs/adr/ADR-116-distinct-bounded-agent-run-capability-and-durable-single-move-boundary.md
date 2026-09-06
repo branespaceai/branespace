@@ -65,6 +65,8 @@ ADR-117 governs source capability-contract packages. ADR-118 governs
 activated runtime artifact identity and provider contract sidecars; it does
 not change `agent.run.binding.v1`.
 
+Amended by ADR-159 on 2026-09-06: only the additive function-tool profiles gain the finite host broker, private transcript and known tool-settlement observations; existing Agent packages, caller identity and lifecycle semantics remain immutable.
+
 ## Context
 
 Durable agent execution is not a model transformation. An agentic engine may

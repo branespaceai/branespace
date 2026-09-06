@@ -101,6 +101,8 @@ Amends: ADR-123, ADR-134, ADR-135, ADR-138, ADR-144, ADR-145, ADR-146
 Builds on ADR-042, ADR-065, ADR-088, ADR-095, ADR-103, ADR-105, ADR-116,
 ADR-121, ADR-122, ADR-132, ADR-136, and ADR-137.
 
+Amended by ADR-159 on 2026-09-06: only the additive function-tool conversation profiles expose finite host-mediated proposals and resilient known-settlement evidence; the current-turn goal rule, exact retained roles and old execution packages remain unchanged.
+
 ## Context
 
 ADR-123 already assigns arbitrary goal interpretation, task decomposition,

@@ -6,6 +6,10 @@ Date: 2026-06-22
 
 Accepted
 
+Amended by ADR-159 on 2026-09-06: only the function-tool Run-sealed exact leaf consumer requirement substitutes for the Engine release's static leaf declaration; exact caller identity, registered provider, policy, package, and scoped grant remain mandatory.
+
+Amended by ADR-160 on 2026-09-06: only the three fixed OAuth setup effects use dedicated one-shot local-operator initiators; refresh retains the sole manifest-declared first-party caller and exact scoped maintenance grant.
+
 ## Context
 
 A capability requirement passes through four different decisions:

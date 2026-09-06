@@ -22,6 +22,8 @@ ADR-148's 2026-08-29 in-place correction applies the same rule to current
 `image.generate.v2`: v1 compatibility does not imply v2 compatibility, and a
 provider must declare the exact capability/model pair independently.
 
+Amended by ADR-159 on 2026-09-06: new model/Agent tools options require exact per-model contract compatibility and explicit saved selection; catalog presence, name heuristics and sole availability cannot create support or authority.
+
 ## Context
 
 The existing `model.provider_options.v1` contribution answers whether a

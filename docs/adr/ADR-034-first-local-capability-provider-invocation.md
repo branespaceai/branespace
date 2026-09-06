@@ -27,6 +27,10 @@ dedicated host-sealed construction path. Generic invocation rejects it before
 routing or provider work; typed construction registration grants no generic
 caller or trace authority.
 
+Amended by ADR-159 on 2026-09-06: generic envelopes, preflight, direct/prepared invocation and tracing reject the providerless Agent-use gate, delegated function-tool leaves and typed MCP catalog coordinator; dedicated paths retain only metadata causal facts.
+
+Amended by ADR-160 on 2026-09-06: all four fixed OAuth effects are excluded from generic invocation and payload tracing; their dedicated initiator/caller envelopes produce only closed metadata effect traces, never secret protocol material.
+
 ## Context
 
 ADR-028 establishes command-aware routing, selected-provider admission, and

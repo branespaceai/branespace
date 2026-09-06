@@ -43,6 +43,8 @@ Amended by ADR-157 on 2026-09-04 to require an independent exact
 It does not widen or substitute for text-only `model.embed` authority, relevance
 query disclosure authority, inference authority, or a data connection.
 
+Amended by ADR-159 on 2026-09-06: additive model-tools scopes, context-egress v3 and exact Agent-use/leaf scopes commit separate arguments and result disclosure; existing authority_scope.v1 and every old context/model scope remain exact.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad

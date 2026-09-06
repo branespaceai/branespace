@@ -6,6 +6,8 @@ Date: 2026-06-16
 
 Accepted
 
+Amended by ADR-159 on 2026-09-06: only the fixed critical providerless Agent-use gate uses exact active Agent package/context-v2/worker compatibility instead of provider prerequisites; the delegated leaf substitutes only its Run-sealed exact consumer requirement, retaining its own scoped grant.
+
 ## Context
 
 Capability declarations express what a plugin may provide or request; they

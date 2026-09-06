@@ -46,6 +46,10 @@ Amended by ADR-158 on 2026-09-04 to add the
 connectionless relevance routing. It names exact same-plugin providers but
 remains inert and grants no database, invocation, indexing, or authority.
 
+Amended by ADR-159 on 2026-09-06: the closed vocabulary gains only exact tool projection/request/response and policy facets, remote source/client, normalized argument schema, per-model compatibility, and sealed one-operation remote connection context; none grants authority.
+
+Amended by ADR-160 on 2026-09-06: the closed vocabulary gains OAuth profiles, pure selected metadata adapters, trusted client-registration declarations, typed resource compatibility and complete candidate/issuer proofs; no adapter or remote document may select an issuer.
+
 ## Context
 
 Plugins compose through the kernel-mediated membrane in ADR-004. Shared names

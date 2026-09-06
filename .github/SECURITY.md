@@ -34,6 +34,28 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Core, the Web Shell, and installed plugins are trusted by the same local
   operator. Plugin workers run as the current operating-system user with
   `containment=none`; capability and approval checks are not an OS sandbox.
+- ADR-159/160 accept architecture for opt-in finite Agent tools and OAuth;
+  acceptance alone does not claim those features are implemented or qualified.
+  A model-authored tool call needs the exact Profile binding, Agent and leaf
+  grants, live provider/connection authority, and informed argument approval.
+  Arbitrary remote MCP is critical unclassified-effect work. A possible
+  unconfirmed tool effect remains `outcome_unknown` and is never replayed.
+- Bearer-authenticated MCP and OAuth typed resources join the credential-
+  confidentiality TCB: the user and host policy must accept the exact recipient
+  as trusted not to reflect the credential. Its returned content remains
+  untrusted, prompt-injection-capable data. Fixed exact-token/reversible-wrapper
+  scans of bounded raw and normalized responses are defense in depth, not a
+  confidentiality guarantee against a malicious recipient or arbitrary encoding.
+  Raw plus normalized response admission precedes every catalog/result custody,
+  presentation, caller release, or model disclosure. Reflection blocks release
+  and invalidates exact recipient acceptance without proving no external effect.
+- Fixed activated first-party OAuth handlers are trusted with operation-affine
+  protocol secrets through sealed contexts. Durable lifecycle, custody inventory,
+  OS-vault bundle publication, and credential-use/writer fences remain host-owned.
+  Two phase-specific approvals are required. Neither HTTP authority, browser
+  renewal, token readiness, 401/403, nor transport loss supplies consent or
+  permits reactive refresh, scope step-up, or replay. Unknown credential mutation
+  before tool dispatch disables only that tool and requires reconciliation.
 - The supported HTTP node binds to loopback. Remote exposure, Core-managed TLS,
   and a hostile network boundary are not supported.
 - An installed home uses one stable `127.0.0.1` Shell Origin and may pair

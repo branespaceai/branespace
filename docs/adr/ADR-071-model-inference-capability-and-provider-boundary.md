@@ -23,6 +23,8 @@ ADR-148's 2026-08-29 in-place correction preserves image v1 and makes the
 separate `image.generate.v2` contract current for native raster generation.
 Text inference remains unchanged and Web search remains v1.
 
+Amended by ADR-159 on 2026-09-06: two additive model tools contracts carry bounded definition and exchange arrays as ordinary closed fields with inner canonical JSON strings; model.infer.v1 and all prior inference contracts remain immutable.
+
 ## Context
 
 Model inference is a shared effect used by conversation, agent, memory,

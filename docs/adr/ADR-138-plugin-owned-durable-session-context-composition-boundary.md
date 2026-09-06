@@ -6,9 +6,7 @@ Date: 2026-08-24
 
 Accepted
 
-Accepted on 2026-08-24 after the owner required ordinary durable Agentic sessions
-to include earlier successful turns as model context by default while preserving
-exact plugin ownership, bounded model egress, durable lineage, and fail-closed recovery.
+Accepted on 2026-08-24 after the owner required ordinary durable Agentic sessions to include earlier successful turns as model context by default while preserving exact plugin ownership, bounded model egress, durable lineage, and fail-closed recovery.
 
 Amends: ADR-040, ADR-079, ADR-116, ADR-134, ADR-136
 
@@ -24,6 +22,8 @@ and places disposable next-turn controls on transcript cards.
 
 Amended by ADR-147 on 2026-08-27. Plugin-owned conversation composition may now occur
 inside the standard sequential profile; Core still owns bounded durable context selection.
+
+Amended by ADR-159 on 2026-09-06: only function-tool conversations use separate context-egress v3 committing the additive model scope and finite definition set; v2 context scope and existing conversation profiles remain immutable.
 
 ## Context
 

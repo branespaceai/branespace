@@ -20,6 +20,8 @@ thereafter renews through the durable public-key binding without rotating the
 private key. Ordinary `shell.open` never creates handoff authority; explicit
 `shell.pair` does.
 
+Amended by ADR-160 on 2026-09-06: only the exact pending OAuth callback gains a bearer exception after one-use state and required single issuer validation; existing handoff, browser binding and reattachment authority remain unchanged.
+
 ## Context
 
 ADR-040 requires a host-owned, process-local bearer token before a local HTTP

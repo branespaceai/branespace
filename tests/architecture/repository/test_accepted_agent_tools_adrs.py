@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import unittest
+
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    parse_capability_contract_packages,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.capabilities.contract_manifests import (
+    capability_contract_digest,
+    capability_contract_schema_digest,
+    capability_semantic_profile_digest,
+)
+from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
+from tools.repository_paths import REPOSITORY_ROOT
+
+COMPANIONS = {
+    159: "2026-09-06-profile-bound-agent-tools-v1-contract.md",
+    160: "2026-09-06-oauth-authorization-v1-contract.md",
+}
+
+
+def companion(number: int) -> str:
+    return (ADR_DIRECTORY / "companions" / COMPANIONS[number]).read_text(encoding="utf-8")
+
+
+def json_section(number: int, heading: str):
+    section = companion(number).split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+    return json.loads(re.search(r"```json\n(.*?)\n```", section, re.DOTALL).group(1))
+
+
+class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_joint_acceptance_is_bounded_and_has_no_unfrozen_placeholders(self) -> None:
+        for number in COMPANIONS:
+            with self.subTest(adr=number):
+                text = next(ADR_DIRECTORY.glob(f"ADR-{number}-*.md")).read_text()
+                self.assertEqual(adr_status(text), "Accepted")
+                self.assertLess(len(text.splitlines()), 300)
+                self.assertIn(f"Normative companion: docs/adr/companions/{COMPANIONS[number]}", text)
+                self.assertIn("jointly", text)
+                mechanical = companion(number)
+                for placeholder in ("<acceptance-", "Acceptance must", "companion must fix"):
+                    self.assertNotIn(placeholder, mechanical)
+
+    def test_new_packages_match_their_frozen_component_and_package_digests(self) -> None:
+        counts = {159: 6, 160: 4}
+        identities = set()
+        for number, count in counts.items():
+            rows = json_section(number, "Frozen public package inventory")
+            self.assertEqual(len(rows), count)
+            for row in rows:
+                owner = row["steward_plugin_id"]
+                package = parse_capability_contract_packages([row["package"]])[0]
+                with self.subTest(contract=package.contract_id):
+                    self.assertNotIn(package.contract_id, identities)
+                    identities.add(package.contract_id)
+                    self.assertEqual(
+                        row["contract_digest"],
+                        capability_contract_digest(steward_plugin_id=owner, package=package),
+                    )
+                    self.assertEqual(
+                        row["semantic_profile_digest"],
+                        capability_semantic_profile_digest(
+                            steward_plugin_id=owner,
+                            capability_name=package.capability_name,
+                            profile=package.semantic_profile,
+                        ),
+                    )
+                    for role in ("request", "response"):
+                        self.assertEqual(
+                            row[f"{role}_schema_digest"],
+                            capability_contract_schema_digest(
+                                steward_plugin_id=owner,
+                                capability_name=package.capability_name,
+                                schema_role=role,
+                                schema=getattr(package, f"{role}_schema"),
+                            ),
+                        )
+
+    def test_agent_request_and_response_schema_reuse_is_byte_exact(self) -> None:
+        manifest = json.loads(
+            (REPOSITORY_ROOT / "plugins/core.agent_runtime/plugin.json").read_text()
+        )
+        current = manifest["capabilities"]["contracts"]
+        for row in json_section(159, "Frozen public package inventory"):
+            new = row["package"]
+            if new["capability_name"] != "agent.run":
+                continue
+            for role in ("request_schema", "response_schema"):
+                matches = [
+                    old[role] for old in current
+                    if old[role]["schema_id"] == new[role]["schema_id"]
+                ]
+                self.assertTrue(matches)
+                for old in matches:
+                    self.assertEqual(canonical_json_bytes(new[role]), canonical_json_bytes(old))
+
+    def test_model_arrays_are_closed_bounded_fields_without_dynamic_objects(self) -> None:
+        for row in json_section(159, "Frozen public package inventory"):
+            package = row["package"]
+            if package["capability_name"] != "model.infer":
+                continue
+            schema = package["request_schema"]["schema"]
+            self.assertFalse(schema["additionalProperties"])
+            for field, count in (("tool_definitions", 32), ("tool_exchange", 64)):
+                self.assertIn(field, schema["required"])
+                array = schema["properties"][field]
+                self.assertEqual(array["maxItems"], count)
+                self.assertFalse(array["items"]["additionalProperties"])
+                for leaf in array["items"]["properties"].values():
+                    self.assertIn(leaf["type"], ("string", "integer"))
+            definition = schema["properties"]["tool_definitions"]["items"]
+            self.assertEqual(set(definition["required"]), set(definition["properties"]))
+
+    def test_oauth_packages_are_metadata_only_fixed_effects(self) -> None:
+        for row in json_section(160, "Frozen public package inventory"):
+            self.assertEqual(row["steward_plugin_id"], "ai.branespace.core.connections")
+            package = row["package"]
+            request = package["request_schema"]["schema"]
+            response = package["response_schema"]["schema"]
+            self.assertEqual(set(request["properties"]), {
+                "schema_version", "operation_id", "effect_kind", "authority_scope_digest",
+                "operation_seal_digest", "deadline_epoch_ms", "nonce",
+            })
+            self.assertEqual(set(response["properties"]), {
+                "schema_version", "operation_id", "outcome",
+                "private_result_commitment_digest", "private_payload_serialized",
+            })
+            self.assertIs(response["properties"]["private_payload_serialized"]["const"], False)
+            self.assertEqual(set(request["required"]), set(request["properties"]))
+            self.assertEqual(set(response["required"]), set(response["properties"]))
+
+    def test_dispatch_and_approval_boundaries_are_explicit(self) -> None:
+        text = " ".join(companion(159).split())
+        for clause in (
+            "not an ADR-117 capability provider",
+            "agent.run.tool_leaf_consumer_requirement.v1",
+            "ai.branespace.core.remote_tool_catalog_caller",
+            "prepared -> approved -> consumed",
+            "proven_no_bytes_sent",
+            "confirmed_effect requires recovery=stop",
+            "unknown has no settlement event",
+            "Current function-tool presets use ADR-163",
+            "private bounded proposal custody",
+        ):
+            self.assertTrue(clause in text, clause)
+
+    def test_recipient_trust_and_credential_races_are_not_hidden(self) -> None:
+        text = " ".join(companion(160).split())
+        for clause in (
+            "authorization_response_iss_parameter_supported=true",
+            "resource-indicator",
+            "one current record per slot",
+            "metadata_discovery",
+            "browser_ceremony",
+            "No timeout releases an uncertain writer/use fence",
+            "no recursive/composed decoding occurs",
+            "reconciliation operation cannot upgrade, regenerate, or invent",
+        ):
+            self.assertTrue(clause in text, clause)
+        security = " ".join((REPOSITORY_ROOT / ".github/SECURITY.md").read_text().split())
+        self.assertIn("not a confidentiality guarantee", security)
+        self.assertIn("Raw plus normalized response admission", security)
+
+    def test_golden_canonical_and_pkce_vectors_are_independently_reproducible(self) -> None:
+        vectors = json_section(159, "Frozen conformance vectors")
+        for item in vectors["accepted"]:
+            self.assertEqual(canonical_json_bytes(item["value"]).decode(), item["canonical_json"])
+            preimage = canonical_json_bytes({
+                "protocol": "agent.tool.arguments.v1", "value": item["value"],
+            })
+            self.assertEqual("sha256:" + hashlib.sha256(preimage).hexdigest(), item["arguments_digest"])
+        pkce = json_section(160, "Frozen conformance vectors")["pkce"]
+        self.assertEqual(pkce["method"], "S256")
+        self.assertEqual(len(pkce["verifier"]), 43)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(pkce["verifier"].encode()).digest())
+        self.assertEqual(challenge.decode().rstrip("="), pkce["challenge"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -40,6 +40,10 @@ runtime, scoped-grant, and currentness admission; it exposes no selector,
 arbitrary connection or ref, vault, database handle, provider override, or
 generic invoker.
 
+Amended by ADR-159 on 2026-09-06: only the exact-instance normalized-endpoint remote connection context permits a separately selected gateway to use one sealed connection; bearer paths require ADR-160 response admission and recipient trust, with no generic resolver or vault access.
+
+Amended by ADR-160 on 2026-09-06: static connections gain a separate event-derived authorization lifecycle, private OS-vault bundle custody, exact typed/MCP token-release contexts and distinct data-plane policies; bearer recipient trust and raw-plus-normalized admission are mandatory without exposing generic secrets.
+
 ## Context
 
 Model providers, search providers, channels, developer services, devices, and

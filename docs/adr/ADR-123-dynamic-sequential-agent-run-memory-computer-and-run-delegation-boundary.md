@@ -184,6 +184,8 @@ approval, worker, and restart decisions without splitting their authority
 invariants. Mechanical schemas, matrices, and vectors remain only in the
 single named companion.
 
+Amended by ADR-159 on 2026-09-06: only the additive function-tool profiles use binding/context/worker v2, finite callbacks and approval-before-Move consumption; known tool failure completes a Move with separate settlement, while uncertain effects leave the running lifecycle unclosed.
+
 ## Context
 
 The first model-only and Memory-aware `agent.run` profiles have proved exact

@@ -15,10 +15,11 @@ Amends: ADR-122, ADR-123, ADR-135, ADR-146, ADR-148
 
 Builds on ADR-006, ADR-023, ADR-097, ADR-117, ADR-118, ADR-134, and ADR-147.
 
+Amended by ADR-159 on 2026-09-06: the new function-tool preset family also stores stable computer_selection_id and resolves one exact current resource per Run; current family v5 and all legacy migration/inspection rules remain immutable.
+
 ## Context
 
-ADR-122 deliberately gives every mounted computer resource a fresh opaque
-`resource_reference`. That reference dies with its mounted Core generation so an
+ADR-122 deliberately gives every mounted computer resource a fresh opaque `resource_reference`. That reference dies with its mounted Core generation so an
 old operation cannot be replayed against a new provider artifact, policy, principal,
 or resource binding. ADR-123 carries it into each newly prepared sequential Run.
 

@@ -22,11 +22,11 @@ Amends: ADR-004, ADR-071, ADR-079, ADR-081, ADR-123, ADR-131, ADR-135, ADR-144, 
 
 Builds on ADR-010, ADR-023, ADR-034, ADR-065, ADR-074, ADR-097, ADR-117, ADR-118, ADR-134, ADR-137, and ADR-145.
 
+Amended by ADR-159 on 2026-09-06: the generic-tool exclusion gains only separate function-tool profiles; native image/Web callbacks, exact text-v4/contextual-v5 packages, contracts, grants, and custody remain unchanged.
+
 ## Context
 
-`model.infer.v1` is intentionally text-only and owns no tools. Passing a
-provider-native `tools` array through that contract would hide additional
-network effects, output types, authority, cost, and provenance behind an old
+`model.infer.v1` is intentionally text-only and owns no tools. Passing a provider-native `tools` array through that contract would hide additional network effects, output types, authority, cost, and provenance behind an old
 grant and an old digest. Letting the Agent call a provider SDK directly would
 instead bypass Core routing, policy, connection custody, contract validation,
 and Moves.

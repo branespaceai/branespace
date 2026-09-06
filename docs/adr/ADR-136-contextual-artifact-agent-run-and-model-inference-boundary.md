@@ -46,6 +46,8 @@ malformed UTF-8, or other unsupported media rejects before provider access.
 This changes no contract identity, artifact custody, authority, egress,
 persistence, retry, or uncertain-outcome rule.
 
+Amended by ADR-159 on 2026-09-06: only additive contextual_tools inference admits the closed tool exchange beside existing private artifact custody; old contextual packages, artifact bounds, request and egress scopes remain byte-exact.
+
 ## Context
 
 ADR-132 admits bounded local artifact import but deliberately keeps the two

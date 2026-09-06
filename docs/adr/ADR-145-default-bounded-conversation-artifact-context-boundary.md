@@ -29,6 +29,8 @@ stored identity is rewritten.
 
 Amends: ADR-132, ADR-134, ADR-136, ADR-138, ADR-144
 
+Amended by ADR-159 on 2026-09-06: only the function-tool family combines existing accepted artifact context with exact tools-model scope and context-egress v3; previous artifact selection, exclusion, custody and v2 authority remain unchanged.
+
 ## Context
 
 ADR-144 made generated files durable and reusable, but deliberately required
