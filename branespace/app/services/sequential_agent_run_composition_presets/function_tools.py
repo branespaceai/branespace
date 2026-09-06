@@ -1,0 +1,400 @@
+"""Transport-neutral current-host commands for the opt-in function-tool family."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import fields
+from datetime import UTC, datetime
+from pathlib import Path
+
+from branespace.app.services.agent_tools.function_tool_options import (
+    FunctionToolOptionsCatalog,
+    FunctionToolOptionsConflict,
+    FunctionToolOptionsResult,
+    FunctionToolOptionsUnavailable,
+)
+from branespace.app.services.computer_executions.queries import (
+    durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.plugin_runtime.scopes import PluginRuntimeOperationScopeUnavailable
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.composition_presets import new_preset_id
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocumentV5,
+    SequentialAgentRunFunctionToolPresetDocument,
+)
+from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.services.commands import CommandPolicy
+from branespace.kernel.services.composition_presets.sequential_agent_run import (
+    SequentialAgentRunCompositionPresetRevisionConflict,
+    SequentialAgentRunCompositionPresetService,
+)
+
+from .dtos import (
+    SequentialAgentRunCompositionPresetMutationResult,
+    SequentialAgentRunFunctionToolPresetListResult,
+    SequentialAgentRunFunctionToolPresetResult,
+)
+from .queries import preset_result
+
+_COMMAND_PREFIX = "kernel.agent_run.function_tool_composition_presets."
+_COMMAND_POLICY = CommandPolicy(
+    descriptors=tuple(
+        CommandDescriptor(_COMMAND_PREFIX + operation, ("local.cli", "local.http"))
+        for operation in ("create", "replace", "delete")
+    )
+)
+_DOCUMENT_FIELDS = (
+    {field.name for field in fields(SequentialAgentRunCompositionPresetDocumentV5)}
+    - {"computer_selection_id"}
+) | {"computer_resource_reference"}
+
+
+class FunctionToolPresetError(RuntimeError):
+    pass
+
+
+class FunctionToolPresetConflict(FunctionToolPresetError):
+    pass
+
+
+class FunctionToolPresetUnavailable(FunctionToolPresetError):
+    pass
+
+
+class FunctionToolPresetOutcomeUnknown(FunctionToolPresetUnavailable):
+    pass
+
+
+class FunctionToolPresetNotFound(FunctionToolPresetError):
+    pass
+
+
+class FunctionToolPresetService:
+    def __init__(
+        self,
+        *,
+        home: Path | None,
+        plugin_source_roots: tuple[Path, ...] = (),
+        mounted_runtime: MountedPluginRuntime | None = None,
+    ) -> None:
+        self._home = resolve_home(home)
+        self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
+        self._mounted = mounted_runtime
+        self._catalog = (
+            FunctionToolOptionsCatalog(
+                home=self._home, plugin_source_roots=self._roots, mounted_runtime=mounted_runtime
+            )
+            if type(mounted_runtime) is MountedPluginRuntime
+            else None
+        )
+
+    def tool_options(
+        self,
+        *,
+        model_provider_id: str,
+        model_id: str,
+        preset_id: str | None = None,
+        preset_revision: str | None = None,
+    ) -> FunctionToolOptionsResult:
+        with _errors():
+            self._require_mounted()
+            return self._catalog.issue(
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+                model_contract_id="model.infer.tools.v1",
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+            )
+
+    def get(self, preset_id: str) -> SequentialAgentRunFunctionToolPresetResult:
+        with _errors(), closing(connect_readonly_database(database_path(self._home))) as connection:
+            return preset_result(
+                _required(SQLiteSequentialAgentRunCompositionPresetStore(connection), preset_id)
+            )
+
+    def list(
+        self, *, limit: int = 50, after_preset_id: str | None = None
+    ) -> SequentialAgentRunFunctionToolPresetListResult:
+        with _errors():
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise ValueError
+            with closing(connect_readonly_database(database_path(self._home))) as connection:
+                records = SQLiteSequentialAgentRunCompositionPresetStore(connection).list_records(
+                    limit=limit + 1,
+                    after_preset_id=after_preset_id,
+                    include_deleted=False,
+                    function_tools_only=True,
+                )
+            page = records[:limit]
+            return SequentialAgentRunFunctionToolPresetListResult(
+                presets=tuple(preset_result(record) for record in page),
+                limit=limit,
+                returned_count=len(page),
+                next_after_preset_id=page[-1].preset_id if len(records) > limit and page else None,
+            )
+
+    def create(
+        self,
+        *,
+        document: Mapping[str, object],
+        tool_options_snapshot_id: str,
+        tool_binding_ids: Sequence[str],
+        command_origin: str,
+        actor_id: str | None = None,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        return self._save(
+            "create",
+            document=document,
+            tool_options_snapshot_id=tool_options_snapshot_id,
+            tool_binding_ids=tool_binding_ids,
+            preset_id=None,
+            expected_revision=None,
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+
+    def replace(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        document: Mapping[str, object],
+        tool_options_snapshot_id: str,
+        tool_binding_ids: Sequence[str],
+        command_origin: str,
+        actor_id: str | None = None,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        return self._save(
+            "replace",
+            document=document,
+            tool_options_snapshot_id=tool_options_snapshot_id,
+            tool_binding_ids=tool_binding_ids,
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+
+    def _save(
+        self,
+        operation,
+        *,
+        document,
+        tool_options_snapshot_id,
+        tool_binding_ids,
+        preset_id,
+        expected_revision,
+        command_origin,
+        actor_id,
+    ):
+        with _errors():
+            _require_command(operation, command_origin, actor_id)
+            self._require_mounted()
+            if not isinstance(document, Mapping) or set(document) != _DOCUMENT_FIELDS:
+                raise ValueError
+            with self._mounted.open_operation_scope() as scope:
+                return scope._run_while_active(
+                    lambda: self._save_current(
+                        operation,
+                        dict(document),
+                        tool_options_snapshot_id,
+                        tool_binding_ids,
+                        preset_id,
+                        expected_revision,
+                        command_origin,
+                        actor_id,
+                    )
+                )
+
+    def _save_current(
+        self,
+        operation,
+        values,
+        snapshot_id,
+        binding_ids,
+        preset_id,
+        expected_revision,
+        command_origin,
+        actor_id,
+    ):
+        with closing(connect_existing_database(database_path(self._home))) as connection:
+            store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+            if operation == "replace":
+                _required(store, preset_id)
+
+            def materialize():
+                runtime = self._require_mounted()
+                providers = [
+                    provider
+                    for provider in runtime.active_capabilities.descriptors_for("model.infer")
+                    if provider.provider_id == values["model_provider_id"]
+                ]
+                if (
+                    len(providers) != 1
+                    or providers[0].provider_plugin_id != values["model_provider_plugin_id"]
+                ):
+                    raise ValueError
+                bindings = self._catalog.resolve(
+                    tool_options_snapshot_id=snapshot_id,
+                    binding_ids=binding_ids,
+                    model_provider_id=values["model_provider_id"],
+                    model_id=values["model_id"],
+                    model_contract_id="model.infer.tools.v1",
+                    preset_id=preset_id,
+                    preset_revision=expected_revision,
+                )
+                quarantine = durable_quarantined_computer_resource_lock_ids(home=self._home)
+                selection = self._mounted.computer_resources.resolve_current_selection_id_for_resource_reference(
+                    resource_reference=values["computer_resource_reference"],
+                    durable_quarantined_physical_resource_lock_ids=quarantine,
+                )
+                if self._require_mounted() is not runtime:
+                    raise FunctionToolPresetConflict("function_tool_preset_runtime_changed")
+                return SequentialAgentRunFunctionToolPresetDocument(
+                    **{
+                        key: value
+                        for key, value in values.items()
+                        if key != "computer_resource_reference"
+                    },
+                    computer_selection_id=selection,
+                    function_tool_bindings=bindings,
+                )
+
+            document = materialize()
+            transactions = _SelectionTransactions(
+                SQLiteUnitOfWork(connection), materialize, document
+            )
+            service = SequentialAgentRunCompositionPresetService(
+                presets=store,
+                events=SQLiteEventStore(connection),
+                transactions=transactions,
+                revision_use=SQLiteAgentSessionTurnStore(connection),
+            )
+            timestamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            arguments = dict(
+                document=document,
+                timestamp=timestamp,
+                command_origin=command_origin,
+                actor_id=actor_id,
+            )
+            result = (
+                service.create(preset_id=new_preset_id(), **arguments)
+                if operation == "create"
+                else service.replace(
+                    preset_id=preset_id, expected_revision=expected_revision, **arguments
+                )
+            )
+            return SequentialAgentRunCompositionPresetMutationResult(
+                preset_result(result.record), result.changed
+            )
+
+    def delete(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        command_origin: str,
+        actor_id: str | None = None,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        with _errors():
+            _require_command("delete", command_origin, actor_id)
+            with closing(connect_existing_database(database_path(self._home))) as connection:
+                store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+                _required(store, preset_id)
+                service = SequentialAgentRunCompositionPresetService(
+                    presets=store,
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                    revision_use=SQLiteAgentSessionTurnStore(connection),
+                )
+                result = service.delete(
+                    preset_id=preset_id,
+                    expected_revision=expected_revision,
+                    timestamp=datetime.now(UTC)
+                    .isoformat(timespec="milliseconds")
+                    .replace("+00:00", "Z"),
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                )
+                return SequentialAgentRunCompositionPresetMutationResult(
+                    preset_result(result.record), result.changed
+                )
+
+    def _require_mounted(self):
+        if self._catalog is None or type(self._mounted) is not MountedPluginRuntime:
+            raise FunctionToolPresetUnavailable("function_tool_preset_mounted_host_required")
+        runtime = self._mounted.loading_result_for_host(
+            app_home=self._home, source_roots=self._roots
+        )
+        if runtime is None:
+            raise FunctionToolPresetUnavailable("function_tool_preset_mounted_host_required")
+        return runtime
+
+    def close(self) -> None:
+        if self._catalog is not None:
+            self._catalog.close()
+
+
+class _SelectionTransactions:
+    """Recheck the complete non-authorizing selection after taking the write lock."""
+
+    def __init__(self, transactions, materialize, expected):
+        self._transactions, self._materialize, self._expected = transactions, materialize, expected
+
+    @contextmanager
+    def transaction(self):
+        with self._transactions.transaction() as scope:
+            if self._materialize() != self._expected:
+                raise FunctionToolPresetConflict("function_tool_preset_selection_changed")
+            yield scope
+
+
+def _required(store, preset_id):
+    record = store.get(preset_id)
+    if record is None or type(record.document) is not SequentialAgentRunFunctionToolPresetDocument:
+        raise FunctionToolPresetNotFound("function_tool_preset_not_found")
+    return record
+
+
+def _require_command(operation, origin, actor_id):
+    _COMMAND_POLICY.require_allowed(CommandRequest(_COMMAND_PREFIX + operation, origin, actor_id))
+
+
+@contextmanager
+def _errors():
+    try:
+        yield
+    except FunctionToolPresetError:
+        raise
+    except SequentialAgentRunCompositionPresetRevisionConflict, FunctionToolOptionsConflict:
+        raise FunctionToolPresetConflict("function_tool_preset_selection_conflict") from None
+    except TransactionOutcomeUnknownError:
+        raise FunctionToolPresetOutcomeUnknown("function_tool_preset_outcome_unknown") from None
+    except (
+        *DATABASE_OPERATION_ERRORS,
+        FunctionToolOptionsUnavailable,
+        MountedComputerResourcesUnavailable,
+        PluginRuntimeOperationScopeUnavailable,
+    ):
+        raise FunctionToolPresetUnavailable("function_tool_preset_unavailable") from None
+    except Exception:
+        raise FunctionToolPresetError("function_tool_preset_rejected") from None

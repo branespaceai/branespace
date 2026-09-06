@@ -220,6 +220,23 @@ checkout and installed homes available for session/embedding retests.
   activation without bypassing it. The inventory now discovers 8,179 tests in
   859 modules. New-family public command/HTTP/CLI/Shell wiring, current mounted
   computer selection on save, and remote/OAuth catalog lanes remain pending.
+- New-family transport-neutral profile commands now create and completely
+  replace the explicit catalog selection through the actual mounted computer
+  resource. They derive the stable selection ID on the host, reject raw saved
+  bindings and caller-supplied selection IDs, and recheck the complete model,
+  tool, and computer selection after acquiring the database write lock. The
+  existing event service owns revision CAS, rollback, and the nonterminal-turn
+  fence. Family-filtered reads and tombstone deletion work without a mounted
+  runtime; legacy rows and defaults remain isolated. Command origin policy
+  runs before catalog or runtime work. This is configuration persistence,
+  not runnable-profile or grant admission.
+- Six profile-command scenarios and the nine catalog scenarios passed together
+  (15 tests, 132.829 seconds). The final origin-before-runtime and rejected
+  binding/computer-selection checks passed again (two tests, 17.645 seconds).
+  Repository policy passed (one test, 10.678 seconds), as did changed-file
+  Ruff and whitespace checks. The inventory discovers 8,185 tests in 860 modules.
+  HTTP/CLI/Shell wiring,
+  full profile readiness, and conversation dispatch remain pending.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated

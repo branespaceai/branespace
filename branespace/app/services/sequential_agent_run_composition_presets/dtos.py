@@ -79,6 +79,14 @@ class SequentialAgentRunFunctionToolPresetResult(SequentialAgentRunCompositionPr
     function_tool_binding_set_digest: str
 
 
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunFunctionToolPresetListResult:
+    presets: tuple[SequentialAgentRunFunctionToolPresetResult, ...]
+    limit: int
+    returned_count: int
+    next_after_preset_id: str | None
+
+
 SequentialAgentRunCompositionPresetAnyResult = (
     SequentialAgentRunCompositionPresetResult
     | SequentialAgentRunCompositionPresetResultV2

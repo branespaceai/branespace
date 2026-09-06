@@ -298,6 +298,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         limit: int,
         after_preset_id: str | None,
         include_deleted: bool,
+        function_tools_only: bool = False,
     ) -> tuple[SequentialAgentRunCompositionPresetRecord, ...]:
         if type(limit) is not int or not 1 <= limit <= 101:
             raise SequentialAgentRunCompositionPresetValidationError(
@@ -308,6 +309,9 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         values: list[object] = []
         if self._legacy_only:
             clauses.append("family != ?")
+            values.append(SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY)
+        if function_tools_only:
+            clauses.append("family = ?")
             values.append(SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY)
         if not include_deleted:
             clauses.append("status = 'active'")
