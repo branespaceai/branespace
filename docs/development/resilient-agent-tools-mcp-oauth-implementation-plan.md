@@ -235,8 +235,34 @@ checkout and installed homes available for session/embedding retests.
   binding/computer-selection checks passed again (two tests, 17.645 seconds).
   Repository policy passed (one test, 10.678 seconds), as did changed-file
   Ruff and whitespace checks. The inventory discovers 8,185 tests in 860 modules.
-  HTTP/CLI/Shell wiring,
-  full profile readiness, and conversation dispatch remain pending.
+  At that checkpoint HTTP/CLI/Shell wiring, full profile readiness, and
+  conversation dispatch remained pending.
+- The separate function-tool options and profile HTTP route family is now
+  composed with the mounted host and the same transport-neutral commands.
+  Requests accept the exact snapshot plus ordered opaque binding IDs, reject
+  duplicate JSON keys, enforce a 16 KiB request ceiling, and check local
+  authority before parsing. Reads reject request bodies; all routes reject
+  unsupported query fields, and mutations reject unsupported idempotency keys.
+  Replies expose only saved public labels and effect/egress summaries, keep
+  detailed binding evidence private to Core, and apply `no-store` on success,
+  rejection, unsupported methods, and unexpected failures. Legacy routes cannot
+  expose, mutate, or default the new family. Closing the host catalog invalidates
+  selection while saved intent remains readable. The surface reports Run
+  availability as unavailable until full production host admission is composed.
+- HTTP R&D evidence: the real catalog/create/replace/delete scenario plus five
+  guard tests passed (six tests, 10.062 seconds); three further real-runtime
+  revision, legacy isolation, and closure scenarios passed (27.425 seconds).
+  The final real-interface lifecycle was rerun successfully after response-schema
+  refinement. Actual server composition and retryable shutdown, together with
+  the existing fail-closed shutdown scenarios, pass (12 tests, 0.102 seconds).
+  Repository and HTTP architecture checks pass (seven tests, 13.540 seconds).
+  The broad route check first exposed 18 pre-existing unlisted browser-binding
+  and maintenance method registrations; their unchanged implementations are now
+  explicitly inventoried along with the three new profile mutations. Its exact
+  total is 174 route/method pairs (168 before this slice). Server composition
+  shrank from 1,016 to 1,013 lines, and its exception ceiling was narrowed to
+  match. The inventory discovers 8,196 tests in 861 modules; discovery is not
+  release qualification. Changed-file Ruff, formatting, and whitespace pass.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
@@ -246,8 +272,8 @@ checkout and installed homes available for session/embedding retests.
   secretless local lane. Local execution is demonstrated with a registered
   deterministic read handler; the spawned worker fixture separately proves
   proposal, host custody, observation, and subsequent model disclosure.
-  Full conversation dispatch, saved-profile selection,
-  MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
+  Full conversation dispatch and readiness, MCP networking, OAuth lifecycle,
+  CLI/Shell profile controls, and the remaining HTTP authority/inspection flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
   initialization. Gateway implementation must choose and test exact supported

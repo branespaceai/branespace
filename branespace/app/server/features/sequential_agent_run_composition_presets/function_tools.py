@@ -1,0 +1,173 @@
+"""Compose the same profile commands behind an authenticated local surface."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+
+from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.sequential_agent_run_composition_presets.dtos import (
+    SequentialAgentRunCompositionPresetAvailabilityResult,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+    FunctionToolPresetConflict,
+    FunctionToolPresetError,
+    FunctionToolPresetNotFound,
+    FunctionToolPresetOutcomeUnknown,
+    FunctionToolPresetService,
+    FunctionToolPresetUnavailable,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+    SequentialAgentRunCompositionPresetEndpointConflict,
+    SequentialAgentRunCompositionPresetEndpointNotFound,
+    SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
+    SequentialAgentRunCompositionPresetEndpointRejected,
+    SequentialAgentRunCompositionPresetEndpointUnavailable,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
+    FunctionToolOptionProjection,
+    FunctionToolOptionsProjection,
+    FunctionToolPresetListProjection,
+    FunctionToolPresetMutationProjection,
+    FunctionToolPresetProjection,
+    FunctionToolSelectionProjection,
+)
+
+from .composition import AppSequentialAgentRunCompositionPresetEndpoint, _preset_projection
+
+
+def compose_preset_endpoints(
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+) -> tuple[AppSequentialAgentRunCompositionPresetEndpoint, AppFunctionToolPresetEndpoint]:
+    """Keep the legacy and opt-in surfaces on the same explicitly mounted host."""
+    options = dict(
+        app_home=app_home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
+    )
+    return AppSequentialAgentRunCompositionPresetEndpoint(**options), AppFunctionToolPresetEndpoint(
+        **options
+    )
+
+
+class AppFunctionToolPresetEndpoint:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime | None = None,
+    ) -> None:
+        self._service = FunctionToolPresetService(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+        )
+
+    def tool_options(self, **query) -> FunctionToolOptionsProjection:
+        with _endpoint_errors():
+            result = self._service.tool_options(**query)
+            values = asdict(result)
+            values["options"] = tuple(
+                FunctionToolOptionProjection(**asdict(option)) for option in result.options
+            )
+            return FunctionToolOptionsProjection(**values)
+
+    def list_presets(
+        self, *, limit: int, after_preset_id: str | None
+    ) -> FunctionToolPresetListProjection:
+        with _endpoint_errors():
+            result = self._service.list(limit=limit, after_preset_id=after_preset_id)
+            return FunctionToolPresetListProjection(
+                presets=tuple(_projection(preset) for preset in result.presets),
+                limit=result.limit,
+                returned_count=result.returned_count,
+                next_after_preset_id=result.next_after_preset_id,
+            )
+
+    def get_preset(self, *, preset_id: str) -> FunctionToolPresetProjection:
+        with _endpoint_errors():
+            return _projection(self._service.get(preset_id))
+
+    def create_preset(self, **values) -> FunctionToolPresetMutationProjection:
+        with _endpoint_errors():
+            return _mutation(self._service.create(**values, command_origin="local.http"))
+
+    def replace_preset(self, **values) -> FunctionToolPresetMutationProjection:
+        with _endpoint_errors():
+            return _mutation(self._service.replace(**values, command_origin="local.http"))
+
+    def delete_preset(self, **values) -> FunctionToolPresetMutationProjection:
+        with _endpoint_errors():
+            return _mutation(self._service.delete(**values, command_origin="local.http"))
+
+    def close(self) -> None:
+        self._service.close()
+
+
+def _projection(result) -> FunctionToolPresetProjection:
+    # Run readiness is a separate admission boundary. Saving or listing intent
+    # cannot advertise the unfinished production tool-host composition as ready.
+    base = _preset_projection(
+        result,
+        SequentialAgentRunCompositionPresetAvailabilityResult(
+            "unavailable",
+            "preset_deleted" if result.status == "deleted" else "function_tool_runtime_unavailable",
+        ),
+    )
+    return FunctionToolPresetProjection(
+        **asdict(base),
+        function_tool_bindings=tuple(
+            FunctionToolSelectionProjection(
+                **{
+                    key: binding[key]
+                    for key in (
+                        "binding_id",
+                        "source_class",
+                        "source_id",
+                        "public_name",
+                        "public_description",
+                        "ordinal",
+                    )
+                },
+                risk_class=binding["effective_policy"]["risk_floor"],
+                effect_class=binding["effective_policy"]["effect_floor"],
+                data_egress_class=binding["effective_policy"]["data_egress_floor"],
+            )
+            for binding in result.function_tool_bindings
+        ),
+        function_tool_binding_set_digest=result.function_tool_binding_set_digest,
+    )
+
+
+def _mutation(result):
+    return FunctionToolPresetMutationProjection(
+        preset=_projection(result.preset), changed=result.changed
+    )
+
+
+@contextmanager
+def _endpoint_errors():
+    try:
+        yield
+    except FunctionToolPresetConflict:
+        raise SequentialAgentRunCompositionPresetEndpointConflict(
+            "function_tool_preset_conflict"
+        ) from None
+    except FunctionToolPresetNotFound:
+        raise SequentialAgentRunCompositionPresetEndpointNotFound(
+            "function_tool_preset_not_found"
+        ) from None
+    except FunctionToolPresetOutcomeUnknown:
+        raise SequentialAgentRunCompositionPresetEndpointOutcomeUnknown(
+            "function_tool_preset_outcome_unknown"
+        ) from None
+    except FunctionToolPresetUnavailable:
+        raise SequentialAgentRunCompositionPresetEndpointUnavailable(
+            "function_tool_preset_unavailable"
+        ) from None
+    except FunctionToolPresetError:
+        raise SequentialAgentRunCompositionPresetEndpointRejected(
+            "function_tool_preset_rejected"
+        ) from None

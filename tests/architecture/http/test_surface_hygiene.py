@@ -394,6 +394,66 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "post",
             ): 1,
         }
+        # ADR-162's existing browser-binding routes and the existing maintenance
+        # commands must remain explicitly inventoried alongside ADR-159's
+        # additive profile commands. No generic invocation route is admitted.
+        allowed_routes.update(
+            {
+                ("features/local_access/browser_binding_routes.py", path, "post"): 1
+                for path in (
+                    "/api/v2/shell/browser-bindings/registration-challenges",
+                    "/api/v2/shell/browser-bindings/registrations",
+                    "/api/v2/shell/browser-bindings/{binding_id}/renewal-challenges",
+                    "/api/v2/shell/browser-bindings/{binding_id}/renewals",
+                    "/api/v2/shell/browser-bindings/{binding_id}/pairing-challenges",
+                    "/api/v2/shell/browser-bindings/{binding_id}/pairings",
+                    "/api/v2/shell/browser-bindings/{binding_id}/management-challenges",
+                    "/api/v2/shell/browser-bindings/{binding_id}/inventory",
+                    "/api/v2/shell/browser-bindings/{binding_id}/revocations",
+                    "/api/v2/shell/browser-bindings/{unmatched_path:path}",
+                )
+            }
+        )
+        # These six registrations are closed method-rejection handlers.
+        allowed_routes.update(
+            {
+                ("features/local_access/browser_binding_routes.py", path, method): 1
+                for path in (
+                    "/api/v2/shell/browser-bindings",
+                    "/api/v2/shell/browser-bindings/{unmatched_path:path}",
+                )
+                for method in ("delete", "patch", "put")
+            }
+        )
+        allowed_routes.update(
+            {
+                (
+                    "features/relevance_federation/routes.py",
+                    "/maintenance-authorizations/grant",
+                    "post",
+                ): 1,
+                (
+                    "features/relevance_federation/routes.py",
+                    "/maintenance-authorizations/revoke",
+                    "post",
+                ): 1,
+                (
+                    "features/sequential_agent_run_composition_presets/function_tool_routes.py",
+                    "/agent-run-sequential-function-tool-composition-presets",
+                    "post",
+                ): 1,
+                (
+                    "features/sequential_agent_run_composition_presets/function_tool_routes.py",
+                    "/agent-run-sequential-function-tool-composition-presets/{preset_id}",
+                    "put",
+                ): 1,
+                (
+                    "features/sequential_agent_run_composition_presets/function_tool_routes.py",
+                    "/agent-run-sequential-function-tool-composition-presets/{preset_id}",
+                    "delete",
+                ): 1,
+            }
+        )
         observed_allowed_routes = {}
         observed_optional_allowed_routes = {}
         offenders = []
@@ -439,7 +499,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            139,
+            174,
         )
         self.assertEqual(
             tuple(

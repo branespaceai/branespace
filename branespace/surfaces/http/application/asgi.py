@@ -105,6 +105,9 @@ from branespace.surfaces.http.features.relevance_federation.routes import (
     router as relevance_federations_router,
 )
 from branespace.surfaces.http.features.secrets.routes import router as secrets_router
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_routes import (
+    router as function_tool_presets_router,
+)
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.routes import (
     router as sequential_agent_run_composition_presets_router,
 )
@@ -180,6 +183,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(capability_invocation_traces_router)
     app.include_router(secrets_router)
     app.include_router(sequential_agent_run_composition_presets_router)
+    app.include_router(function_tool_presets_router)
     app.include_router(connections_router)
     app.include_router(computer_executions_router)
     app.include_router(domain_record_authority_router)
@@ -229,6 +233,8 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/agent-sessions",
         "/api/v1/agent-run-composition-presets",
         "/api/v1/agent-run-sequential-composition-presets",
+        "/api/v1/agent-run-sequential-function-tool-composition-presets",
+        "/api/v1/agent-run-sequential-function-tool-options",
         "/api/v1/artifact-imports",
         "/api/v1/computer-execution-challenges",
         "/api/v1/computer-executions",
@@ -258,6 +264,14 @@ def _requires_no_store(path: str) -> bool:
 
 
 def _sensitive_surface_unavailable_detail(path: str) -> str:
+    if any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in (
+            "/api/v1/agent-run-sequential-function-tool-composition-presets",
+            "/api/v1/agent-run-sequential-function-tool-options",
+        )
+    ):
+        return "Function tool profile endpoint is unavailable."
     if path == "/api/v1/agent-runs/sequential" or path.startswith("/api/v1/agent-runs/sequential/"):
         return "Sequential agent Run endpoint is unavailable."
     if path == "/api/v1/agent-sessions" or path.startswith("/api/v1/agent-sessions/"):

@@ -1,0 +1,150 @@
+"""Closed additive schemas; legacy request/response unions are unchanged."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .function_tool_contracts import (
+    FunctionToolPresetListProjection,
+    FunctionToolPresetMutationProjection,
+    FunctionToolPresetProjection,
+)
+from .schemas import (
+    SequentialAgentRunCompositionPresetDocumentRequest,
+    SequentialAgentRunCompositionPresetResponseV5,
+)
+
+OpaqueId = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+]
+PresetId = Annotated[str, Field(pattern=r"^preset_[0-9a-f]{32}$")]
+PresetRevision = Annotated[str, Field(pattern=r"^rev_[0-9a-f]{32}$")]
+Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+
+
+class FunctionToolPresetCreateRequest(SequentialAgentRunCompositionPresetDocumentRequest):
+    tool_options_snapshot_id: OpaqueId
+    tool_binding_ids: list[OpaqueId] = Field(max_length=32)
+
+    @model_validator(mode="after")
+    def unique_selection(self):
+        if len(set(self.tool_binding_ids)) != len(self.tool_binding_ids):
+            raise ValueError("Tool selection contains duplicate binding IDs.")
+        return self
+
+    def command_values(self) -> dict[str, object]:
+        values = self.model_dump()
+        selected = {
+            name: values.pop(name) for name in ("tool_options_snapshot_id", "tool_binding_ids")
+        }
+        if "expected_revision" in values:
+            selected["expected_revision"] = values.pop("expected_revision")
+        return {"document": values, **selected}
+
+
+class FunctionToolPresetReplaceRequest(FunctionToolPresetCreateRequest):
+    expected_revision: PresetRevision
+
+
+class FunctionToolOptionsQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model_provider_id: str = Field(min_length=1, max_length=255)
+    model_id: str = Field(min_length=1, max_length=255)
+    preset_id: PresetId | None = None
+    preset_revision: PresetRevision | None = None
+
+    @model_validator(mode="after")
+    def paired_preset(self):
+        if (self.preset_id is None) != (self.preset_revision is None):
+            raise ValueError("Preset identity and revision must be supplied together.")
+        if any(value != value.strip() for value in (self.model_provider_id, self.model_id)):
+            raise ValueError("Model selection must not be padded.")
+        return self
+
+
+class FunctionToolOptionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    binding_id: OpaqueId
+    source_class: Literal["typed_capability", "remote_mcp"]
+    source_id: str
+    public_name: str
+    public_description: str
+    risk_class: Literal["low", "medium", "high", "critical"]
+    effect_class: Literal[
+        "read_only", "idempotent_write", "non_idempotent_write", "unclassified_external"
+    ]
+    data_egress_class: Literal[
+        "none",
+        "external_provider",
+        "delegated",
+        "local_process",
+        "local_network",
+        "user_owned_remote",
+    ]
+
+
+class FunctionToolOptionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_id: Literal["agent.tool.options_snapshot.v1"]
+    tool_options_snapshot_id: OpaqueId
+    model_provider_id: str
+    model_id: str
+    model_contract_id: Literal["model.infer.tools.v1"]
+    preset_id: PresetId | None
+    preset_revision: PresetRevision | None
+    options: list[FunctionToolOptionResponse] = Field(max_length=256)
+    expires_in_seconds: int = Field(ge=0, le=60)
+
+
+class FunctionToolSelectionResponse(FunctionToolOptionResponse):
+    ordinal: int = Field(ge=1, le=32)
+
+
+class FunctionToolPresetResponse(SequentialAgentRunCompositionPresetResponseV5):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    family: Literal["agent.run.composition_preset.sequential_function_tools_trusted_host.v1"]
+    execution_profile: Literal["agent.run.sequential.conversation_function_tools_trusted_host.v1"]
+    function_tool_bindings: list[FunctionToolSelectionResponse] = Field(max_length=32)
+    function_tool_binding_set_digest: Digest
+
+    @classmethod
+    def from_projection(cls, projection: FunctionToolPresetProjection):
+        values = asdict(projection)
+        values.pop("computer_resource_reference")
+        values["function_tool_bindings"] = list(values["function_tool_bindings"])
+        return cls.model_validate(values)
+
+
+class FunctionToolPresetMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    preset: FunctionToolPresetResponse
+    changed: bool
+
+    @classmethod
+    def from_projection(cls, projection: FunctionToolPresetMutationProjection):
+        return cls(
+            preset=FunctionToolPresetResponse.from_projection(projection.preset),
+            changed=projection.changed,
+        )
+
+
+class FunctionToolPresetListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    presets: list[FunctionToolPresetResponse] = Field(max_length=100)
+    limit: int = Field(ge=1, le=100)
+    returned_count: int = Field(ge=0, le=100)
+    next_after_preset_id: PresetId | None
+
+    @classmethod
+    def from_projection(cls, projection: FunctionToolPresetListProjection):
+        return cls(
+            presets=[
+                FunctionToolPresetResponse.from_projection(preset) for preset in projection.presets
+            ],
+            limit=projection.limit,
+            returned_count=projection.returned_count,
+            next_after_preset_id=projection.next_after_preset_id,
+        )

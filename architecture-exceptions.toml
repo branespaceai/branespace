@@ -11,7 +11,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/server/application/main.py"
-ceiling = 1016
+ceiling = 1013
 owner = "ADR-040/ADR-126/ADR-162/ADR-164"
 reason = "Keep server composition, installed browser authority, exact supervisor-lifetime validation, request-drain custody, and the private controlled-rollover callback wired in the existing composition root while the installed runtime boundary stabilizes."
 review_by = 2026-10-31

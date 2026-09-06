@@ -1,0 +1,400 @@
+"""Authenticated real-interface profile lifecycle and rejection-before-input checks."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from branespace.app.server.application.lifespan import AppServerLifespan
+from branespace.app.server.application.main import create_server_app
+from branespace.app.server.features.sequential_agent_run_composition_presets.composition import (
+    AppSequentialAgentRunCompositionPresetEndpoint,
+)
+from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+    AppFunctionToolPresetEndpoint,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+    SequentialAgentRunCompositionPresetEndpointConflict,
+    SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_schemas import (
+    FunctionToolPresetCreateRequest,
+)
+from tests.integration.agents.function_tools import test_preset_commands as command_fixture
+from tests.integration.agents.runs.test_http_sequential_agent_run_composition_presets import (
+    document_body,
+)
+from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.system.computer.executions import test_server_lifespan_shutdown as lifespan_fixture
+
+PATH = "/api/v1/agent-run-sequential-function-tool-composition-presets"
+OPTIONS = "/api/v1/agent-run-sequential-function-tool-options"
+LEGACY_PATH = "/api/v1/agent-run-sequential-composition-presets"
+ID = "preset_" + "1" * 32
+REVISION = "rev_" + "2" * 32
+OPAQUE = "00000000-0000-4000-8000-000000000001"
+AUTHORIZATION = {"Authorization": "Bearer fixture-local-authority"}
+
+
+def services(endpoint, *, verifier=None, legacy=None):
+    return HttpServices(
+        status_service=StaticStatusService(
+            KernelStatus(
+                checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+            )
+        ),
+        local_http_command_authority_verifier=verifier or FakeAuthorityVerifier(),
+        function_tool_preset_endpoint=endpoint,
+        sequential_agent_run_composition_preset_endpoint=legacy,
+    )
+
+
+def body():
+    return {**document_body(), "tool_options_snapshot_id": OPAQUE, "tool_binding_ids": []}
+
+
+class FunctionToolHttpLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = command_fixture.FunctionToolPresetCommandTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.endpoint = AppFunctionToolPresetEndpoint(
+            app_home=self.fixture.home,
+            plugin_source_roots=(self.fixture.root,),
+            mounted_runtime=self.fixture.mounted,
+        )
+        self.addCleanup(self.endpoint.close)
+        legacy = AppSequentialAgentRunCompositionPresetEndpoint(
+            app_home=self.fixture.home,
+            plugin_source_roots=(self.fixture.root,),
+            mounted_runtime=self.fixture.mounted,
+        )
+        self.client = TestClient(
+            create_asgi_app(services=services(self.endpoint, legacy=legacy)), headers=AUTHORIZATION
+        )
+        self.addCleanup(self.client.close)
+
+    def options(self, current=None):
+        params = {
+            "model_provider_id": command_fixture.MODEL_PROVIDER,
+            "model_id": command_fixture.MODEL_ID,
+        }
+        if current:
+            params.update(preset_id=current["preset_id"], preset_revision=current["revision"])
+        response = self.client.get(OPTIONS, params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()
+
+    def create(self):
+        options = self.options()
+        response = self.client.post(
+            PATH,
+            json={
+                **self.fixture.body(),
+                "tool_options_snapshot_id": options["tool_options_snapshot_id"],
+                "tool_binding_ids": [
+                    options["options"][1]["binding_id"],
+                    options["options"][0]["binding_id"],
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()["preset"]
+
+    def test_catalog_create_replace_and_delete_through_real_endpoint(self):
+        created = self.create()
+        selected = created["function_tool_bindings"]
+        self.assertEqual([item["ordinal"] for item in selected], [1, 2])
+        self.assertEqual(
+            set(selected[0]),
+            {
+                "binding_id",
+                "ordinal",
+                "source_class",
+                "source_id",
+                "public_name",
+                "public_description",
+                "risk_class",
+                "effect_class",
+                "data_egress_class",
+            },
+        )
+        self.assertEqual(created["availability"], "unavailable")
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
+        self.assertEqual(self.client.get(PATH).json()["presets"], [created])
+        options = self.options(created)
+        changed = self.client.put(
+            f"{PATH}/{created['preset_id']}",
+            json={
+                **self.fixture.body(),
+                "display_name": "Explicitly cleared",
+                "expected_revision": created["revision"],
+                "tool_options_snapshot_id": options["tool_options_snapshot_id"],
+                "tool_binding_ids": [],
+            },
+        )
+        self.assertEqual(changed.status_code, 200, changed.text)
+        replaced = changed.json()["preset"]
+        self.assertEqual(replaced["function_tool_bindings"], [])
+        self.assertNotEqual(
+            replaced["function_tool_binding_set_digest"],
+            created["function_tool_binding_set_digest"],
+        )
+        asyncio.run(self.fixture.mounted.stop())
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), replaced)
+        deleted = self.client.request(
+            "DELETE",
+            f"{PATH}/{created['preset_id']}",
+            json={"expected_revision": replaced["revision"]},
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(deleted.json()["preset"]["status"], "deleted")
+        self.assertEqual(self.client.get(PATH).json()["presets"], [])
+        self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 3)
+        self.assertFalse(self.fixture.computer_calls.exists())
+
+    def test_snapshot_and_revision_conflicts_leave_durable_profile_unchanged(self):
+        created = self.create()
+        options = self.options()  # A create snapshot cannot replace an existing profile.
+        response = self.client.put(
+            f"{PATH}/{created['preset_id']}",
+            json={
+                **self.fixture.body(),
+                "expected_revision": created["revision"],
+                "tool_options_snapshot_id": options["tool_options_snapshot_id"],
+                "tool_binding_ids": [],
+            },
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
+        self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 1)
+
+    def test_legacy_surface_cannot_observe_mutate_or_default_new_family(self):
+        created = self.create()
+        legacy = self.client.get(LEGACY_PATH)
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertEqual(legacy.json()["presets"], [])
+        self.assertEqual(legacy.json()["default"], None)
+        self.assertEqual(self.client.get(f"{LEGACY_PATH}/{created['preset_id']}").status_code, 404)
+        deleted = self.client.request(
+            "DELETE",
+            f"{LEGACY_PATH}/{created['preset_id']}",
+            json={"expected_revision": created["revision"]},
+        )
+        self.assertNotEqual(deleted.status_code, 200)
+        default = self.client.put(
+            f"{LEGACY_PATH}/default",
+            json={"preset_id": created["preset_id"], "expected_revision": created["revision"]},
+        )
+        self.assertNotEqual(default.status_code, 200)
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
+        self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 1)
+
+    def test_closing_endpoint_invalidates_selection_without_hiding_saved_intent(self):
+        created = self.create()
+        self.endpoint.close()
+        self.assertEqual(
+            self.client.get(
+                OPTIONS,
+                params={
+                    "model_provider_id": command_fixture.MODEL_PROVIDER,
+                    "model_id": command_fixture.MODEL_ID,
+                },
+            ).status_code,
+            503,
+        )
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
+
+
+class FunctionToolHttpGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.endpoint = _RecordingEndpoint()
+        self.services = services(self.endpoint)
+        self.client = TestClient(create_asgi_app(services=self.services), headers=AUTHORIZATION)
+        self.addCleanup(self.client.close)
+
+    def test_authority_precedes_body_query_identity_and_endpoint_work(self):
+        denied = TestClient(
+            create_asgi_app(
+                services=replace(
+                    self.services,
+                    local_http_command_authority_verifier=FakeAuthorityVerifier(allowed=False),
+                )
+            )
+        )
+        self.addCleanup(denied.close)
+        cases = (
+            ("GET", OPTIONS + "?unknown=private-sentinel"),
+            ("GET", PATH),
+            ("GET", PATH + "/invalid"),
+            ("POST", PATH),
+            ("PUT", PATH + "/invalid"),
+            ("DELETE", PATH + "/invalid"),
+        )
+        for method, path in cases:
+            with (
+                self.subTest(method=method),
+                patch(
+                    "branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_routes.parse_bounded_json_body"
+                ) as parser,
+            ):
+                response = denied.request(
+                    method, path, content="{private-sentinel", headers=AUTHORIZATION
+                )
+                self.assertEqual(response.status_code, 401, response.text)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("private-sentinel", response.text)
+                parser.assert_not_called()
+        self.assertEqual(self.endpoint.calls, [])
+        duplicate = self.client.get(
+            PATH, headers=[("Authorization", "Bearer one"), ("Authorization", "Bearer two")]
+        )
+        self.assertEqual(duplicate.status_code, 401)
+
+    def test_closed_strict_bounded_requests_reject_before_commands(self):
+        for invalid in (
+            body() | {"computer_selection_id": "sha256:" + "a" * 64},
+            body() | {"function_tool_bindings": []},
+            body() | {"command_origin": "local.cli"},
+            body() | {"private-sentinel": "private-sentinel"},
+            body() | {"tool_binding_ids": [OPAQUE, OPAQUE]},
+            body() | {"tool_binding_ids": [OPAQUE] * 33},
+            body() | {"tool_binding_ids": OPAQUE},
+            body() | {"model_id": 123},
+        ):
+            response = self.client.post(PATH, json=invalid)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertNotIn("private-sentinel", response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+        duplicate = self.client.post(
+            PATH, content=json.dumps(body())[:-1] + ',"tool_binding_ids":[]}'
+        )
+        self.assertEqual(duplicate.status_code, 400)
+        oversized = self.client.post(PATH, content="x" * 16_385)
+        self.assertEqual(oversized.status_code, 413)
+        self.assertEqual(self.endpoint.calls, [])
+
+    def test_queries_bodies_and_idempotency_are_explicit(self):
+        for method, path, values in (
+            ("GET", OPTIONS + "?model_id=m&model_id=n&model_provider_id=p", {}),
+            ("GET", OPTIONS + "?model_id=m&model_provider_id=p&preset_id=" + ID, {}),
+            ("GET", OPTIONS + "?model_id=m&model_provider_id=p&private-sentinel=x", {}),
+            ("GET", PATH + "?unknown=x", {}),
+            ("GET", PATH + "?limit=1&limit=2", {}),
+            ("GET", PATH + "/" + ID + "?unknown=x", {}),
+            ("GET", PATH, {"content": "{}"}),
+            ("POST", PATH + "?unknown=x", {"json": body()}),
+            (
+                "PUT",
+                PATH + "/" + ID + "?unknown=x",
+                {"json": body() | {"expected_revision": REVISION}},
+            ),
+            ("DELETE", PATH + "/" + ID + "?unknown=x", {"json": {"expected_revision": REVISION}}),
+            ("POST", PATH, {"json": body(), "headers": {"Idempotency-Key": "unused"}}),
+        ):
+            with self.subTest(method=method, path=path):
+                response = self.client.request(method, path, **values)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("private-sentinel", response.text)
+        self.assertEqual(self.endpoint.calls, [])
+
+    def test_unknown_conflict_and_unhandled_errors_are_sanitized_and_no_store(self):
+        for error, code, phrase in (
+            (
+                SequentialAgentRunCompositionPresetEndpointConflict("private-sentinel"),
+                409,
+                "refresh",
+            ),
+            (
+                SequentialAgentRunCompositionPresetEndpointOutcomeUnknown("private-sentinel"),
+                503,
+                "outcome is unknown",
+            ),
+            (RuntimeError("private-sentinel"), 503, "unavailable"),
+        ):
+            self.endpoint.error = error
+            response = self.client.post(PATH, json=body())
+            self.assertEqual(response.status_code, code, response.text)
+            self.assertIn(phrase, response.text)
+            self.assertNotIn("private-sentinel", response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+        response = self.client.patch(PATH, json={})
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_routes_are_additive_and_publish_closed_selection_schema(self):
+        schema = self.client.get("/openapi.json").json()
+        self.assertEqual(set(schema["paths"][PATH]), {"get", "post"})
+        self.assertEqual(set(schema["paths"][PATH + "/{preset_id}"]), {"get", "put", "delete"})
+        self.assertNotIn(PATH + "/default", schema["paths"])
+        declared = FunctionToolPresetCreateRequest.model_json_schema()
+        self.assertFalse(declared["additionalProperties"])
+        self.assertIn("tool_binding_ids", declared["required"])
+        self.assertNotIn("function_tool_bindings", declared["properties"])
+
+
+class _RecordingEndpoint:
+    def __init__(self):
+        self.calls = []
+        self.error = RuntimeError("must not reach endpoint")
+
+    def __getattr__(self, name):
+        def call(**values):
+            self.calls.append((name, values))
+            raise self.error
+
+        return call
+
+
+class FunctionToolHttpShutdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_server_composes_one_catalog_with_the_mounted_host_and_shutdown_owner(self):
+        with TemporaryDirectory() as temporary:
+            app = create_server_app(app_home=ensure_home(Path(temporary) / "home"))
+            endpoint = app.state.services.function_tool_preset_endpoint
+            lifespan = app.state.services.lifespan_startup_service
+            try:
+                self.assertIs(type(endpoint), AppFunctionToolPresetEndpoint)
+                self.assertIs(endpoint._service._mounted, app.state.plugin_runtime)
+                self.assertIs(lifespan._function_tool_presets_close.__self__, endpoint)
+            finally:
+                await lifespan.stop()
+            self.assertTrue(endpoint._service._catalog._closed)
+
+    async def test_catalog_close_is_retryable_and_precedes_runtime_teardown(self):
+        events = []
+
+        def close():
+            events.append("tools.close")
+            if events.count("tools.close") == 1:
+                raise RuntimeError("fixture catalog close failure")
+
+        lifespan = AppServerLifespan(
+            mounted_runtime=lifespan_fixture._LifecycleRuntime(events),
+            memory_wake_worker=None,
+            computer_executions=lifespan_fixture._LifecycleComputerExecution(events),
+            function_tool_presets_close=close,
+        )
+        await lifespan.start()
+        with self.assertRaisesRegex(RuntimeError, "fixture catalog close failure"):
+            await lifespan.stop()
+        self.assertNotIn("runtime.stop", events)
+        await lifespan.stop()
+        await lifespan.stop()
+        self.assertEqual(events.count("tools.close"), 2)
+        self.assertEqual(events.count("runtime.stop"), 1)
+        self.assertLess(events.index("tools.close"), events.index("runtime.stop"))

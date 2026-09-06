@@ -114,6 +114,7 @@ class AppServerLifespan:
         sequential_http_challenge_custody: (_SequentialHttpChallengeCustodyShutdown | None) = None,
         sequential_http_execution_lanes: SequentialHttpServerExecutionLanes | None = None,
         runtime_ready_reconciliation: Callable[[], None] | None = None,
+        function_tool_presets_close: Callable[[], None] | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -145,10 +146,12 @@ class AppServerLifespan:
         self._sequential_http_challenge_custody = sequential_http_challenge_custody
         self._sequential_http_execution_lanes = sequential_http_execution_lanes
         self._runtime_ready_reconciliation = runtime_ready_reconciliation
+        self._function_tool_presets_close = function_tool_presets_close
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
         self._shutdown_started = False
         self._shutdown_completed = False
+        self._function_tool_presets_closed = function_tool_presets_close is None
         self._sequential_admission_fenced = sequential_http_challenge_custody is None
         self._reattachment_registry_closed = web_shell_reattachment_registry is None
         self._presenter_registry_closed = web_shell_presenter_registry is None
@@ -221,6 +224,13 @@ class AppServerLifespan:
 
         if admission_fence_error is not None:
             _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
+
+        if not self._function_tool_presets_closed:
+            try:
+                self._function_tool_presets_close()
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._function_tool_presets_closed = True
 
         if not self._binding_coordinator_closed:
             try:

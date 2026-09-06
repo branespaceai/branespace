@@ -82,6 +82,9 @@ from branespace.surfaces.http.features.secrets.contracts import SecretCommand
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpoint,
 )
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
+    FunctionToolPresetEndpoint,
+)
 from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEndpoint,
 )
@@ -172,6 +175,7 @@ class HttpServices:
     sequential_agent_run_composition_preset_endpoint: (
         SequentialAgentRunCompositionPresetEndpoint | None
     ) = None
+    function_tool_preset_endpoint: FunctionToolPresetEndpoint | None = None
     sequential_agent_runs_http_endpoint: SequentialAgentRunsHttpEndpoint | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     spatial_semantic_neighborhood_endpoint: SpatialSemanticNeighborhoodEndpoint | None = None

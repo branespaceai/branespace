@@ -1,0 +1,104 @@
+"""Public, non-authorizing projections for the additive function-tool family."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from .contracts import SequentialAgentRunCompositionPresetProjection
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolOptionProjection:
+    binding_id: str
+    source_class: str
+    source_id: str
+    public_name: str
+    public_description: str
+    risk_class: str
+    effect_class: str
+    data_egress_class: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolOptionsProjection:
+    schema_id: str
+    tool_options_snapshot_id: str
+    model_provider_id: str
+    model_id: str
+    model_contract_id: str
+    preset_id: str | None
+    preset_revision: str | None
+    options: tuple[FunctionToolOptionProjection, ...]
+    expires_in_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolSelectionProjection(FunctionToolOptionProjection):
+    ordinal: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FunctionToolPresetProjection(SequentialAgentRunCompositionPresetProjection):
+    function_tool_bindings: tuple[FunctionToolSelectionProjection, ...]
+    function_tool_binding_set_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolPresetMutationProjection:
+    preset: FunctionToolPresetProjection
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolPresetListProjection:
+    presets: tuple[FunctionToolPresetProjection, ...]
+    limit: int
+    returned_count: int
+    next_after_preset_id: str | None
+
+
+class FunctionToolPresetEndpoint(Protocol):
+    def tool_options(
+        self,
+        *,
+        model_provider_id: str,
+        model_id: str,
+        preset_id: str | None,
+        preset_revision: str | None,
+    ) -> FunctionToolOptionsProjection: ...
+
+    def list_presets(
+        self,
+        *,
+        limit: int,
+        after_preset_id: str | None,
+    ) -> FunctionToolPresetListProjection: ...
+
+    def get_preset(self, *, preset_id: str) -> FunctionToolPresetProjection: ...
+
+    def create_preset(
+        self,
+        *,
+        document: Mapping[str, object],
+        tool_options_snapshot_id: str,
+        tool_binding_ids: Sequence[str],
+    ) -> FunctionToolPresetMutationProjection: ...
+
+    def replace_preset(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        document: Mapping[str, object],
+        tool_options_snapshot_id: str,
+        tool_binding_ids: Sequence[str],
+    ) -> FunctionToolPresetMutationProjection: ...
+
+    def delete_preset(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+    ) -> FunctionToolPresetMutationProjection: ...
