@@ -346,6 +346,13 @@ def _admit_operation_request(
         semantic_input.provider_context["execution_profile"]
         in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
     )
+    if (
+        function_tools
+        and state.function_tools is not None
+        and request.operation
+        in ("computer_execution", "image_generation", "web_search", "memory_recall")
+    ):
+        state.function_tools.require_retained_role()
     if request.operation in ("tool_use", "tool_model_inference"):
         if not function_tools:
             raise ValueError("function tools require the exact v2 worker profile.")

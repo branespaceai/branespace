@@ -150,6 +150,16 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
 
         return self._perform(reject, callback=True)
 
+    def _exchange_once(self, operation, body):
+        if operation in (
+            "computer_execution",
+            "image_generation",
+            "web_search",
+            "memory_recall",
+        ) and (self._tools_stopped or self._pending_tool is not None):
+            raise _ContextProtocolViolation("function tool continuation is unavailable.")
+        return super()._exchange_once(operation, body)
+
     def invoke_bound_tool_model_inference(self, *, layout, generation, transcript=None):
         def operation():
             if self._pending_tool is not None or self._model_call_count >= 33:
@@ -283,6 +293,8 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             object.__setattr__(self, "_last_proposal_ordinal", ordinal)
             if kind == "rejected":
                 output = ToolObservation(value["observation"])
+                if output.payload["recovery"] == "stop":
+                    object.__setattr__(self, "_tools_stopped", True)
             else:
                 if self._tools_stopped:
                     raise _ContextProtocolViolation("function tools have stopped.")

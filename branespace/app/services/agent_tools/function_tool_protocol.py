@@ -56,6 +56,10 @@ class FunctionToolProtocolState:
         self.definitions = ()
         self.stopped = True
 
+    def require_retained_role(self) -> None:
+        if self.stopped or self.pending is not None:
+            raise ValueError("function tool continuation is unavailable.")
+
     def observe(self, operation: str, payload: Mapping[str, Any]) -> None:
         if operation == "tool_model_inference":
             frame = validate_worker_tool_model_response(payload, self.definitions)
@@ -73,6 +77,8 @@ class FunctionToolProtocolState:
                 self.proposals += 1
                 if frame["response_kind"] == "tool_proposal":
                     self.pending = frame
+                elif frame["observation"]["recovery"] == "stop":
+                    self.stopped = True
             self.model_calls += 1
         elif operation == "tool_use":
             frame = validate_worker_tool_response(payload)

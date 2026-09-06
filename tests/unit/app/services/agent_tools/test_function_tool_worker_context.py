@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 from uuid import uuid4
 
 from branespace.app.runtime.agent_run_worker_context import (
     _build_agent_run_sequential_worker_context,
 )
+from branespace.app.runtime.agent_run_worker_host_protocol import (
+    _admit_operation_request,
+    _AgentRunSequentialWorkerOperationState,
+)
+from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+    _AgentRunSequentialWorkerOperationRequest,
+)
+from branespace.app.services.agent_tools.function_tool_protocol import FunctionToolProtocolState
 from branespace.app.services.agent_tools.function_tool_worker_context import (
     _build_function_tool_worker_context,
 )
@@ -227,6 +236,74 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
                 computer_plan=_computer_plan(),
                 exchange=exchange,
             )
+
+    def test_native_callbacks_cannot_interleave_pending_proposal_or_follow_stop(self):
+        callbacks = (
+            lambda context: context.execute_bound_computer(
+                request={
+                    "schema_version": 1,
+                    "executable": "/bin/printf",
+                    "arguments": ["hello"],
+                    "cwd": "/tmp",
+                }
+            ),
+            lambda context: context.generate_bound_image(
+                prompt="circle", display_name="circle.png"
+            ),
+            lambda context: context.search_bound_web(query="bounded query"),
+            lambda context: context.recall_bound_memory(),
+        )
+        for stopped in (False, True):
+            for ordinal, invoke in enumerate(callbacks):
+                with self.subTest(stopped=stopped, native_role=ordinal):
+                    context, exchange, layout, call = worker_fixture()
+                    proposal = self.model(context, layout).result
+                    if stopped:
+                        exchange.responses["tool_use"]["observation"] = observation(
+                            call, confirmed=True
+                        )
+                        context.invoke_bound_tool(
+                            proposal=proposal.handle,
+                            tool=proposal.tool,
+                            arguments=proposal.arguments,
+                        )
+                    before = len(exchange.calls)
+                    with self.assertRaisesRegex(RuntimeError, "agent callback failed"):
+                        invoke(context)
+                    self.assertEqual(len(exchange.calls), before)
+                    self.assertTrue(context._snapshot().revoked)
+
+    def test_parent_independently_rejects_native_requests_while_pending_or_stopped(self):
+        for stopped in (False, True):
+            context, exchange, _, _ = worker_fixture()
+            state = _AgentRunSequentialWorkerOperationState()
+            state.function_tools = FunctionToolProtocolState(
+                [item.definition.payload for item in context.tool_definitions]
+            )
+            state.function_tools.observe(
+                "tool_model_inference", exchange.responses["tool_model_inference"]
+            )
+            if stopped:
+                exchange.responses["tool_use"]["observation"]["effect_certainty"] = "confirmed"
+                exchange.responses["tool_use"]["observation"]["recovery"] = "stop"
+                state.function_tools.observe("tool_use", exchange.responses["tool_use"])
+            for role, payload in (
+                ("computer_execution", {"request": {}}),
+                ("image_generation", {"prompt": "circle", "display_name": "circle.png"}),
+                ("web_search", {"query": "bounded query"}),
+                ("memory_recall", {}),
+            ):
+                with self.subTest(stopped=stopped, role=role):
+                    request = _AgentRunSequentialWorkerOperationRequest(role, 3, payload)
+                    with self.assertRaisesRegex(ValueError, "continuation is unavailable"):
+                        _admit_operation_request(
+                            request,
+                            semantic_input=SimpleNamespace(
+                                provider_context={"execution_profile": FUNCTION_TOOLS_PROFILE}
+                            ),
+                            state=state,
+                        )
+            self.assertEqual((state.computer_count, state.memory_recalled), (0, False))
 
     def test_retained_memory_computer_native_and_activity_callbacks_keep_v1_wire_shapes(self):
         context, exchange, _, _ = worker_fixture()

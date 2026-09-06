@@ -130,6 +130,30 @@ checkout and installed homes available for session/embedding retests.
   Changed-file Ruff and the architecture guard pass (3,041 source files, 431
   packages, 341 warnings); no exception allowance increased. Inventory discovery
   is 8,151 tests in 856 modules, not execution of the complete suite.
+- The isolated Agentic Engine source now declares both exact function-tool
+  worker facets and the two tool-aware model consumer packages. Its separate
+  worker-only v2 entrypoint shares the native strategy through explicit model
+  callback branches. Proposals pass unchanged to Core; known failure can lead
+  to repair or another call; disabled tools remain unavailable. The Engine
+  retains only public handles and closed observations, carries the same private
+  transcript selector through completion review, and never dispatches a
+  finalizer proposal. It preserves Memory, computer, native image/Web, and
+  workspace callbacks. Existing v1 registration and callback shapes remain.
+- Both child and parent v2 protocols now reject retained native/Memory
+  callbacks while a function proposal is pending or after a stop observation.
+  Final-response model calls remain available after a known stop. This closes
+  the continuation gap independently of Engine strategy cooperation.
+- Engine verification passed 72 focused tests (57.055 seconds): new recovery
+  strategy, actual staged Engine bytes over v2 IPC, private custody, existing
+  strategy/worker regression, exact manifest/source checks, and actual plugin
+  activation with six worker facets in a disposable home. Core passed 41
+  focused protocol, worker, ADR and repository architecture checks (22.534
+  seconds). Changed-file Ruff and whitespace checks pass. Inventory discovery
+  is now 8,153 Core tests in 856 modules. The Engine release baseline and frozen
+  qualification inventories remain deferred: one attempted focused selection
+  belonged to a class whose setup requires the frozen non-worktree checkout,
+  and it rejected this R&D worktree before executing that proof. No qualifier
+  was bypassed or dependent repository repinned.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
@@ -139,7 +163,7 @@ checkout and installed homes available for session/embedding retests.
   secretless local lane. Local execution is demonstrated with a registered
   deterministic read handler; the spawned worker fixture separately proves
   proposal, host custody, observation, and subsequent model disclosure.
-  Conversation dispatch, provider-native
+  Full conversation dispatch, provider-native
   model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
