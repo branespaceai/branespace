@@ -12,6 +12,7 @@ from uuid import RFC_4122, UUID
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
+    FunctionToolContextEgressAuthorityScope,
     ModelToolsAuthorityScope,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
@@ -44,6 +45,12 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
     agent_run_sequential_execution_profile_is_contextual,
+)
+from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
+    AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
+    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -583,6 +590,41 @@ def sequential_computer_binding_digest(binding: Mapping[str, Any]) -> str:
     )
 
 
+def sequential_function_tool_context_egress_scope(
+    binding: SequentialAgentRunBinding,
+) -> FunctionToolContextEgressAuthorityScope:
+    """Derive v3 disclosure authority from exact v2 binding and host selection contracts."""
+    if type(binding) is not SequentialAgentRunBinding or binding.payload["schema_version"] != 2:
+        raise SequentialAgentSessionMetadataValidationError("function-tool binding is not exact.")
+    value = binding.payload
+    return FunctionToolContextEgressAuthorityScope(
+        {
+            "schema_version": 3,
+            "execution_profile": value["execution_profile"],
+            "agent_provider": {
+                "provider_id": value["agent_provider_id"],
+                "provider_plugin_id": value["agent_provider_plugin_id"],
+            },
+            "model_tools_authority_scope": {
+                "schema_id": value["model_authority_scope_schema_id"],
+                "canonical_scope": value["model_tools_authority_scope"],
+                "digest": value["model_authority_scope_digest"],
+            },
+            "agent_run_binding_v2_digest": binding.digest,
+            "saved_profile_tool_binding_set_digest": value["function_tool_binding_set_digest"],
+            "history_disclosure": {"class": "completed_conversation_text_and_selected_artifacts"},
+            "selection_contract": {
+                "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+                "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+            },
+            "artifact_selection_contract": {
+                "schema_id": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
+                "digest": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
+            },
+        }
+    )
+
+
 def sequential_agent_run_authority_scope(
     *,
     initiator: AgentRunInitiator,
@@ -629,7 +671,9 @@ def validate_sequential_agent_run_authority_scope(payload: Any) -> Mapping[str, 
         raise SequentialAgentSessionMetadataValidationError(
             "sequential agent authority initiator must be local operator."
         )
-    if exact["execution_profile"] not in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES:
+    if exact["execution_profile"] not in (
+        AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ):
         raise SequentialAgentSessionMetadataValidationError("execution_profile is unsupported.")
     _require_sha256("binding_digest", exact["binding_digest"])
     _require_hmac_sha256("plan_commitment", exact["plan_commitment"])
@@ -713,7 +757,9 @@ def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any
         _require_text(field_name, exact[field_name])
     _require_uuid("invocation_id", exact["invocation_id"])
     _require_uuid("delegation_id", exact["delegation_id"])
-    if exact["execution_profile"] not in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES:
+    if exact["execution_profile"] not in (
+        AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ):
         raise SequentialAgentSessionMetadataValidationError("execution_profile is unsupported.")
     _require_literal(
         "authority_scope_schema_id",

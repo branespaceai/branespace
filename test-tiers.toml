@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8241
-test_id_sha256 = "427fdbdc276f3c257c5f9ef21abb025252d1d6359215a3f4ea92d7b718f5caa3"
+test_count = 8248
+test_id_sha256 = "2069c07ac183225314af2847cdbaeea899af06b3e7c7147a8c283cda2b9679d9"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -8,28 +8,28 @@ test_count = 2020
 test_id_sha256 = "488d715abe6bfc3064ce6f438b18ae7dd0d064fdac707b870ba6621c00805bff"
 
 [lanes.contract]
-test_count = 714
-test_id_sha256 = "cab4d0d94c362686c6c7584ee5e6976ea1c5b0aacf9649f791aff584405b5e9b"
+test_count = 716
+test_id_sha256 = "154a09275f56f1702282cf57265082daffc8cb7644914d5a7891582e9328d7dd"
 
 [lanes.architecture]
 test_count = 428
 test_id_sha256 = "9ab48408d59a93ffd3f1978aa0ae1ffc37eaaca7e003eb98a3cb0df978a85b11"
 
 [lanes.fast]
-test_count = 3162
-test_id_sha256 = "03cf4c05c8f15a39da56a2049a0fdd4c59c38e330af4d9c9700787a5c88561fe"
+test_count = 3164
+test_id_sha256 = "1475f6af2ea10237d6e58a8216de4fa4608114b55383e7ba83076c981ddaf769"
 
 [lanes.integration]
-test_count = 4328
-test_id_sha256 = "a9f443ea0159ea41188eba0cccd290ba78b3955b5329cfc9fa1933db42c51975"
+test_count = 4332
+test_id_sha256 = "d48d9b618d6b8deb8dd42d312d26e93db0bb03702fe8451e64d5c51fdc99b24e"
 
 [lanes.system]
-test_count = 750
-test_id_sha256 = "2404d9c3574a8dd9d2f185e6e9ec01e1a4cc68a5d3e3674da6e551604dfce6f6"
+test_count = 751
+test_id_sha256 = "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"
 
 [lanes.extended]
-test_count = 5078
-test_id_sha256 = "605bed729e9b1961309c90eff1270b9c1af3fde72a4998f1c4f2235624090055"
+test_count = 5083
+test_id_sha256 = "4d7a58728f98c7ae2cf8727f7de052e7893e833c38d21c59280b0d5bd39fe445"
 
 [lanes.live]
 test_count = 1
@@ -174,6 +174,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.function_tools.test_preset_commands" = "integration"
 "tests.integration.agents.function_tools.test_run_admission" = "integration"
 "tests.integration.agents.function_tools.test_saved_presets" = "integration"
+"tests.integration.agents.function_tools.test_session_authority" = "integration"
 "tests.integration.agents.function_tools.test_tool_options" = "integration"
 "tests.integration.agents.function_tools.test_worker_custody_protocol" = "integration"
 "tests.integration.agents.inspection.test_profile_aware_agent_run_inspection" = "integration"
@@ -692,6 +693,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.system.substrate.persistence.test_database_migrations" = "system"
 "tests.system.substrate.persistence.test_database_schema" = "system"
 "tests.system.substrate.persistence.test_function_tool_preset_migration" = "system"
+"tests.system.substrate.persistence.test_function_tool_session_migration" = "system"
 "tests.system.substrate.persistence.test_offline_node_snapshots" = "system"
 "tests.system.substrate.persistence.test_sequential_composition_preset_v2_migration" = "system"
 "tests.system.substrate.persistence.test_sequential_composition_preset_v3_migration" = "system"

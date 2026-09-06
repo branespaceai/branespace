@@ -34,7 +34,7 @@ from tests.system.substrate.persistence.test_sequential_composition_preset_v5_mi
 
 class FunctionToolPresetMigrationTests(unittest.TestCase):
     def test_0046_preserves_canonical_text_intent_events_and_legacy_default(self):
-        migrations = load_migrations()
+        migrations = tuple(item for item in load_migrations() if item.version <= "0046")
         before = tuple(item for item in migrations if item.version < "0046")
         with (
             tempfile.TemporaryDirectory() as directory,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from uuid import uuid4
 
 from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
 from branespace.app.services.plugin_runtime.requirement_normalization import (
@@ -12,19 +13,32 @@ from branespace.kernel.domain.agent_tools.authority import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
     SequentialAgentSessionMetadataValidationError,
+    sequential_agent_run_authority_scope,
+    sequential_agent_run_job_metadata,
+    sequential_function_tool_context_egress_scope,
+    validate_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
 from tests.contract.tools.test_binding_authority import DIGEST, model_scope, typed_binding_payload
-from tests.integration.agents.runs.test_sequential_agent_session_initialization import _binding
+from tests.integration.agents.runs.test_sequential_agent_session_initialization import (
+    _binding,
+    _scope_seed,
+)
 
 
 def function_session_binding(profile=FUNCTION_TOOLS_PROFILE):
@@ -85,6 +99,82 @@ def function_session_binding(profile=FUNCTION_TOOLS_PROFILE):
 
 
 class FunctionToolSessionV2Tests(unittest.TestCase):
+    def test_v2_binding_joins_existing_authority_job_and_delegation_records(self):
+        initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            binding = SequentialAgentRunBinding(function_session_binding(profile))
+            seed = replace(_scope_seed(binding), execution_profile=profile)
+            delegation = seed.materialize(
+                delegation_id=str(uuid4()), job_id=str(uuid4()), run_id=str(uuid4())
+            )
+            authority = sequential_agent_run_authority_scope(
+                initiator=initiator, binding=binding, plan_commitment=seed.plan_commitment
+            )
+            metadata = sequential_agent_run_job_metadata(
+                invocation_id=seed.invocation_id,
+                initiator=initiator,
+                binding=binding,
+                authority_scope=authority,
+                delegation_id=delegation.delegation_id,
+                delegation_scope_digest=delegation.digest,
+                plan_commitment=seed.plan_commitment,
+            )
+            self.assertEqual(metadata["binding"], binding.payload)
+            self.assertEqual(metadata["authority_scope_digest"], authority.digest)
+            self.assertEqual(delegation.payload["execution_profile"], profile)
+            self.assertNotIn(profile, AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES)
+            self.assertNotIn(profile, AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES)
+            for field, value in (
+                ("binding_digest", DIGEST),
+                ("agent_provider_plugin_id", "ai.example.other"),
+                ("execution_profile", "agent.run.sequential.trusted_host.v1"),
+            ):
+                with (
+                    self.subTest(profile=profile, field=field),
+                    self.assertRaises(SequentialAgentSessionMetadataValidationError),
+                ):
+                    validate_sequential_agent_run_job_metadata(dict(metadata) | {field: value})
+
+    def test_v3_context_scope_commits_exact_binding_model_and_host_selection_contracts(self):
+        scopes = []
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            binding = SequentialAgentRunBinding(function_session_binding(profile))
+            scope = sequential_function_tool_context_egress_scope(binding)
+            self.assertEqual(
+                scope.schema_id, "agent.run.conversation_context_egress_authority_scope.v3"
+            )
+            self.assertEqual(scope.payload["agent_run_binding_v2_digest"], binding.digest)
+            self.assertEqual(
+                scope.payload["saved_profile_tool_binding_set_digest"],
+                binding.payload["function_tool_binding_set_digest"],
+            )
+            self.assertEqual(
+                scope.payload["model_tools_authority_scope"],
+                {
+                    "schema_id": binding.payload["model_authority_scope_schema_id"],
+                    "canonical_scope": binding.payload["model_tools_authority_scope"],
+                    "digest": binding.payload["model_authority_scope_digest"],
+                },
+            )
+            self.assertEqual(
+                scope.payload["selection_contract"]["digest"],
+                AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+            )
+            self.assertEqual(
+                scope.payload["artifact_selection_contract"]["digest"],
+                AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
+            )
+            changed = SequentialAgentRunBinding(
+                dict(binding.payload) | {"agent_settings_revision": str(uuid4())}
+            )
+            self.assertNotEqual(
+                scope.digest, sequential_function_tool_context_egress_scope(changed).digest
+            )
+            scopes.append(scope.digest)
+        self.assertNotEqual(*scopes)
+        with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+            sequential_function_tool_context_egress_scope(_binding())
+
     def test_worker_declaration_requires_explicit_leaf_opt_in_and_cannot_downgrade_it(self):
         context = RuntimeRegistrationContext(plugin_id="ai.example.agent")
         context.provide_capability(

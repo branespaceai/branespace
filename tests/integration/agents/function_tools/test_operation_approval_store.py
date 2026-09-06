@@ -57,7 +57,7 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
         with self.transactions.transaction() as scope:
             job = self.runtime.create_job_in_current_transaction(
                 scope=scope,
-                job_type="agent.run",
+                job_type="agent.run.v1",
                 payload={"schema_version": 1},
                 actor_id="local.node.operator",
             )

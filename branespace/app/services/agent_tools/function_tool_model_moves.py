@@ -74,6 +74,9 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     MOVE_TYPES,
 )
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SEQUENTIAL_AGENT_RUN_JOB_TYPE,
+)
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.models.model_inference_tools import ModelInferenceToolsResponse
 from branespace.kernel.domain.models.model_invocations import (
@@ -342,7 +345,7 @@ class FunctionToolModelMoves:
             job is None
             or run is None
             or run.job_id != job.id
-            or job.job_type != "agent.run"
+            or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE
             or job.state is not JobState.RUNNING
             or run.state is not RunState.RUNNING
         ):

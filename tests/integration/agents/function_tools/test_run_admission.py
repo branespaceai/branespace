@@ -376,12 +376,13 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             ("agent.run.tool_use", RiskClass.CRITICAL, self.gate.agent_use_scopes[0]),
             ("document.read", RiskClass.LOW, self.leaf),
             ("model.infer", RiskClass.HIGH, self.gate.model_scope),
+            ("model.infer", RiskClass.HIGH, self.gate.context_egress_scope),
         )
 
-    def grant(self, *, omit=(), caller=None):
+    def grant(self, *, omit=(), omit_scopes=(), caller=None):
         with self.transactions.transaction():
             for capability, risk, authority in self.authority_rows():
-                if capability not in omit:
+                if capability not in omit and authority.schema_id not in omit_scopes:
                     self.grants.grant(
                         caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
                         capability_name=capability,
@@ -396,10 +397,11 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         with self.transactions.transaction() as scope:
             return self.gate.derive_requirements(scope=scope)
 
-    def test_registered_local_tool_derives_only_after_three_explicit_grants(self):
-        for omitted in ("model.infer", "agent.run.tool_use", "document.read"):
+    def test_registered_local_tool_derives_only_after_four_explicit_grants(self):
+        for _, _, authority in self.authority_rows():
+            omitted = authority.schema_id
             with self.subTest(omitted=omitted):
-                self.grant(omit=(omitted,))
+                self.grant(omit_scopes=(omitted,))
                 with self.assertRaisesRegex(
                     FunctionToolAdmissionError, "tool_scoped_grant_required"
                 ):

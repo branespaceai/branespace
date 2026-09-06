@@ -29,6 +29,7 @@ from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.authority import (
+    FunctionToolContextEgressAuthorityScope,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
@@ -42,7 +43,11 @@ from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerR
 from branespace.kernel.domain.agents.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SEQUENTIAL_AGENT_RUN_JOB_TYPE,
+    SequentialAgentRunBinding,
+    sequential_function_tool_context_egress_scope,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -148,6 +153,7 @@ class FunctionToolRunAdmission:
             binding.payload["model_tools_authority_scope"],
         )
         self._model_scope.require_binding_set(self._bindings)
+        self._context_scope = sequential_function_tool_context_egress_scope(binding)
         self._leaf_scopes = leaf_scopes
         self._use_scopes = tuple(
             ToolUseAuthorityScope.from_binding_set(
@@ -176,6 +182,10 @@ class FunctionToolRunAdmission:
     @property
     def model_scope(self) -> ModelToolsAuthorityScope:
         return self._model_scope
+
+    @property
+    def context_egress_scope(self) -> FunctionToolContextEgressAuthorityScope:
+        return self._context_scope
 
     def require_model_session(
         self,
@@ -386,7 +396,7 @@ class FunctionToolRunAdmission:
             or run.job_id != job.id
             or run.state is not RunState.RUNNING
             or job.state is not JobState.RUNNING
-            or job.job_type != "agent.run"
+            or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE
         ):
             raise FunctionToolAdmissionError("tool_run_not_live")
 
@@ -519,6 +529,12 @@ class FunctionToolRunAdmission:
             provider.risk_class,
             self._model_scope.schema_id,
             self._model_scope.payload,
+        )
+        self._require_grant(
+            "model.infer",
+            provider.risk_class,
+            self._context_scope.schema_id,
+            self._context_scope.payload,
         )
 
     def _require_grant(

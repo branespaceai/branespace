@@ -114,7 +114,7 @@ class _OuterSession:
 
 
 class FunctionToolModelMoveTests(unittest.TestCase):
-    def setUp(self, *, profile=FUNCTION_TOOLS_PROFILE, artifacts=()):
+    def setUp(self, *, profile=FUNCTION_TOOLS_PROFILE, artifacts=(), session_initializer=None):
         # Staged code reads only a disposable fixture control file. Changing a
         # response does not mutate registered source/artifact identity.
         temporary = tempfile.TemporaryDirectory()
@@ -285,16 +285,24 @@ def register(context):
         self.runtime = RuntimeService(
             runtime=self.store, events=self.events, transactions=self.transactions
         )
-        job = self.runtime.create_job(
-            job_type="agent.run", payload={"schema_version": 1}, actor_id="local.node.operator"
-        )
-        self.job = self.runtime.transition_job(
-            job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
-        )
-        run = self.runtime.create_run(job_id=job.id, actor_id="local.node.operator")
-        self.run = self.runtime.transition_run(
-            run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
-        )
+        self.claim = None
+        if session_initializer is not None:
+            self.claim = session_initializer(home=self.home, binding=self.binding)
+            self.job, self.run = self.claim.job, self.claim.run
+        else:
+            job = self.runtime.create_job(
+                job_type="agent.run.v1",
+                payload={"schema_version": 1},
+                actor_id="local.node.operator",
+            )
+            self.job = self.runtime.transition_job(
+                job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
+            )
+            run = self.runtime.create_run(job_id=job.id, actor_id="local.node.operator")
+            self.run = self.runtime.transition_run(
+                run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
+            )
+        job, run = self.job, self.run
         self.worker = str(uuid4())
         self.outer = _OuterSession()
         self.leaf = FunctionToolLeafScope(
@@ -321,6 +329,7 @@ def register(context):
         with self.transactions.transaction() as scope:
             for capability, risk, authority in (
                 ("model.infer", RiskClass.HIGH, self.scope),
+                ("model.infer", RiskClass.HIGH, self.admission.context_egress_scope),
                 ("document.read", RiskClass.LOW, self.leaf),
                 ("agent.run.tool_use", RiskClass.CRITICAL, self.admission.agent_use_scopes[0]),
             ):
@@ -345,7 +354,7 @@ def register(context):
             expires_at=self.deadline,
         )
         self.identity = SequentialAgentModelCallbackIdentity(
-            invocation_id=str(uuid4()),
+            invocation_id=self.claim.job.payload["invocation_id"] if self.claim else str(uuid4()),
             job_id=job.id,
             run_id=run.id,
             initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli").payload,
@@ -353,9 +362,13 @@ def register(context):
             agent_provider_plugin_id=AGENT_PLUGIN,
             binding_digest=self.binding.digest,
             authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
-            authority_scope_digest="sha256:" + "1" * 64,
-            delegation_id=str(uuid4()),
-            delegation_scope_digest="sha256:" + "2" * 64,
+            authority_scope_digest=self.claim.authority_scope.digest
+            if self.claim
+            else "sha256:" + "1" * 64,
+            delegation_id=self.claim.delegation.delegation_id if self.claim else str(uuid4()),
+            delegation_scope_digest=self.claim.delegation.scope.digest
+            if self.claim
+            else "sha256:" + "2" * 64,
             delegation_revision_at_admission=1,
             model_provider_id=fixture.MODEL_PROVIDER,
             model_provider_plugin_id=fixture.MODEL_PLUGIN,

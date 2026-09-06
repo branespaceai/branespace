@@ -394,6 +394,38 @@ checkout and installed homes available for session/embedding retests.
   866 modules; no exhaustive suite, installed home, live model, API credential,
   or release qualification was used. The production session, profile revision,
   retained-role, leaf-scope, and context-egress joins remain pending.
+- The actual session-initialization transaction now accepts the two exact
+  function-tool binding profiles in the existing Job, authority, and Run
+  delegation records. The first real-interface scenario exposed the closed SQL
+  delegation profile constraint; migration 0047 adds only those two identities.
+  It preserves dependent challenges, Move prefixes, operations, approvals, and
+  physical reservations. A populated rollback/retry/reopen test preserves every
+  old row and every other schema object, including triggers. The shared live
+  and recorded profile sets, conversation admission, and legacy bytes remain
+  unchanged. Model and tool parent checks now require the canonical
+  `agent.run.v1` Job type used by session initialization.
+- Both profiles derive the exact v3 context-egress scope from their v2 binding,
+  model-tools scope, saved tool-set root, and host-fixed history/artifact
+  selection contracts. Admission requires that scope independently of the
+  model-tools, Agent-use, and leaf grants. Revocation blocks first-model
+  disclosure, later disclosure after a successful tool, and dispatch after
+  private materialization. No grant is created by preparation or initialization.
+- Session authority R&D passed `python -B -m unittest
+  tests.integration.agents.function_tools.test_session_authority` (four cases,
+  37.990 seconds), including actual session initialization, model/tool/model,
+  reopen, and the exact completed three-Move delegation prefix. Consent and
+  retained-role currentness remain explicit fixture seams; this is not public
+  conversation admission. The complete admission and local-execution modules
+  passed 21 cases (182.225 seconds). Migration 0047, populated upgrade from 0008,
+  blank schema, exact 0046 preservation, and old session initialization passed
+  five checks together (42.801 seconds). Initial test-only revocation and
+  immutability-trigger errors were corrected and the exact cases rerun; failure
+  logs remain under `/private/tmp/branespace-mcp-session-authority-*.log`.
+  Repository policy, accepted tool ADRs, and the v2 worker contract passed 20
+  checks (10.924 seconds). Changed-file Ruff, formatting, and whitespace pass.
+  Test discovery finds 8,248 cases in 868 modules without executing the full
+  suite. No installed database, live provider, credential, or release evidence
+  was touched.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
@@ -404,7 +436,7 @@ checkout and installed homes available for session/embedding retests.
   one private model/tool/model round trip; the spawned worker fixture separately
   proves proposal, host custody, observation, and subsequent model disclosure.
   Joining both through a production v2 host session with all retained roles and
-  context-egress authority remains pending.
+  conversation context materialization remains pending.
   Full conversation dispatch and readiness, MCP networking, OAuth lifecycle,
   Shell profile controls, and the remaining HTTP/CLI authority/inspection flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
