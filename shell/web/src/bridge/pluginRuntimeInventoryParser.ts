@@ -338,10 +338,14 @@ function verifyActiveProviderCounts(
     record.provider_handler_count,
     "Provider handler count",
   );
+  const handlerBackedProviderCount = activeProviders.filter(
+    (provider) => provider.handlerRegistered,
+  ).length;
+  // The aggregate counts registrations; several facet handlers may share one
+  // active provider identity, whose projection exposes only one boolean.
   if (
     activeProviders.length !== activeProviderCount ||
-    activeProviders.filter((provider) => provider.handlerRegistered).length !==
-      providerHandlerCount
+    providerHandlerCount < handlerBackedProviderCount
   ) {
     throw new TypeError("Active provider runtime counts are inconsistent.");
   }

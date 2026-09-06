@@ -266,6 +266,22 @@ describe("plugin runtime inventory bridge", () => {
     await expect(operations.inspectPluginInventory()).rejects.toThrow(message);
   });
 
+  test("accepts multiple handler registrations for one active provider", () => {
+    const runtime = runtimeDocument();
+    runtime.provider_handler_count = 4;
+
+    expect(parsePluginRuntime(runtime).results).toHaveLength(1);
+  });
+
+  test("rejects fewer handlers than handler-backed active providers", () => {
+    const runtime = runtimeDocument();
+    runtime.provider_handler_count = 0;
+
+    expect(() => parsePluginRuntime(runtime)).toThrow(
+      "Active provider runtime counts are inconsistent",
+    );
+  });
+
   test("retains runtime health errors for fail-closed reconciliation", async () => {
     const documents = inventoryDocuments();
     const runtime = runtimeDocument(documents);
