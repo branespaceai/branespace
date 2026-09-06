@@ -3454,6 +3454,86 @@ and release coordinates from its enclosing active contribution and verifies
 the exact provider sidecar. No wildcard, general native-tool flag, or model-name
 heuristic supplies compatibility.
 
+## Frozen v2 worker and session envelopes
+
+`agent.run.sequential.binding.v2` retains the complete current native-tool
+binding field set, with `schema_version=2`, the exact function-tool Agent and
+model packages, the matching tool-aware model scope identity, and
+`agent_worker_handler_facet_id=agent.run.worker_handler.sequential.v2`. It adds
+exactly `function_tool_bindings` (the ordered scope-free binding records),
+`function_tool_binding_set_digest`, and `model_tools_authority_scope` (the
+canonical model scope object). The root and model scope are recomputed and
+must match the separately recorded model provider, model id, scope identity
+and digest. Scopes remain outside the scope-free root. The outer digest uses
+`agent.run.sequential.binding_digest.v2`; v1 bytes and validation are unchanged.
+
+The host-fixed runtime requirement uses `agent.run.sequential.runtime_requirement.v2`
+and `schema_version=2`. It retains the current optional Memory/native-tool and
+required computer roles, selects the exact tool-aware model package, and adds
+these fixed values: `provider_context_schema_id=agent.run.sequential.provider_context.v2`,
+`tool_leaf_consumer_requirement_schema_id=agent.run.tool_leaf_consumer_requirement.v1`,
+`tool_leaf_consumer_mode=finite_run_bound`,
+`function_tool_minimum_participants=1`, and `function_tool_maximum_participants=32`.
+Its worker facet is `agent.run.worker_handler.sequential.v2` and its digest
+protocol is `agent.run.sequential.runtime_requirement_digest.v2`. Parsing these
+records does not publish a profile or authorize execution. The v2 worker
+declaration additionally requires an explicit
+`host_derived_tool_leaf_requirements=true`; v1 declarations omit that field.
+
+The v2 semantic-start provider context retains the current native-tool context
+fields and adds exactly `tool_definitions`, `tool_binding_set_digest`, and
+`tool_definition_set_digest`. The bounded definition array and its root-derived
+digest must match. Its schema identity is
+`agent.run.sequential.provider_context.v2` with `schema_version=2`.
+Its two new operation names are `tool_model_inference` and `tool_use`.
+The first receives the retained exact `layout` and `generation` shapes plus
+`transcript_ordinal` (null on the first model callback and exactly 1 thereafter).
+The second has this closed request field set:
+
+```json
+{
+  "agent.run.tool_use.request.v1": ["schema_id", "schema_version", "proposal_ordinal", "tool_ordinal", "arguments_canonical_json"],
+  "agent.run.tool_use.response.v1": ["schema_id", "schema_version", "proposal_ordinal", "observation", "result_ordinal", "transcript_ordinal"]
+}
+```
+
+These request/response versions are exactly 1. Proposal ordinals increase once
+per proposal or rejection and tool ordinals select only the saved finite set;
+both are bounded 1–32. A success publishes the next result ordinal; a failure
+uses null. The transcript ordinal is always 1. Ordinals are inert selectors
+inside the already Run/worker/session/launch-affine IPC envelope, never
+reconstructed public handle objects or authority. The child maps them only to
+its own identity-only handles; the host independently matches its own custody.
+
+`agent.run.sequential.model_callback_result.v2` has `schema_version=2` and
+exact common fields `schema_id`, `schema_version`, `response_kind`, and
+`transcript_ordinal`. Its mutually exclusive remaining fields are:
+`assistant` → `assistant_text`, `stop_reason`;
+`tool_proposal` → `proposal_ordinal`, `tool_ordinal`, `model_call_id`,
+`arguments_canonical_json`; `rejected` → `proposal_ordinal`, `observation`.
+The arguments are already host-validated canonical JSON and are rechecked in
+the child. No model output can directly select a provider or supply a handle.
+
+The worker observation has the exact fields `schema_id`, `schema_version`,
+`model_call_id`, `tool_alias`, `settlement`, `failure_kind`, `effect_certainty`,
+`stage`, `recovery`, and `diagnostic_code`, using the known-settlement axes
+defined above. Successful observations use null failure/diagnostic fields,
+`stage=response`, and `recovery=engine_may_replan`; result material is represented
+only by a separate identity-only handle. Failure observations translate through
+closed mappings into the separately frozen untrusted model frame. Unknown
+effect outcomes have no observation representation.
+
+The public worker facade retains the existing independent callbacks and exposes
+`tool_definitions`, `tool_definition_set_digest`,
+`invoke_bound_tool_model_inference(layout, generation, transcript)`, and
+`invoke_bound_tool(proposal, tool, arguments)`. Model callback results contain
+exactly one assistant value, admitted proposal, or rejected observation plus
+the current transcript handle. Invocation results contain the safe observation,
+an optional result handle, and the current transcript handle. The old model
+callback cannot execute through v2. A normal failed tool observation travels
+in a successful IPC envelope; callback-integrity failures use the closed
+`agent.run.sequential.callback_error.v2`, never a recoverable observation.
+
 ## Frozen Run approval and consumer records
 
 The following field inventories close the metadata records described above.

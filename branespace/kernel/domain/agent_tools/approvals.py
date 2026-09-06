@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from branespace.kernel.domain.agent_tools.authority import (
@@ -32,6 +31,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
     require_correlation_id,
     require_digest,
     require_identifier,
+    tool_timestamp,
 )
 from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
 from branespace.kernel.domain.models.model_inference_authority import (
@@ -160,15 +160,7 @@ def _object(value: Any, fields: frozenset[str] | set[str]) -> Mapping[str, Any]:
     return value
 
 
-def _time(value: Any) -> datetime:
-    source = bounded_text(value, 20, minimum=20)
-    try:
-        instant = datetime.strptime(source, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise AgentToolContractValidationError("tool_approval_invalid") from None
-    if instant.strftime("%Y-%m-%dT%H:%M:%SZ") != source:
-        _invalid()
-    return instant
+_time = tool_timestamp
 
 
 def _presenter(value: Mapping[str, Any], *, decision_required: bool) -> None:

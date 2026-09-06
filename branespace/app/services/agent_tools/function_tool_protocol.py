@@ -1,0 +1,96 @@
+"""Parent-side finite IPC sequencing; this state cannot authorize an effect."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from branespace.kernel.domain.agent_tools.definitions import validate_tool_definitions
+from branespace.kernel.domain.agent_tools.worker_values import (
+    validate_worker_tool_model_response,
+    validate_worker_tool_request,
+    validate_worker_tool_response,
+)
+
+
+class FunctionToolProtocolState:
+    def __init__(self, definitions: Any) -> None:
+        self.definitions = validate_tool_definitions(definitions)
+        self.model_calls = 0
+        self.proposals = 0
+        self.results = 0
+        self.pending: Mapping[str, Any] | None = None
+        self.stopped = False
+        self.correlations: set[str] = set()
+
+    def admit(self, operation: str, payload: Mapping[str, Any]) -> None:
+        if operation == "tool_model_inference":
+            if (
+                set(payload) != {"layout", "generation", "transcript_ordinal"}
+                or self.pending is not None
+                or self.model_calls >= 33
+            ):
+                raise ValueError("function tool model ordering is invalid.")
+            expected = None if self.model_calls == 0 else 1
+            if payload["transcript_ordinal"] != expected or type(
+                payload["transcript_ordinal"]
+            ) is not type(expected):
+                raise ValueError("function tool transcript is invalid.")
+        elif operation == "tool_use":
+            frame = validate_worker_tool_request(payload, self.definitions)
+            if (
+                self.pending is None
+                or self.stopped
+                or any(
+                    frame[field] != self.pending[field]
+                    for field in ("proposal_ordinal", "tool_ordinal", "arguments_canonical_json")
+                )
+            ):
+                raise ValueError("function tool proposal is invalid.")
+        else:
+            raise ValueError("function tool operation is invalid.")
+
+    def close(self) -> None:
+        self.pending = None
+        self.correlations.clear()
+        self.definitions = ()
+        self.stopped = True
+
+    def observe(self, operation: str, payload: Mapping[str, Any]) -> None:
+        if operation == "tool_model_inference":
+            frame = validate_worker_tool_model_response(payload, self.definitions)
+            if frame["response_kind"] != "assistant":
+                if self.stopped or frame["proposal_ordinal"] != self.proposals + 1:
+                    raise ValueError("function tool proposal ordering is invalid.")
+                call = (
+                    frame["model_call_id"]
+                    if frame["response_kind"] == "tool_proposal"
+                    else frame["observation"]["model_call_id"]
+                )
+                if call in self.correlations:
+                    raise ValueError("function tool correlation was reused.")
+                self.correlations.add(call)
+                self.proposals += 1
+                if frame["response_kind"] == "tool_proposal":
+                    self.pending = frame
+            self.model_calls += 1
+        elif operation == "tool_use":
+            frame = validate_worker_tool_response(payload)
+            pending = self.pending
+            if pending is None or frame["proposal_ordinal"] != pending["proposal_ordinal"]:
+                raise ValueError("function tool settlement is invalid.")
+            observation = frame["observation"]
+            alias = self.definitions[pending["tool_ordinal"] - 1]["tool_alias"]
+            if (observation["model_call_id"], observation["tool_alias"]) != (
+                pending["model_call_id"],
+                alias,
+            ):
+                raise ValueError("function tool settlement correlation is invalid.")
+            if observation["settlement"] == "succeeded":
+                if frame["result_ordinal"] != self.results + 1:
+                    raise ValueError("function tool result ordering is invalid.")
+                self.results += 1
+            self.stopped = observation["recovery"] == "stop"
+            self.pending = None
+        else:
+            raise ValueError("function tool operation is invalid.")

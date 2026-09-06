@@ -21,10 +21,6 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
 from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
-)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
@@ -98,6 +94,7 @@ from .provider_registration_views import (
     rematerialize_provider_handler_reference,
 )
 from .relevance_projection_worker_facets import relevance_runtime_registration_context
+from .requirement_normalization import AgentRunRuntimeRegistration
 
 _MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST = "sha256:" + "0" * 64
 _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
@@ -107,14 +104,15 @@ _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
         MEMORY_REVECTORIZE_CAPABILITY_NAME,
     }
 )
-_ProviderDescriptorList = list[ActiveCapabilityProviderDescriptor]
 
 
 @relevance_runtime_registration_context
 @dataclass(frozen=True)
-class RuntimeRegistrationContext(AgentToolRuntimeRegistration):
+class RuntimeRegistrationContext(AgentToolRuntimeRegistration, AgentRunRuntimeRegistration):
     plugin_id: str
-    _provider_descriptors: _ProviderDescriptorList = field(default_factory=list, init=False)
+    _provider_descriptors: list[ActiveCapabilityProviderDescriptor] = field(
+        default_factory=list, init=False
+    )
     _provider_handlers: list[ProviderHandlerReference] = field(
         default_factory=list,
         init=False,
@@ -265,12 +263,6 @@ class RuntimeRegistrationContext(AgentToolRuntimeRegistration):
         self,
     ) -> tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...]:
         return tuple(self._agent_run_memory_aware_requirements)
-
-    @property
-    def agent_run_sequential_worker_declarations(
-        self,
-    ) -> tuple[AgentRunSequentialWorkerHandlerDeclaration, ...]:
-        return tuple(self._agent_run_sequential_worker_declarations)
 
     @property
     def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
@@ -972,80 +964,6 @@ class RuntimeRegistrationContext(AgentToolRuntimeRegistration):
         except (TypeError, ValueError) as exc:
             raise CapabilityRegistrationError(str(exc)) from exc
         self._agent_run_memory_aware_requirements.append(requirement)
-
-    def declare_agent_run_worker_handler(
-        self,
-        *,
-        provider_id: str,
-        execution_profile: str,
-        staged_module_name: str,
-        handler_name: str,
-    ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        if execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
-            raise CapabilityRegistrationError(
-                "sequential agent execution profile is not supported."
-            )
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
-            raise CapabilityRegistrationError(
-                "sequential agent worker provider is not registered exactly once."
-            )
-        provider = matching_providers[0]
-        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
-            raise CapabilityRegistrationError(
-                "sequential agent worker provider must provide agent.run."
-            )
-        if provider.risk_class is not RiskClass.HIGH:
-            raise CapabilityRegistrationError("agent.run provider risk class must be high.")
-        if any(
-            handler.provider_id == normalized_provider_id
-            and handler.provider_plugin_id == self.plugin_id
-            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
-            for handler in self._provider_handlers
-        ):
-            raise CapabilityRegistrationError(
-                "sequential agent worker provider cannot register an in-process handler."
-            )
-        if any(
-            requirement.provider_id == normalized_provider_id
-            for requirement in (
-                *self._agent_run_model_requirements,
-                *self._agent_run_memory_aware_requirements,
-            )
-        ):
-            raise CapabilityRegistrationError(
-                "agent run provider already declares another runtime requirement."
-            )
-        if any(
-            declaration.provider_id == normalized_provider_id
-            and declaration.execution_profile == execution_profile
-            for declaration in self._agent_run_sequential_worker_declarations
-        ):
-            raise CapabilityRegistrationError(
-                "sequential agent worker handler is already declared."
-            )
-        try:
-            declaration = AgentRunSequentialWorkerHandlerDeclaration(
-                provider_id=normalized_provider_id,
-                provider_plugin_id=self.plugin_id,
-                execution_profile=execution_profile,
-                staged_module_name=staged_module_name,
-                handler_name=handler_name,
-                schema_id=AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
-                schema_version=1,
-            )
-        except (TypeError, ValueError) as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        self._agent_run_sequential_worker_declarations.append(declaration)
 
     def register_app_lifecycle_hook(
         self,

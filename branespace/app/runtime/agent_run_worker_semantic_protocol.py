@@ -19,6 +19,10 @@ from branespace.app.runtime.agent_run_worker_protocol import (
     _require_exact_fields,
     _send_frame,
 )
+from branespace.kernel.domain.agent_tools.definitions import (
+    tool_definition_set_digest,
+    validate_tool_definitions,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunRequest,
@@ -27,9 +31,10 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_computer_plan_payload,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
@@ -126,6 +131,9 @@ _PROVIDER_CONTEXT_V1_FIELDS = frozenset(
 _PROVIDER_CONTEXT_V2_FIELDS = _PROVIDER_CONTEXT_V1_FIELDS | frozenset(
     ("image_generation_available", "web_search_available")
 )
+_FUNCTION_TOOL_CONTEXT_FIELDS = _PROVIDER_CONTEXT_V2_FIELDS | frozenset(
+    {"tool_definitions", "tool_binding_set_digest", "tool_definition_set_digest"}
+)
 _WORKER_SETTINGS_FIELDS = frozenset(
     (
         "manifest_digest",
@@ -163,6 +171,8 @@ _OPERATIONS = frozenset(
         "seal_base",
         "seal_transient",
         "web_search",
+        "tool_model_inference",
+        "tool_use",
     )
 )
 _CALLBACK_ERROR_REASONS = frozenset(
@@ -362,6 +372,8 @@ class _AgentRunSequentialWorkerOperationResult:
                 "seal_base": _MAX_MODEL_RESULT_CANONICAL_BYTES,
                 "seal_transient": _MAX_MODEL_RESULT_CANONICAL_BYTES,
                 "web_search": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
+                "tool_model_inference": 524_288,
+                "tool_use": 8192,
             }[self.operation]
             _require_canonical_size(result, maximum=maximum, label="operation result")
         object.__setattr__(self, "result", result)
@@ -376,6 +388,7 @@ def _send_semantic_start(
 ) -> None:
     if type(semantic_input) is not AgentRunSequentialWorkerSemanticInput:
         raise TypeError("sequential agent worker semantic input is invalid.")
+    _require_semantic_profile(identity, semantic_input)
     _send_frame(
         stream,
         kind=_START_KIND,
@@ -387,6 +400,15 @@ def _send_semantic_start(
         deadline_monotonic_ns=deadline_monotonic_ns,
         max_frame_bytes=_MAX_SEMANTIC_FRAME_BYTES,
     )
+
+
+def _require_semantic_profile(identity, semantic_input) -> None:
+    context_profile = semantic_input.provider_context["execution_profile"]
+    if (
+        identity.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+        or context_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ) and context_profile != identity.execution_profile:
+        raise ValueError("function tool worker profile differs from its launch identity.")
 
 
 def _receive_semantic_start(
@@ -407,12 +429,14 @@ def _receive_semantic_start(
         session_id=body["session_id"],
     )
     _require_identity_fields(body, identity, affinity)
-    return AgentRunSequentialWorkerSemanticInput(
+    semantic_input = AgentRunSequentialWorkerSemanticInput(
         request=body["request"],
         provider_context=body["provider_context"],
         run_id=affinity.run_id,
         session_id=affinity.session_id,
     )
+    _require_semantic_profile(identity, semantic_input)
+    return semantic_input
 
 
 def _send_operation_request(
@@ -671,19 +695,33 @@ def _semantic_start_frame_size(
 def _validate_provider_context(value: Any) -> Mapping[str, Any]:
     if type(value) is not dict:
         raise ValueError("sequential agent worker provider context is invalid.")
-    tool_profile = value.get("execution_profile") in {
-        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-    }
+    function_tools = value.get("execution_profile") in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    tool_profile = (
+        value.get("execution_profile")
+        in {
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        }
+        or function_tools
+    )
+    fields = _PROVIDER_CONTEXT_V2_FIELDS if tool_profile else _PROVIDER_CONTEXT_V1_FIELDS
+    if function_tools:
+        fields = _FUNCTION_TOOL_CONTEXT_FIELDS
     context = _object(
         value,
-        _PROVIDER_CONTEXT_V2_FIELDS if tool_profile else _PROVIDER_CONTEXT_V1_FIELDS,
+        fields,
         "provider context",
     )
     if (
-        context["schema_id"] != _PROVIDER_CONTEXT_SCHEMA_ID
-        or context["schema_version"] != 1
-        or context["execution_profile"] not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES
+        context["schema_id"]
+        != (
+            "agent.run.sequential.provider_context.v2"
+            if function_tools
+            else _PROVIDER_CONTEXT_SCHEMA_ID
+        )
+        or type(context["schema_version"]) is not int
+        or context["schema_version"] != (2 if function_tools else 1)
+        or context["execution_profile"] not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES
         or context["memory_mode"] not in ("disabled", "bound")
     ):
         raise ValueError("sequential agent worker provider context is invalid.")
@@ -693,6 +731,13 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
     ):
         raise ValueError("sequential agent worker native-tool availability is invalid.")
     _require_sha256("binding_digest", context["binding_digest"])
+    if function_tools:
+        definitions = validate_tool_definitions(context["tool_definitions"])
+        if (
+            tool_definition_set_digest(context["tool_binding_set_digest"], definitions)
+            != context["tool_definition_set_digest"]
+        ):
+            raise ValueError("function tool definition commitments are invalid.")
     _validate_worker_settings(context["plugin_settings"])
     try:
         computer_plan = to_json_compatible(
@@ -754,6 +799,8 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
     if set(value) != {"reason", "role", "schema_id", "schema_version"}:
         raise ValueError("sequential agent worker callback error is invalid.")
     expected_role = {
+        "tool_model_inference": "tool_model_inference",
+        "tool_use": "tool_use",
         "computer_execution": "computer_execution",
         "image_generation": "image_generation",
         "memory_recall": "memory_recall",
@@ -763,8 +810,15 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
         "web_search": "web_search",
     }[operation]
     if (
-        value["schema_id"] != "agent.run.sequential.callback_error.v1"
-        or value["schema_version"] != 1
+        value["schema_id"]
+        != (
+            "agent.run.sequential.callback_error.v2"
+            if operation in ("tool_use", "tool_model_inference")
+            else "agent.run.sequential.callback_error.v1"
+        )
+        or type(value["schema_version"]) is not int
+        or value["schema_version"]
+        != (2 if operation in ("tool_use", "tool_model_inference") else 1)
         or value["role"] != expected_role
         or value["reason"] not in _CALLBACK_ERROR_REASONS
     ):

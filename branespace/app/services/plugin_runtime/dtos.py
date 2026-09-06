@@ -132,6 +132,7 @@ class AgentRunSequentialWorkerHandlerDeclaration:
     handler_name: str
     schema_id: str
     schema_version: int
+    host_derived_tool_leaf_requirements: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
@@ -148,6 +149,12 @@ class AgentRunSequentialWorkerHandlerDeclaration:
         object.__setattr__(self, "schema_id", require_non_empty("schema_id", self.schema_id))
         if type(self.schema_version) is not int or self.schema_version <= 0:
             raise ValueError("schema_version must be a positive integer.")
+        if type(self.host_derived_tool_leaf_requirements) is not bool:
+            raise ValueError("worker leaf requirement opt-in must be an exact boolean.")
+        if self.host_derived_tool_leaf_requirements != (
+            self.schema_id == "agent.run.worker_handler.sequential.v2"
+        ):
+            raise ValueError("worker leaf requirement opt-in requires the exact v2 facet.")
         object.__setattr__(
             self,
             "staged_module_name",
@@ -157,7 +164,7 @@ class AgentRunSequentialWorkerHandlerDeclaration:
 
     @property
     def payload(self) -> dict[str, Any]:
-        return {
+        value = {
             "schema_id": self.schema_id,
             "schema_version": self.schema_version,
             "provider_id": self.provider_id,
@@ -166,6 +173,9 @@ class AgentRunSequentialWorkerHandlerDeclaration:
             "staged_module_name": self.staged_module_name,
             "handler_name": self.handler_name,
         }
+        if self.host_derived_tool_leaf_requirements:
+            value["host_derived_tool_leaf_requirements"] = True
+        return value
 
     def __repr__(self) -> str:
         return "<sequential agent worker handler declaration>"

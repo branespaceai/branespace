@@ -6,10 +6,12 @@ import keyword
 from typing import Any, NoReturn, final
 
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
@@ -73,7 +75,7 @@ class AgentRunSequentialWorkerLaunchRecipe:
             _validate_staged_module_name(staged_module_name),
         )
         object.__setattr__(self, "_handler_name", _validate_handler_name(handler_name))
-        if execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+        if execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
             raise ValueError("sequential agent execution profile is unsupported.")
         object.__setattr__(self, "_execution_profile", execution_profile)
 
@@ -91,7 +93,11 @@ class AgentRunSequentialWorkerLaunchRecipe:
 
     @property
     def facet_id(self) -> str:
-        return AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID
+        return (
+            AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID
+            if self.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+            else AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID
+        )
 
     @property
     def activated_manifest_digest(self) -> str:

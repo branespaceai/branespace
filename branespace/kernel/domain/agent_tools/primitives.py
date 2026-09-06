@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime
 
 from branespace.kernel.domain.capabilities.contract_primitives import (
     IDENTIFIER_PATTERN,
@@ -82,3 +83,15 @@ def require_identifier(value: object, *, versioned: bool = False) -> str:
     if versioned and VERSIONED_IDENTIFIER_PATTERN.fullmatch(value) is None:
         raise AgentToolContractValidationError("invalid_identifier")
     return value
+
+
+def tool_timestamp(value: object) -> datetime:
+    if not isinstance(value, str) or len(value) != 20:
+        raise AgentToolContractValidationError("invalid_tool_timestamp")
+    try:
+        instant = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        raise AgentToolContractValidationError("invalid_tool_timestamp") from None
+    if instant.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
+        raise AgentToolContractValidationError("invalid_tool_timestamp")
+    return instant

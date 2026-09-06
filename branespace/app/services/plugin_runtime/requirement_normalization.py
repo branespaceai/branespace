@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, NoReturn, final
+from typing import TYPE_CHECKING, Any, NoReturn, final
 
 from branespace.app.runtime.agent_run_worker_recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
@@ -26,8 +26,10 @@ from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
@@ -40,6 +42,7 @@ from branespace.kernel.domain.models.model_inference_composites import (
 )
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
+    CapabilityRegistrationError,
 )
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 
@@ -49,7 +52,105 @@ from .dtos import (
     require_non_empty,
 )
 from .provider_registration_views import rematerialize_provider_handler_reference
-from .registration import RuntimeRegistrationContext
+
+if TYPE_CHECKING:
+    from .registration import RuntimeRegistrationContext
+
+
+class AgentRunRuntimeRegistration:
+    """Stage worker declarations beside their exact materialization rules."""
+
+    @property
+    def agent_run_sequential_worker_declarations(
+        self,
+    ) -> tuple[AgentRunSequentialWorkerHandlerDeclaration, ...]:
+        return tuple(self._agent_run_sequential_worker_declarations)
+
+    def declare_agent_run_worker_handler(
+        self,
+        *,
+        provider_id: str,
+        execution_profile: str,
+        staged_module_name: str,
+        handler_name: str,
+        host_derived_tool_leaf_requirements: bool = False,
+    ) -> None:
+        try:
+            normalized_provider_id = require_non_empty("provider_id", provider_id)
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        function_tools = execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+        if (
+            type(host_derived_tool_leaf_requirements) is not bool
+            or host_derived_tool_leaf_requirements != function_tools
+        ):
+            raise CapabilityRegistrationError(
+                "function-tool workers require an explicit finite leaf requirement opt-in."
+            )
+        if execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
+            raise CapabilityRegistrationError(
+                "sequential agent execution profile is not supported."
+            )
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "sequential agent worker provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "sequential agent worker provider must provide agent.run."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            raise CapabilityRegistrationError("agent.run provider risk class must be high.")
+        if any(
+            handler.provider_id == normalized_provider_id
+            and handler.provider_plugin_id == self.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+            for handler in self._provider_handlers
+        ):
+            raise CapabilityRegistrationError(
+                "sequential agent worker provider cannot register an in-process handler."
+            )
+        if any(
+            requirement.provider_id == normalized_provider_id
+            for requirement in (
+                *self._agent_run_model_requirements,
+                *self._agent_run_memory_aware_requirements,
+            )
+        ):
+            raise CapabilityRegistrationError(
+                "agent run provider already declares another runtime requirement."
+            )
+        if any(
+            declaration.provider_id == normalized_provider_id
+            and declaration.execution_profile == execution_profile
+            for declaration in self._agent_run_sequential_worker_declarations
+        ):
+            raise CapabilityRegistrationError(
+                "sequential agent worker handler is already declared."
+            )
+        try:
+            declaration = AgentRunSequentialWorkerHandlerDeclaration(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                execution_profile=execution_profile,
+                staged_module_name=staged_module_name,
+                handler_name=handler_name,
+                schema_id=AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID
+                if function_tools
+                else AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+                schema_version=2 if function_tools else 1,
+                host_derived_tool_leaf_requirements=host_derived_tool_leaf_requirements,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._agent_run_sequential_worker_declarations.append(declaration)
 
 
 class AgentRunSequentialWorkerFacetValidationError(ValueError):
@@ -250,12 +351,24 @@ def rematerialize_declaration(
         handler_name=object.__getattribute__(declaration, "handler_name"),
         schema_id=object.__getattribute__(declaration, "schema_id"),
         schema_version=object.__getattribute__(declaration, "schema_version"),
+        host_derived_tool_leaf_requirements=object.__getattribute__(
+            declaration, "host_derived_tool_leaf_requirements"
+        ),
     )
-    if exact.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+    if exact.execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
         raise ValueError("sequential agent execution profile is not supported.")
-    if exact.schema_id != AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID:
+    function_tools = exact.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    expected_facet = (
+        AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID
+        if function_tools
+        else AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID
+    )
+    if (
+        exact.schema_id != expected_facet
+        or exact.host_derived_tool_leaf_requirements != function_tools
+    ):
         raise ValueError("sequential agent worker handler facet id is invalid.")
-    if exact.schema_version != 1:
+    if exact.schema_version != (2 if function_tools else 1):
         raise ValueError("sequential agent worker handler schema version is invalid.")
     if declaration != exact or declaration.payload != exact.payload:
         raise ValueError("sequential worker declaration is invalid.")

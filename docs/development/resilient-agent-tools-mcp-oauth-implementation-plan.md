@@ -55,11 +55,29 @@ checkout and installed homes available for session/embedding retests.
   one historical migration-0035 assertion was already one migration behind and
   now uses the actual remaining count. Its focused rerun passed. No installed
   database or home was migrated.
-- Next within Phase 1: binding/provider-context v2 wiring, private result/
-  transcript custody, trusted presenter proof verification, atomic approval/
+- The additive v2 binding, runtime requirement, explicit worker-facet opt-in,
+  public worker API, and spawned-worker protocol are implemented. Core keeps
+  successful result material and the ordered transcript private; the Engine
+  receives identity-only proposal/result/transcript handles. Each subsequent
+  model disclosure consumes a fresh destination-bound release seal. Argument
+  substitution, forged/cross-Run handles, correlation reuse, malformed callback
+  frames, worker loss, and budget exhaustion fail closed. Existing v1 profiles
+  and retained native callbacks preserve their contracts. New profiles are not
+  yet published as runnable profiles.
+- Worker verification: 26 protocol/session tests and 18 existing worker facet,
+  bootstrap, computer, and terminal tests passed. A broader focused run passed
+  153 of 154 checks; its architecture-ledger assertion observed a concurrent
+  registration-module cleanup. After completing that cleanup and removing the
+  module's size exception, all eight architecture/facet rerun checks passed.
+  Architecture guard and Ruff on changed Python files pass. A wider Ruff read
+  reports seven existing findings outside this change. Inventory discovery now finds 8,098 tests
+  in 851 modules. A disposable worktree Python environment ensures isolated
+  child workers import this worktree rather than the original main checkout.
+- Next within Phase 1: trusted presenter proof verification, atomic approval/
   budget/Move/intent/seal consumption, the dedicated Run/Move coordinator, and
-  deterministic effect/settlement fixtures. The packaged runtime fixture still
-  proves declaration publication only. Conversation dispatch, provider-native
+  deterministic effect/settlement fixtures. The spawned worker fixture now
+  proves proposal, host custody, observation, and subsequent model disclosure,
+  but performs no leaf effect. Conversation dispatch, provider-native
   model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and

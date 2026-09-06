@@ -6,8 +6,18 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any, final
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.models.model_inference_tools import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
+    MODEL_INFER_TOOLS_CONTRACT_DIGEST,
+    MODEL_INFER_TOOLS_CONTRACT_ID,
+)
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -71,12 +81,27 @@ AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES = frozenset(
 # Current admission surfaces use the historical public name. Recorded v1-v3
 # metadata is interpreted only through the dedicated retained-lineage parser.
 AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES = AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES
+AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES = frozenset(
+    (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+)
+# Contract parsing and explicit worker contribution do not publish a live profile.
+# Public admission keeps the existing live set until the complete v2 path is enabled.
+AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES = (
+    AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+)
 AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_SCHEMA_ID = "agent.run.sequential.runtime_requirement.v1"
 AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_SCHEMA_VERSION = 1
 AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_DIGEST_PROTOCOL = (
     "agent.run.sequential.runtime_requirement_digest.v1"
 )
 AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID = "agent.run.worker_handler.sequential.v1"
+AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID = "agent.run.worker_handler.sequential.v2"
+AGENT_RUN_FUNCTION_TOOLS_CONTRACT_DIGEST = (
+    "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5"
+)
+AGENT_RUN_CONTEXTUAL_FUNCTION_TOOLS_CONTRACT_DIGEST = (
+    "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6"
+)
 AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.agent_runtime"
 AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST = (
     "sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6"
@@ -166,11 +191,15 @@ class AgentRunSequentialRequirementValidationError(ValueError):
 
 
 def agent_run_sequential_execution_profile_is_contextual(execution_profile: str) -> bool:
-    if execution_profile not in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
+    if execution_profile not in (
+        AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES
+        | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ):
         raise AgentRunSequentialRequirementValidationError(
             "sequential agent execution profile is unsupported."
         )
     return execution_profile in {
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
@@ -183,11 +212,16 @@ def agent_run_sequential_execution_profile_is_contextual(execution_profile: str)
 def agent_run_sequential_execution_profile_supports_native_tools(
     execution_profile: str,
 ) -> bool:
-    if execution_profile not in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
+    if execution_profile not in (
+        AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES
+        | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ):
         raise AgentRunSequentialRequirementValidationError(
             "sequential agent execution profile is unsupported."
         )
     return execution_profile in {
+        FUNCTION_TOOLS_PROFILE,
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
@@ -201,6 +235,8 @@ def agent_run_sequential_execution_profile_supports_native_tools(
 def agent_run_sequential_contract_digest(execution_profile: str) -> str:
     try:
         return {
+            FUNCTION_TOOLS_PROFILE: AGENT_RUN_FUNCTION_TOOLS_CONTRACT_DIGEST,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE: AGENT_RUN_CONTEXTUAL_FUNCTION_TOOLS_CONTRACT_DIGEST,
             AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE: (
                 AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST
             ),
@@ -248,6 +284,13 @@ def _runtime_requirement_value(execution_profile: str) -> dict[str, Any]:
     else:
         model_contract_id = MODEL_INFER_CONTRACT_ID
         model_contract_digest = MODEL_INFER_CONTRACT_DIGEST
+    function_tools = execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    if function_tools:
+        model_contract_id, model_contract_digest = (
+            (MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST)
+            if execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+            else (MODEL_INFER_TOOLS_CONTRACT_ID, MODEL_INFER_TOOLS_CONTRACT_DIGEST)
+        )
     requirement = {
         "schema_id": AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_SCHEMA_ID,
         "schema_version": AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_SCHEMA_VERSION,
@@ -329,12 +372,23 @@ def _runtime_requirement_value(execution_profile: str) -> dict[str, Any]:
                 "tool_provider_selected_routing": "forbidden",
             }
         )
+    if function_tools:
+        requirement.update(
+            schema_id="agent.run.sequential.runtime_requirement.v2",
+            schema_version=2,
+            worker_handler_facet_id=AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID,
+            provider_context_schema_id="agent.run.sequential.provider_context.v2",
+            tool_leaf_consumer_requirement_schema_id="agent.run.tool_leaf_consumer_requirement.v1",
+            tool_leaf_consumer_mode="finite_run_bound",
+            function_tool_minimum_participants=1,
+            function_tool_maximum_participants=32,
+        )
     return requirement
 
 
 _HOST_FIXED_RUNTIME_REQUIREMENTS = {
     profile: _runtime_requirement_value(profile)
-    for profile in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES
+    for profile in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES
 }
 
 
@@ -363,7 +417,11 @@ def agent_run_sequential_runtime_requirement_digest(payload: Any) -> str:
     requirement = validate_agent_run_sequential_runtime_requirement_payload(payload)
     envelope = {
         "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
-        "digest_protocol": AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_DIGEST_PROTOCOL,
+        "digest_protocol": (
+            "agent.run.sequential.runtime_requirement_digest.v2"
+            if requirement["schema_version"] == 2
+            else AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_DIGEST_PROTOCOL
+        ),
         "runtime_requirement": requirement,
     }
     return "sha256:" + hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
@@ -390,7 +448,7 @@ class AgentRunSequentialRuntimeRequirementDescriptor:
     ) -> None:
         self._provider_id = _require_non_empty("provider_id", provider_id)
         self._provider_plugin_id = _require_non_empty("provider_plugin_id", provider_plugin_id)
-        if execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+        if execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
             raise AgentRunSequentialRequirementValidationError(
                 "sequential agent execution profile is unsupported."
             )

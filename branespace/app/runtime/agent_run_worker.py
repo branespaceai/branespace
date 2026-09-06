@@ -260,6 +260,7 @@ class AgentRunSequentialWorkerBootstrapSession:
             object.__setattr__(self, "_state", "executing")
 
         callback_failed = False
+        operation_state = _AgentRunSequentialWorkerOperationState()
         try:
             deadline = time.monotonic_ns() + _HANDSHAKE_MAX_WAIT_NS
             _send_semantic_start(
@@ -269,7 +270,6 @@ class AgentRunSequentialWorkerBootstrapSession:
                 deadline_monotonic_ns=deadline,
             )
             expected_ordinal = 1
-            operation_state = _AgentRunSequentialWorkerOperationState()
             while True:
                 kind, message = _receive_worker_message(
                     self._control,
@@ -346,6 +346,9 @@ class AgentRunSequentialWorkerBootstrapSession:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             raise AgentRunSequentialWorkerUnavailableError from None
+        finally:
+            if operation_state.function_tools is not None:
+                operation_state.function_tools.close()
 
     def close(self) -> None:
         with self._lock:

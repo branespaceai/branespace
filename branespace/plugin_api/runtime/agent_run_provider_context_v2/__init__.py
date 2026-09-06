@@ -1,0 +1,101 @@
+"""Finite Agent worker v2 ABI; this leaf exposes no host or provider dispatcher."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Protocol
+
+from branespace.kernel.domain.agent_tools.worker_values import (
+    BoundToolDefinition,
+    ToolHandle,
+    ToolInvocationResult,
+    ToolModelCallbackResult,
+    ToolObservation,
+    ToolProposalHandle,
+    ToolResultHandle,
+    ToolTranscriptHandle,
+    ValidatedToolProposal,
+)
+
+__all__ = (
+    "AgentRunProviderContextV2",
+    "BoundToolDefinition",
+    "ToolHandle",
+    "ToolInvocationResult",
+    "ToolModelCallbackResult",
+    "ToolObservation",
+    "ToolProposalHandle",
+    "ToolResultHandle",
+    "ToolTranscriptHandle",
+    "ValidatedToolProposal",
+)
+
+
+class AgentRunProviderContextV2(Protocol):
+    """Structural worker contract. Implementing this Protocol creates no authority."""
+
+    @property
+    def schema_id(self) -> str: ...
+
+    @property
+    def schema_version(self) -> int: ...
+
+    @property
+    def execution_profile(self) -> str: ...
+
+    @property
+    def binding_digest(self) -> str: ...
+
+    @property
+    def memory_mode(self) -> str: ...
+
+    @property
+    def plugin_settings(self) -> Mapping[str, Any]: ...
+
+    @property
+    def computer_plan(self) -> Mapping[str, Any]: ...
+
+    @property
+    def image_generation_available(self) -> bool: ...
+
+    @property
+    def web_search_available(self) -> bool: ...
+
+    @property
+    def activity_available(self) -> bool: ...
+
+    @property
+    def tool_definitions(self) -> tuple[BoundToolDefinition, ...]: ...
+
+    @property
+    def tool_definition_set_digest(self) -> str: ...
+
+    def seal_base_blocks(self, blocks: Any, /) -> tuple[Any, ...]: ...
+
+    def seal_transient_blocks(self, blocks: Any, /) -> tuple[Any, ...]: ...
+
+    def recall_bound_memory(self) -> Mapping[str, Any]: ...
+
+    def execute_bound_computer(self, *, request: Any) -> Mapping[str, Any]: ...
+
+    def generate_bound_image(self, *, prompt: str, display_name: str) -> Mapping[str, Any]: ...
+
+    def search_bound_web(self, *, query: str) -> Mapping[str, Any]: ...
+
+    def emit_activity(self, kind: str, payload: Any, /) -> None: ...
+
+    def invoke_bound_tool_model_inference(
+        self,
+        *,
+        layout: tuple[Any, ...],
+        generation: Mapping[str, Any],
+        transcript: ToolTranscriptHandle | None = None,
+    ) -> ToolModelCallbackResult: ...
+
+    def invoke_bound_tool(
+        self,
+        *,
+        proposal: ToolProposalHandle,
+        tool: ToolHandle,
+        arguments: Mapping[str, Any],
+    ) -> ToolInvocationResult: ...

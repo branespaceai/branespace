@@ -145,9 +145,11 @@ class _AgentRunSequentialWorkerContextSnapshot:
     live_handle_count: int
 
 
-@final
 class _AgentRunSequentialWorkerContext:
     """Provider-visible object; all host communication uses one closed exchange."""
+
+    _allowed_profiles = _EXECUTION_PROFILES
+    _native_tool_profiles = _NATIVE_TOOL_EXECUTION_PROFILES
 
     __slots__ = (
         "_base_seal_attempted",
@@ -196,13 +198,16 @@ class _AgentRunSequentialWorkerContext:
             raise TypeError("sequential worker exchange must be callable.")
         if type(image_generation_available) is not bool or type(web_search_available) is not bool:
             raise TypeError("sequential worker native-tool availability must be exact booleans.")
-        tool_profile = execution_profile in _NATIVE_TOOL_EXECUTION_PROFILES
+        tool_profile = execution_profile in self._native_tool_profiles
         if not tool_profile and (image_generation_available or web_search_available):
             raise TypeError("sequential worker native tools require a tool-capable profile.")
         object.__setattr__(self, "_request", request)
-        object.__setattr__(
-            self, "_execution_profile", _require_execution_profile(execution_profile)
-        )
+        if (
+            not isinstance(execution_profile, str)
+            or execution_profile not in self._allowed_profiles
+        ):
+            raise ValueError("sequential worker execution profile is invalid.")
+        object.__setattr__(self, "_execution_profile", execution_profile)
         object.__setattr__(self, "_binding_digest", _require_digest(binding_digest))
         object.__setattr__(self, "_memory_mode", _require_memory_mode(memory_mode))
         object.__setattr__(self, "_plugin_settings", plugin_settings)
@@ -608,12 +613,6 @@ def _freeze_request(value: Any) -> MappingProxyType:
     _require_mapping(frozen)
     _require_canonical_bound(frozen, 1_048_576)
     return frozen
-
-
-def _require_execution_profile(value: Any) -> str:
-    if not isinstance(value, str) or value not in _EXECUTION_PROFILES:
-        raise ValueError("sequential worker execution profile is invalid.")
-    return value
 
 
 def _freeze_settings(value: Any) -> MappingProxyType:

@@ -42,6 +42,7 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _AgentRunSequentialWorkerSemanticAffinity,
     _receive_operation_result,
     _require_identity_fields,
+    _require_semantic_profile,
     _send_final_result,
     _send_operation_request,
     _send_worker_failure,
@@ -54,8 +55,14 @@ from branespace.app.runtime.plugin_runtime_snapshot_imports import (
     runtime_artifact_module_records,
     runtime_import_scope,
 )
+from branespace.app.services.agent_tools.function_tool_worker_context import (
+    _build_function_tool_worker_context,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunProviderResult,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -87,6 +94,13 @@ _RESOLVE_NAME = importlib.util.resolve_name
 _SELECT = select.select
 _SIGNATURE = inspect.signature
 _SNAPSHOT_STAGE = snapshot_plugin_runtime_artifact_stage
+_FUNCTION_WORKER_API_LEAVES = frozenset(
+    {
+        "branespace.plugin_api.contracts.agent_tools_v1",
+        "branespace.plugin_api.contracts.model_infer_tools_v1",
+        "branespace.plugin_api.runtime.agent_run_provider_context_v2",
+    }
+)
 
 
 def _worker_main(
@@ -129,6 +143,9 @@ def _worker_main(
         )
         _require_snapshot_identity(snapshot, launch.recipe.runtime_artifact_snapshot_identity)
         allowed_modules = tuple(runtime_artifact_module_records(snapshot))
+        if launch.recipe.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+            for leaf in sorted(_FUNCTION_WORKER_API_LEAVES):
+                _IMPORT_MODULE(leaf)
         manifest_path = str(snapshot.root_path / "plugin.json")
         with runtime_import_scope(
             launch.recipe.staged_module_name,
@@ -137,7 +154,9 @@ def _worker_main(
         ) as finder:
             if type(finder) is not RuntimeArtifactModuleFinder:
                 raise ValueError("sequential agent worker provenance is unavailable.")
-            with _restricted_plugin_imports(allowed_modules):
+            with _restricted_plugin_imports(
+                allowed_modules, execution_profile=launch.recipe.execution_profile
+            ):
                 module = _IMPORT_MODULE(launch.recipe.staged_module_name)
             handler = module.__dict__.get(launch.recipe.handler_name, _MISSING)
             _require_exact_handler(
@@ -225,12 +244,14 @@ def _receive_semantic_start_or_close(
         session_id=body["session_id"],
     )
     _require_identity_fields(body, identity, affinity)
-    return AgentRunSequentialWorkerSemanticInput(
+    semantic_input = AgentRunSequentialWorkerSemanticInput(
         request=body["request"],
         provider_context=body["provider_context"],
         run_id=affinity.run_id,
         session_id=affinity.session_id,
     )
+    _require_semantic_profile(identity, semantic_input)
+    return semantic_input
 
 
 def _invoke_semantic_handler(
@@ -290,7 +311,15 @@ def _invoke_semantic_handler(
 
     try:
         provider_context = semantic_input.provider_context
-        request, context = _build_agent_run_sequential_worker_context(
+        builder = _build_agent_run_sequential_worker_context
+        tool_arguments = {}
+        if provider_context["schema_id"] == "agent.run.sequential.provider_context.v2":
+            builder = _build_function_tool_worker_context
+            tool_arguments = {
+                "tool_definitions": provider_context["tool_definitions"],
+                "tool_binding_set_digest": provider_context["tool_binding_set_digest"],
+            }
+        request, context = builder(
             request=to_json_compatible(semantic_input.request),
             execution_profile=provider_context["execution_profile"],
             binding_digest=provider_context["binding_digest"],
@@ -303,12 +332,15 @@ def _invoke_semantic_handler(
             ),
             web_search_available=provider_context.get("web_search_available", False),
             exchange=exchange,
+            **tool_arguments,
         )
     except BaseException:
         fail("worker_protocol_invalid")
         return
     try:
-        with _restricted_plugin_imports(allowed_modules):
+        with _restricted_plugin_imports(
+            allowed_modules, execution_profile=identity.execution_profile
+        ):
             raw_result = handler(request, context)
     except BaseException:
         fail("worker_protocol_invalid" if protocol_invalid else "worker_failed")
@@ -422,7 +454,9 @@ def _require_exact_handler(
 
 
 @contextmanager
-def _restricted_plugin_imports(module_names: tuple[str, ...]) -> Iterator[None]:
+def _restricted_plugin_imports(
+    module_names: tuple[str, ...], *, execution_profile: str | None = None
+) -> Iterator[None]:
     staged_names = {
         ".".join(parts[:index])
         for module_name in module_names
@@ -445,11 +479,19 @@ def _restricted_plugin_imports(module_names: tuple[str, ...]) -> Iterator[None]:
                 raise ImportError("sequential agent worker import is unavailable.")
             resolved = _RESOLVE_NAME("." * level + name, package)
         root = resolved.partition(".")[0]
-        if root not in stdlib_names and not any(
-            resolved == candidate
-            or resolved.startswith(candidate + ".")
-            or candidate.startswith(resolved + ".")
-            for candidate in staged_names
+        public_leaf = (
+            execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+            and resolved in _FUNCTION_WORKER_API_LEAVES
+        )
+        if (
+            not public_leaf
+            and root not in stdlib_names
+            and not any(
+                resolved == candidate
+                or resolved.startswith(candidate + ".")
+                or candidate.startswith(resolved + ".")
+                for candidate in staged_names
+            )
         ):
             raise ImportError("sequential agent worker import is unavailable.")
         return _ORIGINAL_IMPORT(name, globals, locals, fromlist, level)

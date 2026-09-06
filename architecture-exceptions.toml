@@ -579,7 +579,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/runtime/agent_run_worker_context.py"
-ceiling = 1091
+ceiling = 1090
 owner = "ADR-123/ADR-147/ADR-148"
 reason = "Keep trusted-host worker reconstruction of the closed sequential, native-tool, and provider-bound execution context in one process-entry module while the exact worker protocol stabilizes."
 review_by = 2026-10-31
@@ -664,13 +664,6 @@ owner = "ADR-133/ADR-146/ADR-147/ADR-148/ADR-163"
 reason = "Keep first-run generation, standard Agentic foundation, provider settings, model and native-tool selection, exact v4 lineage migration, stable computer selection, idempotent application, typed failure, and readiness reconciliation in one onboarding command owner."
 review_by = 2026-10-31
 
-[[exceptions]]
-rule = "source_file_lines"
-path = "branespace/app/services/plugin_runtime/registration.py"
-ceiling = 1078
-owner = "ADR-117/ADR-133/ADR-147/ADR-148/ADR-153/ADR-154/ADR-158"
-reason = "Keep exact runtime registration of versioned capabilities, onboarding, native tools, installed views, external domain-record authority descriptors, and the plugin-local specialized-context fence in one admission transaction while the extended facet set stabilizes."
-review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"

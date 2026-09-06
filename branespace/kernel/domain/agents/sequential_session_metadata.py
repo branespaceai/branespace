@@ -9,6 +9,12 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import RFC_4122, UUID
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    MODEL_TOOLS_SCOPE_ID,
+    ModelToolsAuthorityScope,
+)
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunInitiator,
     validate_agent_run_initiator_payload,
@@ -17,6 +23,9 @@ from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
     SequentialNativeToolBinding,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+    AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID,
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -114,6 +123,9 @@ _BINDING_FIELDS = frozenset(
 )
 _TOOL_BINDING_FIELDS = frozenset({"image_generation_binding", "web_search_binding"})
 _V2_BINDING_FIELDS = _BINDING_FIELDS | _TOOL_BINDING_FIELDS
+_FUNCTION_TOOL_BINDING_FIELDS = frozenset(
+    {"function_tool_bindings", "function_tool_binding_set_digest", "model_tools_authority_scope"}
+)
 _MEMORY_FIELDS = (
     "memory_plugin_id",
     "memory_scope_id",
@@ -279,14 +291,27 @@ class SequentialAgentRunAuthorityScope:
 def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     exact = _json_object(payload, "sequential agent binding")
     profile = exact.get("execution_profile")
-    tool_profile = profile in {
-        AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-        AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-    }
+    function_tools = profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    tool_profile = (
+        profile
+        in {
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+            AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        }
+        or function_tools
+    )
     binding_fields = _V2_BINDING_FIELDS if tool_profile else _BINDING_FIELDS
+    if function_tools:
+        binding_fields |= _FUNCTION_TOOL_BINDING_FIELDS
     _require_exact_fields(exact, binding_fields, "sequential agent binding")
-    _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID)
-    if profile not in AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES:
+    _require_literal(
+        "schema_id",
+        exact["schema_id"],
+        "agent.run.sequential.binding.v2"
+        if function_tools
+        else SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
+    )
+    if profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
         raise SequentialAgentSessionMetadataValidationError("execution_profile is unsupported.")
     contextual = agent_run_sequential_execution_profile_is_contextual(profile)
     agent_contract_digest = agent_run_sequential_contract_digest(profile)
@@ -296,10 +321,22 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     model_contract_digest = (
         MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST if contextual else MODEL_INFER_CONTRACT_DIGEST
     )
+    requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+        provider_id=exact["agent_provider_id"],
+        provider_plugin_id=exact["agent_provider_plugin_id"],
+        execution_profile=profile,
+    )
+    if function_tools:
+        model_contract_id = requirement.payload["model_contract_id"]
+        model_contract_digest = requirement.payload["model_contract_digest"]
     _require_literal(
         "capability_name", exact["capability_name"], SEQUENTIAL_AGENT_RUN_CAPABILITY_NAME
     )
-    _require_version(exact["schema_version"])
+    if function_tools:
+        if type(exact["schema_version"]) is not int or exact["schema_version"] != 2:
+            raise SequentialAgentSessionMetadataValidationError("binding version is invalid.")
+    else:
+        _require_version(exact["schema_version"])
     _require_uuid("host_generation_id", exact["host_generation_id"])
     for field_name in (
         binding_fields
@@ -315,6 +352,7 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
             "computer_binding",
             "computer_output_flow_id",
             *_TOOL_BINDING_FIELDS,
+            *_FUNCTION_TOOL_BINDING_FIELDS,
         }
     ):
         _require_text(field_name, exact[field_name])
@@ -323,7 +361,9 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     _require_literal(
         "agent_worker_handler_facet_id",
         exact["agent_worker_handler_facet_id"],
-        AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+        AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID
+        if function_tools
+        else AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
     )
     _require_contract_identity(
         payload=exact,
@@ -353,10 +393,42 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
         contract_id=model_contract_id,
         digest=model_contract_digest,
     )
+    expected_model_scope = "model.infer.authority_scope.v1"
+    if function_tools:
+        expected_model_scope = (
+            CONTEXTUAL_MODEL_TOOLS_SCOPE_ID if contextual else MODEL_TOOLS_SCOPE_ID
+        )
+        try:
+            bindings = SavedToolBindingSet(
+                tuple(SavedToolBinding(item) for item in exact["function_tool_bindings"])
+            )
+            scope = ModelToolsAuthorityScope(
+                expected_model_scope, exact["model_tools_authority_scope"]
+            )
+            scope.require_binding_set(bindings)
+        except (ValueError, TypeError) as exc:
+            raise SequentialAgentSessionMetadataValidationError(
+                "function tool binding is invalid."
+            ) from exc
+        if (
+            bindings.digest != exact["function_tool_binding_set_digest"]
+            or scope.digest != exact["model_authority_scope_digest"]
+            or any(
+                scope.payload[group][field] != exact[binding_field]
+                for group, field, binding_field in (
+                    ("provider", "provider_id", "model_provider_id"),
+                    ("provider", "provider_plugin_id", "model_provider_plugin_id"),
+                    ("model", "model_id", "model_id"),
+                )
+            )
+        ):
+            raise SequentialAgentSessionMetadataValidationError(
+                "function tool model scope is inconsistent."
+            )
     _require_literal(
         "model_authority_scope_schema_id",
         exact["model_authority_scope_schema_id"],
-        "model.infer.authority_scope.v1",
+        expected_model_scope,
     )
     settings_revision = exact["agent_settings_revision"]
     if settings_revision is not None:
@@ -420,11 +492,7 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
         exact["computer_output_flow_id"],
         SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     )
-    expected_requirement_digest = AgentRunSequentialRuntimeRequirementDescriptor(
-        provider_id=exact["agent_provider_id"],
-        provider_plugin_id=exact["agent_provider_plugin_id"],
-        execution_profile=profile,
-    ).digest
+    expected_requirement_digest = requirement.digest
     if exact["runtime_requirement_digest"] != expected_requirement_digest:
         raise SequentialAgentSessionMetadataValidationError(
             "runtime_requirement_digest does not match the host-fixed requirement."
@@ -438,7 +506,11 @@ def sequential_agent_run_binding_digest(
     payload = binding.payload if isinstance(binding, SequentialAgentRunBinding) else binding
     exact = validate_sequential_agent_run_binding(payload)
     return _domain_separated_digest(
-        protocol=SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
+        protocol=(
+            "agent.run.sequential.binding_digest.v2"
+            if exact["schema_version"] == 2
+            else SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL
+        ),
         field_name="binding",
         payload=exact,
     )

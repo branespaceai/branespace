@@ -19,7 +19,9 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
     _AgentRunSequentialWorkerSemanticAffinity,
 )
+from branespace.app.services.agent_tools.function_tool_protocol import FunctionToolProtocolState
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
 )
@@ -151,6 +153,7 @@ class _AgentRunSequentialWorkerOperationState:
         "memory_count",
         "memory_recalled",
         "transient_count",
+        "function_tools",
     )
 
     def __init__(self) -> None:
@@ -159,6 +162,7 @@ class _AgentRunSequentialWorkerOperationState:
         self.memory_count: int | None = None
         self.memory_recalled = False
         self.transient_count = 0
+        self.function_tools: FunctionToolProtocolState | None = None
 
 
 def _dispatch_host_operation(
@@ -197,6 +201,27 @@ def _dispatch_host_operation(
                 result=failure,
             )
         return returned
+    if request.operation in ("tool_use", "tool_model_inference"):
+        callback = getattr(
+            host_callbacks,
+            "invoke_bound_tool"
+            if request.operation == "tool_use"
+            else "invoke_bound_tool_model_inference",
+            None,
+        )
+        if not callable(callback):
+            return _failed_operation_result(request, reason="unavailable")
+        # Let integrity/uncertainty failures terminate the session. Never turn an
+        # exception after a possible tool effect into an ordinary failed frame.
+        returned = callback(operation_ordinal=request.operation_ordinal, payload=request.payload)
+        return _AgentRunSequentialWorkerOperationResult(
+            operation=request.operation,
+            operation_ordinal=request.operation_ordinal,
+            state="failed"
+            if returned.get("schema_id") == "agent.run.sequential.callback_error.v2"
+            else "succeeded",
+            result=returned,
+        )
     callback_name = {
         "emit_activity": "emit_activity",
         "image_generation": "generate_bound_image",
@@ -317,6 +342,22 @@ def _admit_operation_request(
     payload = to_json_compatible(request.payload)
     if type(payload) is not dict:
         raise ValueError("sequential agent worker operation payload is invalid.")
+    function_tools = (
+        semantic_input.provider_context["execution_profile"]
+        in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    )
+    if request.operation in ("tool_use", "tool_model_inference"):
+        if not function_tools:
+            raise ValueError("function tools require the exact v2 worker profile.")
+        if state.function_tools is None:
+            state.function_tools = FunctionToolProtocolState(
+                semantic_input.provider_context["tool_definitions"]
+            )
+        state.function_tools.admit(request.operation, payload)
+        if request.operation == "tool_model_inference":
+            _require_layout(payload["layout"], state=state)
+            _require_generation(payload["generation"])
+        return
     if request.operation == "seal_base":
         if set(payload) != {"blocks", "handle_ordinals"} or state.base_count is not None:
             raise ValueError("sequential agent worker base sealing is invalid.")
@@ -350,7 +391,7 @@ def _admit_operation_request(
         state.memory_recalled = True
         return
     if request.operation == "model_inference":
-        if set(payload) != {"generation", "layout"}:
+        if function_tools or set(payload) != {"generation", "layout"}:
             raise ValueError("sequential agent worker model callback is invalid.")
         _require_generation(payload["generation"])
         _require_layout(payload["layout"], state=state)
@@ -358,7 +399,7 @@ def _admit_operation_request(
     if request.operation == "image_generation":
         if (
             semantic_input.provider_context["execution_profile"]
-            not in _NATIVE_TOOL_EXECUTION_PROFILES
+            not in (_NATIVE_TOOL_EXECUTION_PROFILES | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES)
             or semantic_input.provider_context["image_generation_available"] is not True
             or set(payload) != {"display_name", "prompt"}
         ):
@@ -373,7 +414,7 @@ def _admit_operation_request(
     if request.operation == "web_search":
         if (
             semantic_input.provider_context["execution_profile"]
-            not in _NATIVE_TOOL_EXECUTION_PROFILES
+            not in (_NATIVE_TOOL_EXECUTION_PROFILES | AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES)
             or semantic_input.provider_context["web_search_available"] is not True
             or set(payload) != {"query"}
         ):
@@ -399,6 +440,11 @@ def _validate_and_record_operation_result(
     state: _AgentRunSequentialWorkerOperationState,
 ) -> _AgentRunSequentialWorkerOperationResult:
     payload = to_json_compatible(result.result)
+    if request.operation in ("tool_use", "tool_model_inference"):
+        if state.function_tools is None:
+            raise ValueError("function tool protocol custody is missing.")
+        state.function_tools.observe(request.operation, payload)
+        return result
     try:
         if request.operation in ("seal_base", "seal_transient"):
             if payload:
@@ -734,6 +780,8 @@ def _failed_operation_result(
     reason: str,
 ) -> _AgentRunSequentialWorkerOperationResult:
     role = {
+        "tool_use": "tool_use",
+        "tool_model_inference": "tool_model_inference",
         "computer_execution": "computer_execution",
         "image_generation": "image_generation",
         "memory_recall": "memory_recall",
@@ -747,8 +795,10 @@ def _failed_operation_result(
         operation_ordinal=request.operation_ordinal,
         state="failed",
         result={
-            "schema_id": "agent.run.sequential.callback_error.v1",
-            "schema_version": 1,
+            "schema_id": "agent.run.sequential.callback_error.v2"
+            if request.operation in ("tool_use", "tool_model_inference")
+            else "agent.run.sequential.callback_error.v1",
+            "schema_version": 2 if request.operation in ("tool_use", "tool_model_inference") else 1,
             "role": role,
             "reason": reason,
         },
