@@ -426,7 +426,37 @@ checkout and installed homes available for session/embedding retests.
   Test discovery finds 8,248 cases in 868 modules without executing the full
   suite. No installed database, live provider, credential, or release evidence
   was touched.
-- Next within Phase 1: compose the full outer worker/source/artifact/options
+- The Memory-disabled Profile preparation now reads one exact active saved
+  revision and joins the actual mounted Agent, model, worker settings, stable
+  computer selection, local typed projections, and optional native image/Web
+  roles. Source/artifact and fresh-registration checks reject drift; prepared
+  values remain tied to their original host generation and thread. An explicit
+  bound-Memory selection is unavailable in this lane, never silently disabled.
+  With an independently prepared live computer policy, it builds exact v2
+  binding facts and preserves the selected text/contextual model contract even
+  for an explicitly empty tool set. It creates no Run, authority, challenge,
+  worker, or leaf scope. A separate fixture-consent scenario joins those actual
+  binding facts to the existing canonical session transaction.
+- Profile preparation R&D passed `python -B -m unittest
+  tests.integration.agents.function_tools.preparation.test_profile_preparation`
+  (ten cases, 104.512 seconds), before the final test-package move. Focused
+  currentness and native-role scenarios passed three cases (32.641 seconds);
+  actual canonical initialization, empty contextual tools, and the existing
+  model/tool/model regression passed three cases (30.484 seconds). Initial
+  failures exposed fixture metadata omissions and an incorrect requirement to
+  activate inert retained-role steward packages; the corrected checks validate
+  their exact declared packages and the selected providers' source/artifacts.
+  Failure and final logs remain in disposable
+  `/private/tmp/branespace-mcp-profile-preparation-*.log` files.
+  The three preparation test modules now live in the sibling
+  `tests.integration.agents.function_tool_preparation` package to preserve the
+  existing leaf/hub and 16-child limits; no architecture ceiling was raised.
+  The final repository policy plus the moved actual-binding scenario passed
+  together (two checks, 21.181 seconds) under its new module path.
+  Final discovery finds 8,258 cases in 869 modules without running a complete
+  suite. Changed-file Ruff, formatting, and whitespace checks pass. No live
+  provider, credential, installed home, or release qualification was used.
+- Next within Phase 1: finish the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
   allowance consumption. The admission service requires an outer host

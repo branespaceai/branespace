@@ -35,8 +35,11 @@ from tests.integration.agents.function_tools import test_model_moves as fixture
 from tests.integration.agents.runs import test_sequential_agent_session_initialization as sessions
 
 
-def initialize_session(*, home, binding):
+def initialize_session(*, home, binding, computer=None):
     initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+    policy, limits = (
+        sessions._computer_profile() if computer is None else (computer.policy, computer.limits)
+    )
     seed = replace(
         sessions._scope_seed(binding),
         execution_profile=binding.payload["execution_profile"],
@@ -44,8 +47,9 @@ def initialize_session(*, home, binding):
         approved_at="2026-09-06T11:59:59Z",
         consumed_at="2026-09-06T12:00:00Z",
         expires_at="2026-09-06T12:10:00Z",
+        allowance_total=policy.payload["computer_allowance"],
+        predicate_count=policy.payload["predicate_count"],
     )
-    policy, limits = sessions._computer_profile()
     result = _initialize_sequential_agent_session_for_test_fixture(
         app_home=home,
         initiator=initiator,

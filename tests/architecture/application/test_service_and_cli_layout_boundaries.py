@@ -194,6 +194,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "function_tool_operations.py",
                 "function_tool_options.py",
                 "function_tool_preparation.py",
+                "function_tool_profile_preparation.py",
                 "function_tool_protocol.py",
                 "function_tool_worker_context.py",
                 "provider_options.py",
