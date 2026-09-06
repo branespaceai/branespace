@@ -95,12 +95,27 @@ checkout and installed homes available for session/embedding retests.
   0044 adds only canonical invocation-ledger indexes. Changed-file Ruff and the
   architecture guard pass (3,037 source files, 431 packages, 341 warnings).
   Inventory discovery is now 8,125 tests in 854 modules, not a full-suite run.
-- Next within Phase 1: connect actual registry/grant/provider currentness to
-  the dedicated Run/Move coordinator, derive the eligible existing typed leaf
-  scopes before proposals, and implement registered provider effect/settlement
-  fixtures and Run-delegated allowance consumption. The journal's currentness
-  callback is a host composition seam; its test fixture does not establish
-  production capability admission or invoke a provider. The spawned worker fixture
+- The dedicated local typed-tool admission service now joins the sealed v2
+  binding to live Job/Run state, exact Agent worker/release and model consumer,
+  registered providers, source packages, runtime sidecars, independent policy,
+  per-model compatibility, and all three exact durable grants. Low-risk tools
+  require an explicit leaf grant on this path. It derives the finite consumer
+  requirements only after those checks and rechecks admission before reservation,
+  dispatch marking, and model disclosure. The journal exercises the real grant
+  gate: revocation before reservation leaves no tool Move; revocation after
+  reservation blocks dispatch and permits a known no-effect terminal fact.
+- This admission slice passed 26 focused tests (101.602 seconds), including the
+  ten new transaction/admission tests, packaged contribution regression, and ADR
+  and repository architecture checks. Changed-file Ruff and the architecture
+  guard pass (3,039 source files, 431 packages, 341 warnings); no exception
+  allowance increased. Inventory discovery is 8,135 tests in 855 modules.
+- Next within Phase 1: compose the full outer worker/source/artifact/options
+  currentness boundary, eligible pre-Run capability-specific leaf-scope
+  preparation, registered provider execution/settlement, and Run-delegated
+  allowance consumption. The admission service requires an outer host
+  currentness closure; its deterministic fixed-collection scope fixture is not
+  a production generic typed-scope resolver. It currently admits only the
+  secretless local lane and performs no provider effect. The spawned worker fixture
   proves proposal, host custody, observation, and subsequent model disclosure,
   but performs no leaf effect. Conversation dispatch, provider-native
   model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows

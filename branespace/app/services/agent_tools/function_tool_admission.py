@@ -1,0 +1,623 @@
+"""Exact durable-authority joins for the dedicated Run tool path.
+
+The outer Run owns worker lifetime, source/artifact trust, options, connection
+and capability-specific scope preparation. Its required currentness callback
+rechecks those boundaries; neither this service nor a plugin can invent a leaf
+scope. This service adds registration/package/policy joins and explicit grants.
+It cannot dispatch, approve, grant, or expose a provider to an Agent worker.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from threading import get_ident
+from typing import Any
+
+from branespace.app.services.agent_tools.function_tool_preparation import (
+    resolve_model_tool_contract_compatibility,
+    resolve_typed_tool_projection,
+)
+from branespace.app.services.plugin_runtime.dtos import AgentRunSequentialWorkerHandlerDeclaration
+from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
+from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority import (
+    ModelToolsAuthorityScope,
+    ToolUseAuthorityScope,
+)
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, tool_value_digest
+from branespace.kernel.domain.agent_tools.primitives import (
+    require_correlation_id,
+    require_identifier,
+)
+from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+    AgentRunSequentialRuntimeRequirementDescriptor,
+    agent_run_sequential_contract_digest,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.runtime import JobState, RunState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrantStatus,
+    scoped_authority_scope_digest,
+)
+from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
+
+
+class FunctionToolAdmissionError(RuntimeError):
+    """Fixed, content-free evidence of no admission; never evidence of no effect."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolLeafScope:
+    """Snapshot of an existing capability-specific, pre-Run derived scope.
+
+    Construction validates bytes only. The mandatory outer currentness check
+    must establish exact typed scope eligibility and derivation. There is no
+    generic scope schema, argument-dependent derivation, or plugin resolver.
+    """
+
+    schema_id: str
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        require_identifier(self.schema_id, versioned=True)
+        value = bounded_json_value(self.payload, maximum_bytes=65_536)
+        if not isinstance(value, Mapping):
+            raise FunctionToolAdmissionError("tool_leaf_scope_invalid")
+        object.__setattr__(self, "payload", value)
+
+    @property
+    def digest(self) -> str:
+        return scoped_authority_scope_digest(self.payload)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolRuntimeEvidence:
+    runtime: PluginRuntimeLoadingResult
+    activated_manifests: tuple[ActivatedPluginManifest, ...]
+
+
+class FunctionToolRunAdmission:
+    """Run-affine conjunctive gate; ordinary invocation admission is unchanged.
+
+    ``read_current_boundary`` is a host composition closure, never a contributed
+    callable. It must prove the live worker/outer binding, exact options and
+    source/artifact trust, and each supplied existing leaf scope before returning
+    current runtime and source evidence. It receives no model arguments. A
+    missing capability-specific scope preparer makes this closure fail closed.
+    """
+
+    def __init__(
+        self,
+        *,
+        connection: Any,
+        transactions: SQLiteUnitOfWork,
+        binding: SequentialAgentRunBinding,
+        job_id: str,
+        run_id: str,
+        worker_generation: str,
+        leaf_scopes: tuple[FunctionToolLeafScope, ...],
+        read_current_boundary: Callable[[TransactionScope], FunctionToolRuntimeEvidence],
+    ) -> None:
+        if (
+            type(binding) is not SequentialAgentRunBinding
+            or binding.payload["schema_version"] != 2
+            or type(transactions) is not SQLiteUnitOfWork
+            or not callable(read_current_boundary)
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
+        self._binding = binding
+        self._bindings = SavedToolBindingSet(
+            tuple(SavedToolBinding(item) for item in binding.payload["function_tool_bindings"])
+        )
+        if (
+            type(leaf_scopes) is not tuple
+            or len(leaf_scopes) != len(self._bindings.bindings)
+            or any(type(item) is not FunctionToolLeafScope for item in leaf_scopes)
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
+        # Remote/OAuth dispatch has its own additional currentness and custody
+        # gates. Until composed, this concrete gate admits only the local lane.
+        if any(
+            item.payload["source_class"] != "typed_capability"
+            or item.payload["authentication_class"] != "none"
+            or item.payload["connection_binding_digest"] is not None
+            for item in self._bindings.bindings
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_lane_unavailable")
+        self._job_id, self._run_id, self._worker_generation = (
+            require_correlation_id(item) for item in (job_id, run_id, worker_generation)
+        )
+        self._model_scope = ModelToolsAuthorityScope(
+            binding.payload["model_authority_scope_schema_id"],
+            binding.payload["model_tools_authority_scope"],
+        )
+        self._model_scope.require_binding_set(self._bindings)
+        self._leaf_scopes = leaf_scopes
+        self._use_scopes = tuple(
+            ToolUseAuthorityScope.from_binding_set(
+                execution_profile=binding.payload["execution_profile"],
+                agent_provider={
+                    "provider_id": binding.payload["agent_provider_id"],
+                    "provider_plugin_id": binding.payload["agent_provider_plugin_id"],
+                    "runtime_artifact_revision": binding.payload["agent_runtime_artifact_revision"],
+                },
+                bindings=self._bindings,
+                binding_id=item.payload["binding_id"],
+            )
+            for item in self._bindings.bindings
+        )
+        self._connection, self._transactions = connection, transactions
+        self._read_current_boundary = read_current_boundary
+        self._owner_thread = get_ident()
+        self._checking = False
+        self._closed = False
+        self._requirements: tuple[ToolLeafConsumerRequirement, ...] | None = None
+
+    @property
+    def agent_use_scopes(self) -> tuple[ToolUseAuthorityScope, ...]:
+        return self._use_scopes
+
+    @property
+    def model_scope(self) -> ModelToolsAuthorityScope:
+        return self._model_scope
+
+    def derive_requirements(
+        self, *, scope: TransactionScope
+    ) -> tuple[ToolLeafConsumerRequirement, ...]:
+        """Called once before definition disclosure or any model proposal."""
+        if self._requirements is not None:
+            raise FunctionToolAdmissionError("tool_leaf_requirements_already_bound")
+        requirements = self._check(scope=scope, selected=None)
+        self._requirements = requirements
+        return requirements
+
+    def require_current(self, scope: TransactionScope, approval: ToolOperationApproval) -> None:
+        """Journal hook, before reservation and again before the dispatch marker."""
+        if type(approval) is not ToolOperationApproval or self._requirements is None:
+            raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
+        value = approval.payload
+        if (
+            value["job_id"],
+            value["run_id"],
+            value["worker_generation"],
+            value["execution_profile"],
+            value["saved_profile_tool_binding_set_digest"],
+        ) != (
+            self._job_id,
+            self._run_id,
+            self._worker_generation,
+            self._binding.payload["execution_profile"],
+            self._bindings.digest,
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_binding_stale")
+        selected = value["saved_profile_tool_binding_digest"]
+        requirements = self._check(scope=scope, selected=selected)
+        matches = [
+            item
+            for item in requirements
+            if item.payload["saved_profile_tool_binding_digest"] == selected
+        ]
+        if len(matches) != 1 or matches[0].digest != value["leaf_consumer_requirement_digest"]:
+            raise FunctionToolAdmissionError("tool_leaf_requirement_stale")
+        ordinal = next(
+            i for i, item in enumerate(self._bindings.bindings) if item.digest == selected
+        )
+        leaf = self._leaf_scopes[ordinal]
+        approval.require_context(
+            bindings=self._bindings,
+            requirement=matches[0],
+            agent_use=self._use_scopes[ordinal],
+            model=self._model_scope,
+            leaf_scope_schema_id=leaf.schema_id,
+            leaf_scope_digest=leaf.digest,
+            canonical_request_digest=value["canonical_request_digest"],
+        )
+
+    def require_model_release(self, *, scope: TransactionScope) -> None:
+        """Every transcript release needs all original source scopes current."""
+        if self._requirements is None:
+            raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
+        self._check(scope=scope, selected=None)
+
+    def _check(
+        self, *, scope: TransactionScope, selected: str | None
+    ) -> tuple[ToolLeafConsumerRequirement, ...]:
+        if self._closed or get_ident() != self._owner_thread or self._checking:
+            raise FunctionToolAdmissionError("tool_run_admission_unavailable")
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._checking = True
+        try:
+            evidence = self._read_current_boundary(scope)
+            if type(evidence) is not FunctionToolRuntimeEvidence:
+                raise FunctionToolAdmissionError("tool_runtime_evidence_invalid")
+            runtime = evidence.runtime
+            caller = self._binding.payload["agent_provider_plugin_id"]
+            if (
+                type(runtime) is not PluginRuntimeLoadingResult
+                or not runtime.active_capabilities.sealed
+                or not runtime.active_capabilities.has_plugin(caller)
+                or runtime_admission_unavailable_reason(runtime, caller_plugin_id=caller)
+                is not None
+            ):
+                raise FunctionToolAdmissionError("tool_runtime_unavailable")
+            self._require_live_parents()
+            release = self._require_agent(runtime, evidence.activated_manifests)
+            self._require_model(runtime, evidence.activated_manifests)
+            requirements = []
+            found = selected is None
+            for binding, use, leaf in zip(
+                self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
+            ):
+                if selected is not None and binding.digest != selected:
+                    continue
+                found = True
+                resolved = resolve_typed_tool_projection(
+                    runtime, projection_id=binding.payload["projection_id"]
+                )
+                resolved.require_saved_binding(binding)
+                provider_manifest = _exact_manifest(
+                    evidence,
+                    binding.payload["provider_plugin_id"],
+                    binding.payload["activated_manifest_digest"],
+                    binding.payload["runtime_artifact_revision"],
+                )
+                # This local lane has no provider-context secret or connection.
+                if provider_manifest.manifest.connection_types:
+                    raise FunctionToolAdmissionError("tool_connection_scope_unavailable")
+                _require_provided_package(
+                    provider_manifest,
+                    capability=binding.payload["capability_name"],
+                    steward=binding.payload["contract_steward_plugin_id"],
+                    contract_id=binding.payload["contract_id"],
+                    contract_digest=binding.payload["contract_digest"],
+                    risk=resolved.provider.risk_class,
+                )
+                _exact_manifest(
+                    evidence,
+                    binding.payload["contract_steward_plugin_id"],
+                    binding.payload["steward_activated_manifest_digest"],
+                    binding.payload["steward_runtime_artifact_revision"],
+                )
+                self._require_grant(
+                    "agent.run.tool_use", RiskClass.CRITICAL, use.schema_id, use.payload
+                )
+                self._require_grant(
+                    binding.payload["capability_name"],
+                    RiskClass(resolved.effective_policy["risk_floor"]),
+                    leaf.schema_id,
+                    leaf.payload,
+                )
+                requirements.append(
+                    ToolLeafConsumerRequirement.from_bound_run(
+                        bindings=self._bindings,
+                        binding_id=binding.payload["binding_id"],
+                        execution_profile=self._binding.payload["execution_profile"],
+                        job_id=self._job_id,
+                        run_id=self._run_id,
+                        worker_generation=self._worker_generation,
+                        agent_release=release,
+                    )
+                )
+            if not found:
+                raise FunctionToolAdmissionError("tool_selection_unavailable")
+            if self._requirements is not None:
+                pinned = {
+                    item.payload["saved_profile_tool_binding_digest"]: item.digest
+                    for item in self._requirements
+                }
+                if any(
+                    pinned[item.payload["saved_profile_tool_binding_digest"]] != item.digest
+                    for item in requirements
+                ):
+                    raise FunctionToolAdmissionError("tool_leaf_requirement_stale")
+            return tuple(requirements)
+        except FunctionToolAdmissionError:
+            raise
+        except Exception:
+            raise FunctionToolAdmissionError("tool_run_admission_unavailable") from None
+        finally:
+            self._checking = False
+
+    def _require_live_parents(self) -> None:
+        store = SQLiteRuntimeStore(self._connection)
+        run, job = store.get_run(self._run_id), store.get_job(self._job_id)
+        if (
+            run is None
+            or job is None
+            or run.job_id != job.id
+            or run.state is not RunState.RUNNING
+            or job.state is not JobState.RUNNING
+            or job.job_type != "agent.run"
+        ):
+            raise FunctionToolAdmissionError("tool_run_not_live")
+
+    def _require_agent(
+        self, runtime: PluginRuntimeLoadingResult, manifests: tuple[ActivatedPluginManifest, ...]
+    ) -> Mapping[str, str]:
+        value = self._binding.payload
+        evidence = FunctionToolRuntimeEvidence(runtime, manifests)
+        activated = _exact_manifest(
+            evidence,
+            value["agent_provider_plugin_id"],
+            value["agent_manifest_digest"],
+            value["agent_runtime_artifact_revision"],
+        )
+        provider = _exact_provider(
+            runtime, "agent.run", value["agent_provider_id"], activated.plugin_id
+        )
+        if provider.risk_class is not RiskClass.HIGH:
+            raise FunctionToolAdmissionError("tool_agent_provider_stale")
+        _require_provided_package(
+            activated,
+            capability="agent.run",
+            steward=value["agent_contract_steward_plugin_id"],
+            contract_id=value["agent_contract_id"],
+            contract_digest=value["agent_contract_digest"],
+            risk=provider.risk_class,
+        )
+        _require_sidecar(runtime, value, "agent", "agent.run")
+        model_reference = (
+            value["model_contract_steward_plugin_id"],
+            value["model_contract_id"],
+            value["model_contract_digest"],
+        )
+        accepted = [
+            item
+            for item in activated.manifest.capabilities.contract_requirements
+            if item.name == "model.infer"
+        ]
+        if (
+            "model.infer" not in activated.manifest.capabilities.requires
+            or "model.infer"
+            not in runtime.active_capabilities.required_by_plugin(activated.plugin_id)
+            or len(accepted) != 1
+            or model_reference
+            not in {
+                (item.steward_plugin_id, item.contract_id, item.contract_digest)
+                for item in accepted[0].accepts
+            }
+        ):
+            raise FunctionToolAdmissionError("tool_model_consumer_requirement_missing")
+        accepted_models = {
+            (item.steward_plugin_id, item.contract_id, item.contract_digest)
+            for item in accepted[0].accepts
+        }
+        for provided in activated.manifest.capabilities.provides:
+            if provided.name != "agent.run":
+                continue
+            for reference in provided.contract_references:
+                if reference.contract_id not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+                    continue
+                required = AgentRunSequentialRuntimeRequirementDescriptor(
+                    provider_id=provider.provider_id,
+                    provider_plugin_id=provider.provider_plugin_id,
+                    execution_profile=reference.contract_id,
+                ).payload
+                if (
+                    reference.steward_plugin_id != "ai.branespace.core.agent_runtime"
+                    or reference.contract_digest
+                    != agent_run_sequential_contract_digest(reference.contract_id)
+                    or (
+                        "ai.branespace.core.models",
+                        required["model_contract_id"],
+                        required["model_contract_digest"],
+                    )
+                    not in accepted_models
+                ):
+                    raise FunctionToolAdmissionError("tool_model_consumer_requirement_missing")
+        facets = [
+            item
+            for item in runtime.agent_run_sequential_worker_facets
+            if (
+                item.provider_id,
+                item.provider_plugin_id,
+                item.runtime_requirement.execution_profile,
+            )
+            == (provider.provider_id, provider.provider_plugin_id, value["execution_profile"])
+        ]
+        if len(facets) != 1:
+            raise FunctionToolAdmissionError("tool_worker_facet_unavailable")
+        facet = facets[0]
+        recipe = facet.worker_launch_recipe
+        if (
+            facet.provider != provider
+            or facet.runtime_requirement.digest != value["runtime_requirement_digest"]
+            or recipe.facet_id != "agent.run.worker_handler.sequential.v2"
+            or recipe.activated_manifest_digest != activated.manifest_digest
+            or recipe.runtime_artifact_revision != activated.runtime_artifact_revision
+        ):
+            raise FunctionToolAdmissionError("tool_worker_facet_stale")
+        declaration = AgentRunSequentialWorkerHandlerDeclaration(
+            provider_id=recipe.provider_id,
+            provider_plugin_id=recipe.provider_plugin_id,
+            execution_profile=recipe.execution_profile,
+            staged_module_name=recipe.staged_module_name,
+            handler_name=recipe.handler_name,
+            schema_id=recipe.facet_id,
+            schema_version=2,
+            host_derived_tool_leaf_requirements=True,
+        )
+        return {
+            "agent_provider_id": provider.provider_id,
+            "agent_provider_plugin_id": provider.provider_plugin_id,
+            "agent_plugin_version": activated.version,
+            "agent_activated_manifest_digest": activated.manifest_digest,
+            "agent_runtime_artifact_revision": activated.runtime_artifact_revision,
+            "agent_worker_facet_digest": tool_value_digest(recipe.facet_id, declaration.payload),
+        }
+
+    def _require_model(
+        self, runtime: PluginRuntimeLoadingResult, manifests: tuple[ActivatedPluginManifest, ...]
+    ) -> None:
+        value = self._binding.payload
+        activated = _exact_manifest(
+            FunctionToolRuntimeEvidence(runtime, manifests),
+            value["model_provider_plugin_id"],
+            value["model_manifest_digest"],
+            value["model_runtime_artifact_revision"],
+        )
+        provider = _exact_provider(
+            runtime, "model.infer", value["model_provider_id"], activated.plugin_id
+        )
+        if provider.risk_class is not RiskClass.HIGH:
+            raise FunctionToolAdmissionError("tool_model_provider_stale")
+        _require_provided_package(
+            activated,
+            capability="model.infer",
+            steward=value["model_contract_steward_plugin_id"],
+            contract_id=value["model_contract_id"],
+            contract_digest=value["model_contract_digest"],
+            risk=provider.risk_class,
+        )
+        _require_sidecar(runtime, value, "model", "model.infer")
+        owner, compatibility = resolve_model_tool_contract_compatibility(
+            runtime,
+            provider_id=provider.provider_id,
+            model_id=value["model_id"],
+            contract_id=value["model_contract_id"],
+        )
+        if owner.plugin_id != provider.provider_plugin_id or any(
+            item.payload["model_tool_compatibility_digest"] != compatibility.digest
+            for item in self._bindings.bindings
+        ):
+            raise FunctionToolAdmissionError("tool_model_compatibility_stale")
+        handlers = [
+            item
+            for item in runtime.provider_handlers
+            if (item.provider_id, item.provider_plugin_id, item.capability_name)
+            == (provider.provider_id, provider.provider_plugin_id, "model.infer")
+        ]
+        if len(handlers) != 1 or not callable(handlers[0].handler):
+            raise FunctionToolAdmissionError("tool_model_handler_unavailable")
+        self._require_grant(
+            "model.infer",
+            provider.risk_class,
+            self._model_scope.schema_id,
+            self._model_scope.payload,
+        )
+
+    def _require_grant(
+        self, capability: str, risk: RiskClass, schema_id: str, payload: Mapping[str, Any]
+    ) -> None:
+        digest = scoped_authority_scope_digest(payload)
+        record = SQLiteScopedPermissionGrantStore(self._connection).get(
+            caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
+            capability_name=capability,
+            risk_class=risk,
+            authority_scope_schema_id=schema_id,
+            authority_scope_digest=digest,
+        )
+        if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE:
+            raise FunctionToolAdmissionError("tool_scoped_grant_required")
+        if canonical_json_bytes(record.authority_scope) != canonical_json_bytes(payload):
+            raise FunctionToolAdmissionError("tool_scoped_grant_invalid")
+
+    def close(self) -> None:
+        if get_ident() != self._owner_thread or self._checking:
+            raise FunctionToolAdmissionError("tool_run_admission_unavailable")
+        self._closed = True
+        self._requirements = None
+        self._read_current_boundary = None
+
+    def __copy__(self):
+        raise TypeError("tool_run_admission_is_nonserializable")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("tool_run_admission_is_nonserializable")
+
+    def __reduce__(self):
+        raise TypeError("tool_run_admission_is_nonserializable")
+
+
+def _exact_manifest(evidence, plugin_id, manifest_digest, artifact_revision):
+    matches = [item for item in evidence.activated_manifests if item.plugin_id == plugin_id]
+    activations = [
+        item for item in evidence.runtime.activated_manifest_digests if item.plugin_id == plugin_id
+    ]
+    if (
+        len(matches) != 1
+        or len(activations) != 1
+        or not evidence.runtime.active_capabilities.has_plugin(plugin_id)
+        or runtime_admission_unavailable_reason(evidence.runtime, caller_plugin_id=plugin_id)
+        is not None
+    ):
+        raise FunctionToolAdmissionError("tool_source_unavailable")
+    record, activation = matches[0], activations[0]
+    if (
+        record.manifest.id != plugin_id
+        or record.manifest.version != record.version
+        or manifest_contract_digest(record.manifest) != manifest_digest
+        or (record.manifest_digest, record.runtime_artifact_revision)
+        != (manifest_digest, artifact_revision)
+        or (activation.manifest_digest, activation.runtime_artifact_revision)
+        != (manifest_digest, artifact_revision)
+    ):
+        raise FunctionToolAdmissionError("tool_source_stale")
+    return record
+
+
+def _exact_provider(runtime, capability, provider_id, plugin_id):
+    matches = [
+        item
+        for item in runtime.active_capabilities.descriptors_for(capability)
+        if (item.provider_id, item.provider_plugin_id) == (provider_id, plugin_id)
+    ]
+    if len(matches) != 1:
+        raise FunctionToolAdmissionError("tool_provider_unavailable")
+    return matches[0]
+
+
+def _require_provided_package(
+    activated, *, capability, steward, contract_id, contract_digest, risk
+):
+    provided = [
+        item for item in activated.manifest.capabilities.provides if item.name == capability
+    ]
+    if (
+        len(provided) != 1
+        or provided[0].risk_class != risk
+        or (steward, contract_id, contract_digest)
+        not in {
+            (item.steward_plugin_id, item.contract_id, item.contract_digest)
+            for item in provided[0].contract_references
+        }
+    ):
+        raise FunctionToolAdmissionError("tool_provider_package_unavailable")
+
+
+def _require_sidecar(runtime, binding, prefix, capability):
+    matches = [
+        item
+        for item in runtime.provider_contract_sidecars
+        if (item.provider_id, item.provider_plugin_id, item.capability_name, item.contract_id)
+        == (
+            binding[prefix + "_provider_id"],
+            binding[prefix + "_provider_plugin_id"],
+            capability,
+            binding[prefix + "_contract_id"],
+        )
+    ]
+    if len(matches) != 1 or (
+        matches[0].activated_manifest_digest,
+        matches[0].runtime_artifact_revision,
+        matches[0].steward_plugin_id,
+        matches[0].contract_digest,
+    ) != (
+        binding[prefix + "_manifest_digest"],
+        binding[prefix + "_runtime_artifact_revision"],
+        binding[prefix + "_contract_steward_plugin_id"],
+        binding[prefix + "_contract_digest"],
+    ):
+        raise FunctionToolAdmissionError("tool_provider_sidecar_unavailable")

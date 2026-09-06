@@ -982,6 +982,14 @@ source class. It has no grant, provider selector, handler, arguments, runtime
 payload, wildcard, range, or alternate package. Its digest enters the leaf
 operation seal, never the saved binding-set root.
 
+The `agent_worker_facet_digest` uses
+`H("agent.run.worker_handler.sequential.v2", declaration)` over the exact
+host-rematerialized v2 worker declaration, including its true
+`host_derived_tool_leaf_requirements` opt-in, provider/plugin, execution profile,
+staged module and handler name. The requirement separately commits the Agent
+version, activated manifest and runtime artifact; none is replaced by this
+facet digest.
+
 That value is the exact consumer requirement used only for this delegated leaf
 operation and substitutes only for the Agent release's static leaf capability
 and package-requirement declaration. Core must still intersect it with the
