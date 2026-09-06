@@ -1,22 +1,121 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
+import json
 import signal
+import socket
+import subprocess
 import sys
+import threading
+import time
 import unittest
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
 )
 from branespace.app.server.application.web_shell_core_child import (
+    SupervisedRuntimeRolloverLatch,
     WebShellCoreChildError,
     serve_web_shell_core_child,
 )
 
 
 class WebShellCoreChildServerTests(unittest.TestCase):
+    def test_runtime_rollover_latch_is_single_flight_under_concurrency(self) -> None:
+        latch = SupervisedRuntimeRolloverLatch()
+        barrier = threading.Barrier(8)
+        result_lock = threading.Lock()
+        results: list[bool] = []
+
+        def request() -> None:
+            barrier.wait(timeout=2)
+            result = latch.request()
+            with result_lock:
+                results.append(result)
+
+        threads = [threading.Thread(target=request) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=2)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(results.count(True), 1)
+        self.assertEqual(results.count(False), 7)
+        self.assertTrue(latch.armed)
+
+    def test_real_uvicorn_delivers_rollover_response_drains_and_returns(self) -> None:
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                _REAL_UVICORN_ROLLOVER_CHILD,
+                str(listener.fileno()),
+            ],
+            pass_fds=(listener.fileno(),),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(_stop_process, process)
+        listener.close()
+
+        response_status: int | None = None
+        response_body: bytes | None = None
+        deadline = time.monotonic() + 5.0
+        last_connection_error: BaseException | None = None
+        while response_status is None:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+            try:
+                connection.request("POST", "/runtime-rollover", body=b"")
+                response = connection.getresponse()
+                response_status = response.status
+                response_body = response.read()
+            except (ConnectionError, OSError, http.client.HTTPException) as exc:
+                last_connection_error = exc
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    stdout, stderr = process.communicate(timeout=1)
+                    self.fail(
+                        "real Uvicorn server did not accept the rollover request: "
+                        f"{last_connection_error!r}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+                    )
+                time.sleep(0.02)
+            finally:
+                connection.close()
+
+        self.assertEqual(response_status, 200)
+        self.assertEqual(response_body, b'{"ok":true}')
+        try:
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.fail("real Uvicorn server did not return after the rollover request")
+        self.assertEqual(
+            process.returncode,
+            0,
+            f"real Uvicorn child exited abnormally\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        )
+        self.assertEqual(
+            json.loads(stdout),
+            {
+                "body_sent": True,
+                "drain": True,
+                "lifespan_started": True,
+                "lifespan_stopped": True,
+                "request_results": [True],
+                "rollover_completed": True,
+            },
+        )
+
     def test_serves_reserved_listener_publishes_ready_and_requests_drain(self) -> None:
         _BaseServer.last_instance = None
         uvicorn = _fake_uvicorn_module(server_type=_StartedServer)
@@ -50,6 +149,33 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 "timeout_graceful_shutdown": SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
             },
         )
+
+    def test_reserved_rollover_result_requires_internal_clean_shutdown(self) -> None:
+        cases = (
+            (_InternalRolloverServer, True),
+            (_ExternalShutdownServer, False),
+            (_ForcedRolloverServer, False),
+            (_FailedLifespanRolloverServer, False),
+        )
+        for server_type, expected in cases:
+            with self.subTest(server_type=server_type.__name__):
+                _BaseServer.last_instance = None
+                uvicorn = _fake_uvicorn_module(server_type=server_type)
+                listener = Mock()
+                listener.getsockname.return_value = ("127.0.0.1", 49153)
+                request_drain_signal = asyncio.Event()
+
+                with patch.dict(sys.modules, {"uvicorn": uvicorn}):
+                    completed = serve_web_shell_core_child(
+                        app=object(),
+                        listener=listener,
+                        request_drain_signal=request_drain_signal,
+                        publish_ready=Mock(),
+                        runtime_rollover_requested=lambda: True,
+                    )
+
+                self.assertIs(completed, expected)
+                self.assertTrue(request_drain_signal.is_set())
 
     def test_rejects_server_that_never_started_without_publishing_ready(self) -> None:
         uvicorn = _fake_uvicorn_module(server_type=_NotStartedServer)
@@ -102,6 +228,13 @@ class _BaseServer:
         self.started = False
         self.sockets: list[object] = []
         self.exit_signal: int | None = None
+        self.should_exit = False
+        self.force_exit = False
+        self.lifespan = SimpleNamespace(
+            error_occurred=False,
+            startup_failed=False,
+            shutdown_failed=False,
+        )
 
     async def startup(self, sockets: list[object] | None = None) -> None:
         self.started = True
@@ -109,12 +242,62 @@ class _BaseServer:
 
     def handle_exit(self, sig: int, _frame: object) -> None:
         self.exit_signal = sig
+        if self.should_exit:
+            self.force_exit = True
+        else:
+            self.should_exit = True
+
+    async def on_tick(self, _counter: int) -> bool:
+        return True
+
+    async def shutdown(self, sockets: list[object] | None = None) -> None:
+        del sockets
 
 
 class _StartedServer(_BaseServer):
     def run(self, *, sockets: list[object]) -> None:
-        asyncio.run(self.startup(sockets=sockets))
-        self.handle_exit(signal.SIGTERM, None)
+        async def serve() -> None:
+            await self.startup(sockets=sockets)
+            self.handle_exit(signal.SIGTERM, None)
+            await self.shutdown(sockets=sockets)
+
+        asyncio.run(serve())
+
+
+class _InternalRolloverServer(_BaseServer):
+    def run(self, *, sockets: list[object]) -> None:
+        async def serve() -> None:
+            await self.startup(sockets=sockets)
+            await self.on_tick(0)
+            await self.shutdown(sockets=sockets)
+
+        asyncio.run(serve())
+
+
+class _ExternalShutdownServer(_StartedServer):
+    pass
+
+
+class _ForcedRolloverServer(_BaseServer):
+    def run(self, *, sockets: list[object]) -> None:
+        async def serve() -> None:
+            await self.startup(sockets=sockets)
+            await self.on_tick(0)
+            self.handle_exit(signal.SIGTERM, None)
+            await self.shutdown(sockets=sockets)
+
+        asyncio.run(serve())
+
+
+class _FailedLifespanRolloverServer(_BaseServer):
+    def run(self, *, sockets: list[object]) -> None:
+        async def serve() -> None:
+            await self.startup(sockets=sockets)
+            await self.on_tick(0)
+            self.lifespan.shutdown_failed = True
+            await self.shutdown(sockets=sockets)
+
+        asyncio.run(serve())
 
 
 class _NotStartedServer(_BaseServer):
@@ -127,6 +310,89 @@ def _fake_uvicorn_module(*, server_type: type[_BaseServer]) -> ModuleType:
     module.Config = _Config
     module.Server = server_type
     return module
+
+
+def _stop_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
+
+
+_REAL_UVICORN_ROLLOVER_CHILD = r"""
+import asyncio
+import json
+import socket
+import sys
+
+from branespace.app.server.application.web_shell_core_child import (
+    SupervisedRuntimeRolloverLatch,
+    serve_web_shell_core_child,
+)
+
+listener = socket.socket(fileno=int(sys.argv[1]))
+request_drain_signal = asyncio.Event()
+rollover_latch = SupervisedRuntimeRolloverLatch()
+state = {
+    "body_sent": False,
+    "lifespan_started": False,
+    "lifespan_stopped": False,
+    "request_results": [],
+    "rollover_completed": False,
+}
+response_body = b'{"ok":true}'
+
+
+async def app(scope, receive, send):
+    if scope["type"] == "lifespan":
+        startup = await receive()
+        if startup["type"] != "lifespan.startup":
+            raise RuntimeError("unexpected lifespan startup message")
+        state["lifespan_started"] = True
+        await send({"type": "lifespan.startup.complete"})
+        shutdown = await receive()
+        if shutdown["type"] != "lifespan.shutdown":
+            raise RuntimeError("unexpected lifespan shutdown message")
+        state["lifespan_stopped"] = True
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    if scope["type"] != "http":
+        raise RuntimeError("unexpected ASGI scope")
+    request = await receive()
+    while request.get("more_body", False):
+        request = await receive()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(response_body)).encode("ascii")),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": response_body})
+    state["body_sent"] = True
+    state["request_results"].append(rollover_latch.request())
+
+
+try:
+    state["rollover_completed"] = serve_web_shell_core_child(
+        app=app,
+        listener=listener,
+        request_drain_signal=request_drain_signal,
+        publish_ready=lambda: None,
+        runtime_rollover_requested=lambda: rollover_latch.armed,
+    )
+finally:
+    listener.close()
+state["drain"] = request_drain_signal.is_set()
+print(json.dumps(state, sort_keys=True), flush=True)
+"""
 
 
 if __name__ == "__main__":

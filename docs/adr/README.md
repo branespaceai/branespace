@@ -150,7 +150,7 @@ ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005 -> ADR-143
                               -> ADR-150 -> ADR-154 -> ADR-158 -> ADR-161
 
 human-facing local surfaces
-ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-162
+ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-162 -> ADR-164
                                                                 -> ADR-133 -> ADR-134 -> ADR-138 -> ADR-144 -> ADR-145 -> ADR-147 -> ADR-148 -> ADR-143
 
 plugin source, registry authority, lifecycle, runtime, and contracts
@@ -161,6 +161,7 @@ ADR-007 -> ADR-008 -> ADR-012 -> ADR-013 -> ADR-016 -> ADR-064 -> ADR-150 -> ADR
                               -> ADR-141
 ADR-007 -> ADR-129 -> ADR-130
 ADR-004 -> ADR-117 -> ADR-118 -> ADR-148 -> ADR-155
+ADR-008 -> ADR-016 -> ADR-164
 
 permission and capability execution
 ADR-010 -> ADR-023 -> ADR-028 -> ADR-034 -> ADR-079 -> ADR-138 -> ADR-148
@@ -338,6 +339,29 @@ authority, revocation is binding-specific and fail-closed for every
 binding-derived presenter path, transient authority loss locks rather than
 destroys Shell composition, and browsers remain replaceable projections over
 the same Core-owned home.
+
+ADR-164 admits one supervisor-owned controlled runtime-generation rollover
+after an authenticated plugin lifecycle command has durably succeeded and its
+closed result requires process reconciliation. Only an installed supervised
+Core receives the private one-shot requester; response finalization arms one
+internal graceful-exit latch after outer response handling returns or fails,
+and therefore after the final body-send attempt when one occurs; an exact
+reserved Core exit status distinguishes the planned transition from a crash. The
+supervised Uvicorn adapter sets its drain signal and `should_exit`; existing
+effect settlement, retained listeners, whole-pair restart, stable Shell
+reconnection, and exact new-runtime verification apply. The first planned
+replacement attempt does not consume crash budget, but failed replacement
+startup remains bounded and fail-closed. Development reports a manual fallback;
+no plugin-controlled restart, generic reload, retry, rollback, or uncertain-
+effect replay is admitted. The installed Shell atomically pre-arms a durable,
+owner-bound local hold, treats an ambiguous response as success-unknown, and
+never repeats the mutation. It unlocks only after ADR-162 renewal produces a
+different Core-generation UUID and runtime inspection reports that exact UUID
+plus complete, coherent plugin identity evidence; only bounded read-only
+verification may be retried. A separate non-secret supervisor-lifetime UUID
+prevents reload, sibling-tab, and same-supervisor re-pair bypass while allowing
+a genuine full Branespace restart to retire the exact hold without claiming
+that the earlier command succeeded.
 
 ADR-154 adds the inert `domain_record_authority` family and one provider-neutral
 external-authoritative implementation of ADR-150's closed state machine. Its
@@ -816,7 +840,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `164`.
+permanently reserved. The next eligible number is `165`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

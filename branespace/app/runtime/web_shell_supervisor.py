@@ -21,7 +21,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import RFC_4122, UUID
+from uuid import RFC_4122, UUID, uuid4
 
 from branespace.app.runtime.web_shell_control import (
     InstalledRuntimeControlListener,
@@ -54,6 +54,7 @@ from branespace.app.server.application.main import (
     create_server_app,
 )
 from branespace.app.server.application.web_shell_core_child import (
+    SupervisedRuntimeRolloverLatch,
     WebShellCoreChildError,
 )
 from branespace.app.server.application.web_shell_core_child import (
@@ -83,6 +84,10 @@ MAX_PROBE_BODY_BYTES = 1024 * 1024
 WEB_SHELL_RUNTIME_LOCK_FILENAME = "installed-runtime.lock"
 WEB_SHELL_CHILD_RESTART_LIMIT = 3
 WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS = 60.0
+
+# Private child/supervisor protocol value. Only a supervised Core child that
+# armed its runtime-rollover latch may return this exit status.
+_CORE_RUNTIME_ROLLOVER_EXIT_CODE = 75
 
 _SHELL_BOOTSTRAP = (
     "import runpy,sys;"
@@ -187,6 +192,7 @@ class WebShellSession:
         "_control_thread",
         "_core_listener",
         "_installation_id",
+        "_lifecycle_lock",
         "_lock",
         "_materialized",
         "_runtime_lock_descriptor",
@@ -196,6 +202,7 @@ class WebShellSession:
         "_shell_listener",
         "_shell_origin",
         "_spec",
+        "_supervisor_lifetime_id",
         "_shutdown_requested",
     )
 
@@ -213,6 +220,7 @@ class WebShellSession:
         spec: WebShellLaunchSpec,
         release: VerifiedWebShellRelease,
         installation_id: str,
+        supervisor_lifetime_id: str,
     ) -> None:
         self._children = children
         self._materialized = materialized
@@ -225,9 +233,11 @@ class WebShellSession:
         self._spec = spec
         self._release = release
         self._installation_id = installation_id
+        self._supervisor_lifetime_id = supervisor_lifetime_id
         self._restart_history: deque[float] = deque()
         self._shutdown_requested = threading.Event()
         self._closed = False
+        self._lifecycle_lock = threading.Lock()
         self._lock = threading.Lock()
         self._control_thread = threading.Thread(
             target=self._serve_control,
@@ -255,7 +265,17 @@ class WebShellSession:
                 for child in children:
                     status = child.process.poll()
                     if status is not None:
-                        if self._restart_children_until_ready():
+                        planned_rollover = (
+                            child.role == "Core" and status == _CORE_RUNTIME_ROLLOVER_EXIT_CODE
+                        )
+                        restarted = (
+                            self._restart_children_until_ready(
+                                exempt_first_attempt_from_budget=True,
+                            )
+                            if planned_rollover
+                            else self._restart_children_until_ready()
+                        )
+                        if restarted:
                             break
                         return 1
                 else:
@@ -265,12 +285,24 @@ class WebShellSession:
         except KeyboardInterrupt:
             return 0
 
-    def _restart_children_until_ready(self) -> bool:
-        while not self._shutdown_requested.is_set():
+    def _restart_children_until_ready(
+        self,
+        *,
+        exempt_first_attempt_from_budget: bool = False,
+    ) -> bool:
+        restart_budget_plan = (False,) if exempt_first_attempt_from_budget else ()
+        restart_budget_plan += (True,) * WEB_SHELL_CHILD_RESTART_LIMIT
+        for consume_budget in restart_budget_plan:
+            if self._shutdown_requested.is_set():
+                return False
             with self._lock:
                 if self._closed:
                     return False
-            if self._restart_children():
+            try:
+                restarted = self._restart_children(consume_restart_budget=consume_budget)
+            except WebShellLaunchError:
+                return False
+            if restarted:
                 return True
             if self._restart_limit_reached():
                 return False
@@ -283,22 +315,40 @@ class WebShellSession:
             self._restart_history.popleft()
         return len(self._restart_history) >= WEB_SHELL_CHILD_RESTART_LIMIT
 
-    def _restart_children(self) -> bool:
-        now = time.monotonic()
-        floor = now - WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS
-        while self._restart_history and self._restart_history[0] <= floor:
-            self._restart_history.popleft()
-        if len(self._restart_history) >= WEB_SHELL_CHILD_RESTART_LIMIT:
-            return False
-        self._restart_history.append(now)
+    def _restart_children(self, *, consume_restart_budget: bool = True) -> bool:
+        with self._lifecycle_lock:
+            return self._restart_children_with_custody(
+                consume_restart_budget=consume_restart_budget,
+            )
+
+    def _restart_children_with_custody(
+        self,
+        *,
+        consume_restart_budget: bool,
+    ) -> bool:
+        def settle_or_preserve(children: list[_Child]) -> None:
+            try:
+                _shutdown_children(children)
+            except Exception:
+                with self._lock:
+                    self._children = children
+                raise WebShellLaunchError("Web Shell child cleanup is incomplete.") from None
+            except BaseException:
+                with self._lock:
+                    self._children = children
+                raise
+
+        if consume_restart_budget:
+            if self._restart_limit_reached():
+                return False
+            self._restart_history.append(time.monotonic())
         with self._lock:
             if self._closed or self._shutdown_requested.is_set():
                 return False
             old_children = self._children
             self._children = []
-        try:
-            _shutdown_children(old_children)
-        except BaseException:
+        settle_or_preserve(old_children)
+        if self._shutdown_requested.is_set():
             return False
 
         new_children: list[_Child] = []
@@ -310,10 +360,13 @@ class WebShellSession:
                 listener=self._core_listener,
                 shell_port=shell_port,
                 installation_id=self._installation_id,
+                supervisor_lifetime_id=self._supervisor_lifetime_id,
                 issue_initial_pairing=False,
                 listener_already_active=True,
             )
             new_children.append(core)
+            if self._shutdown_requested.is_set():
+                raise WebShellLaunchError("Web Shell restart was cancelled.")
             ready = receive_core_ready_v2_frame(
                 core_ready_read,
                 shell_origin=self._shell_origin,
@@ -324,6 +377,8 @@ class WebShellSession:
                 or ready.initial_trusted_launch is not None
             ):
                 raise WebShellLaunchError("restarted Core readiness is invalid.")
+            if self._shutdown_requested.is_set():
+                raise WebShellLaunchError("Web Shell restart was cancelled.")
             shell, shell_ready_read = _spawn_shell(
                 release=self._release,
                 materialized=self._materialized,
@@ -332,16 +387,21 @@ class WebShellSession:
                 listener_already_active=True,
             )
             new_children.append(shell)
+            if self._shutdown_requested.is_set():
+                raise WebShellLaunchError("Web Shell restart was cancelled.")
             receive_shell_ready_frame(
                 shell_ready_read,
                 expected_shell_origin=self._shell_origin,
                 timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
             )
             _probe_shell(shell_port)
+        except Exception:
+            settle_or_preserve(new_children)
+            return False
         except BaseException:
             with suppress(BaseException):
-                _shutdown_children(new_children)
-            return False
+                settle_or_preserve(new_children)
+            raise
         with self._lock:
             if self._closed or self._shutdown_requested.is_set():
                 retain = False
@@ -349,38 +409,38 @@ class WebShellSession:
                 self._children = new_children
                 retain = True
         if not retain:
-            with suppress(BaseException):
-                _shutdown_children(new_children)
+            settle_or_preserve(new_children)
         return retain
 
     def stop(self) -> None:
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            children = self._children
-            self._children = []
-            materialized = self._materialized
-            runtime_parent = self._runtime_parent
-            core_listener = self._core_listener
-            shell_listener = self._shell_listener
-            runtime_lock_descriptor = self._runtime_lock_descriptor
-            control_listener = self._control_listener
-            control_thread = self._control_thread
-            self._shutdown_requested.set()
-        try:
-            control_listener.close()
-            control_thread.join(timeout=1.0)
-            _shutdown_children(children)
-        finally:
-            core_listener.close()
-            shell_listener.close()
-            _close_quietly(runtime_lock_descriptor)
-            with suppress(OSError):
-                materialized.close()
-            with suppress(OSError):
-                os.chmod(runtime_parent, 0o700)
-                os.rmdir(runtime_parent)
+        self._shutdown_requested.set()
+        with self._lifecycle_lock:
+            with self._lock:
+                if self._closed:
+                    return
+                self._closed = True
+                children = self._children
+                self._children = []
+                materialized = self._materialized
+                runtime_parent = self._runtime_parent
+                core_listener = self._core_listener
+                shell_listener = self._shell_listener
+                runtime_lock_descriptor = self._runtime_lock_descriptor
+                control_listener = self._control_listener
+                control_thread = self._control_thread
+            try:
+                control_listener.close()
+                control_thread.join(timeout=1.0)
+                _shutdown_children(children)
+            finally:
+                core_listener.close()
+                shell_listener.close()
+                _close_quietly(runtime_lock_descriptor)
+                with suppress(OSError):
+                    materialized.close()
+                with suppress(OSError):
+                    os.chmod(runtime_parent, 0o700)
+                    os.rmdir(runtime_parent)
 
     def _serve_control(self) -> None:
         listener = self._control_listener.socket
@@ -557,6 +617,7 @@ def start_web_shell(
     shell_listener: socket.socket | None = None
     control_listener: InstalledRuntimeControlListener | None = None
     children: list[_Child] = []
+    supervisor_lifetime_id = str(uuid4())
     try:
         runtime_lock_descriptor = _acquire_installed_runtime_lock(spec.app_home)
         control_listener = bind_installed_runtime_control(spec.app_home)
@@ -603,6 +664,7 @@ def start_web_shell(
             listener=core_listener,
             shell_port=shell_port,
             installation_id=installed_runtime.installation_id,
+            supervisor_lifetime_id=supervisor_lifetime_id,
             issue_initial_pairing=not installed_runtime.initial_pairing_issued,
         )
         children.append(core)
@@ -656,6 +718,7 @@ def start_web_shell(
             spec=spec,
             release=release,
             installation_id=installed_runtime.installation_id,
+            supervisor_lifetime_id=supervisor_lifetime_id,
         )
         children = []
         materialized = None
@@ -696,6 +759,7 @@ def _spawn_core(
     listener: socket.socket,
     shell_port: int,
     installation_id: str,
+    supervisor_lifetime_id: str,
     issue_initial_pairing: bool,
     listener_already_active: bool = False,
 ) -> tuple[_Child, int]:
@@ -723,6 +787,8 @@ def _spawn_core(
         str(shell_port),
         "--installation-id",
         installation_id,
+        "--supervisor-lifetime-id",
+        supervisor_lifetime_id,
         "--control-fd",
         str(control_child.fileno()),
     ]
@@ -1024,6 +1090,7 @@ def _core_child_main(argv: list[str] | None = None) -> int:
     shell_origin = f"http://127.0.0.1:{args.shell_port}"
     core_origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
     request_drain_signal = asyncio.Event()
+    runtime_rollover_latch = SupervisedRuntimeRolloverLatch()
     ready_sent = False
     control_thread: threading.Thread | None = None
     try:
@@ -1039,8 +1106,10 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             plugin_source_roots=tuple(args.plugin_source_root),
             local_shell_authority_handoff_shell_url=f"{shell_origin}/",
             installed_runtime_installation_id=args.installation_id,
+            supervisor_lifetime_id=args.supervisor_lifetime_id,
             issue_initial_trusted_shell_launch=args.issue_initial_pairing,
             request_drain_signal=request_drain_signal,
+            request_runtime_rollover=runtime_rollover_latch.request,
         )
         launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
         if args.issue_initial_pairing:
@@ -1065,13 +1134,14 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             )
             ready_sent = True
 
-        _serve_core_child(
+        runtime_rollover_completed = _serve_core_child(
             app=app,
             listener=listener,
             request_drain_signal=request_drain_signal,
             publish_ready=publish_ready,
+            runtime_rollover_requested=lambda: runtime_rollover_latch.armed,
         )
-        return 0
+        return _CORE_RUNTIME_ROLLOVER_EXIT_CODE if runtime_rollover_completed else 0
     finally:
         listener.close()
         control.close()
@@ -1237,6 +1307,7 @@ def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--parent-death-fd", type=int, required=True)
     parser.add_argument("--shell-port", type=int, required=True)
     parser.add_argument("--installation-id", required=True)
+    parser.add_argument("--supervisor-lifetime-id", required=True)
     parser.add_argument("--control-fd", type=int, required=True)
     parser.add_argument("--issue-initial-pairing", action="store_true")
     parser.add_argument("--listener-already-active", action="store_true")
@@ -1245,6 +1316,7 @@ def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
         not args.home.is_absolute()
         or not 1 <= args.shell_port <= 65535
         or not _is_canonical_uuid4(args.installation_id)
+        or not _is_canonical_uuid4(args.supervisor_lifetime_id)
     ):
         raise WebShellCoreChildError("Core launch arguments are invalid.")
     if any(not root.is_absolute() for root in args.plugin_source_root):

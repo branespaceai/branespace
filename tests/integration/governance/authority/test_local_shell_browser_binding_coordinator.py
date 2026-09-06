@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from branespace.app.services.local_access.browser_bindings import (
+    BrowserAuthorityGeneration,
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
     BrowserBindingProtocolError,
@@ -48,6 +49,7 @@ from branespace.data_layer.sqlite.local_shell_browser_bindings import (
 
 INSTALLATION_ID = "10000000-0000-4000-8000-000000000001"
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000002"
+SUPERVISOR_LIFETIME_ID = "10000000-0000-4000-8000-000000000009"
 BINDING_ID = "10000000-0000-4000-8000-000000000003"
 REGISTRATION_REQUEST_ID = "10000000-0000-4000-8000-000000000004"
 LAUNCH_PRESENTER_ID = "10000000-0000-4000-8000-000000000005"
@@ -128,6 +130,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             authority_token=AUTHORITY_TOKEN,
             host_generation_id=HOST_GENERATION_ID,
+            supervisor_lifetime_id=SUPERVISOR_LIFETIME_ID,
             store=self.store,
             presenter_registry=self.registry,
             authority_gate=self.gate,
@@ -209,6 +212,15 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
 
         self.assertEqual(renewed.authority_generation.authority_token, AUTHORITY_TOKEN)
         self.assertEqual(
+            renewed.authority_generation.generation_id,
+            HOST_GENERATION_ID,
+        )
+        self.assertEqual(
+            renewed.authority_generation.supervisor_lifetime_id,
+            SUPERVISOR_LIFETIME_ID,
+        )
+
+        self.assertEqual(
             renewed.authority_generation.presenter_session.binding_id,
             BINDING_ID,
         )
@@ -227,6 +239,15 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         )
         assert presenter_binding is not None
         self.assertEqual(presenter_binding.browser_binding_id, BINDING_ID)
+
+    def test_authority_generation_rejects_non_version_four_supervisor_lifetime(self) -> None:
+        with self.assertRaisesRegex(ValueError, "identity is invalid"):
+            BrowserAuthorityGeneration(
+                generation_id=HOST_GENERATION_ID,
+                supervisor_lifetime_id="10000000-0000-1000-8000-000000000009",
+                authority_token=AUTHORITY_TOKEN,
+                presenter_session=self.launch_presenter,
+            )
 
     def test_challenge_is_burned_before_invalid_proof_verification(self) -> None:
         challenge = self.coordinator.create_registration_challenge(
@@ -519,6 +540,16 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
 
         self.assertTrue(first.created)
         self.assertFalse(readback.created)
+        self.assertEqual(first.authority_generation.generation_id, HOST_GENERATION_ID)
+        self.assertEqual(readback.authority_generation.generation_id, HOST_GENERATION_ID)
+        self.assertEqual(
+            first.authority_generation.supervisor_lifetime_id,
+            SUPERVISOR_LIFETIME_ID,
+        )
+        self.assertEqual(
+            readback.authority_generation.supervisor_lifetime_id,
+            SUPERVISOR_LIFETIME_ID,
+        )
         self.assertEqual(
             readback.authority_generation.presenter_session.presenter_session_id,
             first.authority_generation.presenter_session.presenter_session_id,
@@ -534,6 +565,11 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(
             replacement.authority_generation.presenter_session.presenter_session_id,
             first.authority_generation.presenter_session.presenter_session_id,
+        )
+        self.assertEqual(replacement.authority_generation.generation_id, HOST_GENERATION_ID)
+        self.assertEqual(
+            replacement.authority_generation.supervisor_lifetime_id,
+            SUPERVISOR_LIFETIME_ID,
         )
         with self.assertRaises(BrowserBindingProtocolError) as superseded:
             self._renew(request)

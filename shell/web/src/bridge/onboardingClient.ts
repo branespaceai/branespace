@@ -568,7 +568,7 @@ function onboardingFailureMessage(failureCode: string): string {
     return "A plugin's executable files changed under an already activated release version. Publish and activate a new plugin release, or restore the exact activated bytes; restarting or reauthorizing cannot repair this.";
   }
   if (failureCode === "runtime_expansion_unavailable") {
-    return "Core could not publish the bounded onboarding runtime generation. Verify the exact activated plugin releases, then restart Core as an explicit recovery step.";
+    return "Branespace could not publish the bounded onboarding runtime generation. Verify the exact activated plugin releases, then restart Branespace as an explicit recovery step.";
   }
   if (failureCode === "runtime_composition_unavailable") {
     return "Core could not assemble the default Agent profile from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";

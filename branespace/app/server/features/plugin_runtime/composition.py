@@ -34,6 +34,7 @@ class AppPluginRuntimeInspectionReader:
     def inspect_runtime(self) -> PluginRuntimeInspectionProjection:
         return plugin_runtime_inspection_projection_from_result(
             self._mounted_runtime.runtime_inspection,
+            runtime_generation_id=self._mounted_runtime.computer_resources.host_generation_id,
         )
 
 
@@ -62,8 +63,11 @@ class AppPluginRuntimeObservationRecorder:
 
 def plugin_runtime_inspection_projection_from_result(
     result: PluginRuntimeInspectionResult,
+    *,
+    runtime_generation_id: str,
 ) -> PluginRuntimeInspectionProjection:
     return PluginRuntimeInspectionProjection(
+        runtime_generation_id=runtime_generation_id,
         source_roots=tuple(str(root) for root in result.source_roots),
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,

@@ -1313,7 +1313,7 @@ export function ShellCompositionWorkspace(
     ) {
       if (workspace === undefined && !destroyed) {
         showToast(
-          "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
+          "This page is read-only. Restart the Branespace development server and open the newly printed trusted URL.",
         );
       } else if (!destroyed && currentAuthorityState() === "locked") {
         showToast("Reconnecting to local Core. Open views are preserved while commands pause.");
@@ -1366,7 +1366,7 @@ export function ShellCompositionWorkspace(
     ) {
       if (workspace === undefined && !destroyed) {
         showToast(
-          "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
+          "This page is read-only. Restart the Branespace development server and open the newly printed trusted URL.",
         );
       }
       return;
@@ -2321,7 +2321,7 @@ export function ShellCompositionWorkspace(
                 {safeMode()
                   ? "Leave safe mode to load a bundled feature module."
                   : currentAuthorityState() === "suspended"
-                    ? "For this development launch, restart Core and open the newly printed trusted URL to create a view."
+                    ? "Restart the Branespace development server and open the newly printed trusted URL to create a view."
                     : currentAuthorityState() === "locked"
                       ? "Reconnecting to local Core. Open views will remain in place."
                     : "Use + View to start a conversation."}

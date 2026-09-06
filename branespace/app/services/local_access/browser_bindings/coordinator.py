@@ -203,6 +203,7 @@ class BrowserBindingAuthorityCoordinator:
         "_renewal_results",
         "_shell_origin",
         "_store",
+        "_supervisor_lifetime_id",
         "_trusted_launch_issuer",
         "_utc_now",
     )
@@ -215,6 +216,7 @@ class BrowserBindingAuthorityCoordinator:
         authority_scope: str,
         authority_token: str,
         host_generation_id: str,
+        supervisor_lifetime_id: str,
         store: SQLiteLocalShellBrowserBindingStore,
         presenter_registry: InMemoryWebShellPresenterRegistry,
         authority_gate: BrowserBindingAuthorityGate,
@@ -232,6 +234,7 @@ class BrowserBindingAuthorityCoordinator:
         _text(authority_scope)
         _text(authority_token)
         _text(host_generation_id)
+        _text(supervisor_lifetime_id)
         if type(store) is not SQLiteLocalShellBrowserBindingStore:
             raise TypeError("browser-binding store is invalid.")
         if type(presenter_registry) is not InMemoryWebShellPresenterRegistry:
@@ -257,6 +260,7 @@ class BrowserBindingAuthorityCoordinator:
         self._authority_scope = authority_scope
         self._authority_token = authority_token
         self._host_generation_id = host_generation_id
+        self._supervisor_lifetime_id = supervisor_lifetime_id
         self._store = store
         self._presenter_registry = presenter_registry
         self._gate = authority_gate
@@ -494,7 +498,8 @@ class BrowserBindingAuthorityCoordinator:
                 installation_id=self._installation_id,
                 shell_origin=self._shell_origin,
                 authority_generation=BrowserAuthorityGeneration(
-                    generation_id=self._allocate_uuid(),
+                    generation_id=self._host_generation_id,
+                    supervisor_lifetime_id=self._supervisor_lifetime_id,
                     authority_token=self._authority_token,
                     presenter_session=presenter,
                 ),

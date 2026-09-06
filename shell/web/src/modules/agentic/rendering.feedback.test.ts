@@ -119,7 +119,7 @@ describe("agentic conversation feedback", () => {
 
   test("gives bounded recovery guidance when Core is unavailable", () => {
     const expected =
-      "Core is unavailable or restarting. Start or restart Core, then open the fresh trusted Shell URL it prints.";
+      "Branespace is unavailable or restarting. Start or restart Branespace, then open the fresh trusted Shell URL it prints.";
     const unavailableErrors = [
       new ApiClientError("private network detail", "network"),
       new ApiClientError("private proxy detail", "http", 502),

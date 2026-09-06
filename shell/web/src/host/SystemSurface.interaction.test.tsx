@@ -3,11 +3,19 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ApiClientError } from "../bridge/apiClient";
+import {
+  ManagedRuntimeGenerationUnchangedError,
+  ManagedRuntimeHoldUnavailableError,
+  ManagedRuntimeReconciliationPendingError,
+} from "../bridge/stableShellAuthority";
 import type {
   AgenticHostOperations,
   ModelOptionCatalog,
 } from "../contracts/agentic";
-import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
+import type {
+  ManagedRuntimeReconciler,
+  PluginLifecycleOperations,
+} from "../contracts/pluginLifecycle";
 import type {
   DomainRecordAuthority,
   DomainRecordAuthorityOperations,
@@ -18,11 +26,14 @@ import type {
   PluginSettingsSnapshot,
 } from "../contracts/pluginSettings";
 import type { OnboardingOperations } from "../contracts/onboarding";
+import type { PluginInventory } from "../contracts/pluginSystem";
 import { SystemSurface } from "./SystemSurface";
 
 const PLUGIN_ID = "ai.branespace.example";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const COMPUTER_SELECTION_ID = `sha256:${"b".repeat(64)}`;
+const FULL_RESTART_RECOVERY_MESSAGE =
+  "Branespace restarted and restored the workspace. The earlier plugin command outcome was not verified. Review the current plugin state before making another change.";
 const SEQUENTIAL_AGENT_PROVIDER_ID =
   "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host";
 const activeDisposers: Array<() => void> = [];
@@ -137,10 +148,15 @@ describe("SystemSurface Core projection boundary", () => {
     const lifecycleHelp = buttonByLabel(host, "About plugin lifecycle");
     lifecycleHelp.focus();
     await waitFor(() =>
-      describedTooltip(lifecycleHelp)?.textContent?.includes("Restart Core"),
+      describedTooltip(lifecycleHelp)?.textContent?.includes(
+        "reconnects automatically",
+      ),
     );
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
-      "Restart Core after a changed enable, disable, or activation command",
+      "Installed Branespace reconnects automatically after a changed enable, disable, activation, or replacement command",
+    );
+    expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
+      "source development runs may ask you to restart the development server",
     );
     buttonByLabel(host, "Actions and details for Example plugin").click();
     await Promise.resolve();
@@ -160,7 +176,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     expect(details?.textContent).toContain("SourceYes");
     expect(details?.textContent).toContain("InstalledNo");
-    expect(details?.textContent).toContain("EnabledUnknown");
+    expect(details?.textContent).toContain("EnabledNo");
     expect(details?.textContent).toContain("ActivatedNo");
     expect(details?.textContent).toContain("RuntimeNot loaded");
     buttonByLabel(details!, "Close plugin details").click();
@@ -360,16 +376,16 @@ describe("SystemSurface Core projection boundary", () => {
     );
     const { host } = renderSystem(undefined);
 
-    await waitFor(() => host.textContent?.includes("Core process restart required"));
+    await waitFor(() => host.textContent?.includes("Branespace restart required"));
 
     expect(
       host.querySelector<HTMLButtonElement>(
         'button[aria-label="Refresh system settings"]',
       )?.disabled,
     ).toBe(false);
-    expect(host.textContent).toContain("Stop and restart branespace serve");
+    expect(host.textContent).toContain("restart branespace serve when running from source");
     expect(host.textContent).toContain(
-      "reloading Core state or refreshing the browser does not restart the process",
+      "refreshing the browser does not restart them",
     );
   });
 
@@ -821,21 +837,86 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
   });
 
-  test("sends the exact projected lifecycle identity and refreshes without retry", async () => {
+  test("refreshes durable projections when locked command authority becomes available", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const operations = lifecycleOperations({});
+    const [availableOperations, setAvailableOperations] =
+      createSignal<PluginLifecycleOperations | undefined>(operations);
+    const disposeSolid = render(
+      () => (
+        <SystemSurface
+          pluginLifecycle={availableOperations()}
+          pluginSettings={undefined}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    const initialFetchCount = fetchMock.mock.calls.length;
+    setAvailableOperations(undefined);
+    await Promise.resolve();
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+
+    setAvailableOperations(operations);
+
+    await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
+    await waitFor(() => host.textContent?.includes("Installed v1.0.0"));
+  });
+
+  test("preserves an owned lifecycle result across command-authority rollover", async () => {
+    const installResult = {
+      operation: "install" as const,
+      pluginId: PLUGIN_ID,
+      version: "1.0.0",
+      state: "installed" as const,
+      activated: null,
+      alreadyApplied: false,
+      manifestDigest: null,
+      runtimeArtifactRevision: null,
+      runtimeReconciliation: "not_required" as const,
+      failureCode: null,
+      failureDetail: null,
+    };
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
-      .mockResolvedValue({
-        operation: "install",
-        pluginId: PLUGIN_ID,
-        state: "installed",
-        activated: null,
-        alreadyApplied: false,
-        runtimeRestartRequired: false,
-        failureCode: null,
-        failureDetail: null,
-      });
+      .mockResolvedValue(installResult);
     const operations = lifecycleOperations({ installPlugin });
-    const { host } = renderSystem(undefined, operations);
+    const [availableOperations, setAvailableOperations] =
+      createSignal<PluginLifecycleOperations | undefined>(operations);
+    const reconciliationPending = deferred<
+      Awaited<ReturnType<ManagedRuntimeReconciler>>
+    >();
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind !== "mutation") {
+        throw new Error("unexpected verification retry");
+      }
+      await installPlugin(request.options);
+      return reconciliationPending.promise;
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <SystemSurface
+          pluginLifecycle={availableOperations()}
+          reconcileManagedRuntime={reconcile}
+          pluginSettings={undefined}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -854,10 +935,18 @@ describe("SystemSurface Core projection boundary", () => {
       }),
       signal: expect.any(AbortSignal),
     });
+    setAvailableOperations(undefined);
+    await Promise.resolve();
+    setAvailableOperations(operations);
+    reconciliationPending.resolve({
+      result: installResult,
+      responseLost: false,
+      resolution: "verified",
+    });
     await waitFor(() => host.textContent?.includes("Install completed"));
     expect(installPlugin).toHaveBeenCalledTimes(1);
+    expect(reconcile).toHaveBeenCalledOnce();
   });
-
   test("offers an explicit replacement when the local source release differs", async () => {
     fetchMock.mockImplementation(async (input) =>
       jsonResponse(readProjection(String(input), { updatePending: true })),
@@ -867,10 +956,10 @@ describe("SystemSurface Core projection boundary", () => {
       .mockResolvedValue({
         operation: "install",
         pluginId: PLUGIN_ID,
-        state: "installed",
+        version: "1.0.0", state: "installed",
         activated: null,
-        alreadyApplied: false,
-        runtimeRestartRequired: true,
+        alreadyApplied: false, manifestDigest: null, runtimeArtifactRevision: null,
+        runtimeReconciliation: "not_required",
         failureCode: null,
         failureDetail: null,
       });
@@ -895,7 +984,690 @@ describe("SystemSurface Core projection boundary", () => {
       signal: expect.any(AbortSignal),
     });
     await waitFor(() => host.textContent?.includes("Replace release completed"));
-    expect(host.textContent).toContain("Restart Core");
+    expect(host.textContent).not.toContain("Restart the Branespace development server to apply the runtime change");
+  });
+
+  test("clears an owned generation error after a full restart restores command authority", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue({
+        operation: "install",
+        pluginId: PLUGIN_ID,
+        version: "1.0.0",
+        state: "installed",
+        activated: null,
+        alreadyApplied: false,
+        manifestDigest: null,
+        runtimeArtifactRevision: null,
+        runtimeReconciliation: "managed_reconnect",
+        failureCode: null,
+        failureDetail: null,
+      });
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind === "mutation") await installPlugin(request.options);
+      throw new ManagedRuntimeGenerationUnchangedError();
+    });
+    const operations = lifecycleOperations({ installPlugin });
+    const [availableOperations, setAvailableOperations] =
+      createSignal<PluginLifecycleOperations | undefined>(operations);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <SystemSurface
+          pluginLifecycle={availableOperations()}
+          reconcileManagedRuntime={reconcile}
+          pluginSettings={undefined}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+
+    await waitFor(() =>
+      host.textContent?.includes("Branespace did not retry the command"),
+    );
+    expect(host.textContent).toContain("Restart Branespace before continuing");
+    expect(host.textContent).not.toContain("Retry runtime verification");
+    expect(reconcile).toHaveBeenCalledOnce();
+    expect(installPlugin).toHaveBeenCalledOnce();
+
+    const fetchCountBeforeRestartRecovery = fetchMock.mock.calls.length;
+    setAvailableOperations(undefined);
+    await Promise.resolve();
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input))),
+    );
+    setAvailableOperations(operations);
+
+    await waitFor(
+      () => fetchMock.mock.calls.length === fetchCountBeforeRestartRecovery + 5,
+    );
+    await waitFor(
+      () => !buttonByLabel(host, "Refresh system settings").disabled,
+    );
+    expect(host.textContent).not.toContain("Branespace did not retry the command");
+    expect(host.textContent).not.toContain("Restart Branespace before continuing");
+  });
+
+  test("does not offer verification retry when another page owns the durable hold", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi.fn<PluginLifecycleOperations["installPlugin"]>();
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async () => {
+      throw new ManagedRuntimeHoldUnavailableError();
+    });
+    const operations = lifecycleOperations({ installPlugin });
+    const [availableOperations, setAvailableOperations] =
+      createSignal<PluginLifecycleOperations | undefined>(operations);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <SystemSurface
+          pluginLifecycle={availableOperations()}
+          reconcileManagedRuntime={reconcile}
+          pluginSettings={undefined}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+
+    await waitFor(() => host.textContent?.includes("No plugin command was sent"));
+    expect(host.textContent).toContain("Another Branespace page");
+    expect(host.textContent).not.toContain("Retry runtime verification");
+    expect(reconcile).toHaveBeenCalledOnce();
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(true);
+
+    const fetchCountBeforeRecovery = fetchMock.mock.calls.length;
+    setAvailableOperations(undefined);
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input))),
+    );
+    setAvailableOperations(operations);
+
+    await waitFor(() => fetchMock.mock.calls.length === fetchCountBeforeRecovery + 5);
+    expect(fetchMock.mock.calls.length).toBe(fetchCountBeforeRecovery + 5);
+    await waitFor(
+      () => !buttonByLabel(host, "Refresh system settings").disabled,
+    );
+    expect(host.textContent).not.toContain("Wait a moment, then reload this page");
+  });
+
+  test("reports full-product recovery without claiming the prior command was verified", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue({
+        operation: "install",
+        pluginId: PLUGIN_ID,
+        version: "1.1.0",
+        state: "installed",
+        activated: null,
+        alreadyApplied: false,
+        manifestDigest: null,
+        runtimeArtifactRevision: null,
+        runtimeReconciliation: "managed_reconnect",
+        failureCode: null,
+        failureDetail: null,
+      });
+    const acknowledge = vi.fn(async () => {});
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind !== "mutation") {
+        throw new Error("unexpected verification retry");
+      }
+      await installPlugin(request.options);
+      return {
+        result: undefined,
+        responseLost: true as const,
+        resolution: "full_restart_recovered",
+        recoveryNotice: {
+          resolution: "full_restart_recovered",
+          message: FULL_RESTART_RECOVERY_MESSAGE,
+          acknowledge,
+        },
+      };
+    });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ installPlugin }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reconcile,
+    );
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+
+    await waitFor(() =>
+      host.textContent?.includes(
+        "The earlier plugin command outcome was not verified",
+      ),
+    );
+    expect(host.textContent).toContain("Review the current plugin state");
+    expect(host.textContent).not.toContain(
+      "verified the requested runtime state",
+    );
+    expect(host.textContent).not.toContain("Retry runtime verification");
+    expect(reconcile).toHaveBeenCalledOnce();
+    expect(installPlugin).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain("Dismiss recovery notice");
+    expect(acknowledge).not.toHaveBeenCalled();
+  });
+
+  test("retires explicit verification retry when the runtime generation stays unchanged", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue({
+        operation: "install",
+        pluginId: PLUGIN_ID,
+        version: "1.0.0",
+        state: "installed",
+        activated: null,
+        alreadyApplied: false,
+        manifestDigest: null,
+        runtimeArtifactRevision: null,
+        runtimeReconciliation: "managed_reconnect",
+        failureCode: null,
+        failureDetail: null,
+      });
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind === "mutation") {
+        await installPlugin(request.options);
+        throw new ManagedRuntimeReconciliationPendingError("not ready");
+      }
+      throw new ManagedRuntimeGenerationUnchangedError();
+    });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ installPlugin }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reconcile,
+    );
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+
+    await waitFor(() => host.textContent?.includes("Retry runtime verification"));
+    clickButton(host, "Retry runtime verification");
+    await waitFor(() =>
+      host.textContent?.includes("Branespace did not retry the command"),
+    );
+    expect(host.textContent).toContain("Restart Branespace before continuing");
+    expect(host.textContent).not.toContain("Retry runtime verification");
+    expect(reconcile).toHaveBeenCalledTimes(2);
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    {
+      label: "response-lost state verification",
+      outcome: {
+        result: undefined,
+        responseLost: true as const,
+        resolution: "verified" as const,
+      },
+      expected: "verified the requested runtime state",
+      forbidden: "Replace release completed",
+    },
+    {
+      label: "full-product restart recovery",
+      outcome: {
+        result: undefined,
+        responseLost: true as const,
+        resolution: "full_restart_recovered" as const,
+        recoveryNotice: {
+          resolution: "full_restart_recovered" as const,
+          message: FULL_RESTART_RECOVERY_MESSAGE,
+          acknowledge: vi.fn(async () => {}),
+        },
+      },
+      expected: "The earlier plugin command outcome was not verified",
+      forbidden: "verified the requested runtime state",
+    },
+  ])(
+    "reports $label neutrally after explicit verification retry",
+    async ({ outcome, expected, forbidden }) => {
+      fetchMock.mockImplementation(async (input) =>
+        jsonResponse(readProjection(String(input), { updatePending: true })),
+      );
+      const installPlugin = vi
+        .fn<PluginLifecycleOperations["installPlugin"]>()
+        .mockResolvedValue({
+          operation: "install",
+          pluginId: PLUGIN_ID,
+          version: "1.1.0",
+          state: "installed",
+          activated: null,
+          alreadyApplied: false,
+          manifestDigest: null,
+          runtimeArtifactRevision: null,
+          runtimeReconciliation: "managed_reconnect",
+          failureCode: null,
+          failureDetail: null,
+        });
+      const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+        if (request.kind === "mutation") {
+          await installPlugin(request.options);
+          throw new ManagedRuntimeReconciliationPendingError("not ready");
+        }
+        return outcome;
+      });
+      const { host } = renderSystem(
+        undefined,
+        lifecycleOperations({ installPlugin }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        reconcile,
+      );
+
+      await waitFor(() => host.textContent?.includes("Example plugin"));
+      clickButton(host, "Plugins");
+      clickButton(host, "Actions and details for Example plugin");
+      await Promise.resolve();
+      clickButton(document, "Replace release");
+      await waitFor(() =>
+        host.textContent?.includes("Retry runtime verification"),
+      );
+      clickButton(host, "Retry runtime verification");
+
+      await waitFor(() => host.textContent?.includes(expected));
+      expect(host.textContent).not.toContain(forbidden);
+      expect(host.textContent).not.toContain("Retry runtime verification");
+      expect(reconcile).toHaveBeenCalledTimes(2);
+      expect(installPlugin).toHaveBeenCalledOnce();
+    },
+  );
+
+  test("keeps candidate inventory private until managed reconciliation accepts it", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const result = {
+      operation: "install" as const,
+      pluginId: PLUGIN_ID,
+      version: "1.1.0",
+      state: "installed",
+      activated: null,
+      alreadyApplied: false,
+      manifestDigest: null,
+      runtimeArtifactRevision: null,
+      runtimeReconciliation: "managed_reconnect" as const,
+      failureCode: null,
+      failureDetail: null,
+    };
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue(result);
+    const candidateGeneration = "20000000-0000-4000-8000-000000000002";
+    let candidateVerified = false;
+    let candidateSignal: AbortSignal | undefined;
+    let rejectedCandidateSignalAborted = false;
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind !== "mutation") {
+        throw new Error("unexpected verification retry");
+      }
+      const submitted = request.options.plugin;
+      await installPlugin(request.options);
+      const candidate: PluginInventory = {
+        runtimeGenerationId: candidateGeneration,
+        sourceDiscoveredCount: 1,
+        sourceErrorCount: 0,
+        sourceConflictCount: 0,
+        lifecycleRecordCount: 1,
+        lifecycleError: null,
+        activationError: null,
+        runtimeSourceErrorCount: 0,
+        runtimeSourceConflictCount: 0,
+        runtimeLifecycleError: null,
+        runtimeActivationError: null,
+        runtimeStarted: true,
+        activatedRuntimeIdentityOmittedCount: 0,
+        activatedRuntimeIdentities: [],
+        entries: [
+          {
+            ...submitted,
+            name: "Unverified candidate",
+            lifecycleVersion: result.version,
+            lifecycleState: "installed",
+            enabled: false,
+            activated: false,
+            runtimeLoaded: false,
+            runtimeState: "skipped_not_activated",
+            runtimeDetail: null,
+          },
+        ],
+      };
+      await expect(
+        request.verify(
+          {
+            inspectPluginInventory: async (options) => {
+              options?.signal?.addEventListener(
+                "abort",
+                () => {
+                  rejectedCandidateSignalAborted = true;
+                },
+                { once: true },
+              );
+              throw new Error("one candidate read failed early");
+            },
+          },
+          candidateGeneration,
+          result,
+        ),
+      ).rejects.toThrow("one candidate read failed early");
+      candidateVerified = await request.verify(
+        {
+          inspectPluginInventory: async (options) => {
+            candidateSignal = options?.signal;
+            return candidate;
+          },
+        },
+        candidateGeneration,
+        result,
+      );
+      throw new ManagedRuntimeReconciliationPendingError("not ready");
+    });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ installPlugin }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reconcile,
+    );
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+
+    await waitFor(() => host.textContent?.includes("Retry runtime verification"));
+    expect(candidateVerified).toBe(true);
+    expect(candidateSignal?.aborted).toBe(true);
+    expect(rejectedCandidateSignalAborted).toBe(true);
+    expect(host.textContent).toContain("Example plugin");
+    expect(host.textContent).not.toContain("Unverified candidate");
+    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(true);
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
+  test("accepts an activated view-only artifact with no Python runtime entrypoint", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const path = String(input);
+      const projection = readProjection(path, { restartPending: true });
+      if (path === "/api/v1/plugins") {
+        const plugin = (
+          projection as { entries: Array<{ activated: boolean }> }
+        ).entries[0];
+        if (plugin !== undefined) plugin.activated = false;
+      }
+      return jsonResponse(projection);
+    });
+    const result = {
+      operation: "activate" as const,
+      pluginId: PLUGIN_ID,
+      version: "1.0.0",
+      state: null,
+      activated: true,
+      alreadyApplied: false,
+      manifestDigest: DIGEST,
+      runtimeArtifactRevision: COMPUTER_SELECTION_ID,
+      runtimeReconciliation: "managed_reconnect" as const,
+      failureCode: null,
+      failureDetail: null,
+    };
+    const activatePlugin = vi
+      .fn<PluginLifecycleOperations["activatePlugin"]>()
+      .mockResolvedValue(result);
+    const candidateGeneration = "20000000-0000-4000-8000-000000000002";
+    let candidateVerified = false;
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind !== "mutation" || request.operation !== "activate") {
+        throw new Error("unexpected reconciliation request");
+      }
+      const submitted = request.options.plugin;
+      await activatePlugin(request.options);
+      const candidate: PluginInventory = {
+        runtimeGenerationId: candidateGeneration,
+        sourceDiscoveredCount: 1,
+        sourceErrorCount: 0,
+        sourceConflictCount: 0,
+        lifecycleRecordCount: 1,
+        lifecycleError: null,
+        activationError: null,
+        runtimeSourceErrorCount: 0,
+        runtimeSourceConflictCount: 0,
+        runtimeLifecycleError: null,
+        runtimeActivationError: null,
+        runtimeStarted: true,
+        activatedRuntimeIdentityOmittedCount: 0,
+        activatedRuntimeIdentities: [
+          {
+            pluginId: PLUGIN_ID,
+            manifestDigest: DIGEST,
+            runtimeArtifactRevision: COMPUTER_SELECTION_ID,
+          },
+        ],
+        entries: [
+          {
+            ...submitted,
+            activated: true,
+            runtimeLoaded: false,
+            runtimeState: "skipped_no_runtime_entrypoint",
+            runtimeDetail: "No Python runtime entrypoint is declared.",
+          },
+        ],
+      };
+      const knownResponseVerified = await request.verify(
+        {
+          inspectPluginInventory: async () => candidate,
+        },
+        candidateGeneration,
+        result,
+      );
+      const lostResponseVerified = await request.verify(
+        {
+          inspectPluginInventory: async () => candidate,
+        },
+        candidateGeneration,
+        undefined,
+      );
+      candidateVerified = knownResponseVerified && lostResponseVerified;
+      if (!candidateVerified) {
+        throw new ManagedRuntimeReconciliationPendingError("not ready");
+      }
+      return { result, responseLost: false, resolution: "verified" };
+    });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ activatePlugin }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reconcile,
+    );
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Activate");
+    await waitFor(() => host.textContent?.includes("Confirm activation"));
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Confirm activation");
+
+    await waitFor(() => host.textContent?.includes("Activate completed"));
+    expect(candidateVerified).toBe(true);
+    expect(reconcile).toHaveBeenCalledOnce();
+    expect(activatePlugin).toHaveBeenCalledOnce();
+  });
+
+  test("fences a projection refresh already in flight when the managed hold begins", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const result = {
+      operation: "install" as const,
+      pluginId: PLUGIN_ID,
+      version: "1.1.0",
+      state: "installed",
+      activated: null,
+      alreadyApplied: false,
+      manifestDigest: null,
+      runtimeArtifactRevision: null,
+      runtimeReconciliation: "managed_reconnect" as const,
+      failureCode: null,
+      failureDetail: null,
+    };
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockResolvedValue(result);
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind !== "mutation") {
+        throw new Error("unexpected verification retry");
+      }
+      await installPlugin(request.options);
+      throw new ManagedRuntimeReconciliationPendingError("not ready");
+    });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ installPlugin }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reconcile,
+    );
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Open details");
+    await Promise.resolve();
+
+    const stalePlugins = readProjection("/api/v1/plugins", {
+      updatePending: true,
+    }) as { entries: Array<{ name: string }> };
+    stalePlugins.entries[0]!.name = "Stale refresh result";
+    const refreshGate = deferred<Response>();
+    let delayedRefreshStarted = false;
+    fetchMock.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === "/api/v1/plugins" && !delayedRefreshStarted) {
+        delayedRefreshStarted = true;
+        return refreshGate.promise;
+      }
+      return jsonResponse(readProjection(path, { updatePending: true }));
+    });
+    const replace = buttonByLabel(host, "Replace release");
+    const invokeReplace = (
+      replace as HTMLButtonElement & { $$click?: () => void }
+    ).$$click;
+    expect(invokeReplace).toBeTypeOf("function");
+    buttonByLabel(host, "Refresh system settings").click();
+    await waitFor(() => delayedRefreshStarted);
+    invokeReplace?.();
+    await waitFor(() => reconcile.mock.calls.length === 1);
+    refreshGate.resolve(jsonResponse(stalePlugins));
+    await waitFor(() => host.textContent?.includes("Retry runtime verification"));
+    await Promise.resolve();
+    expect(host.textContent).toContain("Example plugin");
+    expect(host.textContent).not.toContain("Stale refresh result");
+    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(true);
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
+  test("refreshes lifecycle identity after a coordinated definite conflict", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi
+      .fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockRejectedValue(
+        new ApiClientError("Plugin lifecycle identity conflict.", "http", 409),
+      );
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind !== "mutation") {
+        throw new Error("unexpected verification retry");
+      }
+      return {
+        result: await installPlugin(request.options),
+        responseLost: false,
+        resolution: "verified",
+      };
+    });
+    const { host } = renderSystem(
+      undefined,
+      lifecycleOperations({ installPlugin }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reconcile,
+    );
+
+    await waitFor(() => host.textContent?.includes("Example plugin"));
+    const initialFetchCount = fetchMock.mock.calls.length;
+    clickButton(host, "Plugins");
+    clickButton(host, "Actions and details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+
+    await waitFor(() =>
+      host.textContent?.includes("newer plugin lifecycle identity"),
+    );
+    await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
+    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(false);
+    expect(reconcile).toHaveBeenCalledOnce();
+    expect(installPlugin).toHaveBeenCalledOnce();
   });
 
   test("replaces the complete settings document against the current revision", async () => {
@@ -1827,6 +2599,7 @@ function renderSystem(
   agenticHost: AgenticHostOperations | undefined = undefined,
   domainRecordAuthorities: DomainRecordAuthorityOperations | undefined = undefined,
   onRunProfilesChanged: (() => void) | undefined = undefined,
+  reconcileManagedRuntime: ManagedRuntimeReconciler | undefined = undefined,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -1837,6 +2610,7 @@ function renderSystem(
         compositionPresets={compositionPresets}
         domainRecordAuthorities={domainRecordAuthorities}
         pluginLifecycle={pluginLifecycle}
+        reconcileManagedRuntime={reconcileManagedRuntime}
         pluginSettings={pluginSettings}
         onRunProfilesChanged={onRunProfilesChanged}
       />
@@ -1901,6 +2675,9 @@ function readProjection(
   path: string,
   options: { restartPending?: boolean; updatePending?: boolean } = {},
 ): unknown {
+  const lifecyclePresent =
+    options.restartPending === true || options.updatePending === true;
+  const sourceVersion = options.updatePending ? "1.1.0" : "1.0.0";
   if (path === "/api/v1/status") {
     return {
       healthy: true,
@@ -1916,25 +2693,23 @@ function readProjection(
       source_conflict_count: 0,
       source_errors: [],
       source_conflicts: [],
-      lifecycle_record_count: 1,
+      lifecycle_record_count: lifecyclePresent ? 1 : 0,
       lifecycle_error: null,
       activation_error: null,
       entries: [
         {
           plugin_id: PLUGIN_ID,
           name: "Example plugin",
-          version: "1.0.0",
+          version: sourceVersion,
           source_discovered: true,
           manifest_path: "/not-rendered/plugin.json",
-          source_version: options.updatePending ? "1.1.0" : "1.0.0",
+          source_version: sourceVersion,
           source_manifest_digest: DIGEST,
-          installed: options.restartPending || options.updatePending ? true : false,
-          lifecycle_version:
-            options.restartPending || options.updatePending ? "1.0.0" : null,
-          lifecycle_state:
-            options.restartPending || options.updatePending ? "enabled" : null,
-          enabled: options.restartPending || options.updatePending ? true : null,
-          activated: options.restartPending || options.updatePending || false,
+          installed: lifecyclePresent,
+          lifecycle_version: lifecyclePresent ? "1.0.0" : null,
+          lifecycle_state: lifecyclePresent ? "enabled" : null,
+          enabled: lifecyclePresent,
+          activated: lifecyclePresent,
           runtime_loaded: false,
         },
       ],
@@ -1942,25 +2717,63 @@ function readProjection(
   }
   if (path === "/api/v1/plugins/preflight") {
     return {
-      entries: [
-        {
-          plugin_id: PLUGIN_ID,
-          name: "Example plugin",
-          lifecycle_state: "discovered",
-          lifecycle_version: "1",
-          preflight_state: "blocked",
-          manifest_version: "1.0.0",
-          manifest_path: "/not-rendered/plugin.json",
-          blockers: [{ code: "not_installed", detail: "Plugin is not installed." }],
-        },
-      ],
+      app_home: "/not-rendered",
+      source_roots: ["/not-rendered"],
+      source_discovered_count: 1,
+      source_error_count: 0,
+      source_conflict_count: 0,
+      source_errors: [],
+      source_conflicts: [],
+      lifecycle_record_count: lifecyclePresent ? 1 : 0,
+      lifecycle_error: null,
+      eligible_count: lifecyclePresent ? 1 : 0,
+      blocked_count: 0,
+      skipped_count: 0,
+      entries: lifecyclePresent
+        ? [
+            {
+              plugin_id: PLUGIN_ID,
+              name: "Example plugin",
+              lifecycle_state: "enabled",
+              lifecycle_version: "1.0.0",
+              preflight_state: "eligible",
+              manifest_version: sourceVersion,
+              manifest_path: "/not-rendered/plugin.json",
+              blockers: [],
+            },
+          ]
+        : [],
     };
   }
   if (path === "/api/v1/plugins/runtime") {
     return {
+      runtime_generation_id: "10000000-0000-4000-8000-000000000001",
+      source_roots: ["/not-rendered"],
+      source_error_count: 0,
+      source_conflict_count: 0,
+      loaded_plugin_count: 3,
+      skipped_not_activated_count: 1,
+      skipped_no_runtime_entrypoint_count: 0,
+      failed_import_count: 0,
+      failed_entrypoint_count: 0,
+      failed_provider_validation_count: 0,
+      active_provider_count: 4,
+      provider_handler_count: 4,
+      provider_contract_sidecar_count: 0,
+      provider_contract_sidecar_omitted_count: 0,
+      app_lifecycle_hook_count: 0,
       started: true,
+      activated_plugin_count: 3,
+      activated_plugin_omitted_count: 0,
       lifecycle_error: null,
       activation_error: null,
+      app_lifecycle_ready_delivery: {
+        signal_name: "app.lifecycle.ready",
+        delivered_count: 0,
+        skipped_count: 0,
+        failed_count: 0,
+        hook_results: [],
+      },
       active_providers: [
         {
           provider_id: "ai.branespace.core.agentic_engine.agent_run",
@@ -1991,6 +2804,7 @@ function readProjection(
           handler_registered: true,
         },
       ],
+      provider_contract_sidecars: [],
       plugin_results: [
         {
           plugin_id: PLUGIN_ID,
@@ -1999,7 +2813,52 @@ function readProjection(
           provider_ids: [],
           provider_handler_ids: [],
         },
+        {
+          plugin_id: "ai.branespace.core.agentic_engine",
+          state: "loaded",
+          detail: "Runtime loaded.",
+          provider_ids: [
+            "ai.branespace.core.agentic_engine.agent_run",
+            SEQUENTIAL_AGENT_PROVIDER_ID,
+          ],
+          provider_handler_ids: [
+            "ai.branespace.core.agentic_engine.agent_run",
+            SEQUENTIAL_AGENT_PROVIDER_ID,
+          ],
+        },
+        {
+          plugin_id: "ai.branespace.provider.openai",
+          state: "loaded",
+          detail: "Runtime loaded.",
+          provider_ids: ["ai.branespace.provider.openai.default"],
+          provider_handler_ids: ["ai.branespace.provider.openai.default"],
+        },
+        {
+          plugin_id: "ai.branespace.enterprise.provider",
+          state: "loaded",
+          detail: "Runtime loaded.",
+          provider_ids: ["ai.branespace.enterprise.embedding"],
+          provider_handler_ids: ["ai.branespace.enterprise.embedding"],
+        },
       ],
+      activated_plugins: [
+        {
+          plugin_id: "ai.branespace.core.agentic_engine",
+          manifest_digest: DIGEST,
+          runtime_artifact_revision: COMPUTER_SELECTION_ID,
+        },
+        {
+          plugin_id: "ai.branespace.provider.openai",
+          manifest_digest: DIGEST,
+          runtime_artifact_revision: COMPUTER_SELECTION_ID,
+        },
+        {
+          plugin_id: "ai.branespace.enterprise.provider",
+          manifest_digest: DIGEST,
+          runtime_artifact_revision: COMPUTER_SELECTION_ID,
+        },
+      ],
+      app_lifecycle_hooks: [],
     };
   }
   if (path === "/api/v1/activated-plugin-contracts") {

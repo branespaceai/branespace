@@ -51,6 +51,68 @@ Branespace is currently a local-first, same-user, trusted-host system:
   prevents key export, not same-origin use by compromised Shell code, and plain
   loopback HTTP does not authenticate an absent Core against a malicious
   same-user native process able to impersonate the exact origin.
+- An installed supervised Core may request one controlled runtime-generation
+  rollover only after an authenticated plugin lifecycle command has durably
+  succeeded and its host-owned result requires process reconciliation. The
+  request is one-shot and occurs only after durable lifecycle success, when
+  outer response handling returns or fails. No supported plugin or lifecycle
+  contract exposes the requester, shutdown mechanism, exit status, or a
+  supervisor handle; installed in-process plugin code remains trusted and
+  unsandboxed as stated above. The supervised Uvicorn adapter consumes the
+  internal graceful-exit latch, sets its drain signal and `should_exit`, and
+  uses the existing shutdown path to fence new Agentic and computer work and
+  settle live custody before the supervisor replaces the whole Core/Shell child pair on
+  retained listeners. A planned rollover never retries or rolls back the
+  lifecycle command or a possibly performed effect, and uncertainty remains
+  `outcome_unknown`. If request cancellation arrives after synchronous
+  lifecycle dispatch, the HTTP route lets the command settle, arms rollover
+  for an eligible durable success, and then restores cancellation; rejection
+  or failure does not arm rollover. Before an installed lifecycle request, the
+  Shell arms a local hold against the current non-secret Core-generation
+  identity. The hold is atomically persisted before dispatch with one random
+  owner and the exact binding, installation, Origin, supervisor lifetime,
+  operation, and submitted source/lifecycle identity; reload, page disposal,
+  and a sibling tab cannot erase or replace it. Stable public Shell facades
+  reject direct lifecycle calls; the reconciliation controller alone rechecks
+  the captured generation and dispatches one exact raw-session operation after
+  the arm commits. The initiating page's reconciliation controller locks every
+  protected stable command facade. A sibling lifecycle arm is atomically
+  excluded. After invalidation, custody-aware renewal keeps a sibling in
+  `RECONNECTING` with commands locked for one finite recovery-attempt budget.
+  Exhaustion preserves `RECONNECTING` and the command lock and publishes a persistent explicit `Reload
+  page` action without unlocking. Successful recovery clears that guidance and
+  refreshes current projections. A sibling non-lifecycle request admitted
+  before Core begins shutdown stays bound to the immutable old mounted
+  generation and settles under its existing contract. This is not an
+  Origin-global admission cutoff. An ambiguous response never retries the mutation;
+  neither does a lost or installed-only manual-restart response. The initiating
+  page remains locked until a different renewed authority generation and a
+  runtime inspection carrying that exact same generation identity prove the
+  requested activation-matched state; truncated absence evidence is
+  insufficient.
+  Renewal and inspection attempts have individual deadlines; retries are
+  bounded and fail closed. If an ambiguous response produces no different
+  runtime generation, the Shell does not replay the command or offer an
+  ineffective verification loop; it stays locked and requires a full
+  Branespace process restart. Page reload is not acknowledgment and cannot
+  discharge the held operation. The same mounted runtime remains unverified.
+  Each installed supervisor lifetime has a random non-secret UUID that remains
+  stable across its child-pair rollovers and changes on a new outer-supervisor
+  launch. For a validated current authority result, `supervisor_lifetime_id`,
+  not Core `generation_id`, is the exact discriminator between a same-supervisor
+  child-pair rollover and a full Branespace restart. Only a different
+  outer-supervisor lifetime may
+  atomically replace the exact stale hold with a durable pending recovery
+  notice. Current active binding custody, exact Origin, hold, held-lifetime, and
+  held-generation identities fence the transition; historical binding and
+  installation identities remain evidence so an explicit re-pair does not
+  permanently brick the Origin. Authority may restore, but the neutral notice
+  survives reload or navigation until explicit exact UI dismissal; it is never
+  consumed automatically and does not claim that the earlier command or
+  requested state was verified.
+  Direct development Core reports a manual restart rather than pretending that
+  managed reconnection exists. This is not generic runtime reload or
+  plugin-controlled restart authority.
 - Computer-resource providers can perform approved actions with the current
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried

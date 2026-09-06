@@ -355,13 +355,20 @@ function braveInventory(
   overrides: Partial<PluginInventory["entries"][number]> = {},
 ): PluginInventory {
   return {
+    runtimeGenerationId: "10000000-0000-4000-8000-000000000001",
     sourceDiscoveredCount: 1,
     sourceErrorCount: 0,
     sourceConflictCount: 0,
     lifecycleRecordCount: 1,
     lifecycleError: null,
     activationError: null,
+    runtimeSourceErrorCount: 0,
+    runtimeSourceConflictCount: 0,
+    runtimeLifecycleError: null,
+    runtimeActivationError: null,
     runtimeStarted: true,
+    activatedRuntimeIdentityOmittedCount: 0,
+    activatedRuntimeIdentities: [],
     entries: [
       {
         pluginId: "ai.branespace.search.brave",
@@ -388,13 +395,20 @@ function braveInventory(
 
 function emptyInventory(): PluginInventory {
   return {
+    runtimeGenerationId: "10000000-0000-4000-8000-000000000001",
     sourceDiscoveredCount: 0,
     sourceErrorCount: 0,
     sourceConflictCount: 0,
     lifecycleRecordCount: 0,
     lifecycleError: null,
     activationError: null,
+    runtimeSourceErrorCount: 0,
+    runtimeSourceConflictCount: 0,
+    runtimeLifecycleError: null,
+    runtimeActivationError: null,
     runtimeStarted: true,
+    activatedRuntimeIdentityOmittedCount: 0,
+    activatedRuntimeIdentities: [],
     entries: [],
   };
 }

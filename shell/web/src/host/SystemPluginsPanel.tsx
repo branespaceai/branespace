@@ -52,6 +52,7 @@ interface SystemPluginsPanelProps {
   busyPluginId: string | undefined;
   lifecycleError: string | undefined;
   lifecycleStatus: string | undefined;
+  runtimeVerificationRetryAvailable: boolean;
   lifecycleFeedbackPluginId: string | undefined;
   activationConfirmation: string | undefined;
   registryOperations?: PluginRegistryOperations;
@@ -60,6 +61,7 @@ interface SystemPluginsPanelProps {
     operation: PluginLifecycleOperation,
   ): void;
   onDismissLifecycleFeedback(pluginId: string): void;
+  onRetryRuntimeVerification(): void;
 }
 
 interface PluginCatalogDetail {
@@ -336,6 +338,16 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       >
         {(message) => <SystemError message={message()} />}
       </Show>
+      <Show when={props.runtimeVerificationRetryAvailable}>
+        <button
+          class="system-action system-action--quiet"
+          type="button"
+          disabled={props.busyPluginId !== undefined}
+          onClick={props.onRetryRuntimeVerification}
+        >
+          Retry runtime verification
+        </button>
+      </Show>
       <Show
         when={
           selectedPluginOwnsLifecycleFeedback()
@@ -473,7 +485,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
               </button>
             )}
           </UiTooltip>
-          <UiTooltip label="Installed shows plugins with a Core lifecycle record. Available shows plugins not currently installed from Core's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Restart Core after a changed enable, disable, or activation command to reconcile runtime state.">
+          <UiTooltip label="Installed shows plugins with a Branespace lifecycle record. Available shows plugins not currently installed from Branespace's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Installed Branespace reconnects automatically after a changed enable, disable, activation, or replacement command; source development runs may ask you to restart the development server.">
             {(descriptionId) => (
               <button
                 class="system-icon-action plugin-help"
@@ -1092,7 +1104,7 @@ function pluginSummary(plugin: PluginLifecycleProjection): string {
     return "Installed, activated, and loaded in this Core process.";
   }
   if (plugin.activated) {
-    return "Activated; restart Core to reconcile the process-local runtime.";
+    return "Activated; Branespace must reconnect before the runtime is available.";
   }
   if (plugin.enabled === true) {
     return plugin.preflightState === "eligible"

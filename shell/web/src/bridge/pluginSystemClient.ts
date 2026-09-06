@@ -5,28 +5,74 @@ import type {
   ActivatedSettingsCatalog,
   ContractProfileCatalog,
   PluginInventory,
+  PluginInventoryOperations,
   PluginLifecycleProjection,
 } from "../contracts/pluginSystem";
 import type { JsonValue } from "../contracts/pluginSettings";
+import { parsePluginRuntime } from "./pluginRuntimeInventoryParser";
+import type { TrustedRouteClient } from "./trustedRouteClient";
 
-const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+const PLUGIN_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const DECLARATION_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
+const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const MAX_COLLECTION = 2_048;
 const MAX_JSON_DEPTH = 16;
 const MAX_JSON_ITEMS = 4_096;
+const PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT = 4_194_304;
+const PREFLIGHT_STATES = ["eligible", "blocked", "skipped"] as const;
+const LIFECYCLE_STATES = ["installed", "enabled", "disabled"] as const;
+const PREFLIGHT_BLOCKER_CODES = new Set([
+  "source_manifest_missing",
+  "source_manifest_conflict",
+  "activation_manifest_invalid",
+  "manifest_path_mismatch",
+  "manifest_version_mismatch",
+  "required_capability_unavailable",
+  "activation_migration_missing",
+]);
 
 export async function fetchPluginInventory(
   options: JsonRequestOptions = {},
 ): Promise<PluginInventory> {
-  const [listJson, preflightJson, runtimeJson] = await Promise.all([
-    fetchJson<unknown>("/api/v1/plugins", options),
-    fetchJson<unknown>("/api/v1/plugins/preflight", options),
-    fetchJson<unknown>("/api/v1/plugins/runtime", options),
-  ]);
+  const requestOptions = pluginInventoryRequestOptions(options);
+  return pluginInventoryFromDocuments(
+    await Promise.all([
+      fetchJson<unknown>("/api/v1/plugins", requestOptions),
+      fetchJson<unknown>("/api/v1/plugins/preflight", requestOptions),
+      fetchJson<unknown>("/api/v1/plugins/runtime", requestOptions),
+    ]),
+  );
+}
+
+export function createPluginInventoryOperations(
+  client: TrustedRouteClient,
+): PluginInventoryOperations {
+  return Object.freeze({
+    async inspectPluginInventory(options = {}) {
+      const requestOptions = {
+        ...options,
+        maxResponseBytes: PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT,
+      };
+      return pluginInventoryFromDocuments(
+        await Promise.all([
+          client.get("/api/v1/plugins", requestOptions),
+          client.get("/api/v1/plugins/preflight", requestOptions),
+          client.get("/api/v1/plugins/runtime", requestOptions),
+        ]),
+      );
+    },
+  });
+}
+
+function pluginInventoryFromDocuments(
+  documents: readonly [unknown, unknown, unknown],
+): PluginInventory {
+  const [listJson, preflightJson, runtimeJson] = documents;
   const list = parsePluginList(listJson);
   const preflight = parsePluginPreflight(preflightJson);
   const runtime = parsePluginRuntime(runtimeJson);
+  requireInventoryProjectionCoherence(list, preflight, runtime.sourceRoots);
   const preflightById = new Map(
     preflight.entries.map((entry) => [entry.pluginId, entry]),
   );
@@ -34,13 +80,20 @@ export async function fetchPluginInventory(
     runtime.results.map((entry) => [entry.pluginId, entry]),
   );
   return {
+    runtimeGenerationId: runtime.generationId,
     sourceDiscoveredCount: list.sourceDiscoveredCount,
     sourceErrorCount: list.sourceErrorCount,
     sourceConflictCount: list.sourceConflictCount,
     lifecycleRecordCount: list.lifecycleRecordCount,
     lifecycleError: list.lifecycleError,
     activationError: list.activationError,
+    runtimeSourceErrorCount: runtime.sourceErrorCount,
+    runtimeSourceConflictCount: runtime.sourceConflictCount,
+    runtimeLifecycleError: runtime.lifecycleError,
+    runtimeActivationError: runtime.activationError,
     runtimeStarted: runtime.started,
+    activatedRuntimeIdentityOmittedCount: runtime.activatedPluginOmittedCount,
+    activatedRuntimeIdentities: runtime.activatedPlugins,
     entries: list.entries.map((entry): PluginLifecycleProjection => {
       const preflightEntry = preflightById.get(entry.pluginId);
       const runtimeEntry = runtimeById.get(entry.pluginId);
@@ -52,6 +105,18 @@ export async function fetchPluginInventory(
         runtimeDetail: runtimeEntry?.detail ?? null,
       };
     }),
+  };
+}
+
+function pluginInventoryRequestOptions(
+  options: JsonRequestOptions,
+): JsonRequestOptions {
+  return {
+    ...options,
+    maxResponseBytes: Math.min(
+      options.maxResponseBytes ?? PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT,
+      PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT,
+    ),
   };
 }
 
@@ -86,6 +151,18 @@ function parsePluginList(value: unknown) {
     "activation_error",
     "entries",
   ]);
+  const appHome = requireInventoryOpaqueText(record.app_home, "App home");
+  const sourceRoots = parseInventorySourceRoots(record.source_roots);
+  const sourceErrors = parsePluginSourceErrors(record.source_errors);
+  const sourceConflicts = parsePluginSourceConflicts(record.source_conflicts);
+  const lifecycleError = requireNullableInventoryDetail(
+    record.lifecycle_error,
+    "Lifecycle error",
+  );
+  const activationError = requireNullableInventoryDetail(
+    record.activation_error,
+    "Activation error",
+  );
   const entries = requireArray(record.entries, "Plugin list entries").map(
     (entry) => {
       const item = requireRecord(entry, "Plugin list entry");
@@ -104,17 +181,16 @@ function parsePluginList(value: unknown) {
         "activated",
         "runtime_loaded",
       ]);
-      return {
+      const parsed = {
         pluginId: requirePluginId(item.plugin_id),
-        name: requireString(item.name, 1, 255, "Plugin name"),
-        version: requireString(item.version, 1, 255, "Plugin version"),
+        name: requireInventoryOpaqueText(item.name, "Plugin name"),
+        version: requirePluginVersion(item.version, "Plugin version"),
         sourceDiscovered: requireBoolean(
           item.source_discovered,
           "Source discovery state",
         ),
-        sourceVersion: requireNullableString(
+        sourceVersion: requireNullablePluginVersion(
           item.source_version,
-          255,
           "Source version",
         ),
         sourceManifestDigest:
@@ -122,52 +198,97 @@ function parsePluginList(value: unknown) {
             ? null
             : requireDigest(item.source_manifest_digest, "Source manifest digest"),
         installed: requireNullableBoolean(item.installed, "Installed state"),
-        lifecycleVersion: requireNullableString(
+        lifecycleVersion: requireNullablePluginVersion(
           item.lifecycle_version,
-          255,
           "Lifecycle version",
         ),
-        lifecycleState: requireNullableString(
-          item.lifecycle_state,
-          64,
-          "Lifecycle state",
-        ),
+        lifecycleState: requireNullableLifecycleState(item.lifecycle_state),
         enabled: requireNullableBoolean(item.enabled, "Enabled state"),
         activated: requireBoolean(item.activated, "Activated state"),
         runtimeLoaded: requireBoolean(item.runtime_loaded, "Runtime state"),
       };
+      requirePluginListEntryCoherence(
+        parsed,
+        requireNullableInventoryOpaqueText(item.manifest_path, "Manifest path"),
+        lifecycleError,
+      );
+      return parsed;
     },
   );
+  requireUniquePluginIds(entries, "Plugin list entries");
+  const sourceDiscoveredCount = requireCount(
+    record.source_discovered_count,
+    "Source count",
+  );
+  const lifecycleRecordCount = requireCount(
+    record.lifecycle_record_count,
+    "Lifecycle count",
+  );
+  if (
+    entries.filter((entry) => entry.sourceDiscovered).length !==
+      sourceDiscoveredCount ||
+    entries.filter((entry) => entry.installed === true).length !==
+      lifecycleRecordCount
+  ) {
+    throw new TypeError("Plugin list counts are inconsistent.");
+  }
+  const sourceErrorCount = requireCount(
+    record.source_error_count,
+    "Source errors",
+  );
+  const sourceConflictCount = requireCount(
+    record.source_conflict_count,
+    "Source conflicts",
+  );
+  if (
+    sourceErrors.length !== sourceErrorCount ||
+    sourceConflicts.length !== sourceConflictCount
+  ) {
+    throw new TypeError("Plugin list source diagnostic counts are inconsistent.");
+  }
+  if (activationError !== null && entries.some((entry) => entry.activated)) {
+    throw new TypeError("Plugin list activation state is inconsistent.");
+  }
   return {
-    sourceDiscoveredCount: requireCount(
-      record.source_discovered_count,
-      "Source count",
-    ),
-    sourceErrorCount: requireCount(record.source_error_count, "Source errors"),
-    sourceConflictCount: requireCount(
-      record.source_conflict_count,
-      "Source conflicts",
-    ),
-    lifecycleRecordCount: requireCount(
-      record.lifecycle_record_count,
-      "Lifecycle count",
-    ),
-    lifecycleError: requireNullableString(
-      record.lifecycle_error,
-      1_024,
-      "Lifecycle error",
-    ),
-    activationError: requireNullableString(
-      record.activation_error,
-      1_024,
-      "Activation error",
-    ),
+    appHome,
+    sourceRoots,
+    sourceDiscoveredCount,
+    sourceErrorCount,
+    sourceConflictCount,
+    sourceErrors,
+    sourceConflicts,
+    lifecycleRecordCount,
+    lifecycleError,
+    activationError,
     entries,
   };
 }
 
 function parsePluginPreflight(value: unknown) {
   const record = requireRecord(value, "Plugin preflight");
+  requireKeys(record, [
+    "app_home",
+    "source_roots",
+    "source_discovered_count",
+    "source_error_count",
+    "source_conflict_count",
+    "source_errors",
+    "source_conflicts",
+    "lifecycle_record_count",
+    "lifecycle_error",
+    "eligible_count",
+    "blocked_count",
+    "skipped_count",
+    "entries",
+  ]);
+  const appHome = requireInventoryOpaqueText(record.app_home, "App home");
+  const sourceRoots = parseInventorySourceRoots(record.source_roots);
+  const sourceErrors = parsePluginSourceErrors(record.source_errors);
+  const sourceConflicts = parsePluginSourceConflicts(record.source_conflicts);
+  const lifecycleError = requireNullableInventoryDetail(
+    record.lifecycle_error,
+    "Lifecycle error",
+  );
   const entries = requireArray(record.entries, "Plugin preflight entries").map(
     (entry) => {
       const item = requireRecord(entry, "Plugin preflight entry");
@@ -181,65 +302,243 @@ function parsePluginPreflight(value: unknown) {
         "manifest_path",
         "blockers",
       ]);
-      return {
+      const lifecycleState = requireLifecycleState(item.lifecycle_state);
+      const state = requirePreflightState(item.preflight_state);
+      const manifestVersion = requireNullablePluginVersion(
+        item.manifest_version,
+        "Preflight manifest version",
+      );
+      const manifestPath = requireNullableInventoryOpaqueText(
+        item.manifest_path,
+        "Preflight manifest path",
+      );
+      const blockers = requireArray(
+        item.blockers,
+        "Preflight blockers",
+      ).map(
+        (blocker) => {
+          const blockerRecord = requireRecord(blocker, "Preflight blocker");
+          requireKeys(blockerRecord, ["code", "detail"]);
+          return {
+            code: requirePreflightBlockerCode(blockerRecord.code),
+            detail: requireInventoryOpaqueText(
+              blockerRecord.detail,
+              "Blocker detail",
+            ),
+          };
+        },
+      );
+      const parsed = {
         pluginId: requirePluginId(item.plugin_id),
-        state: requireString(
-          item.preflight_state,
-          1,
-          64,
-          "Preflight state",
+        name: requireInventoryOpaqueText(item.name, "Plugin name"),
+        lifecycleState,
+        lifecycleVersion: requirePluginVersion(
+          item.lifecycle_version,
+          "Lifecycle version",
         ),
-        blockers: requireArray(item.blockers, "Preflight blockers").map(
-          (blocker) => {
-            const blockerRecord = requireRecord(blocker, "Preflight blocker");
-            requireKeys(blockerRecord, ["code", "detail"]);
-            return {
-              code: requireString(
-                blockerRecord.code,
-                1,
-                128,
-                "Blocker code",
-              ),
-              detail: requireString(
-                blockerRecord.detail,
-                1,
-                1_024,
-                "Blocker detail",
-              ),
-            };
-          },
-        ),
+        state,
+        manifestVersion,
+        manifestPath,
+        blockers,
       };
+      requirePluginPreflightEntryCoherence(parsed);
+      return parsed;
     },
   );
-  return { entries };
+  requireUniquePluginIds(entries, "Plugin preflight entries");
+  const sourceDiscoveredCount = requireCount(
+    record.source_discovered_count,
+    "Source count",
+  );
+  const sourceErrorCount = requireCount(
+    record.source_error_count,
+    "Source errors",
+  );
+  const sourceConflictCount = requireCount(
+    record.source_conflict_count,
+    "Source conflicts",
+  );
+  const lifecycleRecordCount = requireCount(
+    record.lifecycle_record_count,
+    "Lifecycle count",
+  );
+  const eligibleCount = requireCount(record.eligible_count, "Eligible count");
+  const blockedCount = requireCount(record.blocked_count, "Blocked count");
+  const skippedCount = requireCount(record.skipped_count, "Skipped count");
+  if (
+    sourceErrors.length !== sourceErrorCount ||
+    sourceConflicts.length !== sourceConflictCount
+  ) {
+    throw new TypeError(
+      "Plugin preflight source diagnostic counts are inconsistent.",
+    );
+  }
+  if (
+    entries.length !== lifecycleRecordCount ||
+    entries.filter((entry) => entry.state === "eligible").length !==
+      eligibleCount ||
+    entries.filter((entry) => entry.state === "blocked").length !==
+      blockedCount ||
+    entries.filter((entry) => entry.state === "skipped").length !== skippedCount
+  ) {
+    throw new TypeError("Plugin preflight counts are inconsistent.");
+  }
+  if (
+    lifecycleError !== null &&
+    (lifecycleRecordCount !== 0 ||
+      entries.length !== 0 ||
+      eligibleCount !== 0 ||
+      blockedCount !== 0 ||
+      skippedCount !== 0)
+  ) {
+    throw new TypeError("Plugin preflight lifecycle state is inconsistent.");
+  }
+  return {
+    appHome,
+    sourceRoots,
+    sourceDiscoveredCount,
+    sourceErrorCount,
+    sourceConflictCount,
+    sourceErrors,
+    sourceConflicts,
+    lifecycleRecordCount,
+    lifecycleError,
+    eligibleCount,
+    blockedCount,
+    skippedCount,
+    entries,
+  };
 }
 
-function parsePluginRuntime(value: unknown) {
-  const record = requireRecord(value, "Plugin runtime");
-  const results = requireArray(record.plugin_results, "Plugin runtime results").map(
-    (entry) => {
-      const item = requireRecord(entry, "Plugin runtime result");
-      requireKeys(item, [
-        "plugin_id",
-        "state",
-        "detail",
-        "provider_ids",
-        "provider_handler_ids",
-      ]);
-      requireStringArray(item.provider_ids, "Provider identities");
-      requireStringArray(item.provider_handler_ids, "Provider handlers");
-      return {
-        pluginId: requirePluginId(item.plugin_id),
-        state: requireString(item.state, 1, 64, "Runtime result state"),
-        detail: requireString(item.detail, 1, 1_024, "Runtime result detail"),
-      };
-    },
+function parseInventorySourceRoots(value: unknown): readonly string[] {
+  return requireArray(value, "Plugin source roots").map((root) =>
+    requireInventoryOpaqueText(root, "Plugin source root"),
   );
-  return {
-    started: requireBoolean(record.started, "Runtime started state"),
-    results,
-  };
+}
+
+function parsePluginSourceErrors(value: unknown) {
+  return requireArray(value, "Plugin source errors").map((entry) => {
+    const record = requireRecord(entry, "Plugin source error");
+    requireKeys(record, ["manifest_path", "message"]);
+    return {
+      manifestPath: requireInventoryOpaqueText(
+        record.manifest_path,
+        "Source error manifest path",
+      ),
+      message: requireInventoryOpaqueText(
+        record.message,
+        "Source error message",
+      ),
+    };
+  });
+}
+
+function parsePluginSourceConflicts(value: unknown) {
+  return requireArray(value, "Plugin source conflicts").map((entry) => {
+    const record = requireRecord(entry, "Plugin source conflict");
+    requireKeys(record, ["canonical_id", "manifest_paths"]);
+    const manifestPaths = requireArray(
+      record.manifest_paths,
+      "Source conflict manifest paths",
+    ).map((path) =>
+      requireInventoryOpaqueText(path, "Source conflict manifest path"),
+    );
+    if (manifestPaths.length < 2) {
+      throw new TypeError("Plugin source conflict paths are inconsistent.");
+    }
+    return {
+      canonicalId: requirePluginId(record.canonical_id),
+      manifestPaths,
+    };
+  });
+}
+
+function requireInventoryProjectionCoherence(
+  list: ReturnType<typeof parsePluginList>,
+  preflight: ReturnType<typeof parsePluginPreflight>,
+  runtimeSourceRoots: readonly string[],
+): void {
+  if (
+    list.appHome !== preflight.appHome ||
+    !sameStringSequence(list.sourceRoots, preflight.sourceRoots) ||
+    !sameStringSequence(list.sourceRoots, runtimeSourceRoots) ||
+    list.sourceDiscoveredCount !== preflight.sourceDiscoveredCount ||
+    list.sourceErrorCount !== preflight.sourceErrorCount ||
+    list.sourceConflictCount !== preflight.sourceConflictCount ||
+    list.lifecycleRecordCount !== preflight.lifecycleRecordCount ||
+    list.lifecycleError !== preflight.lifecycleError ||
+    !sameSourceErrors(list.sourceErrors, preflight.sourceErrors) ||
+    !sameSourceConflicts(list.sourceConflicts, preflight.sourceConflicts)
+  ) {
+    throw new TypeError("Plugin inventory projections are inconsistent.");
+  }
+
+  const lifecycleEntries = list.entries.filter(
+    (entry) => entry.installed === true,
+  );
+  const preflightById = new Map(
+    preflight.entries.map((entry) => [entry.pluginId, entry]),
+  );
+  if (
+    lifecycleEntries.length !== preflight.entries.length ||
+    lifecycleEntries.some((entry) => {
+      const candidate = preflightById.get(entry.pluginId);
+      return (
+        candidate === undefined ||
+        candidate.lifecycleVersion !== entry.lifecycleVersion ||
+        candidate.lifecycleState !== entry.lifecycleState
+      );
+    })
+  ) {
+    throw new TypeError("Plugin inventory lifecycle projections are inconsistent.");
+  }
+}
+
+function sameStringSequence(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
+}
+
+function sameSourceErrors(
+  left: readonly { readonly manifestPath: string; readonly message: string }[],
+  right: readonly { readonly manifestPath: string; readonly message: string }[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (value, index) =>
+        value.manifestPath === right[index]?.manifestPath &&
+        value.message === right[index]?.message,
+    )
+  );
+}
+
+function sameSourceConflicts(
+  left: readonly {
+    readonly canonicalId: string;
+    readonly manifestPaths: readonly string[];
+  }[],
+  right: readonly {
+    readonly canonicalId: string;
+    readonly manifestPaths: readonly string[];
+  }[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (value, index) =>
+        value.canonicalId === right[index]?.canonicalId &&
+        sameStringSequence(
+          value.manifestPaths,
+          right[index]?.manifestPaths ?? [],
+        ),
+    )
+  );
 }
 
 function parseActivatedSettingsCatalog(value: unknown): ActivatedSettingsCatalog {
@@ -440,6 +739,130 @@ function parseContractProfiles(value: unknown): ContractProfileCatalog {
   };
 }
 
+function requirePluginListEntryCoherence(
+  entry: {
+    readonly version: string;
+    readonly sourceDiscovered: boolean;
+    readonly sourceVersion: string | null;
+    readonly sourceManifestDigest: string | null;
+    readonly installed: boolean | null;
+    readonly lifecycleVersion: string | null;
+    readonly lifecycleState: string | null;
+    readonly enabled: boolean | null;
+    readonly activated: boolean;
+  },
+  manifestPath: string | null,
+  lifecycleError: string | null,
+): void {
+  const hasCompleteSourceIdentity =
+    manifestPath !== null &&
+    entry.sourceVersion !== null &&
+    entry.sourceManifestDigest !== null;
+  if (entry.sourceDiscovered !== hasCompleteSourceIdentity) {
+    throw new TypeError("Plugin list source identity is inconsistent.");
+  }
+  if (
+    entry.version !==
+    (entry.sourceDiscovered ? entry.sourceVersion : entry.lifecycleVersion)
+  ) {
+    throw new TypeError("Plugin list version identity is inconsistent.");
+  }
+
+  if (lifecycleError !== null) {
+    if (
+      entry.installed !== null ||
+      entry.lifecycleVersion !== null ||
+      entry.lifecycleState !== null ||
+      entry.enabled !== null ||
+      entry.activated
+    ) {
+      throw new TypeError("Plugin list lifecycle identity is inconsistent.");
+    }
+  } else if (entry.installed === false) {
+    if (
+      entry.lifecycleVersion !== null ||
+      entry.lifecycleState !== null ||
+      entry.enabled !== false ||
+      entry.activated
+    ) {
+      throw new TypeError("Plugin list lifecycle identity is inconsistent.");
+    }
+  } else if (entry.installed === true) {
+    if (
+      entry.lifecycleVersion === null ||
+      entry.lifecycleState === null ||
+      !(LIFECYCLE_STATES as readonly string[]).includes(entry.lifecycleState) ||
+      entry.enabled !== (entry.lifecycleState === "enabled")
+    ) {
+      throw new TypeError("Plugin list lifecycle identity is inconsistent.");
+    }
+  } else {
+    throw new TypeError("Plugin list lifecycle identity is inconsistent.");
+  }
+
+  if (!entry.sourceDiscovered && entry.installed !== true) {
+    throw new TypeError("Plugin list entry identity is inconsistent.");
+  }
+  if (
+    entry.activated &&
+    (!entry.sourceDiscovered ||
+      entry.installed !== true ||
+      entry.lifecycleState !== "enabled" ||
+      entry.enabled !== true)
+  ) {
+    throw new TypeError("Plugin list activation state is inconsistent.");
+  }
+}
+
+function requirePluginPreflightEntryCoherence(entry: {
+  readonly lifecycleState: string;
+  readonly state: string;
+  readonly manifestVersion: string | null;
+  readonly manifestPath: string | null;
+  readonly blockers: readonly unknown[];
+}): void {
+  if (
+    entry.manifestVersion !== null &&
+    entry.manifestPath === null
+  ) {
+    throw new TypeError("Plugin preflight manifest identity is inconsistent.");
+  }
+  if (entry.state === "eligible") {
+    if (
+      entry.lifecycleState !== "enabled" ||
+      entry.blockers.length !== 0 ||
+      entry.manifestVersion === null ||
+      entry.manifestPath === null
+    ) {
+      throw new TypeError("Plugin preflight state is inconsistent.");
+    }
+    return;
+  }
+  if (entry.state === "skipped") {
+    if (
+      entry.lifecycleState === "enabled" ||
+      entry.blockers.length !== 0 ||
+      entry.manifestVersion !== null ||
+      entry.manifestPath !== null
+    ) {
+      throw new TypeError("Plugin preflight state is inconsistent.");
+    }
+    return;
+  }
+  if (entry.lifecycleState !== "enabled" || entry.blockers.length === 0) {
+    throw new TypeError("Plugin preflight state is inconsistent.");
+  }
+}
+
+function requireUniquePluginIds(
+  entries: readonly { readonly pluginId: string }[],
+  label: string,
+): void {
+  if (new Set(entries.map((entry) => entry.pluginId)).size !== entries.length) {
+    throw new TypeError(`${label} are duplicated.`);
+  }
+}
+
 function requireRecord(
   value: unknown,
   label: string,
@@ -522,18 +945,92 @@ function requireNullableString(
   return value === null ? null : requireString(value, 1, maximum, label);
 }
 
-function requireStringArray(value: unknown, label: string): readonly string[] {
-  return requireArray(value, label).map((item) =>
-    requireString(item, 1, 255, label),
-  );
-}
-
 function requirePluginId(value: unknown): string {
-  const pluginId = requireString(value, 1, 255, "Plugin identity");
+  const pluginId = requireInventoryOpaqueText(value, "Plugin identity");
   if (!PLUGIN_ID.test(pluginId)) {
     throw new TypeError("Plugin identity is invalid.");
   }
   return pluginId;
+}
+
+function requirePluginVersion(value: unknown, label: string): string {
+  const version = requireInventoryOpaqueText(value, label);
+  if (!VERSION.test(version)) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return version;
+}
+
+function requireNullablePluginVersion(
+  value: unknown,
+  label: string,
+): string | null {
+  return value === null ? null : requirePluginVersion(value, label);
+}
+
+function requireLifecycleState(value: unknown): string {
+  const state = requireInventoryOpaqueText(value, "Lifecycle state");
+  if (!(LIFECYCLE_STATES as readonly string[]).includes(state)) {
+    throw new TypeError("Lifecycle state is invalid.");
+  }
+  return state;
+}
+
+function requireNullableLifecycleState(value: unknown): string | null {
+  return value === null ? null : requireLifecycleState(value);
+}
+
+function requirePreflightState(value: unknown): string {
+  const state = requireInventoryOpaqueText(value, "Preflight state");
+  if (!(PREFLIGHT_STATES as readonly string[]).includes(state)) {
+    throw new TypeError("Preflight state is invalid.");
+  }
+  return state;
+}
+
+function requirePreflightBlockerCode(value: unknown): string {
+  const code = requireInventoryOpaqueText(value, "Blocker code");
+  if (!PREFLIGHT_BLOCKER_CODES.has(code)) {
+    throw new TypeError("Blocker code is invalid.");
+  }
+  return code;
+}
+
+function requireInventoryOpaqueText(value: unknown, label: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value !== value.trim() ||
+    utf8ByteLength(value) > PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT
+  ) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
+}
+
+function requireNullableInventoryOpaqueText(
+  value: unknown,
+  label: string,
+): string | null {
+  return value === null ? null : requireInventoryOpaqueText(value, label);
+}
+
+function requireNullableInventoryDetail(
+  value: unknown,
+  label: string,
+): string | null {
+  if (value === null) return null;
+  if (
+    typeof value !== "string" ||
+    utf8ByteLength(value) > PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT
+  ) {
+    throw new TypeError(`${label} is invalid.`);
+  }
+  return value;
+}
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
 }
 
 function requireDeclarationId(value: unknown, label: string): string {

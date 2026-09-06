@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -117,6 +118,7 @@ class HttpServices:
     status_service: StatusReader
     lifespan_startup_service: LifespanStartupService | None = None
     request_drain_signal: HttpRequestDrainSignal | None = None
+    request_runtime_rollover: Callable[[], bool] | None = None
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     agent_run_command: AgentRunCommand | None = None

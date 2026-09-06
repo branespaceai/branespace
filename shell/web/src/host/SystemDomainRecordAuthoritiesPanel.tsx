@@ -831,7 +831,8 @@ function blockerMessage(code: string): string {
     connection_required: "Configure a usable default connection first.",
     connection_unavailable: "The configured default connection is unavailable.",
     credential_required: "Configure every required connection credential first.",
-    runtime_unavailable: "Restart Core so the exact activated runtime is available.",
+    runtime_unavailable:
+      "Restart Branespace so the exact activated runtime is available.",
     release_mismatch:
       "The installed module release does not match the active runtime.",
   };

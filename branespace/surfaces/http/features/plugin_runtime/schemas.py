@@ -163,6 +163,7 @@ class AppLifecycleSignalDeliveryRuntimeResponse(BaseModel):
 
 
 class PluginRuntimeInspectionResponse(BaseModel):
+    runtime_generation_id: str
     source_roots: tuple[str, ...]
     source_error_count: int
     source_conflict_count: int
@@ -195,6 +196,7 @@ class PluginRuntimeInspectionResponse(BaseModel):
         projection: PluginRuntimeInspectionProjection,
     ) -> PluginRuntimeInspectionResponse:
         return cls(
+            runtime_generation_id=projection.runtime_generation_id,
             source_roots=projection.source_roots,
             source_error_count=projection.source_error_count,
             source_conflict_count=projection.source_conflict_count,

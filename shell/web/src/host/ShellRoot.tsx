@@ -1,14 +1,27 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import {
+  For,
+  Show,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  type JSX,
+} from "solid-js";
 
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
 import type { TrustedCommandOperations } from "../bridge/trustedShellSession";
 import {
   createStableShellAuthorityController,
+  type ShellAuthorityRecoveryGuidance,
   type ShellAuthorityState,
 } from "../bridge/stableShellAuthority";
 import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
 import { createBundledSystemModules } from "../bootstrap/bundledSystemModules";
+import type {
+  FullRestartRecoveryNotice,
+  ManagedRuntimeReconciler,
+} from "../contracts/pluginLifecycle";
 import type { KernelStatus } from "../contracts/status";
 import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
@@ -23,17 +36,49 @@ interface ShellRootProps {
 }
 
 export function ShellRoot(props: ShellRootProps) {
+  if (props.bootstrap.state === "runtime_restart_required") {
+    return (
+      <div class="shell-root shell-root--product">
+        <main class="shell-main">
+          <section
+            class="workspace-empty"
+            data-runtime-restart-required
+            role="alert"
+            aria-labelledby="runtime-restart-required-title"
+          >
+            <div>
+              <h3 id="runtime-restart-required-title">
+                Finish the plugin update
+              </h3>
+              <p>{props.bootstrap.message}</p>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
   const session =
     props.bootstrap.state === "redeemed" ? props.bootstrap.session : undefined;
   const recovery =
     props.bootstrap.state === "redeemed" ? props.bootstrap.recovery : undefined;
+  const initialRecoveryNotice =
+    props.bootstrap.state === "redeemed"
+      ? props.bootstrap.recoveryNotice
+      : undefined;
   const authority =
     session === undefined
       ? undefined
       : createStableShellAuthorityController(session, recovery);
+  const initialAuthoritySnapshot = authority?.snapshot();
   const [authorityState, setAuthorityState] = createSignal<ShellAuthorityState>(
-    authority?.snapshot().state ?? "unpaired",
+    initialAuthoritySnapshot?.state ?? "unpaired",
   );
+  const [recoveryGuidance, setRecoveryGuidance] = createSignal(
+    initialAuthoritySnapshot?.recoveryGuidance,
+  );
+  const [recoveryNotice, setRecoveryNotice] =
+    createSignal(initialRecoveryNotice);
+  const [recoveryNoticeError, setRecoveryNoticeError] = createSignal<string>();
   const commandOperations = createMemo(() =>
     authorityState() === "active" ? authority?.commands : undefined,
   );
@@ -45,6 +90,11 @@ export function ShellRoot(props: ShellRootProps) {
     if (authority !== undefined) {
       unsubscribeAuthority = authority.subscribe((snapshot) => {
         setAuthorityState(snapshot.state);
+        setRecoveryGuidance(snapshot.recoveryGuidance);
+        if (snapshot.recoveryNotice !== undefined) {
+          setRecoveryNotice(snapshot.recoveryNotice);
+          setRecoveryNoticeError(undefined);
+        }
       });
     }
   });
@@ -53,14 +103,97 @@ export function ShellRoot(props: ShellRootProps) {
     authority?.dispose();
   });
 
-  return shellApplicationForPath(window.location.pathname) === "developer" ? (
-    <DeveloperConsole commands={commandOperations()} />
-  ) : (
-    <ProductShell
-      commands={commandOperations()}
-      workspaceCommands={authority?.commands}
-      workspaceAuthorityState={workspaceAuthorityState()}
+  async function acknowledgeRecoveryNotice(): Promise<void> {
+    const notice = recoveryNotice();
+    if (notice === undefined) return;
+    try {
+      await notice.acknowledge();
+      if (recoveryNotice() === notice) {
+        setRecoveryNotice(undefined);
+        setRecoveryNoticeError(undefined);
+      }
+    } catch {
+      setRecoveryNoticeError(
+        "The recovery notice could not be dismissed yet. Try again.",
+      );
+    }
+  }
+
+  const recoveryRegion = () => (
+    <ShellRecoveryRegion
+      guidance={recoveryGuidance()}
+      notice={recoveryNotice()}
+      noticeError={recoveryNoticeError()}
+      onAcknowledgeNotice={() => void acknowledgeRecoveryNotice()}
     />
+  );
+  return (
+    shellApplicationForPath(window.location.pathname) === "developer" ? (
+      <DeveloperConsole
+        commands={commandOperations()}
+        recoveryRegion={recoveryRegion()}
+      />
+    ) : (
+      <ProductShell
+        commands={commandOperations()}
+        reconcileManagedRuntime={authority?.reconcileManagedRuntime}
+        recoveryRegion={recoveryRegion()}
+        workspaceCommands={authority?.commands}
+        workspaceAuthorityState={workspaceAuthorityState()}
+      />
+    )
+  );
+}
+
+interface ShellRecoveryRegionProps {
+  guidance: ShellAuthorityRecoveryGuidance | undefined;
+  notice: FullRestartRecoveryNotice | undefined;
+  noticeError: string | undefined;
+  onAcknowledgeNotice: () => void;
+}
+
+function ShellRecoveryRegion(props: ShellRecoveryRegionProps) {
+  return (
+    <div class="shell-recovery-region">
+      <Show when={props.guidance}>
+        {(guidance) => (
+          <div
+            class="status-message"
+            data-managed-runtime-held-guidance
+            role="alert"
+          >
+            <span>{guidance().message}</span>
+            <a
+              class="system-action system-action--quiet"
+              href={window.location.href}
+            >
+              Reload page
+            </a>
+          </div>
+        )}
+      </Show>
+      <Show when={props.notice}>
+        {(notice) => (
+          <div
+            class="status-message"
+            data-full-restart-recovery-notice
+            role="status"
+          >
+            <span>{notice().message}</span>
+            <button
+              class="system-action system-action--quiet"
+              type="button"
+              onClick={props.onAcknowledgeNotice}
+            >
+              Dismiss recovery notice
+            </button>
+            <Show when={props.noticeError}>
+              {(message) => <span role="alert">{message()}</span>}
+            </Show>
+          </div>
+        )}
+      </Show>
+    </div>
   );
 }
 
@@ -74,9 +207,11 @@ function workspaceStateForAuthority(
 
 interface ShellApplicationProps {
   commands: TrustedCommandOperations | undefined;
+  recoveryRegion: JSX.Element;
 }
 
 interface ProductShellProps extends ShellApplicationProps {
+  reconcileManagedRuntime: ManagedRuntimeReconciler | undefined;
   workspaceCommands: TrustedCommandOperations | undefined;
   workspaceAuthorityState: "active" | "locked" | "suspended";
 }
@@ -92,6 +227,8 @@ function ProductShell(props: ProductShellProps) {
         <ProductSurfaceHost
           onboarding={props.commands}
           pluginLifecycle={props.commands}
+          recoveryRegion={props.recoveryRegion}
+          reconcileManagedRuntime={props.reconcileManagedRuntime}
           pluginSettings={props.commands}
           pluginRegistries={props.commands}
           connections={props.commands}
@@ -151,6 +288,7 @@ function DeveloperConsole(props: ShellApplicationProps) {
         </div>
       </header>
       <main class="shell-main">
+        {props.recoveryRegion}
         <section
           class="status-panel"
           aria-busy={loading()}

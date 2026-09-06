@@ -324,6 +324,9 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertEqual(
                 first_response.json(),
                 {
+                    "runtime_generation_id": (
+                        app.state.plugin_runtime.computer_resources.host_generation_id
+                    ),
                     "source_roots": [str(plugin_source_root)],
                     "source_error_count": 0,
                     "source_conflict_count": 0,

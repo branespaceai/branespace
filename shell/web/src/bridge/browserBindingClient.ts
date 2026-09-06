@@ -10,6 +10,8 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 const NO_STORE_DIRECTIVE = /(?:^|,)\s*no-store\s*(?:,|$)/i;
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CANONICAL_UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CANONICAL_MICROSECOND_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const CANONICAL_BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -859,6 +861,7 @@ async function parseRenewalResult(
     !isExactRecord(generation, [
       "schema",
       "generation_id",
+      "supervisor_lifetime_id",
       "authorization_scheme",
       "authority_token",
       "presenter_session",
@@ -866,6 +869,8 @@ async function parseRenewalResult(
     generation.schema !== "shell.browser_authority_generation.v2" ||
     typeof generation.generation_id !== "string" ||
     !CANONICAL_UUID.test(generation.generation_id) ||
+    typeof generation.supervisor_lifetime_id !== "string" ||
+    !CANONICAL_UUID_V4.test(generation.supervisor_lifetime_id) ||
     generation.authorization_scheme !== "Bearer"
   ) {
     throw new BrowserBindingClientError("protocol_failure");
@@ -934,6 +939,8 @@ async function parseRenewalResult(
         {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
+          runtimeGenerationId: generation.generation_id,
+          supervisorLifetimeId: generation.supervisor_lifetime_id,
           browserBindingOperations: browserBindingOperations.operations,
           releaseBrowserBindingOperations: browserBindingOperations.dispose,
         },

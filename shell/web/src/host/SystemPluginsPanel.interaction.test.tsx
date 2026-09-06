@@ -34,7 +34,9 @@ describe("SystemPluginsPanel dense inventory projection", () => {
           lifecycleError={undefined}
           lifecycleStatus={undefined}
           lifecycleFeedbackPluginId={undefined}
+          runtimeVerificationRetryAvailable={false}
           activationConfirmation={undefined}
+          onRetryRuntimeVerification={vi.fn()}
           onAction={vi.fn()}
           onDismissLifecycleFeedback={vi.fn()}
         />
@@ -47,6 +49,36 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(indicator?.getAttribute("role")).toBe("status");
     expect(indicator?.textContent).toBe("Reading Core plugin projections…");
     expect(host.textContent).not.toContain("No plugin projections are available");
+  });
+
+  test("offers an explicit retry while runtime verification keeps the Shell locked", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const retry = vi.fn();
+    const dispose = render(
+      () => (
+        <SystemPluginsPanel
+          authorityAvailable={false}
+          inventory={undefined}
+          error={undefined}
+          loading={false}
+          busyPluginId={undefined}
+          lifecycleError="The workspace remains locked."
+          lifecycleStatus={undefined}
+          lifecycleFeedbackPluginId={undefined}
+          runtimeVerificationRetryAvailable
+          activationConfirmation={undefined}
+          onRetryRuntimeVerification={retry}
+          onAction={vi.fn()}
+          onDismissLifecycleFeedback={vi.fn()}
+        />
+      ),
+      host,
+    );
+    disposers.push(dispose);
+
+    button(host, "Retry runtime verification").click();
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   test("searches the complete inventory while rendering a bounded first page", async () => {
@@ -473,7 +505,9 @@ describe("SystemPluginsPanel dense inventory projection", () => {
           lifecycleError={lifecycleError()}
           lifecycleStatus={lifecycleStatus()}
           lifecycleFeedbackPluginId={lifecycleFeedbackPluginId()}
+          runtimeVerificationRetryAvailable={false}
           activationConfirmation={undefined}
+          onRetryRuntimeVerification={vi.fn()}
           onAction={onAction}
           onDismissLifecycleFeedback={dismissLifecycleFeedback}
         />
@@ -669,6 +703,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
 
 function inventory(entries: PluginLifecycleProjection[]): PluginInventory {
   return {
+    runtimeGenerationId: "10000000-0000-4000-8000-000000000001",
     sourceDiscoveredCount: entries.filter((entry) => entry.sourceDiscovered)
       .length,
     sourceErrorCount: 0,
@@ -677,7 +712,13 @@ function inventory(entries: PluginLifecycleProjection[]): PluginInventory {
       .length,
     lifecycleError: null,
     activationError: null,
+    runtimeSourceErrorCount: 0,
+    runtimeSourceConflictCount: 0,
+    runtimeLifecycleError: null,
+    runtimeActivationError: null,
     runtimeStarted: true,
+    activatedRuntimeIdentityOmittedCount: 0,
+    activatedRuntimeIdentities: [],
     entries,
   };
 }
@@ -700,7 +741,9 @@ function renderPanel(
         lifecycleError={undefined}
         lifecycleStatus={undefined}
         lifecycleFeedbackPluginId={undefined}
+        runtimeVerificationRetryAvailable={false}
         activationConfirmation={undefined}
+        onRetryRuntimeVerification={() => undefined}
         onAction={onAction}
         onDismissLifecycleFeedback={vi.fn()}
       />

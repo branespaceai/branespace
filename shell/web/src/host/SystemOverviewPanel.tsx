@@ -130,10 +130,10 @@ export function SystemOverviewPanel(props: SystemOverviewPanelProps) {
       </Show>
       <Show when={runtimeRestartRequired()}>
         <div class="system-note system-note--attention" role="status">
-          Core process restart required. Plugin activation changed after this
-          Core process started. Stop and restart <code>branespace serve</code>{" "}
-          to load the current runtimes; reloading Core state or refreshing the
-          browser does not restart the process.
+          Branespace restart required. Plugin activation changed after this
+          session started. Restart Branespace, or restart{" "}
+          <code>branespace serve</code> when running from source, to load the
+          current runtimes; refreshing the browser does not restart them.
         </div>
       </Show>
       <div class="system-note">

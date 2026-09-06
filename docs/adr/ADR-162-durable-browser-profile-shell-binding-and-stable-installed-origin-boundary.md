@@ -6,9 +6,8 @@ Date: 2026-09-05
 
 Accepted
 
-Accepted on 2026-09-05 after the owner approved the stable installed-origin,
-durable browser-profile credential, explicit pairing, bearer-free renewal,
-binding-specific revocation, and transient-composition-lock boundaries.
+Accepted on 2026-09-05 after the owner approved the stable installed-origin, durable browser-profile
+credential, explicit pairing, bearer-free renewal, binding-specific revocation, and transient-composition-lock boundaries.
 
 Normative companion: docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md
 
@@ -16,34 +15,34 @@ Amends: ADR-040, ADR-042, ADR-126
 
 Builds on ADR-074, ADR-122, ADR-123, ADR-134, ADR-147, and ADR-153.
 
+Amended by ADR-164 on 2026-09-05 to bind the existing v2 `authority_generation.generation_id` to
+the issuing Core host generation. It remains stable across same-Core renewals and changes on
+whole-generation replacement, allowing managed reconciliation to reject an early same-Core renewal
+without retaining credentials. The 2026-09-06 amendment adds the required non-secret
+`authority_generation.supervisor_lifetime_id`: stable across child replacement by one installed supervisor and changed only by a new outer supervisor launch, distinguishing full restart from same-supervisor re-pairing or reload.
+
 ## Context
 
-ADR-040 makes the local command bearer process-local. ADR-042 gives one
-trusted browser launch a short-lived handoff and later added a generation-bound
-HMAC reattachment credential. ADR-126 gives the browser one same-origin Shell
-proxy, but its launch currently chooses a fresh port and a Core restart still
+ADR-040 makes the local command bearer process-local. ADR-042 gives one trusted browser launch a
+short-lived handoff and later added a generation-bound HMAC reattachment credential. ADR-126 gives the
+browser one same-origin Shell proxy, but its launch currently chooses a fresh port and a Core restart still
 requires another credential-bearing launch.
 
-The Web presenter has an absolute eight-hour lifetime. When it expires, or when
-Core restarts, the Shell loses both command and presenter authority. The current
-composition reacts by replacing its authority object and retiring open views.
-A user returning after sleep can therefore see a dead-end empty workspace even
-though conversations, artifacts, Jobs, Runs, Memory, and settings remain
-Core-owned and durable.
+The Web presenter has an absolute eight-hour lifetime. When it expires, or when Core restarts, the Shell
+loses both command and presenter authority. The current composition reacts by replacing its authority
+object and retiring open views. A user returning after sleep can therefore see a dead-end empty workspace
+even though conversations, artifacts, Jobs, Runs, Memory, and settings remain Core-owned and durable.
 
-Branespace is an installed local personal operating space. Core and the Shell
-runtime must be able to remain available without one particular tab. Chrome,
-Safari, Firefox, Edge, and distinct browser profiles must independently regain
-short-lived authority without becoming data owners or user principals. An
-ordinary launch must not mint trusted authority merely because another process
-can reach loopback.
+Branespace is an installed local personal operating space. Core and the Shell runtime must remain
+available without one particular tab. Chrome, Safari, Firefox, Edge, and distinct browser profiles must
+independently regain short-lived authority without becoming data owners or user principals. An ordinary
+launch must not mint trusted authority merely because another process can reach loopback.
 
-This choice crosses installation identity, loopback process topology, browser
-credential custody, durable authority facts, cryptographic verification,
-revocation, HTTP contracts, and Shell composition state. A stable origin with a
-durable asymmetric browser binding, a packaged native wrapper, repeated trusted
-launches, and persisted bearer material have materially different security and
-recovery properties. The architecture admission gate is therefore met.
+This choice crosses installation identity, loopback process topology, browser credential custody,
+durable authority facts, cryptographic verification, revocation, HTTP contracts, and Shell composition
+state. A stable origin with a durable asymmetric browser binding, a packaged native wrapper, repeated
+trusted launches, and persisted bearer material have materially different security and recovery properties.
+The architecture admission gate is therefore met.
 
 ## Decision
 
@@ -54,11 +53,10 @@ One Branespace home owns one non-secret `installation_id` and one Shell origin:
 ```text
 http://127.0.0.1:<persisted OS-assigned port>
 ```
-The supervisor acquires one per-home runtime lock. On first launch it binds an
-actual listener to `127.0.0.1:0`, retains that listener, reads the assigned port,
-and atomically persists the installation metadata before passing the already
-bound listener to the Shell child. Later launches bind exactly the persisted
-port. A conflict fails closed; it never silently selects another origin.
+The supervisor acquires one per-home runtime lock. On first launch it binds an actual listener to
+`127.0.0.1:0`, retains it, reads the assigned port, and atomically persists installation metadata before
+passing the bound listener to the Shell child. Later launches bind exactly the persisted port. A conflict
+fails closed; it never silently selects another origin.
 
 The supervisor separately binds and retains the private Core listener and keeps
 both listeners across bounded child restart. A duplicate ordinary invocation
@@ -160,6 +158,12 @@ generation:
 - the current process-local shared ADR-040 bearer; and
 - one fresh memory-only presenter session and presenter key carrying immutable
   `binding_id` and page-instance provenance.
+
+The enclosing v2 authority generation's `generation_id` is the issuing Core's canonical host-generation
+identity: non-secret, stable across same-Core renewals, and changed on installed whole-generation
+replacement. It is currentness evidence, not a credential, durable binding identity, or caller-selected
+nonce; ADR-164 uses it only until renewal and runtime inspection prove the same replacement generation.
+Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across its complete Core/Shell child-pair replacements, changed on a new outer supervisor launch, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded.
 
 The current canonical app-home authority scope is signed during each renewal
 but is not durable binding identity. Moving a same-installation whole-home
@@ -291,10 +295,6 @@ authority after browser or Core restart without an old bearer, keep open views
 during transient loss, and pair or revoke browser profiles independently while
 all meaningful data remains Core-owned.
 
-The cost is a per-home supervisor/control boundary, one durable public-key
-projection and event lifecycle, strict challenge and coordinator machinery,
-browser IndexedDB/WebCrypto custody, a richer Shell authority state machine,
-and explicit origin-conflict recovery. Daemon packaging, Windows control IPC,
-portable selective export, hostile-native-process defense, and immediate
-per-binding revocation of already bearer-admitted ordinary commands remain
-separate later work.
+The cost is a per-home supervisor/control boundary, one durable public-key projection and event lifecycle,
+strict challenge/coordinator machinery, browser IndexedDB/WebCrypto custody, a richer Shell authority state
+machine, and explicit origin-conflict recovery. Daemon packaging, Windows control IPC, portable selective export, hostile-native-process defense, and immediate per-binding revocation of already bearer-admitted ordinary commands remain separate later work.

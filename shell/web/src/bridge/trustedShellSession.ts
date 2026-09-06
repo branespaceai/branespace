@@ -56,6 +56,8 @@ import type { PluginViewOperations } from "../contracts/pluginViews";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
 import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
+import type { PluginInventoryOperations } from "../contracts/pluginSystem";
+import { createPluginInventoryOperations } from "./pluginSystemClient";
 import type {
   TrustedRouteBinaryPostOptions,
   TrustedRouteClient,
@@ -75,6 +77,7 @@ export interface TrustedCommandOperations
     PermissionRecoveryOperations,
     PluginSettingsOperations,
     PluginLifecycleOperations,
+    PluginInventoryOperations,
     PluginRegistryOperations,
     OnboardingOperations,
     AgenticHostOperations,
@@ -90,6 +93,8 @@ export interface TrustedCommandOperations
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
+  readonly runtimeGenerationId: string | undefined;
+  readonly supervisorLifetimeId: string | undefined;
   isActive(): boolean;
   invalidate(): void;
   subscribeInvalidation(listener: () => void): () => void;
@@ -98,6 +103,8 @@ export interface TrustedShellSession {
 interface TrustedSessionOptions {
   apiBase?: string;
   fetchImpl?: typeof fetch;
+  runtimeGenerationId?: string;
+  supervisorLifetimeId?: string;
   browserBindingOperations?: BrowserBindingOperations;
   releaseBrowserBindingOperations?: () => void;
 }
@@ -395,6 +402,7 @@ export function createTrustedShellSession(
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),
     ...createPluginLifecycleOperations(routeClient),
+    ...createPluginInventoryOperations(routeClient),
     ...createPluginRegistryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
     ...createOnboardingOperations(routeClient),
@@ -433,6 +441,8 @@ export function createTrustedShellSession(
 
   return Object.freeze({
     commands,
+    runtimeGenerationId: options.runtimeGenerationId,
+    supervisorLifetimeId: options.supervisorLifetimeId,
     isActive,
     invalidate,
     subscribeInvalidation,

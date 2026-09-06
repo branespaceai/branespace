@@ -89,6 +89,9 @@ from branespace.surfaces.http.features.plugin_management.routes import (
     plugin_settings_schemas_router,
     plugins_router,
 )
+from branespace.surfaces.http.features.plugin_management.runtime_reconciliation import (
+    RuntimeRolloverAfterResponseMiddleware,
+)
 from branespace.surfaces.http.features.plugin_registry_sources.routes import (
     router as plugin_registry_sources_router,
 )
@@ -210,6 +213,13 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(spatial_semantic_record_neighborhoods_router)
     app.include_router(status_router)
     app.include_router(web_shell_presenter_router)
+    # This pure-ASGI finalizer must remain outside the decorator-backed
+    # BaseHTTPMiddleware above so rollover begins only after outer response
+    # handling returns or fails, including response-construction/send failure.
+    app.add_middleware(
+        RuntimeRolloverAfterResponseMiddleware,
+        requester=services.request_runtime_rollover,
+    )
     return app
 
 

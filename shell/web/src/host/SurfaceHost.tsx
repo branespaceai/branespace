@@ -5,6 +5,7 @@ import {
   createSignal,
   onCleanup,
   onMount,
+  type JSX,
 } from "solid-js";
 
 import type { AgenticHostOperations } from "../contracts/agentic";
@@ -14,7 +15,10 @@ import type { DomainRecordOperations } from "../contracts/domainRecords";
 import type { SpatialSemanticRecordOperations } from "../contracts/spatial";
 import type { BundledSystemModuleRegistration } from "../composition/systemModules";
 import type { PluginSettingsOperations } from "../contracts/pluginSettings";
-import type { PluginLifecycleOperations } from "../contracts/pluginLifecycle";
+import type {
+  ManagedRuntimeReconciler,
+  PluginLifecycleOperations,
+} from "../contracts/pluginLifecycle";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { PluginViewOperations } from "../contracts/pluginViews";
 import type { ConnectionOperations } from "../contracts/connections";
@@ -43,6 +47,7 @@ import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 interface SurfaceHostProps {
   pluginSettings: PluginSettingsOperations | undefined;
   pluginLifecycle: PluginLifecycleOperations | undefined;
+  reconcileManagedRuntime?: ManagedRuntimeReconciler;
   agenticHost: AgenticHostOperations | undefined;
   domainRecords?: DomainRecordOperations | undefined;
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
@@ -53,6 +58,7 @@ interface SurfaceHostProps {
   browserBindings?: Partial<BrowserBindingOperations> | undefined;
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
   relevanceAuthorizations?: RelevanceAuthorizationOperations | undefined;
+  recoveryRegion?: JSX.Element;
   workspaceCommands?: TrustedCommandOperations | undefined;
   workspaceAuthorityState?: "active" | "locked" | "suspended";
   systemModules?: readonly BundledSystemModuleRegistration[];
@@ -260,6 +266,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         shellRoot = element;
       }}
     >
+      {props.recoveryRegion}
       <header class="product-toolbar">
         <div class="product-brand" aria-label="Branespace">
           <img
@@ -552,6 +559,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           coreConfigurationRevision={coreConfigurationRevision()}
           onClose={closeSystemSettings}
           pluginLifecycle={props.pluginLifecycle}
+          reconcileManagedRuntime={props.reconcileManagedRuntime}
           pluginSettings={props.pluginSettings}
           pluginRegistries={props.pluginRegistries}
           connections={props.connections}

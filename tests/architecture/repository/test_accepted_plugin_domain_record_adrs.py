@@ -121,8 +121,8 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         )
 
         self.assertTrue({"150", "151", "152", "154", "158"} <= spine_numbers)
-        self.assertIn("The next eligible number is `164`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `164`", " ".join(legacy_map.split()))
+        self.assertIn("The next eligible number is `165`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `165`", " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}

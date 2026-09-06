@@ -666,7 +666,7 @@ function dependencyReadinessBlocker(
     return "Resolve backend plugin lifecycle blockers to use this manager.";
   }
   if (!plugin.runtimeLoaded || plugin.runtimeState !== "loaded") {
-    return "Restart Core after activation so the backend runtime can load.";
+    return "Restart Branespace so the activated backend runtime can load.";
   }
   return undefined;
 }

@@ -3,25 +3,65 @@ version = 1
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/runtime/web_shell_supervisor.py"
-ceiling = 1322
-owner = "ADR-126/ADR-162"
-reason = "Keep exact installed-release custody, stable Shell and Core listener ownership, same-user control handling, bounded child restart, duplicate-launch attachment, and origin-rebind recovery in the one supervisor state machine while the installed-runtime boundary stabilizes."
+ceiling = 1394
+owner = "ADR-126/ADR-162/ADR-164"
+reason = "Keep exact installed-release custody, stable Shell and Core listener ownership, same-user control handling, bounded child restart, duplicate-launch attachment, origin-rebind recovery, and exact controlled runtime-rollover exit classification and planned-replacement accounting in the one supervisor state machine while the installed-runtime boundary stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "branespace/app/server/application/main.py"
+ceiling = 1016
+owner = "ADR-040/ADR-126/ADR-162/ADR-164"
+reason = "Keep server composition, installed browser authority, exact supervisor-lifetime validation, request-drain custody, and the private controlled-rollover callback wired in the existing composition root while the installed runtime boundary stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/local_access/browser_bindings/coordinator.py"
-ceiling = 1307
-owner = "ADR-162"
-reason = "Keep registration, renewal, proof-gated pairing and inventory, binding-specific revocation, quotas, challenge consumption, presenter provenance, cleanup, and fail-closed health in one serialized browser-authority coordinator while its first versioned contract stabilizes."
+ceiling = 1312
+owner = "ADR-162/ADR-164"
+reason = "Keep registration, renewal, proof-gated pairing and inventory, exact Core and supervisor generation witnesses, binding-specific revocation, quotas, challenge consumption, presenter provenance, cleanup, and fail-closed health in one serialized browser-authority coordinator while its versioned contract stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/bridge/browserBindingClient.ts"
-ceiling = 1362
-owner = "ADR-162"
-reason = "Keep exact v2 registration, bearer-free renewal, proof-gated pairing, inventory, revocation, closed error parsing, signing-input custody, and strict response validation in one browser authority bridge while the first protocol version stabilizes."
+ceiling = 1369
+owner = "ADR-162/ADR-164"
+reason = "Keep exact v2 registration, bearer-free renewal, Core-generation currentness, proof-gated pairing, inventory, revocation, closed error parsing, signing-input custody, and strict response validation in one browser authority bridge while the first protocol version stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/bootstrap/browserBindingStore.ts"
+ceiling = 1564
+owner = "ADR-162/ADR-164"
+reason = "Keep one exact IndexedDB custody boundary for non-extractable browser bindings, pending registration, the cross-tab managed-runtime hold including exact absent-source enable/disable identity, atomic full-restart notice retirement, strict codecs, deadlines, and exact acknowledgment while the v2 origin store stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/bridge/pluginSystemClient.ts"
+ceiling = 1102
+owner = "ADR-016/ADR-164"
+reason = "Keep bounded plugin source, lifecycle, activation, runtime-result, provider, sidecar, and host-generation inventory parsing in one closed HTTP adapter while the exact runtime reconciliation projection stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/bridge/stableShellAuthority.ts"
+ceiling = 1063
+owner = "ADR-162/ADR-164"
+reason = "Keep stable command-facade identity, authority renewal, lifecycle dispatch closure, durable managed-runtime reconciliation, bounded sibling custody recovery, generation verification, recovery notices, and view-preserving lock transitions in one controller while the installed Shell protocol stabilizes."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/host/SystemSurface.tsx"
+ceiling = 1005
+owner = "ADR-016/ADR-129/ADR-135/ADR-149/ADR-153/ADR-154/ADR-162/ADR-163/ADR-164"
+reason = "Keep system inventory, settings, profiles, lifecycle actions, exact managed-runtime verification, retry and recovery feedback, and authority-restoration refresh in the existing settings surface pending a controller-preserving extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -155,9 +195,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/OnboardingWizard.interaction.test.tsx"
-ceiling = 1716
-owner = "ADR-133/ADR-146/ADR-147/ADR-148"
-reason = "Keep the first-run local-source gate, standard Agentic foundation, native-tool selection, provider discovery, restart, progress, and uncertain-write interaction matrix together while the onboarding host stabilizes."
+ceiling = 1724
+owner = "ADR-133/ADR-146/ADR-147/ADR-148/ADR-164"
+reason = "Keep the first-run local-source gate, standard Agentic foundation, native-tool selection, provider discovery, exact runtime-generation fixtures, restart, progress, and uncertain-write interaction matrix together while the onboarding host stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -219,9 +259,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/extensions/lifecycle/test_http_plugins.py"
-ceiling = 1021
-owner = "ADR-040"
-reason = "Record the unchanged lifecycle HTTP conformance ceiling so this milestone can run the architecture guard without silently accepting further growth."
+ceiling = 1024
+owner = "ADR-016/ADR-040/ADR-164"
+reason = "Keep the exact lifecycle and runtime-inspection HTTP conformance matrix, including the mounted Core-generation witness, together pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -387,9 +427,33 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/SystemSurface.interaction.test.tsx"
-ceiling = 2344
-owner = "ADR-129/ADR-135/ADR-149/ADR-153/ADR-154/ADR-162/ADR-163"
-reason = "Keep lifecycle and settings, registry updates, Memory and installed-module surfaces, browser-binding management, domain-record authority ceremony, model, embedding, restart-stable Profile mutation, revision conflict, and uncertain outcomes together pending controller-fixture extraction."
+ceiling = 3203
+owner = "ADR-129/ADR-135/ADR-149/ADR-153/ADR-154/ADR-162/ADR-163/ADR-164"
+reason = "Keep lifecycle and settings, exact managed-runtime reconnection, no-op coordination, full-restart notice, sibling-hold recovery, authority-restoration refresh, registry updates, Memory and installed-module surfaces, browser-binding management, domain-record authority ceremony, model, embedding, restart-stable Profile mutation, revision conflict, and uncertain outcomes together pending controller-fixture extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/bootstrap/trustedShellBootstrap.test.ts"
+ceiling = 1550
+owner = "ADR-162/ADR-164"
+reason = "Keep installed binding registration and renewal, reload recovery, generation fencing, durable managed-runtime hold verification, full-restart notice persistence, and development reattachment bootstrap proofs in one protocol matrix pending fixture extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "shell/web/src/bridge/stableShellAuthority.test.ts"
+ceiling = 1343
+owner = "ADR-162/ADR-164"
+reason = "Keep stable facade identity, lifecycle dispatch closure, authority invalidation and recovery, managed-runtime generation verification, response-loss handling, cross-tab custody, bounded guidance, and durable full-restart notice regressions in one controller matrix pending fixture extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "tests/unit/app/runtime/test_web_shell_supervisor.py"
+ceiling = 1012
+owner = "ADR-126/ADR-162/ADR-164"
+reason = "Keep installed child-pair custody, retained listeners, duplicate-launch behavior, bounded crash accounting, planned rollover classification, supervisor lifetime propagation, and shutdown behavior in one supervisor unit matrix pending fixture extraction."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -723,9 +787,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/SystemPluginsPanel.tsx"
-ceiling = 1166
-owner = "ADR-040/ADR-129/ADR-153"
-reason = "Keep plugin lifecycle inventory, registry update discovery, exact install and update confirmation, installed-view metadata, and typed uncertain outcomes in one System panel pending controller extraction."
+ceiling = 1178
+owner = "ADR-040/ADR-129/ADR-153/ADR-164"
+reason = "Keep plugin lifecycle inventory, managed runtime-verification retry, registry update discovery, exact install and update confirmation, installed-view metadata, and typed uncertain outcomes in one System panel pending controller extraction."
 review_by = 2026-10-31
 
 [[exceptions]]

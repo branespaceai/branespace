@@ -1602,7 +1602,7 @@ export function queryError(error: unknown): string {
       error.status === 503 ||
       error.status === 504)
   ) {
-    return "Core is unavailable or restarting. Start or restart Core, then open the fresh trusted Shell URL it prints.";
+    return "Branespace is unavailable or restarting. Start or restart Branespace, then open the fresh trusted Shell URL it prints.";
   }
   if (error instanceof SequentialPresetCompatibilityError) {
     return "Core uses a newer run-profile format than this Shell supports. Restart Branespace to load its matching Shell, then open a fresh Shell URL. If this persists, update Branespace.";

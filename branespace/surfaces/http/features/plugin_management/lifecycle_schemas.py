@@ -10,6 +10,12 @@ from branespace.surfaces.http.features.plugin_management.contracts import (
     PluginLifecycleChangeProjection,
 )
 
+RuntimeReconciliation = Literal[
+    "not_required",
+    "managed_reconnect",
+    "manual_development_restart",
+]
+
 
 class PluginLifecycleIdentityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -29,11 +35,14 @@ class PluginInstallCommandResponse(BaseModel):
     already_installed: bool
     release_replaced: bool
     runtime_loaded: Literal[False] = False
+    runtime_reconciliation: RuntimeReconciliation
 
     @classmethod
     def from_projection(
         cls,
         projection: PluginInstallCommandProjection,
+        *,
+        runtime_reconciliation: RuntimeReconciliation,
     ) -> PluginInstallCommandResponse:
         return cls(
             plugin_id=projection.plugin_id,
@@ -43,6 +52,7 @@ class PluginInstallCommandResponse(BaseModel):
             enabled=projection.enabled,
             already_installed=projection.already_installed,
             release_replaced=projection.release_replaced,
+            runtime_reconciliation=runtime_reconciliation,
         )
 
 
@@ -53,12 +63,14 @@ class PluginLifecycleChangeResponse(BaseModel):
     state: str
     enabled: bool
     changed: bool
-    runtime_restart_required: bool
+    runtime_reconciliation: RuntimeReconciliation
 
     @classmethod
     def from_projection(
         cls,
         projection: PluginLifecycleChangeProjection,
+        *,
+        runtime_reconciliation: RuntimeReconciliation,
     ) -> PluginLifecycleChangeResponse:
         return cls(
             plugin_id=projection.plugin_id,
@@ -67,7 +79,7 @@ class PluginLifecycleChangeResponse(BaseModel):
             state=projection.state,
             enabled=projection.enabled,
             changed=projection.changed,
-            runtime_restart_required=projection.changed,
+            runtime_reconciliation=runtime_reconciliation,
         )
 
 
@@ -83,12 +95,14 @@ class PluginActivationCommandResponse(BaseModel):
     runtime_artifact_revision: str | None
     failure_code: str | None
     failure_detail: str | None
-    runtime_restart_required: bool
+    runtime_reconciliation: RuntimeReconciliation
 
     @classmethod
     def from_projection(
         cls,
         projection: PluginActivationCommandProjection,
+        *,
+        runtime_reconciliation: RuntimeReconciliation,
     ) -> PluginActivationCommandResponse:
         return cls(
             plugin_id=projection.plugin_id,
@@ -102,5 +116,5 @@ class PluginActivationCommandResponse(BaseModel):
             runtime_artifact_revision=projection.runtime_artifact_revision,
             failure_code=projection.failure_code,
             failure_detail=projection.failure_detail,
-            runtime_restart_required=(projection.activated and not projection.already_activated),
+            runtime_reconciliation=runtime_reconciliation,
         )

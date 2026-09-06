@@ -68,6 +68,7 @@ class AppLifecycleSignalDeliveryRuntimeProjection:
 
 @dataclass(frozen=True)
 class PluginRuntimeInspectionProjection:
+    runtime_generation_id: str
     source_roots: tuple[str, ...]
     source_error_count: int
     source_conflict_count: int

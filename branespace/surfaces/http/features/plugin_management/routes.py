@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -38,6 +40,10 @@ from branespace.surfaces.http.features.plugin_management.lifecycle_schemas impor
     PluginInstallCommandResponse,
     PluginLifecycleChangeResponse,
     PluginLifecycleIdentityRequest,
+    RuntimeReconciliation,
+)
+from branespace.surfaces.http.features.plugin_management.runtime_reconciliation import (
+    arm_runtime_rollover_after_response,
 )
 from branespace.surfaces.http.features.plugin_management.settings_schemas import (
     PluginSettingsListResponse,
@@ -325,7 +331,7 @@ async def post_plugin_install(
     identity = await parse_plugin_lifecycle_identity(request)
     command = require_plugin_lifecycle_command(services)
     try:
-        projection = await run_in_threadpool(
+        projection, cancellation = await _run_lifecycle_command_to_settlement(
             command.install,
             plugin_id=validated_plugin_id,
             **plugin_lifecycle_identity_arguments(identity),
@@ -334,7 +340,20 @@ async def post_plugin_install(
         raise_http_error(409, "Plugin lifecycle identity conflict.")
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin install was rejected.")
-    return no_store_model(PluginInstallCommandResponse.from_projection(projection))
+    reconciliation = runtime_reconciliation(
+        required=projection.release_replaced,
+        services=services,
+    )
+    if reconciliation == "managed_reconnect":
+        arm_runtime_rollover_after_response(request.scope)
+    if cancellation is not None:
+        raise cancellation
+    return no_store_model(
+        PluginInstallCommandResponse.from_projection(
+            projection,
+            runtime_reconciliation=reconciliation,
+        )
+    )
 
 
 @plugins_router.post(
@@ -389,7 +408,7 @@ async def post_plugin_lifecycle_change(
     command = require_plugin_lifecycle_command(services)
     change = command.enable if operation == "enable" else command.disable
     try:
-        projection = await run_in_threadpool(
+        projection, cancellation = await _run_lifecycle_command_to_settlement(
             change,
             plugin_id=validated_plugin_id,
             **plugin_lifecycle_identity_arguments(identity),
@@ -398,7 +417,21 @@ async def post_plugin_lifecycle_change(
         raise_http_error(409, "Plugin lifecycle identity conflict.")
     except PluginLifecycleCommandRejected:
         raise_http_error(422, f"Plugin {operation} was rejected.")
-    return no_store_model(PluginLifecycleChangeResponse.from_projection(projection))
+    reconciliation = runtime_reconciliation(
+        required=projection.changed,
+        services=services,
+    )
+    if reconciliation == "managed_reconnect":
+        arm_runtime_rollover_after_response(request.scope)
+    if cancellation is not None:
+        raise cancellation
+    response = no_store_model(
+        PluginLifecycleChangeResponse.from_projection(
+            projection,
+            runtime_reconciliation=reconciliation,
+        )
+    )
+    return response
 
 
 @plugins_router.post(
@@ -416,7 +449,7 @@ async def post_plugin_activate(
     identity = await parse_plugin_lifecycle_identity(request)
     command = require_plugin_lifecycle_command(services)
     try:
-        projection = await run_in_threadpool(
+        projection, cancellation = await _run_lifecycle_command_to_settlement(
             command.activate,
             plugin_id=validated_plugin_id,
             **plugin_lifecycle_identity_arguments(identity),
@@ -425,7 +458,21 @@ async def post_plugin_activate(
         raise_http_error(409, "Plugin lifecycle identity conflict.")
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin activation was rejected.")
-    return no_store_model(PluginActivationCommandResponse.from_projection(projection))
+    reconciliation = runtime_reconciliation(
+        required=projection.activated and not projection.already_activated,
+        services=services,
+    )
+    if reconciliation == "managed_reconnect":
+        arm_runtime_rollover_after_response(request.scope)
+    if cancellation is not None:
+        raise cancellation
+    response = no_store_model(
+        PluginActivationCommandResponse.from_projection(
+            projection,
+            runtime_reconciliation=reconciliation,
+        )
+    )
+    return response
 
 
 def require_plugin_lifecycle_command(services: HttpServices) -> PluginLifecycleCommand:
@@ -433,6 +480,45 @@ def require_plugin_lifecycle_command(services: HttpServices) -> PluginLifecycleC
     if command is None:
         raise_http_error(503, "Plugin lifecycle command service was not configured.")
     return command
+
+
+def runtime_reconciliation(
+    *,
+    required: bool,
+    services: HttpServices,
+) -> RuntimeReconciliation:
+    if not required:
+        return "not_required"
+    if services.request_runtime_rollover is not None:
+        return "managed_reconnect"
+    return "manual_development_restart"
+
+
+async def _run_lifecycle_command_to_settlement[**P, T](
+    operation: Callable[P, T],
+    /,
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> tuple[T, asyncio.CancelledError | None]:
+    task = asyncio.create_task(run_in_threadpool(operation, *args, **kwargs))
+    cancellation: asyncio.CancelledError | None = None
+    # ``asyncio.wait`` isolates the command task from repeated cancellation of
+    # this route while still letting us preserve the first cancellation.
+    while not task.done():
+        try:
+            await asyncio.wait((task,))
+        except asyncio.CancelledError as error:
+            if cancellation is None:
+                cancellation = error
+            continue
+
+    try:
+        result = task.result()
+    except BaseException:
+        if cancellation is not None:
+            raise cancellation from None
+        raise
+    return result, cancellation
 
 
 async def parse_plugin_lifecycle_identity(

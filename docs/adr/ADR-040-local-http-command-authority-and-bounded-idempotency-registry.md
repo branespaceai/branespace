@@ -101,6 +101,13 @@ denies binding-derived presenters and trust-management operations but cannot
 retroactively terminate ordinary requests already admitted solely by the
 shared bearer.
 
+Amended by ADR-164 on 2026-09-05. After one exact plugin lifecycle command has
+durably succeeded and reports that process reconciliation is required, only a
+supervised installed Core may arm one host-owned post-response generation
+rollover. This is not a caller-selectable restart command, generic runtime
+control, lifecycle retry, or activation rollback; an unsupervised development
+Core continues to require an honestly reported manual restart.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -368,9 +375,13 @@ paths, artifact stages, or activation outcomes.
 The four commands retain ADR-008 and ADR-012 phase meaning. Install does not
 enable; enable does not activate; activate does not import code into the
 already mounted process; disable does not erase history or claim that already
-running same-user code was contained. Runtime load, unload, reload, process
-restart, marketplace acquisition, URLs, arbitrary filesystem paths, and a
-generic settings-action dispatcher remain unavailable through this family.
+running same-user code was contained. Runtime load, unload, reload, caller- or
+plugin-selected process restart, marketplace acquisition, URLs, arbitrary
+filesystem paths, and a generic settings-action dispatcher remain unavailable
+through this family. ADR-164 adds only a host-selected result: after durable
+success explicitly requires reconciliation, a supervised installed Core may
+arm one post-response whole-generation rollover through its private one-shot
+requester.
 
 These local lifecycle transitions are state-reconcilable and already
 idempotent for the same exact current identity, so they do not enter the
@@ -380,6 +391,15 @@ activation, and runtime projections and presents an unresolved outcome when
 those projections cannot prove the resulting phase. Activation may stage
 artifacts and run separately governed plugin migrations; a disconnected
 client never treats cancellation as rollback.
+
+Under ADR-164, the initiating page's managed reconciliation controller locks
+every protected stable command facade during the planned process transition and
+verifies the exact activation-matched runtime projection after authority
+recovery. That browser lock is not backend revocation. A sibling non-lifecycle
+request admitted before Core begins shutdown stays bound to the immutable old
+mounted generation and settles under its existing contract. Response loss does
+not suppress the already-armed rollover, and neither response loss nor failed
+replacement startup repeats or rolls back the lifecycle mutation.
 
 Every response and error is bounded and `no-store`. Bearer verification occurs
 before request-body parsing, source discovery, home access, lifecycle

@@ -98,6 +98,25 @@ describe("Shell application surface composition", () => {
     captured.workspaceProps = undefined;
   });
 
+  test("keeps recovery feedback inside the themed product viewport", () => {
+    const host = document.createElement("div");
+    const recoveryRegion = document.createElement("div");
+    recoveryRegion.className = "shell-recovery-region";
+    recoveryRegion.textContent = "Recovery feedback";
+    document.body.append(host);
+    activeDisposers.push(
+      render(
+        () => ProductSurfaceHost({ ...emptyOperations, recoveryRegion }),
+        host,
+      ),
+    );
+
+    const product = host.querySelector("[data-shell-surface-host]");
+    expect(product?.firstElementChild).toBe(recoveryRegion);
+    expect(recoveryRegion.closest(".product-shell")).toBe(product);
+    expect(product?.textContent).toContain("Recovery feedback");
+  });
+
   test("composes branded tabs with one System menu, theme selection, and routed settings", async () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -713,13 +732,20 @@ function systemModuleRegistration(
 
 function memoryInventory(): PluginInventory {
   return {
+    runtimeGenerationId: "10000000-0000-4000-8000-000000000001",
     sourceDiscoveredCount: 1,
     sourceErrorCount: 0,
     sourceConflictCount: 0,
     lifecycleRecordCount: 1,
     lifecycleError: null,
     activationError: null,
+    runtimeSourceErrorCount: 0,
+    runtimeSourceConflictCount: 0,
+    runtimeLifecycleError: null,
+    runtimeActivationError: null,
     runtimeStarted: true,
+    activatedRuntimeIdentityOmittedCount: 0,
+    activatedRuntimeIdentities: [],
     entries: [
       {
         pluginId: "ai.branespace.memory.local_vector",

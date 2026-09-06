@@ -24,10 +24,35 @@
   width: 100%;
   height: 100%;
   min-width: 0;
-  grid-template-rows: 54px minmax(0, 1fr);
+  grid-template-rows: auto 54px minmax(0, 1fr);
   overflow: hidden;
   color: var(--shell-text);
   background: var(--shell-bg);
+}
+
+.product-shell > .shell-recovery-region {
+  position: relative;
+  z-index: 110;
+  display: grid;
+  color: var(--shell-text);
+  background: var(--shell-panel);
+}
+
+.product-shell > .shell-recovery-region .status-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--shell-border);
+  color: var(--shell-text);
+}
+
+.product-shell > .shell-recovery-region .status-message > span:first-child {
+  min-width: 0;
+  flex: 1 1 28rem;
+  overflow-wrap: anywhere;
 }
 
 .product-toolbar {

@@ -47,6 +47,12 @@ BROWSER_BINDING_ADR_FILE = (
 BROWSER_BINDING_COMPANION_FILE = (
     ADR_COMPANION_DIRECTORY / "2026-09-05-local-shell-browser-binding-v2-contract.md"
 )
+CONTROLLED_RUNTIME_ROLLOVER_ADR_FILE = (
+    ADR_DIRECTORY / "ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md"
+)
+LOCAL_HTTP_COMMAND_AUTHORITY_ADR_FILE = (
+    ADR_DIRECTORY / "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
+)
 
 
 class ProjectMetadataTests(unittest.TestCase):
@@ -218,7 +224,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 164)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 165)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -228,7 +234,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `164`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `165`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -710,6 +716,8 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
             "stores only the matching canonical 91-byte SPKI public key",
             "require no old ADR-040 bearer",
             "current process-local shared ADR-040 bearer",
+            "`generation_id` is the issuing Core's canonical host-generation identity",
+            "stable across same-Core renewals",
             "immutable `binding_id` and page-instance provenance",
             "Bearer possession alone never authorizes pairing",
             "Revocation targets one `binding_id`",
@@ -743,6 +751,8 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
             "POST /api/v2/shell/browser-bindings/{binding_id}/renewals",
             "bearer forbidden",
             "shell.browser_authority_generation.v2",
+            "stable for every renewal issued by that Core generation",
+            "changes on whole-Core generation replacement",
             "POST /api/v2/shell/browser-bindings/{binding_id}/pairings",
             "challenge_consumed",
             "local_shell_browser_bindings",
@@ -760,11 +770,184 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
 
         self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
-        self.assertIn("The next eligible number is `164`", register)
-        self.assertIn("The next eligible number is `164`", legacy)
+        self.assertIn("The next eligible number is `165`", register)
+        self.assertIn("The next eligible number is `165`", legacy)
         self.assertIn("Later renewal needs no old bearer", security)
         self.assertIn("Ordinary open never mints authority", security)
         self.assertIn("does not authenticate an absent Core", security)
+
+
+class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
+    @staticmethod
+    def normalized(path: Path) -> str:
+        return " ".join(path.read_text(encoding="utf-8").split())
+
+    def test_adr_164_is_accepted_bounded_and_reciprocal(self) -> None:
+        contents = CONTROLLED_RUNTIME_ROLLOVER_ADR_FILE.read_text(encoding="utf-8")
+        normalized = " ".join(contents.split())
+
+        self.assertEqual(adr_status(contents), "Accepted")
+        self.assertEqual(
+            adr_declared_amendment_targets(contents),
+            frozenset(("016", "040", "162")),
+        )
+        self.assertLessEqual(len(contents.splitlines()), 300)
+        self.assertNotIn("Normative companion:", contents)
+
+        for clause in (
+            "durably proven successful projection",
+            "Only a Core child launched by the installed Web Shell supervisor",
+            "manual development-runtime restart required",
+            "`release_replaced`",
+            "marks the request only after durable lifecycle success",
+            "after response handling returns or raises",
+            "after the final body-send attempt when one occurs",
+            "one-shot for that Core generation",
+            "Only the winner sets one internal graceful-exit latch",
+            "sets both `request_drain_signal` and `should_exit`",
+            "preserves `outcome_unknown`",
+            "exited child role = Core",
+            "exit status = exact reserved rollover status",
+            "No new child-to-supervisor control message is required",
+            "replaces the complete child pair",
+            "does not consume the ordinary crash-restart budget",
+            "every later attempt uses the existing bounded restart accounting",
+            "arms one Origin-scoped, IndexedDB-backed, single-flight reconciliation hold",
+            "Page reload is not acknowledgment and cannot discharge the held operation",
+            "Stable public lifecycle facades reject direct calls",
+            "initiating page's reconciliation controller moves trusted authority to `RECONNECTING`",
+            "Sibling lifecycle arms are atomically excluded",
+            "one finite recovery-attempt budget",
+            "persistent explicit `Reload page` action without unlocking",
+            "This is not an Origin-global admission cutoff",
+            "atomically replace only the exact persisted hold with a durable pending recovery notice",
+            "neutral unverified notice survives reload and navigation until explicit exact UI dismissal",
+            "never claims that the earlier lifecycle command or requested runtime state was verified",
+            "success-unknown",
+            "never repeats the mutation",
+            "stable across renewals served by one Core generation",
+            "different from the held pre-command generation",
+            "equals the accepted authority-generation UUID",
+            "`skipped_no_runtime_entrypoint`",
+            "runtime-artifact revision, whether null or non-null, match inspection",
+            "Enable reconciliation follows the fresh lifecycle/runtime projection",
+            "non-activated discovered-source projection requires omission-complete `skipped_not_activated`",
+            "absent-source enable/disable follows the companion's exact null-or-skipped rule",
+            "Any absence proof requires non-truncated identity evidence",
+            "does not invent a success response",
+            "bounded read-only retries with increasing delay",
+            "explicit UI retry may repeat that verification",
+            "no generic runtime load, unload, reload, restart, signal, process",
+            "no automatic package acquisition, update policy, activation",
+        ):
+            self.assertIn(clause, normalized)
+
+        records = {number: text for number, _, text in adr_records()}
+        for target in ("016", "040", "162"):
+            self.assertIn("Amended by ADR-164 on 2026-09-05", records[target])
+
+        companion = " ".join(BROWSER_BINDING_COMPANION_FILE.read_text().split())
+        self.assertIn(
+            "permits the exact activated runtime-artifact revision to be null or non-null",
+            companion,
+        )
+        self.assertIn(
+            "Enable verification branches on the fresh projection's `activated` value",
+            companion,
+        )
+        for clause in (
+            "shell.managed_runtime_full_restart_recovery_notice.v1",
+            "The absent-source tuple is exactly `false`, `null`, `null`",
+            "is admitted only for `enable` or `disable` of an installed lifecycle record",
+            "`install` and `activate` always require the complete discovered-source identity",
+            "runtime state `null` or `skipped_not_activated`",
+            "omission-complete absence of an activated runtime identity",
+            (
+                "A non-activated discovered-source projection requires omission-complete "
+                "`skipped_not_activated` absence proof"
+            ),
+            "absent-source enable/disable follows the exact null-or-skipped rule above",
+            "Every post-invalidation renewal inspects the state slot before returning a usable session",
+            "Exhaustion preserves `RECONNECTING` and the command lock and publishes a persistent explicit "
+            "`Reload page` action without unlocking",
+            "remains durable across reload, navigation, and a crash between commit and paint",
+            "It is never consumed automatically",
+            "Historical binding and installation identity deliberately need not equal",
+            "does not claim an Origin-global admission cutoff",
+        ):
+            self.assertIn(clause, companion)
+
+    def test_rollover_admission_and_recovery_contract_is_exact(self) -> None:
+        adr = self.normalized(CONTROLLED_RUNTIME_ROLLOVER_ADR_FILE)
+        companion = self.normalized(BROWSER_BINDING_COMPANION_FILE)
+        security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
+        command_authority = self.normalized(LOCAL_HTTP_COMMAND_AUTHORITY_ADR_FILE)
+
+        admission_cutoff = (
+            "A sibling non-lifecycle request admitted before Core begins shutdown "
+            "stays bound to the immutable old mounted generation and settles under "
+            "its existing contract."
+        )
+        for document in (adr, companion, security, command_authority):
+            self.assertIn(admission_cutoff, document)
+
+        sibling_recovery = (
+            "After invalidation, custody-aware renewal keeps a sibling in "
+            "`RECONNECTING` with commands locked for one finite recovery-attempt "
+            "budget. Exhaustion preserves `RECONNECTING` and the command lock and "
+            "publishes a persistent "
+            "explicit `Reload page` action without unlocking."
+        )
+        for document in (adr, companion, security):
+            self.assertIn(sibling_recovery, document)
+
+        full_restart_discriminator = (
+            "For a validated current authority result, `supervisor_lifetime_id`, "
+            "not Core `generation_id`, is the exact discriminator between a "
+            "same-supervisor child-pair rollover and a full Branespace restart."
+        )
+        page_reload_fence = (
+            "Page reload is not acknowledgment and cannot discharge the held operation."
+        )
+        for document in (adr, companion, security):
+            self.assertIn(full_restart_discriminator, document)
+            self.assertIn(page_reload_fence, document)
+
+    def test_rollover_register_numbering_and_security_are_current(self) -> None:
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        legacy = " ".join((ADR_DIRECTORY / "LEGACY-MAP.md").read_text().split())
+        security = " ".join((PROJECT_ROOT / ".github" / "SECURITY.md").read_text().split())
+
+        self.assertIn("ADR-162 -> ADR-164", register)
+        self.assertIn("ADR-008 -> ADR-016 -> ADR-164", register)
+        self.assertIn("The next eligible number is `165`", register)
+        self.assertIn("The next eligible number is `165`", legacy)
+        for clause in (
+            "only after an authenticated plugin lifecycle command has durably succeeded",
+            "request is one-shot and occurs only after durable lifecycle success",
+            "outer response handling returns or fails",
+            "consumes the internal graceful-exit latch",
+            "sets its drain signal and `should_exit`",
+            "settle live custody before the supervisor replaces the whole Core/Shell child pair",
+            "uncertainty remains `outcome_unknown`",
+            "hold is atomically persisted before dispatch with one random owner",
+            "reload, page disposal, and a sibling tab cannot erase or replace it",
+            "Stable public Shell facades reject direct lifecycle calls",
+            "initiating page's reconciliation controller locks every protected stable command facade",
+            "sibling lifecycle arm is atomically excluded",
+            "one finite recovery-attempt budget",
+            "persistent explicit `Reload page` action without unlocking",
+            "not an Origin-global admission cutoff",
+            "ambiguous response never retries the mutation",
+            "runtime inspection carrying that exact same generation identity",
+            "truncated absence evidence is insufficient",
+            "Direct development Core reports a manual restart",
+            "atomically replace the exact stale hold with a durable pending recovery notice",
+            "notice survives reload or navigation until explicit exact UI dismissal",
+            "does not claim that the earlier command or requested state was verified",
+            "not generic runtime reload or plugin-controlled restart authority",
+        ):
+            self.assertIn(clause, security)
 
 
 if __name__ == "__main__":

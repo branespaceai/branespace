@@ -17,6 +17,12 @@ of a mounted generation for the closed first-party onboarding runtime set.
 Activation remains inert; generic load, reload, replacement, and unload remain
 unavailable.
 
+Amended by ADR-164 on 2026-09-05 to admit one supervisor-owned installed-runtime
+generation rollover after a durable successful lifecycle transition explicitly
+requires process reconciliation. The old mounted generation remains immutable;
+generic load, reload, replacement, unload, and plugin-controlled restart remain
+unavailable.
+
 ## Context
 
 An activated manifest proves that the local node admitted a release's
@@ -173,6 +179,13 @@ preflight and invocation. Source contract package changes, compatibility
 references, or executable source changes do not mutate that generation.
 Executable release changes require explicit lifecycle replacement and process
 restart or another separately accepted generation rollover.
+
+ADR-164 supplies that exact installed-runtime rollover. Only a host-owned
+one-shot requester attached after a durably successful lifecycle response may
+request graceful exit through the supervised Uvicorn adapter's internal latch.
+The supervisor then rebuilds the whole child pair through ordinary startup from
+current activation-matched truth; it does not reload a plugin, replace callable
+objects, or keep old and new mounted generations active together.
 
 When a release declares a runtime artifact, activation pins a host-verified
 artifact revision and runtime loading executes modules from one bounded,

@@ -11,12 +11,15 @@ import {
 } from "../bridge/browserBindingClient";
 import {
   createBrowserBindingRecovery,
+  fullRestartRecoveryNotice,
   type ShellAuthorityRecovery,
 } from "../bridge/browserBindingRecovery";
 import {
   createTrustedShellSession,
   type TrustedShellSession,
 } from "../bridge/trustedShellSession";
+import { managedRuntimeSubjectVerified } from "../bridge/managedRuntimeVerification";
+import type { FullRestartRecoveryNotice } from "../contracts/pluginLifecycle";
 import type { CapturedLaunchFragment } from "./launchFragment";
 import {
   createBrowserBindingStore,
@@ -24,6 +27,8 @@ import {
   type ActiveBrowserBindingRecord,
   type BrowserBindingRecord,
   type BrowserBindingStore,
+  type ManagedRuntimeHoldInspection,
+  type ManagedRuntimeRecoveryNoticeRecord,
 } from "./browserBindingStore";
 import {
   createBrowserTrustedShellReattachmentStore,
@@ -33,6 +38,8 @@ import {
 } from "./trustedShellReattachment";
 
 const BOOTSTRAP_DEADLINE_MS = 10_000;
+const RUNTIME_RESTART_REQUIRED_MESSAGE =
+  "Branespace is still finishing a plugin update. Wait a moment, then reload this page. If this message returns, quit and reopen Branespace completely.";
 
 type ShellAuthorityBootstrapMode =
   | "installed_binding_v2"
@@ -52,9 +59,14 @@ export type ShellBootstrapResult =
   | { readonly state: "absent" }
   | { readonly state: "failed" }
   | {
+      readonly state: "runtime_restart_required";
+      readonly message: string;
+    }
+  | {
       readonly state: "redeemed";
       readonly session: TrustedShellSession;
       readonly recovery?: ShellAuthorityRecovery;
+      readonly recoveryNotice?: FullRestartRecoveryNotice;
     };
 
 export async function bootstrapShellSession(
@@ -252,24 +264,173 @@ async function renewAndRetainBrowserBinding(
   options: BootstrapOptions,
 ): Promise<ShellBootstrapResult> {
   const pageInstanceId = crypto.randomUUID();
-  const renewed = await renewBrowserBinding(binding, {
-    apiBase: options.apiBase,
-    fetchImpl: options.fetchImpl,
-    signal: options.signal,
-    pageInstanceId,
-  });
+  const renewalController = new AbortController();
+  const abortRenewal = () => renewalController.abort();
+  if (options.signal?.aborted) {
+    abortRenewal();
+  } else {
+    options.signal?.addEventListener("abort", abortRenewal, { once: true });
+  }
+  const renewalDeadline = window.setTimeout(
+    abortRenewal,
+    BOOTSTRAP_DEADLINE_MS,
+  );
+  let renewed: Awaited<ReturnType<typeof renewBrowserBinding>>;
+  try {
+    renewed = await renewBrowserBinding(binding, {
+      apiBase: options.apiBase,
+      fetchImpl: options.fetchImpl,
+      signal: renewalController.signal,
+      pageInstanceId,
+    });
+  } finally {
+    window.clearTimeout(renewalDeadline);
+    options.signal?.removeEventListener("abort", abortRenewal);
+    renewalController.abort();
+  }
   const active =
     binding.state === "active"
       ? requireMatchingInstallation(binding, renewed.installationId)
       : await store.promote(binding, renewed.installationId);
+  const runtimeGenerationId = renewed.session.runtimeGenerationId;
+  const supervisorLifetimeId = renewed.session.supervisorLifetimeId;
+  if (
+    runtimeGenerationId === undefined ||
+    supervisorLifetimeId === undefined
+  ) {
+    renewed.session.invalidate();
+    throw new BrowserBindingClientError("protocol_failure");
+  }
+  let holdInspection: ManagedRuntimeHoldInspection;
+  try {
+    holdInspection = await store.inspectManagedRuntimeHold(
+      active,
+      supervisorLifetimeId,
+      runtimeGenerationId,
+    );
+  } catch (error) {
+    renewed.session.invalidate();
+    throw error;
+  }
+  if (holdInspection.state === "not_held") {
+    return redeemedBrowserBinding(
+      renewed.session,
+      active,
+      store,
+      options,
+      pageInstanceId,
+    );
+  }
+  if (holdInspection.state === "supervisor_restarted") {
+    let noticeRecord: ManagedRuntimeRecoveryNoticeRecord;
+    try {
+      noticeRecord = await store.retireManagedRuntimeHoldAfterSupervisorRestart(
+        active,
+        holdInspection.hold.holdId,
+        holdInspection.hold.supervisorLifetimeId,
+        holdInspection.hold.runtimeGenerationId,
+        supervisorLifetimeId,
+      );
+    } catch (error) {
+      renewed.session.invalidate();
+      throw error;
+    }
+    return redeemedBrowserBinding(
+      renewed.session,
+      active,
+      store,
+      options,
+      pageInstanceId,
+      fullRestartRecoveryNotice(active, store, noticeRecord),
+    );
+  }
+  if (holdInspection.state === "full_restart_recovery_notice_pending") {
+    return redeemedBrowserBinding(
+      renewed.session,
+      active,
+      store,
+      options,
+      pageInstanceId,
+      fullRestartRecoveryNotice(active, store, holdInspection.notice),
+    );
+  }
+  if (
+    holdInspection.state === "held_same_generation" ||
+    holdInspection.state === "stale_binding_held"
+  ) {
+    renewed.session.invalidate();
+    return {
+      state: "runtime_restart_required",
+      message: RUNTIME_RESTART_REQUIRED_MESSAGE,
+    };
+  }
+  const verificationController = new AbortController();
+  const verificationDeadline = window.setTimeout(
+    () => verificationController.abort(),
+    BOOTSTRAP_DEADLINE_MS,
+  );
+  let verified = false;
+  try {
+    const inventory = await renewed.session.commands.inspectPluginInventory({
+      signal: verificationController.signal,
+    });
+    verified =
+      inventory.runtimeGenerationId === runtimeGenerationId &&
+      managedRuntimeSubjectVerified(
+        inventory,
+        holdInspection.hold.subject,
+        undefined,
+      );
+  } catch {
+    verified = false;
+  } finally {
+    verificationController.abort();
+    window.clearTimeout(verificationDeadline);
+  }
+  if (!verified) {
+    renewed.session.invalidate();
+    return {
+      state: "runtime_restart_required",
+      message: RUNTIME_RESTART_REQUIRED_MESSAGE,
+    };
+  }
+  try {
+    await store.clearManagedRuntimeHold(
+      active,
+      holdInspection.hold.holdId,
+      holdInspection.hold.supervisorLifetimeId,
+      holdInspection.hold.runtimeGenerationId,
+    );
+  } catch (error) {
+    renewed.session.invalidate();
+    throw error;
+  }
+  return redeemedBrowserBinding(
+    renewed.session,
+    active,
+    store,
+    options,
+    pageInstanceId,
+  );
+}
+
+function redeemedBrowserBinding(
+  session: TrustedShellSession,
+  active: ActiveBrowserBindingRecord,
+  store: BrowserBindingStore,
+  options: BootstrapOptions,
+  pageInstanceId: string,
+  recoveryNotice?: FullRestartRecoveryNotice,
+): ShellBootstrapResult {
   return {
     state: "redeemed",
-    session: renewed.session,
+    session,
     recovery: createBrowserBindingRecovery(active, store, {
       apiBase: options.apiBase,
       fetchImpl: options.fetchImpl,
       pageInstanceId,
     }),
+    ...(recoveryNotice === undefined ? {} : { recoveryNotice }),
   };
 }
 

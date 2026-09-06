@@ -319,6 +319,7 @@ class RegistrationResult:
 @dataclass(frozen=True, slots=True, repr=False)
 class BrowserAuthorityGeneration:
     generation_id: str
+    supervisor_lifetime_id: str
     authority_token: str = field(repr=False)
     presenter_session: WebShellBindingPresenterSession
     schema: str = AUTHORITY_GENERATION_SCHEMA
@@ -326,6 +327,7 @@ class BrowserAuthorityGeneration:
 
     def __post_init__(self) -> None:
         _uuid(self.generation_id)
+        _uuid4(self.supervisor_lifetime_id)
         _nonempty(self.authority_token)
         if self.schema != AUTHORITY_GENERATION_SCHEMA or self.authorization_scheme != "Bearer":
             raise ValueError("authority generation is invalid.")
@@ -335,6 +337,7 @@ class BrowserAuthorityGeneration:
         return {
             "schema": self.schema,
             "generation_id": self.generation_id,
+            "supervisor_lifetime_id": self.supervisor_lifetime_id,
             "authorization_scheme": self.authorization_scheme,
             "authority_token": self.authority_token,
             "presenter_session": {
@@ -536,6 +539,13 @@ def _uuid(value: object) -> str:
     if str(parsed) != value or parsed.variant != RFC_4122:
         raise ValueError("identity is invalid.")
     return value
+
+
+def _uuid4(value: object) -> str:
+    canonical = _uuid(value)
+    if UUID(canonical).version != 4:
+        raise ValueError("identity is invalid.")
+    return canonical
 
 
 def _nonempty(value: object) -> str:

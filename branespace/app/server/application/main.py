@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from importlib.util import find_spec
 from pathlib import Path
 from types import FrameType
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import RFC_4122, UUID
 
 import branespace.app.services.agent_sessions as agent_sessions
 from branespace.app.runtime.status import local_status_service
@@ -248,15 +249,30 @@ def create_server_app(
     enable_local_shell_authority_handoff: bool = False,
     local_shell_authority_handoff_shell_url: str | None = None,
     installed_runtime_installation_id: str | None = None,
+    supervisor_lifetime_id: str | None = None,
     issue_initial_trusted_shell_launch: bool = True,
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
     request_drain_signal: asyncio.Event | None = None,
+    request_runtime_rollover: Callable[[], bool] | None = None,
     reconcile_standard_agentic_foundation_on_start: bool = False,
     relevance_federation_query_service: RelevanceFederationQueryService | None = None,
 ) -> Any:
     require_server_dependency("fastapi")
     if type(issue_initial_trusted_shell_launch) is not bool:
         raise ValueError("initial trusted Shell launch policy is invalid.")
+    if (installed_runtime_installation_id is None) != (supervisor_lifetime_id is None):
+        raise ValueError("installed runtime supervisor identity is invalid.")
+    if supervisor_lifetime_id is not None:
+        try:
+            parsed_supervisor_lifetime_id = UUID(supervisor_lifetime_id)
+        except AttributeError, TypeError, ValueError:
+            raise ValueError("installed runtime supervisor identity is invalid.") from None
+        if (
+            str(parsed_supervisor_lifetime_id) != supervisor_lifetime_id
+            or parsed_supervisor_lifetime_id.variant != RFC_4122
+            or parsed_supervisor_lifetime_id.version != 4
+        ):
+            raise ValueError("installed runtime supervisor identity is invalid.")
     source_roots = tuple(plugin_source_roots)
     registry_recommendation = plugin_registry_source_recommendation_from_environment(os.environ)
     if local_shell_authority_handoff_shell_url is not None:
@@ -431,6 +447,7 @@ def create_server_app(
                     authority_scope=authority_scope,
                     authority_token=authority_token,
                     host_generation_id=host_generation_id,
+                    supervisor_lifetime_id=supervisor_lifetime_id,
                     store=browser_binding_store,
                     presenter_registry=web_shell_presenter_registry,
                     authority_gate=browser_binding_gate,
@@ -585,6 +602,7 @@ def create_server_app(
         ),
         lifespan_startup_service=lifespan_service,
         request_drain_signal=request_drain_signal,
+        request_runtime_rollover=request_runtime_rollover,
         local_http_command_authority_verifier=local_http_command_authority_verifier,
         shell_authority_handoff_command=shell_authority_handoff_command,
         shell_session_reattachment_command=shell_session_reattachment_command,
@@ -819,7 +837,6 @@ def run_server(
 ) -> int:
     if shell_launch_url is not None:
         _require_valid_shell_authority_handoff_shell_url(shell_launch_url)
-
     require_server_dependency("uvicorn")
 
     import uvicorn

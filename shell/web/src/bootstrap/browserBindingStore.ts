@@ -1,16 +1,29 @@
+import type { ManagedRuntimeVerificationSubject } from "../bridge/managedRuntimeVerification";
+
 const DATABASE_NAME = "branespace-shell-browser-bindings-v2";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const ACTIVE_STORE_NAME = "active-binding";
 const PENDING_STORE_NAME = "pending-binding";
+const MANAGED_RUNTIME_HOLD_STORE_NAME = "managed-runtime-hold";
 const STORAGE_DEADLINE_MS = 2_000;
 
 export const BROWSER_BINDING_CREDENTIAL_SCHEMA =
   "shell.browser_binding_credential.ecdsa_p256.v2" as const;
 
 const RECORD_SCHEMA = "shell.browser_binding_private_key.v2";
+const MANAGED_RUNTIME_HOLD_SCHEMA =
+  "shell.managed_runtime_reconciliation_hold.v1";
+const MANAGED_RUNTIME_FULL_RESTART_RECOVERY_NOTICE_SCHEMA =
+  "shell.managed_runtime_full_restart_recovery_notice.v1";
+const MANAGED_RUNTIME_HOLD_SCOPE = "active-installed-binding";
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CANONICAL_UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CANONICAL_BASE64URL = /^[A-Za-z0-9_-]+$/;
+const PLUGIN_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
+const PLUGIN_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const CANONICAL_LOCAL_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -38,6 +51,50 @@ export type BrowserBindingRecord =
   | PendingBrowserBindingRecord
   | ActiveBrowserBindingRecord;
 
+export interface ManagedRuntimeHoldRecord {
+  readonly holdId: string;
+  readonly bindingId: string;
+  readonly installationId: string;
+  readonly shellOrigin: string;
+  readonly supervisorLifetimeId: string;
+  readonly runtimeGenerationId: string;
+  readonly subject: ManagedRuntimeVerificationSubject;
+}
+
+export interface ManagedRuntimeRecoveryNoticeRecord {
+  readonly noticeId: string;
+  readonly bindingId: string;
+  readonly installationId: string;
+  readonly shellOrigin: string;
+  readonly holdId: string;
+  readonly heldSupervisorLifetimeId: string;
+  readonly heldRuntimeGenerationId: string;
+  readonly recoverySupervisorLifetimeId: string;
+}
+
+export type ManagedRuntimeHoldInspection =
+  | { readonly state: "not_held" }
+  | {
+      readonly state: "full_restart_recovery_notice_pending";
+      readonly notice: ManagedRuntimeRecoveryNoticeRecord;
+    }
+  | {
+      readonly state: "held_same_generation";
+      readonly hold: ManagedRuntimeHoldRecord;
+    }
+  | {
+      readonly state: "verification_required";
+      readonly hold: ManagedRuntimeHoldRecord;
+    }
+  | {
+      readonly state: "supervisor_restarted";
+      readonly hold: ManagedRuntimeHoldRecord;
+    }
+  | {
+      readonly state: "stale_binding_held";
+      readonly hold: ManagedRuntimeHoldRecord;
+    };
+
 export interface BrowserBindingStore {
   load(shellOrigin: string): Promise<BrowserBindingRecord | undefined>;
   claimPending(
@@ -47,6 +104,36 @@ export interface BrowserBindingStore {
     pending: PendingBrowserBindingRecord,
     installationId: string,
   ): Promise<ActiveBrowserBindingRecord>;
+  armManagedRuntimeHold(
+    binding: ActiveBrowserBindingRecord,
+    supervisorLifetimeId: string,
+    runtimeGenerationId: string,
+    subject: ManagedRuntimeVerificationSubject,
+  ): Promise<string>;
+  clearManagedRuntimeHold(
+    binding: ActiveBrowserBindingRecord,
+    holdId: string,
+    supervisorLifetimeId: string,
+    runtimeGenerationId: string,
+  ): Promise<void>;
+  inspectManagedRuntimeHold(
+    binding: ActiveBrowserBindingRecord,
+    supervisorLifetimeId: string,
+    runtimeGenerationId: string,
+  ): Promise<ManagedRuntimeHoldInspection>;
+  retireManagedRuntimeHoldAfterSupervisorRestart(
+    binding: ActiveBrowserBindingRecord,
+    holdId: string,
+    heldSupervisorLifetimeId: string,
+    heldRuntimeGenerationId: string,
+    currentSupervisorLifetimeId: string,
+  ): Promise<ManagedRuntimeRecoveryNoticeRecord>;
+  acknowledgeFullRestartRecoveryNotice(
+    binding: ActiveBrowserBindingRecord,
+    holdId: string,
+    noticeId: string,
+    recoverySupervisorLifetimeId: string,
+  ): Promise<void>;
   clearIfMatches(bindingId: string): Promise<void>;
 }
 
@@ -70,6 +157,42 @@ interface PersistedActive extends PersistedBase {
   readonly state: "active";
   readonly installation_id: string;
   readonly activated_at: string;
+}
+
+interface PersistedManagedRuntimeHold {
+  readonly schema: typeof MANAGED_RUNTIME_HOLD_SCHEMA;
+  readonly version: 1;
+  readonly scope: typeof MANAGED_RUNTIME_HOLD_SCOPE;
+  readonly binding_id: string;
+  readonly installation_id: string;
+  readonly shell_origin: string;
+  readonly hold_id: string;
+  readonly supervisor_lifetime_id: string;
+  readonly runtime_generation_id: string;
+  readonly operation: ManagedRuntimeVerificationSubject["operation"];
+  readonly plugin_id: string;
+  readonly source_discovered: boolean;
+  readonly source_version: string | null;
+  readonly source_manifest_digest: string | null;
+  readonly installed: boolean | null;
+  readonly lifecycle_version: string | null;
+  readonly lifecycle_state: string | null;
+  readonly enabled: boolean | null;
+  readonly activated: boolean;
+}
+
+interface PersistedManagedRuntimeRecoveryNotice {
+  readonly schema: typeof MANAGED_RUNTIME_FULL_RESTART_RECOVERY_NOTICE_SCHEMA;
+  readonly version: 1;
+  readonly scope: typeof MANAGED_RUNTIME_HOLD_SCOPE;
+  readonly binding_id: string;
+  readonly installation_id: string;
+  readonly shell_origin: string;
+  readonly hold_id: string;
+  readonly held_supervisor_lifetime_id: string;
+  readonly held_runtime_generation_id: string;
+  readonly notice_id: string;
+  readonly recovery_supervisor_lifetime_id: string;
 }
 
 export async function createPendingBrowserBinding(
@@ -229,6 +352,348 @@ export function createBrowserBindingStore(): BrowserBindingStore {
       }
     },
 
+    async armManagedRuntimeHold(
+      binding,
+      supervisorLifetimeId,
+      runtimeGenerationId,
+      subject,
+    ) {
+      requireRecord(binding, binding.shellOrigin);
+      const exactSupervisorLifetimeId = requireCanonicalUuidV4(
+        supervisorLifetimeId,
+      );
+      const exactRuntimeGenerationId = requireCanonicalUuid(runtimeGenerationId);
+      const exactSubject = requireManagedRuntimeVerificationSubject(subject);
+      const holdId = requireCanonicalUuid(crypto.randomUUID());
+      return await withAbortableStorageDeadline(
+        async (registerTransaction) => {
+          const database = await openDatabase();
+          try {
+            const transaction = database.transaction(
+              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
+              "readwrite",
+            );
+            registerTransaction(transaction);
+            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
+            const holdStore = transaction.objectStore(
+              MANAGED_RUNTIME_HOLD_STORE_NAME,
+            );
+            const [activeValue, holdValue] = await Promise.all([
+              requestResult(activeStore.get(binding.installationId)),
+              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
+            ]);
+            requireMatchingActiveCustody(activeValue, binding);
+            if (holdValue !== undefined) {
+              parseManagedRuntimeState(holdValue);
+              transaction.abort();
+              throw new Error(
+                "Managed runtime reconciliation hold or recovery notice is already pending.",
+              );
+            } else {
+              holdStore.put(
+                toPersistedManagedRuntimeHold(
+                  binding,
+                  holdId,
+                  exactSupervisorLifetimeId,
+                  exactRuntimeGenerationId,
+                  exactSubject,
+                ),
+              );
+            }
+            await transactionComplete(transaction);
+            return holdId;
+          } finally {
+            database.close();
+          }
+        },
+      );
+    },
+
+    async clearManagedRuntimeHold(
+      binding,
+      holdId,
+      supervisorLifetimeId,
+      runtimeGenerationId,
+    ) {
+      requireRecord(binding, binding.shellOrigin);
+      const exactHoldId = requireCanonicalUuid(holdId);
+      const exactSupervisorLifetimeId = requireCanonicalUuidV4(
+        supervisorLifetimeId,
+      );
+      const exactRuntimeGenerationId = requireCanonicalUuid(runtimeGenerationId);
+      return await withAbortableStorageDeadline(
+        async (registerTransaction) => {
+          const database = await openDatabase();
+          try {
+            const transaction = database.transaction(
+              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
+              "readwrite",
+            );
+            registerTransaction(transaction);
+            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
+            const holdStore = transaction.objectStore(
+              MANAGED_RUNTIME_HOLD_STORE_NAME,
+            );
+            const [activeValue, holdValue] = await Promise.all([
+              requestResult(activeStore.get(binding.installationId)),
+              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
+            ]);
+            requireMatchingActiveCustody(activeValue, binding);
+            if (holdValue !== undefined) {
+              const state = parseManagedRuntimeState(holdValue);
+              if (
+                state.kind !== "hold" ||
+                state.record.binding_id !== binding.bindingId ||
+                state.record.installation_id !== binding.installationId ||
+                state.record.shell_origin !== binding.shellOrigin ||
+                state.record.hold_id !== exactHoldId ||
+                state.record.supervisor_lifetime_id !==
+                  exactSupervisorLifetimeId ||
+                state.record.runtime_generation_id !== exactRuntimeGenerationId
+              ) {
+                transaction.abort();
+                throw new Error(
+                  "Managed runtime reconciliation hold has conflicting custody.",
+                );
+              }
+              holdStore.delete(MANAGED_RUNTIME_HOLD_SCOPE);
+            }
+            await transactionComplete(transaction);
+          } finally {
+            database.close();
+          }
+        },
+      );
+    },
+
+    async inspectManagedRuntimeHold(
+      binding,
+      supervisorLifetimeId,
+      runtimeGenerationId,
+    ) {
+      requireRecord(binding, binding.shellOrigin);
+      const exactSupervisorLifetimeId = requireCanonicalUuidV4(
+        supervisorLifetimeId,
+      );
+      const exactRuntimeGenerationId = requireCanonicalUuid(runtimeGenerationId);
+      return await withStorageDeadline(
+        (async () => {
+          const database = await openDatabase();
+          try {
+            const transaction = database.transaction(
+              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
+              "readonly",
+            );
+            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
+            const holdStore = transaction.objectStore(
+              MANAGED_RUNTIME_HOLD_STORE_NAME,
+            );
+            const [activeValue, holdValue] = await Promise.all([
+              requestResult(activeStore.get(binding.installationId)),
+              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
+            ]);
+            requireMatchingActiveCustody(activeValue, binding);
+            if (holdValue === undefined) {
+              await transactionComplete(transaction);
+              return { state: "not_held" };
+            }
+            const state = parseManagedRuntimeState(holdValue);
+            if (state.record.shell_origin !== binding.shellOrigin) {
+              throw new Error(
+                "Managed runtime reconciliation state has invalid custody.",
+              );
+            }
+            await transactionComplete(transaction);
+            if (state.kind === "notice") {
+              return {
+                state: "full_restart_recovery_notice_pending",
+                notice: managedRuntimeRecoveryNoticeFromPersisted(state.record),
+              };
+            }
+            const existing = state.record;
+            const hold = managedRuntimeHoldFromPersisted(existing);
+            if (
+              existing.supervisor_lifetime_id !== exactSupervisorLifetimeId
+            ) {
+              return { state: "supervisor_restarted", hold };
+            }
+            if (
+              existing.binding_id !== binding.bindingId ||
+              existing.installation_id !== binding.installationId
+            ) {
+              return { state: "stale_binding_held", hold };
+            }
+            if (existing.runtime_generation_id === exactRuntimeGenerationId) {
+              return { state: "held_same_generation", hold };
+            }
+            return { state: "verification_required", hold };
+          } finally {
+            database.close();
+          }
+        })(),
+      );
+    },
+
+    async retireManagedRuntimeHoldAfterSupervisorRestart(
+      binding,
+      holdId,
+      heldSupervisorLifetimeId,
+      heldRuntimeGenerationId,
+      currentSupervisorLifetimeId,
+    ) {
+      requireRecord(binding, binding.shellOrigin);
+      const exactHoldId = requireCanonicalUuid(holdId);
+      const exactHeldSupervisorLifetimeId = requireCanonicalUuidV4(
+        heldSupervisorLifetimeId,
+      );
+      const exactHeldRuntimeGenerationId = requireCanonicalUuid(
+        heldRuntimeGenerationId,
+      );
+      const exactCurrentSupervisorLifetimeId = requireCanonicalUuidV4(
+        currentSupervisorLifetimeId,
+      );
+      if (
+        exactHeldSupervisorLifetimeId === exactCurrentSupervisorLifetimeId
+      ) {
+        throw new Error(
+          "Managed runtime hold requires a different supervisor lifetime.",
+        );
+      }
+      return await withAbortableStorageDeadline(
+        async (registerTransaction) => {
+          const database = await openDatabase();
+          try {
+            const transaction = database.transaction(
+              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
+              "readwrite",
+            );
+            registerTransaction(transaction);
+            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
+            const holdStore = transaction.objectStore(
+              MANAGED_RUNTIME_HOLD_STORE_NAME,
+            );
+            const [activeValue, holdValue] = await Promise.all([
+              requestResult(activeStore.get(binding.installationId)),
+              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
+            ]);
+            requireMatchingActiveCustody(activeValue, binding);
+            if (holdValue === undefined) {
+              transaction.abort();
+              throw new Error(
+                "Managed runtime reconciliation hold is unavailable.",
+              );
+            }
+            const state = parseManagedRuntimeState(holdValue);
+            let notice: ManagedRuntimeRecoveryNoticeRecord;
+            if (state.kind === "notice") {
+              const existing = state.record;
+              if (
+                existing.shell_origin !== binding.shellOrigin ||
+                existing.hold_id !== exactHoldId ||
+                existing.held_supervisor_lifetime_id !==
+                  exactHeldSupervisorLifetimeId ||
+                existing.held_runtime_generation_id !==
+                  exactHeldRuntimeGenerationId ||
+                existing.recovery_supervisor_lifetime_id !==
+                  exactCurrentSupervisorLifetimeId
+              ) {
+                transaction.abort();
+                throw new Error(
+                  "Managed runtime full-restart recovery notice has conflicting custody.",
+                );
+              }
+              notice = managedRuntimeRecoveryNoticeFromPersisted(existing);
+            } else {
+              const existing = state.record;
+              if (
+                existing.shell_origin !== binding.shellOrigin ||
+                existing.hold_id !== exactHoldId ||
+                existing.supervisor_lifetime_id !==
+                  exactHeldSupervisorLifetimeId ||
+                existing.runtime_generation_id !==
+                  exactHeldRuntimeGenerationId
+              ) {
+                transaction.abort();
+                throw new Error(
+                  "Managed runtime reconciliation hold has conflicting custody.",
+                );
+              }
+              const noticeId = requireCanonicalNoticeId(crypto.randomUUID());
+              const persistedNotice = toPersistedManagedRuntimeRecoveryNotice(
+                existing,
+                noticeId,
+                exactCurrentSupervisorLifetimeId,
+              );
+              holdStore.put(persistedNotice);
+              notice =
+                managedRuntimeRecoveryNoticeFromPersisted(persistedNotice);
+            }
+            await transactionComplete(transaction);
+            return notice;
+          } finally {
+            database.close();
+          }
+        },
+      );
+    },
+
+    async acknowledgeFullRestartRecoveryNotice(
+      binding,
+      holdId,
+      noticeId,
+      recoverySupervisorLifetimeId,
+    ) {
+      requireRecord(binding, binding.shellOrigin);
+      const exactHoldId = requireCanonicalUuid(holdId);
+      const exactNoticeId = requireCanonicalNoticeId(noticeId);
+      const exactRecoverySupervisorLifetimeId = requireCanonicalUuidV4(
+        recoverySupervisorLifetimeId,
+      );
+      await withAbortableStorageDeadline(
+        async (registerTransaction) => {
+          const database = await openDatabase();
+          try {
+            const transaction = database.transaction(
+              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
+              "readwrite",
+            );
+            registerTransaction(transaction);
+            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
+            const holdStore = transaction.objectStore(
+              MANAGED_RUNTIME_HOLD_STORE_NAME,
+            );
+            const [activeValue, holdValue] = await Promise.all([
+              requestResult(activeStore.get(binding.installationId)),
+              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
+            ]);
+            requireMatchingActiveCustody(activeValue, binding);
+            if (holdValue === undefined) {
+              await transactionComplete(transaction);
+              return;
+            }
+            const state = parseManagedRuntimeState(holdValue);
+            if (
+              state.kind !== "notice" ||
+              state.record.shell_origin !== binding.shellOrigin ||
+              state.record.hold_id !== exactHoldId ||
+              state.record.notice_id !== exactNoticeId ||
+              state.record.recovery_supervisor_lifetime_id !==
+                exactRecoverySupervisorLifetimeId
+            ) {
+              transaction.abort();
+              throw new Error(
+                "Managed runtime full-restart recovery notice has conflicting custody.",
+              );
+            }
+            holdStore.delete(MANAGED_RUNTIME_HOLD_SCOPE);
+            await transactionComplete(transaction);
+          } finally {
+            database.close();
+          }
+        },
+      );
+    },
+
     async clearIfMatches(bindingId: string) {
       if (typeof indexedDB === "undefined" || !CANONICAL_UUID.test(bindingId)) {
         return;
@@ -266,7 +731,7 @@ export function createBrowserBindingStore(): BrowserBindingStore {
         database.close();
       }
     },
-  });
+  } satisfies BrowserBindingStore);
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -287,6 +752,11 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!database.objectStoreNames.contains(PENDING_STORE_NAME)) {
         database.createObjectStore(PENDING_STORE_NAME, {
           keyPath: "registration_request_id",
+        });
+      }
+      if (!database.objectStoreNames.contains(MANAGED_RUNTIME_HOLD_STORE_NAME)) {
+        database.createObjectStore(MANAGED_RUNTIME_HOLD_STORE_NAME, {
+          keyPath: "scope",
         });
       }
     };
@@ -339,6 +809,64 @@ async function withStorageDeadline<T>(operation: Promise<T>): Promise<T> {
   } finally {
     if (timeout !== undefined) window.clearTimeout(timeout);
   }
+}
+
+async function withAbortableStorageDeadline<T>(
+  operation: (
+    registerTransaction: (transaction: IDBTransaction) => void,
+  ) => Promise<T>,
+): Promise<T> {
+  let timeout: number | undefined;
+  let timedOut = false;
+  let transaction: IDBTransaction | undefined;
+  return await new Promise<T>((resolve, reject) => {
+    const timedOutError = () =>
+      new Error("Browser-binding storage timed out.");
+    const abortTransaction = (candidate: IDBTransaction): boolean => {
+      try {
+        candidate.abort();
+        return true;
+      } catch {
+        // A transaction that completed before its deadline cannot commit late.
+        return false;
+      }
+    };
+    timeout = window.setTimeout(() => {
+      if (transaction === undefined) {
+        timedOut = true;
+        reject(timedOutError());
+        return;
+      }
+      if (!abortTransaction(transaction)) {
+        // Committing/finished transactions are already past the abort boundary.
+        // Their completion event must classify the durable write truthfully.
+        return;
+      }
+      timedOut = true;
+      reject(timedOutError());
+    }, STORAGE_DEADLINE_MS);
+
+    void operation((candidate) => {
+      if (transaction !== undefined) {
+        abortTransaction(candidate);
+        throw new Error("Browser-binding storage transaction is invalid.");
+      }
+      transaction = candidate;
+      if (timedOut) {
+        abortTransaction(candidate);
+        throw timedOutError();
+      }
+    }).then(
+      (value) => {
+        if (!timedOut) resolve(value);
+      },
+      (error: unknown) => {
+        if (!timedOut) reject(error);
+      },
+    ).finally(() => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+    });
+  });
 }
 
 function oneActive(
@@ -467,6 +995,392 @@ function toPersistedActive(record: ActiveBrowserBindingRecord): PersistedActive 
   };
 }
 
+function toPersistedManagedRuntimeHold(
+  binding: ActiveBrowserBindingRecord,
+  holdId: string,
+  supervisorLifetimeId: string,
+  runtimeGenerationId: string,
+  subject: ManagedRuntimeVerificationSubject,
+): PersistedManagedRuntimeHold {
+  return {
+    schema: MANAGED_RUNTIME_HOLD_SCHEMA,
+    version: 1,
+    scope: MANAGED_RUNTIME_HOLD_SCOPE,
+    binding_id: binding.bindingId,
+    installation_id: binding.installationId,
+    shell_origin: binding.shellOrigin,
+    hold_id: holdId,
+    supervisor_lifetime_id: supervisorLifetimeId,
+    runtime_generation_id: runtimeGenerationId,
+    operation: subject.operation,
+    plugin_id: subject.pluginId,
+    source_discovered: subject.sourceDiscovered,
+    source_version: subject.sourceVersion,
+    source_manifest_digest: subject.sourceManifestDigest,
+    installed: subject.installed,
+    lifecycle_version: subject.lifecycleVersion,
+    lifecycle_state: subject.lifecycleState,
+    enabled: subject.enabled,
+    activated: subject.activated,
+  };
+}
+
+function toPersistedManagedRuntimeRecoveryNotice(
+  hold: PersistedManagedRuntimeHold,
+  noticeId: string,
+  recoverySupervisorLifetimeId: string,
+): PersistedManagedRuntimeRecoveryNotice {
+  return {
+    schema: MANAGED_RUNTIME_FULL_RESTART_RECOVERY_NOTICE_SCHEMA,
+    version: 1,
+    scope: MANAGED_RUNTIME_HOLD_SCOPE,
+    binding_id: hold.binding_id,
+    installation_id: hold.installation_id,
+    shell_origin: hold.shell_origin,
+    hold_id: hold.hold_id,
+    held_supervisor_lifetime_id: hold.supervisor_lifetime_id,
+    held_runtime_generation_id: hold.runtime_generation_id,
+    notice_id: noticeId,
+    recovery_supervisor_lifetime_id: recoverySupervisorLifetimeId,
+  };
+}
+
+function parseManagedRuntimeState(
+  value: unknown,
+):
+  | { readonly kind: "hold"; readonly record: PersistedManagedRuntimeHold }
+  | {
+      readonly kind: "notice";
+      readonly record: PersistedManagedRuntimeRecoveryNotice;
+    } {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (value as { readonly schema?: unknown }).schema ===
+      MANAGED_RUNTIME_FULL_RESTART_RECOVERY_NOTICE_SCHEMA
+  ) {
+    return {
+      kind: "notice",
+      record: parseManagedRuntimeRecoveryNotice(value),
+    };
+  }
+  return { kind: "hold", record: parseManagedRuntimeHold(value) };
+}
+
+function parseManagedRuntimeHold(value: unknown): PersistedManagedRuntimeHold {
+  if (
+    !hasExactFields(value, [
+      "binding_id",
+      "activated",
+      "enabled",
+      "hold_id",
+      "installed",
+      "installation_id",
+      "lifecycle_state",
+      "lifecycle_version",
+      "operation",
+      "plugin_id",
+      "runtime_generation_id",
+      "schema",
+      "scope",
+      "shell_origin",
+      "source_discovered",
+      "source_manifest_digest",
+      "source_version",
+      "supervisor_lifetime_id",
+      "version",
+    ]) ||
+    value.schema !== MANAGED_RUNTIME_HOLD_SCHEMA ||
+    value.version !== 1 ||
+    value.scope !== MANAGED_RUNTIME_HOLD_SCOPE
+  ) {
+    throw new Error("Stored managed runtime reconciliation hold is invalid.");
+  }
+  const parsed: PersistedManagedRuntimeHold = {
+    schema: MANAGED_RUNTIME_HOLD_SCHEMA,
+    version: 1,
+    scope: MANAGED_RUNTIME_HOLD_SCOPE,
+    binding_id: requireCanonicalUuid(requireString(value.binding_id)),
+    installation_id: requireCanonicalUuid(
+      requireString(value.installation_id),
+    ),
+    shell_origin: requireString(value.shell_origin),
+    hold_id: requireCanonicalUuid(requireString(value.hold_id)),
+    supervisor_lifetime_id: requireCanonicalUuidV4(
+      requireString(value.supervisor_lifetime_id),
+    ),
+    runtime_generation_id: requireCanonicalUuid(
+      requireString(value.runtime_generation_id),
+    ),
+    ...persistedManagedRuntimeVerificationSubject(
+      requireManagedRuntimeVerificationSubject({
+        operation: value.operation,
+        pluginId: value.plugin_id,
+        sourceDiscovered: value.source_discovered,
+        sourceVersion: value.source_version,
+        sourceManifestDigest: value.source_manifest_digest,
+        installed: value.installed,
+        lifecycleVersion: value.lifecycle_version,
+        lifecycleState: value.lifecycle_state,
+        enabled: value.enabled,
+        activated: value.activated,
+      }),
+    ),
+  };
+  requireShellOrigin(parsed.shell_origin);
+  return parsed;
+}
+
+function parseManagedRuntimeRecoveryNotice(
+  value: unknown,
+): PersistedManagedRuntimeRecoveryNotice {
+  if (
+    !hasExactFields(value, [
+      "binding_id",
+      "held_runtime_generation_id",
+      "held_supervisor_lifetime_id",
+      "hold_id",
+      "installation_id",
+      "notice_id",
+      "recovery_supervisor_lifetime_id",
+      "schema",
+      "scope",
+      "shell_origin",
+      "version",
+    ]) ||
+    value.schema !== MANAGED_RUNTIME_FULL_RESTART_RECOVERY_NOTICE_SCHEMA ||
+    value.version !== 1 ||
+    value.scope !== MANAGED_RUNTIME_HOLD_SCOPE
+  ) {
+    throw new Error(
+      "Stored managed runtime full-restart recovery notice is invalid.",
+    );
+  }
+  const parsed: PersistedManagedRuntimeRecoveryNotice = {
+    schema: MANAGED_RUNTIME_FULL_RESTART_RECOVERY_NOTICE_SCHEMA,
+    version: 1,
+    scope: MANAGED_RUNTIME_HOLD_SCOPE,
+    binding_id: requireCanonicalUuid(requireString(value.binding_id)),
+    installation_id: requireCanonicalUuid(
+      requireString(value.installation_id),
+    ),
+    shell_origin: requireString(value.shell_origin),
+    hold_id: requireCanonicalUuid(requireString(value.hold_id)),
+    held_supervisor_lifetime_id: requireCanonicalUuidV4(
+      requireString(value.held_supervisor_lifetime_id),
+    ),
+    held_runtime_generation_id: requireCanonicalUuid(
+      requireString(value.held_runtime_generation_id),
+    ),
+    notice_id: requireCanonicalNoticeId(requireString(value.notice_id)),
+    recovery_supervisor_lifetime_id: requireCanonicalUuidV4(
+      requireString(value.recovery_supervisor_lifetime_id),
+    ),
+  };
+  if (
+    parsed.held_supervisor_lifetime_id ===
+    parsed.recovery_supervisor_lifetime_id
+  ) {
+    throw new Error(
+      "Stored managed runtime full-restart recovery notice is invalid.",
+    );
+  }
+  requireShellOrigin(parsed.shell_origin);
+  return parsed;
+}
+
+export function decodeManagedRuntimeHoldRecord(
+  value: unknown,
+): ManagedRuntimeHoldRecord {
+  return managedRuntimeHoldFromPersisted(parseManagedRuntimeHold(value));
+}
+
+export function decodeManagedRuntimeRecoveryNoticeRecord(
+  value: unknown,
+): ManagedRuntimeRecoveryNoticeRecord {
+  return managedRuntimeRecoveryNoticeFromPersisted(
+    parseManagedRuntimeRecoveryNotice(value),
+  );
+}
+
+function managedRuntimeHoldFromPersisted(
+  persisted: PersistedManagedRuntimeHold,
+): ManagedRuntimeHoldRecord {
+  return Object.freeze({
+    holdId: persisted.hold_id,
+    bindingId: persisted.binding_id,
+    installationId: persisted.installation_id,
+    shellOrigin: persisted.shell_origin,
+    supervisorLifetimeId: persisted.supervisor_lifetime_id,
+    runtimeGenerationId: persisted.runtime_generation_id,
+    subject: Object.freeze({
+      operation: persisted.operation,
+      pluginId: persisted.plugin_id,
+      sourceDiscovered: persisted.source_discovered,
+      sourceVersion: persisted.source_version,
+      sourceManifestDigest: persisted.source_manifest_digest,
+      installed: persisted.installed,
+      lifecycleVersion: persisted.lifecycle_version,
+      lifecycleState: persisted.lifecycle_state,
+      enabled: persisted.enabled,
+      activated: persisted.activated,
+    }),
+  });
+}
+
+function managedRuntimeRecoveryNoticeFromPersisted(
+  persisted: PersistedManagedRuntimeRecoveryNotice,
+): ManagedRuntimeRecoveryNoticeRecord {
+  return Object.freeze({
+    noticeId: persisted.notice_id,
+    bindingId: persisted.binding_id,
+    installationId: persisted.installation_id,
+    shellOrigin: persisted.shell_origin,
+    holdId: persisted.hold_id,
+    heldSupervisorLifetimeId: persisted.held_supervisor_lifetime_id,
+    heldRuntimeGenerationId: persisted.held_runtime_generation_id,
+    recoverySupervisorLifetimeId: persisted.recovery_supervisor_lifetime_id,
+  });
+}
+
+function persistedManagedRuntimeVerificationSubject(
+  subject: ManagedRuntimeVerificationSubject,
+): Pick<
+  PersistedManagedRuntimeHold,
+  | "operation"
+  | "plugin_id"
+  | "source_discovered"
+  | "source_version"
+  | "source_manifest_digest"
+  | "installed"
+  | "lifecycle_version"
+  | "lifecycle_state"
+  | "enabled"
+  | "activated"
+> {
+  return {
+    operation: subject.operation,
+    plugin_id: subject.pluginId,
+    source_discovered: subject.sourceDiscovered,
+    source_version: subject.sourceVersion,
+    source_manifest_digest: subject.sourceManifestDigest,
+    installed: subject.installed,
+    lifecycle_version: subject.lifecycleVersion,
+    lifecycle_state: subject.lifecycleState,
+    enabled: subject.enabled,
+    activated: subject.activated,
+  };
+}
+
+function requireManagedRuntimeVerificationSubject(
+  value: unknown,
+): ManagedRuntimeVerificationSubject {
+  if (
+    !hasExactFields(value, [
+      "activated",
+      "enabled",
+      "installed",
+      "lifecycleState",
+      "lifecycleVersion",
+      "operation",
+      "pluginId",
+      "sourceDiscovered",
+      "sourceManifestDigest",
+      "sourceVersion",
+    ])
+  ) {
+    throw new Error("Managed runtime verification subject is invalid.");
+  }
+  const operation = value.operation;
+  const pluginId = value.pluginId;
+  const sourceVersion = value.sourceVersion;
+  const sourceManifestDigest = value.sourceManifestDigest;
+  const installed = value.installed;
+  const lifecycleVersion = value.lifecycleVersion;
+  const lifecycleState = value.lifecycleState;
+  const enabled = value.enabled;
+  const activated = value.activated;
+  const operationIsValid =
+    typeof operation === "string" &&
+    ["install", "enable", "disable", "activate"].includes(operation);
+  const installedLifecycleIsCoherent =
+    installed === true &&
+    isBoundedText(lifecycleVersion) &&
+    PLUGIN_VERSION.test(lifecycleVersion) &&
+    typeof lifecycleState === "string" &&
+    ["installed", "enabled", "disabled"].includes(lifecycleState) &&
+    typeof enabled === "boolean" &&
+    enabled === (lifecycleState === "enabled") &&
+    typeof activated === "boolean" &&
+    (!activated || (lifecycleState === "enabled" && enabled));
+  const uninstalledLifecycleIsCoherent =
+    installed === false &&
+    lifecycleVersion === null &&
+    lifecycleState === null &&
+    enabled === false &&
+    activated === false;
+  const operationIsEligible =
+    operation === "install" ||
+    ((operation === "enable" || operation === "disable") &&
+      installed === true) ||
+    (operation === "activate" &&
+      installed === true &&
+      enabled === true);
+  const discoveredSourceIdentityIsCoherent =
+    value.sourceDiscovered === true &&
+    isBoundedText(sourceVersion) &&
+    PLUGIN_VERSION.test(sourceVersion) &&
+    typeof sourceManifestDigest === "string" &&
+    DIGEST.test(sourceManifestDigest);
+  const absentSourceIdentityIsCoherent =
+    value.sourceDiscovered === false &&
+    sourceVersion === null &&
+    sourceManifestDigest === null &&
+    installed === true &&
+    (operation === "enable" || operation === "disable");
+  if (
+    !operationIsValid ||
+    !isBoundedText(pluginId) ||
+    !PLUGIN_ID.test(pluginId) ||
+    (!discoveredSourceIdentityIsCoherent &&
+      !absentSourceIdentityIsCoherent) ||
+    (!installedLifecycleIsCoherent && !uninstalledLifecycleIsCoherent) ||
+    !operationIsEligible
+  ) {
+    throw new Error("Managed runtime verification subject is invalid.");
+  }
+  return Object.freeze({
+    operation: operation as ManagedRuntimeVerificationSubject["operation"],
+    pluginId,
+    sourceDiscovered: value.sourceDiscovered as boolean,
+    sourceVersion,
+    sourceManifestDigest,
+    installed,
+    lifecycleVersion,
+    lifecycleState,
+    enabled,
+    activated,
+  });
+}
+
+function requireMatchingActiveCustody(
+  value: unknown,
+  binding: ActiveBrowserBindingRecord,
+): void {
+  if (value === undefined) {
+    throw new Error("Browser-binding active custody changed.");
+  }
+  const existing = parseActive(value, binding.shellOrigin);
+  if (
+    !sameBindingMaterial(existing, binding) ||
+    existing.installationId !== binding.installationId ||
+    existing.activatedAt !== binding.activatedAt
+  ) {
+    throw new Error("Browser-binding active custody changed.");
+  }
+}
+
 function requireRecord<T extends BrowserBindingRecord>(
   record: T,
   shellOrigin: string,
@@ -495,7 +1409,7 @@ function requireRecord<T extends BrowserBindingRecord>(
 
 function sameBindingMaterial(
   existing: BrowserBindingRecord,
-  pending: PendingBrowserBindingRecord,
+  pending: BrowserBindingRecordBase,
 ): boolean {
   return (
     existing.bindingId === pending.bindingId &&
@@ -570,6 +1484,20 @@ function requireCanonicalUuid(value: string): string {
   return value;
 }
 
+function requireCanonicalUuidV4(value: string): string {
+  if (!CANONICAL_UUID_V4.test(value)) {
+    throw new Error("Browser-binding supervisor lifetime identity is invalid.");
+  }
+  return value;
+}
+
+function requireCanonicalNoticeId(value: string): string {
+  if (!CANONICAL_UUID_V4.test(value)) {
+    throw new Error("Managed runtime recovery notice identity is invalid.");
+  }
+  return value;
+}
+
 function isCryptoKeyPair(value: CryptoKey | CryptoKeyPair): value is CryptoKeyPair {
   return "privateKey" in value && "publicKey" in value;
 }
@@ -608,6 +1536,16 @@ function requireString(value: unknown): string {
     throw new Error("Stored browser-binding text is invalid.");
   }
   return value;
+}
+
+function isBoundedText(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= 255 &&
+    value === value.trim() &&
+    !value.includes("\0")
+  );
 }
 
 function hasExactFields(

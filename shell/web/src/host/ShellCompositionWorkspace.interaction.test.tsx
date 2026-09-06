@@ -2024,14 +2024,14 @@ describe("Shell contribution workspace", () => {
 
     await waitFor(() => viewMenuSummary(tabsMount) !== undefined);
     expect(host.textContent).toContain(
-      "For this development launch, restart Core and open the newly printed trusted URL to create a view.",
+      "Restart the Branespace development server and open the newly printed trusted URL to create a view.",
     );
 
     chooseViewType(tabsMount, "Conversation");
 
     await waitFor(() =>
       document.body.querySelector(".workspace-toast")?.textContent?.includes(
-        "This page is read-only. For this development launch, restart Core and open the newly printed trusted URL.",
+        "This page is read-only. Restart the Branespace development server and open the newly printed trusted URL.",
       ),
     );
     expect(tabsMount.querySelector("[role='tab']")).toBeNull();

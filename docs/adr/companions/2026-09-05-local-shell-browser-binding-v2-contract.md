@@ -6,6 +6,12 @@ This companion fixes only the mechanical v2 contract incorporated by ADR-162.
 It introduces no independent architecture choice. V1 handoff and reattachment
 bytes remain governed by ADR-042 and are not reinterpreted here.
 
+Amended by ADR-164 on 2026-09-05 and 2026-09-06 to fix the authority-generation
+UUID as the issuing Core host-generation identity and to add the non-secret
+supervisor-lifetime UUID required to distinguish child rollover from a full
+installed Branespace restart. The second amendment adds one required v2 result
+field but changes no credential or signing algorithm.
+
 ## 1. Fixed Identities And Limits
 
 ```text
@@ -50,6 +56,7 @@ pair launch lifetime                       300 seconds
 expired pair-result tombstone              300 seconds
 pair launches per source                    16 per hour
 request body maximum                    16,384 bytes
+browser custody operation deadline        2,000 milliseconds
 ```
 
 Quota rejection allocates no challenge and returns `quota_exceeded`. Expired
@@ -62,6 +69,25 @@ All host-generated identifiers are canonical lowercase RFC 4122 UUID strings.
 Browser-generated `page_instance_id` and request identifiers use
 `crypto.randomUUID()` and are validated the same way. All timestamps are UTC
 RFC 3339 with exactly six fractional digits and terminal `Z`.
+
+`shell.browser_authority_generation.v2.generation_id` is the issuing Core's
+canonical host-generation UUID. It is stable for every renewal issued by that
+Core generation and changes on whole-Core generation replacement. The fresh
+per-renewal identities remain the presenter-session and renewal-request
+identities. `generation_id` is non-secret currentness evidence and grants no
+authority without the separately returned process-local bearer and presenter
+material.
+
+`shell.browser_authority_generation.v2.supervisor_lifetime_id` is a canonical
+UUID4 generated once by the outer installed Web Shell supervisor. It remains
+stable across every controlled Core/Shell child-pair replacement owned by that
+supervisor and changes on a new outer supervisor launch. It is non-secret
+recovery evidence, is never browser-selected or persisted by Core as durable
+authority, and grants no authority without the separately returned bearer and
+presenter material.
+For a validated current authority result, `supervisor_lifetime_id`, not Core
+`generation_id`, is the exact discriminator between a same-supervisor child-pair
+rollover and a full Branespace restart.
 
 ## 2. Canonical Binary Signing Frame
 
@@ -415,6 +441,7 @@ readback authenticated by a fresh challenge carrying the same
   "authority_generation": {
     "schema": "shell.browser_authority_generation.v2",
     "generation_id": "UUID",
+    "supervisor_lifetime_id": "UUID4",
     "authorization_scheme": "Bearer",
     "authority_token": "CURRENT_PROCESS_SECRET",
     "presenter_session": {
@@ -442,6 +469,18 @@ active binding, origin, challenge, quota, and current authority scope after
 proof verification and before atomically issuing both bearer and presenter.
 The bearer and presenter key are page memory only. A newer renewal for the same
 binding and page retires only that page's superseded presenter.
+
+The `generation_id` in a successful renewal is the current Core host-generation
+UUID defined above. The `supervisor_lifetime_id` is the current outer installed
+supervisor lifetime defined above. Both values are retained exactly for a
+same-process idempotent response-loss readback; neither is allocated anew for
+first issuance or readback.
+
+The browser bounds each complete recovery-renewal attempt. Transport-unknown
+failure retains the exact `renewal_request_id` for the next attempt so the
+same-process response-loss readback remains usable. A received protocol result,
+including expiry, releases that request identity before a later attempt; an
+expired readback tombstone is never retried indefinitely under the same id.
 
 ## 7. Binding-Proved Pairing
 
@@ -747,9 +786,16 @@ The v2 IndexedDB database and store names are fixed:
 
 ```text
 database  branespace-shell-browser-bindings-v2
-version   1
+version   2
+
 store     active-binding
 key       installation_id
+
+store     pending-binding
+key       registration_request_id
+
+store     managed-runtime-hold
+key       scope, fixed value active-installed-binding
 ```
 
 One record contains only `schema`, `version`, `installation_id`, `binding_id`,
@@ -757,6 +803,124 @@ One record contains only `schema`, `version`, `installation_id`, `binding_id`,
 the public SPKI string, and bounded timestamps. Pending registration uses a
 separate `pending-binding` store keyed by `registration_request_id` and never
 silently replaces an active binding.
+
+Database upgrade from version 1 to version 2 adds only
+`managed-runtime-hold`; it preserves the existing active and pending binding
+records. The hold store contains at most one exact state record. Its armed form
+is:
+
+```text
+schema                    shell.managed_runtime_reconciliation_hold.v1
+version                   1
+scope                     active-installed-binding
+binding_id                UUID
+installation_id           UUID
+shell_origin              exact installed loopback Origin
+hold_id                   browser-generated UUID
+supervisor_lifetime_id    UUID4 from the current authority generation
+runtime_generation_id     UUID from the current authority generation
+operation                 install | enable | disable | activate
+plugin_id                 exact manifest-valid plugin identity
+source_discovered         true, or false only for installed enable/disable
+source_version            exact source version, or null with that exact absence
+source_manifest_digest    sha256:<64 lowercase hex>, or null with that exact absence
+installed                 boolean
+lifecycle_version         exact version or null when uninstalled
+lifecycle_state           installed | enabled | disabled | null when uninstalled
+enabled                   boolean
+activated                 boolean
+```
+
+The absent-source tuple is exactly `false`, `null`, `null` and is admitted only
+for `enable` or `disable` of an installed lifecycle record. `install` and
+`activate` always require the complete discovered-source identity. Verification
+requires the fresh projection to preserve the exact submitted source identity;
+for absent-source enable/disable it additionally requires
+`runtime_loaded = false`, runtime state `null` or `skipped_not_activated`, and omission-complete
+absence of an activated runtime identity.
+
+Its full-product-restart recovery-notice form is:
+
+```text
+schema                           shell.managed_runtime_full_restart_recovery_notice.v1
+version                          1
+scope                            active-installed-binding
+binding_id                       historical hold-owner UUID
+installation_id                  historical hold-owner UUID
+shell_origin                     exact installed loopback Origin
+hold_id                          exact prior hold UUID
+held_supervisor_lifetime_id      exact prior supervisor UUID4
+held_runtime_generation_id       exact prior runtime-generation UUID
+notice_id                        browser-generated UUID
+recovery_supervisor_lifetime_id  exact recovering supervisor UUID4
+```
+
+Arming uses one read-write transaction over `active-binding` and
+`managed-runtime-hold`. It first revalidates the complete active binding
+custody, requires the state slot to be absent, mints a random `hold_id`, and
+writes the exact pre-dispatch operation subject. A hold or pending notice blocks
+another arm, so a sibling page never overwrites an existing record and does not
+dispatch its mutation. The stable public command facade rejects direct
+`installPlugin`, `enablePlugin`, `disablePlugin`, and `activatePlugin` calls;
+the reconciliation controller alone dispatches one exact operation through the
+captured raw session after the durable arm. Clearing uses the same two stores
+and succeeds only for the exact active custody, `hold_id`, supervisor lifetime,
+and held runtime generation. A late clear conflicts with a pending notice.
+Unknown fields, malformed identities, incoherent lifecycle fields, ambiguous
+records, failed transactions, and deadline expiry fail closed. Page suspension
+or disposal does not delete either state.
+
+After reload, the same supervisor lifetime and same runtime generation remain
+locked. Page reload is not acknowledgment and cannot discharge the held
+operation. The same supervisor lifetime plus a different runtime
+generation may clear only after bounded runtime inspection proves the stored operation and
+source/lifecycle subject using complete, non-truncated identity evidence. A
+changed binding under the same supervisor lifetime remains locked. Every
+post-invalidation renewal inspects the state slot before returning a usable
+session. A sibling that does not own a same-supervisor hold receives
+`managed_runtime_held`. After invalidation, custody-aware renewal keeps a
+sibling in `RECONNECTING` with commands locked for one finite recovery-attempt
+budget. Exhaustion preserves `RECONNECTING` and the command lock and publishes a persistent explicit
+`Reload page` action without unlocking. Success after the owner clears the
+record removes the guidance and refreshes current projections; reload bootstrap
+may read-only verify a different generation or retain the existing full-restart
+guidance. The sibling never adopts or verifies the owner's request.
+
+A different supervisor lifetime atomically replaces the exact hold with the
+notice record in the same read-write transaction. The transition revalidates
+current active binding custody and requires the same exact Origin, hold UUID,
+held supervisor UUID4, and held generation UUID. Historical binding and
+installation identity deliberately need not equal the re-paired current
+binding; they remain immutable evidence so revoked custody cannot permanently
+brick the stable Origin. Authority may restore after the transition, but the
+notice remains durable across reload, navigation, and a crash between commit
+and paint. It is never consumed automatically. Explicit UI dismissal deletes
+only the exact notice under current active custody, exact Origin, hold UUID,
+notice UUID, and recovery supervisor UUID4. A stale tab cannot clear a newer
+hold or notice. Ordinary absence of state surfaces no recovery notice, and the
+recovery notice never claims that the earlier command outcome was verified.
+
+The initiating page's reconciliation controller locks every protected stable
+command facade while its hold exists; sibling lifecycle mutations are excluded
+by the atomic state-slot arm, and a sibling renewal stays locked after
+invalidation. A sibling non-lifecycle request admitted before Core begins
+shutdown stays bound to the immutable old mounted generation and settles under
+its existing contract. The browser store does not claim an Origin-global
+admission cutoff; a stronger earlier cutoff would require a host-side admission
+fence, not a time-of-check/time-of-use IndexedDB read before every command.
+
+Activated readiness requires exactly one target entry in `activated_plugins`
+whose manifest digest and nullable runtime-artifact revision match the exact
+activation result or bounded response-loss readback. `loaded` additionally
+requires a non-null exact artifact revision and `runtime_loaded = true`.
+`skipped_no_runtime_entrypoint` requires `runtime_loaded = false` and permits
+the exact activated runtime-artifact revision to be null or non-null; a non-null
+revision may bind activated non-Python assets such as a view bundle and does not
+claim a loaded Python runtime. Enable verification branches on the fresh
+projection's `activated` value, never the pre-command value: activated requires
+that exact readiness proof. A non-activated discovered-source projection
+requires omission-complete `skipped_not_activated` absence proof; absent-source
+enable/disable follows the exact null-or-skipped rule above.
 
 Before Core commit, response loss leaves the key pending. The browser asks Core
 whether the request committed and, when it has not, keeps the exact key,

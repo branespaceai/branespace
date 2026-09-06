@@ -11,16 +11,21 @@ import {
 
 import { ApiClientError } from "../bridge/apiClient";
 import {
+  ManagedRuntimeGenerationUnchangedError,
+  ManagedRuntimeHoldUnavailableError,
+  ManagedRuntimeReconciliationPendingError,
+} from "../bridge/stableShellAuthority";
+import {
   fetchActivatedSettingsCatalog,
   fetchContractProfiles,
   fetchPluginInventory,
 } from "../bridge/pluginSystemClient";
 import type {
+  ActivatedSettingsCatalog,
   ContractProfileCatalog,
   PluginInventory,
-} from "../contracts/pluginSystem";
-import type {
-  ActivatedSettingsCatalog,
+  PluginInventoryOperations,
+  PluginLifecycleProjection,
 } from "../contracts/pluginSystem";
 import type {
   JsonValue,
@@ -29,14 +34,13 @@ import type {
   PluginSettingsSnapshot,
 } from "../contracts/pluginSettings";
 import type {
+  ManagedRuntimeReconciler,
+  PluginLifecycleMutationResult,
   PluginLifecycleOperation,
   PluginLifecycleOperations,
 } from "../contracts/pluginLifecycle";
-import type {
-  OnboardingOperations,
-} from "../contracts/onboarding";
+import type { OnboardingOperations } from "../contracts/onboarding";
 import type { AgenticHostOperations } from "../contracts/agentic";
-import type { PluginLifecycleProjection } from "../contracts/pluginSystem";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
@@ -59,6 +63,12 @@ import {
 } from "./SystemPluginsPanel";
 import { SystemProfilesPanel } from "./SystemProfilesPanel";
 import { UiTooltip } from "./UiPrimitives";
+import {
+  pluginRuntimeInventoryMatchesCandidate,
+} from "./pluginRuntimeReconciliation";
+
+const MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE =
+  "No replacement runtime appeared. Branespace did not retry the command and cannot safely continue on the current runtime. Restart Branespace before continuing.";
 
 export type SystemSection =
   | "overview"
@@ -100,9 +110,11 @@ const SYSTEM_SECTIONS: readonly {
 ];
 const QUERY_DEADLINE_MS = 8_000;
 const MAX_DRAFT_BYTES = 65_536;
+const MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS = 5_000;
 
 interface SystemSurfaceProps {
   pluginLifecycle: PluginLifecycleOperations | undefined;
+  reconcileManagedRuntime?: ManagedRuntimeReconciler;
   pluginSettings: PluginSettingsOperations | undefined;
   compositionPresets?: OnboardingOperations;
   agenticHost?: AgenticHostOperations;
@@ -141,6 +153,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [lifecycleStatus, setLifecycleStatus] = createSignal<string>();
   const [lifecycleFeedbackPluginId, setLifecycleFeedbackPluginId] =
     createSignal<string>();
+  const [managedRuntimeReconciliationPending, setManagedRuntimeReconciliationPending] =
+    createSignal(false);
+  const [managedRuntimeRetryAvailable, setManagedRuntimeRetryAvailable] =
+    createSignal(false);
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
   const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
@@ -151,10 +167,13 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let settingsController: AbortController | undefined;
   let saveController: AbortController | undefined;
   let lifecycleController: AbortController | undefined;
+  let retryManagedRuntimeVerification: (() => Promise<void>) | undefined;
+  let siblingHoldRecoveryPending = false;
   let lifecycleSequence = 0;
   let previousSectionRequest = props.sectionRequest?.id ?? 0;
   let previousCoreConfigurationRevision =
     props.coreConfigurationRevision ?? 0;
+  let previousPluginLifecycle = props.pluginLifecycle;
 
   const settingsSnapshots = createMemo(
     () =>
@@ -208,12 +227,30 @@ export function SystemSurface(props: SystemSurfaceProps) {
   });
 
   createEffect(() => {
-    if (props.pluginLifecycle === undefined) {
+    const operations = props.pluginLifecycle;
+    const becameAvailable =
+      operations !== undefined && previousPluginLifecycle === undefined;
+    previousPluginLifecycle = operations;
+    if (operations === undefined && !managedRuntimeReconciliationPending()) {
       lifecycleSequence += 1;
       lifecycleController?.abort();
       lifecycleController = undefined;
       setLifecycleBusyPluginId(undefined);
       setActivationConfirmation(undefined);
+      return;
+    }
+    if (becameAvailable) {
+      const managedRuntimeWasPending = managedRuntimeReconciliationPending();
+      setManagedRuntimeReconciliationPending(false);
+      retryManagedRuntimeVerification = undefined;
+      setManagedRuntimeRetryAvailable(false);
+      if (managedRuntimeWasPending || siblingHoldRecoveryPending) {
+        siblingHoldRecoveryPending = false;
+        setLifecycleFeedbackPluginId(undefined);
+        setLifecycleError(undefined);
+        setLifecycleStatus(undefined);
+      }
+      void refreshSystem();
     }
   });
 
@@ -248,7 +285,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
     initializeDrafts(schemas.map((schema) => schema.pluginId));
   });
 
-  async function refreshSystem() {
+  async function refreshSystem(): Promise<PluginInventory | undefined> {
+    if (managedRuntimeReconciliationPending()) return undefined;
     const sequence = systemSequence + 1;
     systemSequence = sequence;
     queryController?.abort();
@@ -307,6 +345,20 @@ export function SystemSurface(props: SystemSurfaceProps) {
     props.onInventoryStateChange?.({
       inventory: nextInventory,
       error: nextInventoryError,
+      loading: false,
+    });
+    return nextInventory;
+  }
+
+  function enterManagedRuntimeReconciliation(): void {
+    setManagedRuntimeReconciliationPending(true);
+    systemSequence += 1;
+    queryController?.abort();
+    queryController = undefined;
+    setSystemLoading(false);
+    props.onInventoryStateChange?.({
+      inventory: inventory(),
+      error: inventoryError(),
       loading: false,
     });
   }
@@ -483,6 +535,15 @@ export function SystemSurface(props: SystemSurfaceProps) {
     setLifecycleFeedbackPluginId(undefined);
     setLifecycleError(undefined);
     setLifecycleStatus(undefined);
+    siblingHoldRecoveryPending = false;
+    retryManagedRuntimeVerification = undefined;
+    setManagedRuntimeRetryAvailable(false);
+    let keepManagedHold = false;
+    let verify: (
+      reader: PluginInventoryOperations,
+      runtimeGenerationId: string,
+      result: PluginLifecycleMutationResult | undefined,
+    ) => Promise<boolean> = async () => false;
 
     try {
       const invoke = {
@@ -491,21 +552,98 @@ export function SystemSurface(props: SystemSurfaceProps) {
         disable: operations.disablePlugin,
         activate: operations.activatePlugin,
       }[operation];
-      const result = await invoke({ plugin, signal: controller.signal });
+      const reconcile = props.reconcileManagedRuntime;
+      const shouldCoordinate = reconcile !== undefined;
+      verify = async (
+        reader: PluginInventoryOperations,
+        runtimeGenerationId: string,
+        result: PluginLifecycleMutationResult | undefined,
+      ) => {
+        const verificationController = new AbortController();
+        const verificationTimeout = window.setTimeout(
+          () => verificationController.abort(),
+          MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS,
+        );
+        let refreshed: PluginInventory;
+        try {
+          refreshed = await reader.inspectPluginInventory({
+            signal: verificationController.signal,
+          });
+        } finally {
+          verificationController.abort();
+          window.clearTimeout(verificationTimeout);
+        }
+        const verified = pluginRuntimeInventoryMatchesCandidate(
+          refreshed,
+          runtimeGenerationId,
+          plugin,
+          operation,
+          result,
+        );
+        return verified;
+      };
+      let result: PluginLifecycleMutationResult | undefined;
+      let responseLost = false;
+      let runtimeResolution: "verified" | "full_restart_recovered" = "verified";
+      let recoveryNoticeMessage: string | undefined;
+      if (shouldCoordinate && reconcile !== undefined) {
+        enterManagedRuntimeReconciliation();
+        setLifecycleFeedbackPluginId(plugin.pluginId);
+        setLifecycleStatus(
+          `Applying ${lifecycleOperationLabel(operation, plugin).toLowerCase()} for ${plugin.pluginId}…`,
+        );
+        const outcome = await reconcile({
+          kind: "mutation",
+          operation,
+          options: { plugin, signal: controller.signal },
+          verify,
+        });
+        setManagedRuntimeReconciliationPending(false);
+        result = outcome.result;
+        responseLost = outcome.responseLost;
+        runtimeResolution = outcome.resolution;
+        recoveryNoticeMessage = outcome.recoveryNotice?.message;
+      } else {
+        result = await invoke({ plugin, signal: controller.signal });
+      }
+      window.clearTimeout(timeout);
       if (sequence !== lifecycleSequence) {
         return;
       }
-      await refreshSystem();
-      if (result.failureCode !== null || result.activated === false) {
+      if (runtimeResolution === "full_restart_recovered") {
+        if (recoveryNoticeMessage === undefined) {
+          throw new Error("Full restart recovery notice is unavailable.");
+        }
+        setLifecycleFeedbackPluginId(plugin.pluginId);
+        setLifecycleStatus(recoveryNoticeMessage);
+        await refreshSystem();
+      } else if (responseLost) {
+        setLifecycleFeedbackPluginId(plugin.pluginId);
+        setLifecycleStatus(
+          "Branespace reconnected and verified the requested runtime state.",
+        );
+        await refreshSystem();
+      } else if (result === undefined) {
+        throw new Error("Plugin lifecycle result is unavailable.");
+      } else if (result.failureCode !== null || result.activated === false) {
+        await refreshSystem();
         setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleError(
           result.failureDetail ??
-            `Core rejected activation (${result.failureCode ?? "unknown failure"}).`,
+            `Branespace rejected activation (${result.failureCode ?? "unknown failure"}).`,
         );
+      } else if (result.runtimeReconciliation === "managed_reconnect") {
+        setLifecycleFeedbackPluginId(plugin.pluginId);
+        setLifecycleStatus(
+          `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}. Branespace reconnected with the verified runtime.`,
+        );
+        await refreshSystem();
       } else {
-        const restart = result.runtimeRestartRequired
-          ? " Restart Core to reconcile the process-local runtime."
-          : "";
+        await refreshSystem();
+        const restart =
+          result.runtimeReconciliation === "manual_development_restart"
+            ? " Restart the Branespace development server to apply the runtime change."
+            : "";
         setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleStatus(
           `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.${restart}`,
@@ -516,10 +654,75 @@ export function SystemSurface(props: SystemSurfaceProps) {
         return;
       }
       setLifecycleFeedbackPluginId(plugin.pluginId);
-      if (error instanceof ApiClientError && error.status === 409) {
+      setLifecycleStatus(undefined);
+      if (error instanceof ManagedRuntimeGenerationUnchangedError) {
+        keepManagedHold = true;
+        setLifecycleError(MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE);
+      } else if (error instanceof ManagedRuntimeHoldUnavailableError) {
+        keepManagedHold = true;
+        siblingHoldRecoveryPending = true;
+        retryManagedRuntimeVerification = undefined;
+        setManagedRuntimeRetryAvailable(false);
+        setLifecycleError(
+          "Another Branespace page is already finishing a plugin update, or secure local storage is unavailable. No plugin command was sent. Wait a moment, then reload this page.",
+        );
+      } else if (error instanceof ManagedRuntimeReconciliationPendingError) {
+        keepManagedHold = true;
+        const reconcile = props.reconcileManagedRuntime;
+        if (reconcile !== undefined) {
+          retryManagedRuntimeVerification = async () => {
+            setLifecycleBusyPluginId(plugin.pluginId);
+            setLifecycleError(undefined);
+            setLifecycleStatus(
+              `Verifying the replacement runtime for ${plugin.pluginId}…`,
+            );
+            try {
+              const outcome = await reconcile({
+                kind: "verification",
+                verify,
+              });
+              retryManagedRuntimeVerification = undefined;
+              setManagedRuntimeRetryAvailable(false);
+              setManagedRuntimeReconciliationPending(false);
+              if (outcome.resolution === "full_restart_recovered") {
+                setLifecycleStatus(outcome.recoveryNotice.message);
+              } else if (outcome.responseLost) {
+                setLifecycleStatus(
+                  "Branespace reconnected and verified the requested runtime state.",
+                );
+              } else {
+                setLifecycleStatus(
+                  `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}. Branespace reconnected with the verified runtime.`,
+                );
+              }
+              await refreshSystem();
+            } catch (retryError) {
+              setLifecycleStatus(undefined);
+              if (retryError instanceof ManagedRuntimeGenerationUnchangedError) {
+                retryManagedRuntimeVerification = undefined;
+                setManagedRuntimeRetryAvailable(false);
+                setLifecycleError(MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE);
+              } else {
+                setLifecycleError(
+                  retryError instanceof ManagedRuntimeReconciliationPendingError
+                    ? "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification."
+                    : systemErrorMessage(retryError),
+                );
+              }
+            } finally {
+              setLifecycleBusyPluginId(undefined);
+            }
+          };
+          setManagedRuntimeRetryAvailable(true);
+        }
+        setLifecycleError(
+          "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification.",
+        );
+      } else if (error instanceof ApiClientError && error.status === 409) {
+        setManagedRuntimeReconciliationPending(false);
         await refreshSystem();
         setLifecycleError(
-          "Core has a newer plugin lifecycle identity. The projection was refreshed and the command was not retried.",
+          "Branespace has a newer plugin lifecycle identity. The projection was refreshed and the command was not retried.",
         );
       } else {
         setLifecycleError(systemErrorMessage(error));
@@ -529,6 +732,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       if (lifecycleController === controller) {
         lifecycleController = undefined;
       }
+      if (!keepManagedHold) setManagedRuntimeReconciliationPending(false);
       if (sequence === lifecycleSequence) {
         setLifecycleBusyPluginId(undefined);
       }
@@ -542,14 +746,14 @@ export function SystemSurface(props: SystemSurfaceProps) {
           <h2 id="system-surface-title">Branespace Settings</h2>
         </div>
         <div class="system-surface__hero-actions">
-          <UiTooltip label="Refresh Core state">
+          <UiTooltip label="Refresh Branespace state">
             {(descriptionId) => (
               <button
                 class="system-icon-action"
                 type="button"
                 aria-label="Refresh system settings"
                 aria-describedby={descriptionId}
-                disabled={systemLoading()}
+                disabled={systemLoading() || managedRuntimeReconciliationPending()}
                 onClick={() => void refreshSystem()}
               >
                 <RefreshIcon />
@@ -618,11 +822,15 @@ export function SystemSurface(props: SystemSurfaceProps) {
           busyPluginId={lifecycleBusyPluginId()}
           lifecycleError={lifecycleError()}
           lifecycleStatus={lifecycleStatus()}
+          runtimeVerificationRetryAvailable={managedRuntimeRetryAvailable()}
           lifecycleFeedbackPluginId={lifecycleFeedbackPluginId()}
           activationConfirmation={activationConfirmation()}
           onAction={(plugin, operation) =>
             void runPluginLifecycle(plugin, operation)
           }
+          onRetryRuntimeVerification={() => {
+            void retryManagedRuntimeVerification?.();
+          }}
           onDismissLifecycleFeedback={(pluginId) => {
             if (lifecycleFeedbackPluginId() !== pluginId) return;
             setLifecycleFeedbackPluginId(undefined);

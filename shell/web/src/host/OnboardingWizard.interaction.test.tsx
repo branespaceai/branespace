@@ -1643,13 +1643,21 @@ function pluginProjection(path: string): unknown {
   }
   if (path === "/api/v1/plugins/runtime") {
     return {
+      runtime_generation_id: "10000000-0000-4000-8000-000000000001",
       started: true,
+      activated_plugin_count: PLUGIN_IDS.length,
+      activated_plugin_omitted_count: 0,
       plugin_results: PLUGIN_IDS.map((pluginId) => ({
         plugin_id: pluginId,
         state: "loaded",
         detail: "Plugin runtime loaded.",
         provider_ids: [],
         provider_handler_ids: [],
+      })),
+      activated_plugins: PLUGIN_IDS.map((pluginId) => ({
+        plugin_id: pluginId,
+        manifest_digest: DIGEST,
+        runtime_artifact_revision: null,
       })),
     };
   }

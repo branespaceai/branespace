@@ -5681,7 +5681,7 @@ describe("Agentic workspace interaction boundary", () => {
     authorize.click();
 
     await waitFor(() =>
-      host.textContent?.includes("Core is unavailable or restarting"),
+      host.textContent?.includes("Branespace is unavailable or restarting"),
     );
     expect(grantModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
     expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
@@ -5691,7 +5691,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("The command outcome remains unknown");
     expect(host.textContent).toContain("The command was not retried");
     expect(host.textContent).toContain(
-      "Start or restart Core, then open the fresh trusted Shell URL it prints",
+      "Start or restart Branespace, then open the fresh trusted Shell URL it prints",
     );
     expect(host.textContent).not.toContain(privateGrantFailure);
     expect(host.textContent).not.toContain(privateInspectionFailure);

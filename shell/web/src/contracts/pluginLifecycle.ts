@@ -1,10 +1,18 @@
-import type { PluginLifecycleProjection } from "./pluginSystem";
+import type {
+  PluginInventoryOperations,
+  PluginLifecycleProjection,
+} from "./pluginSystem";
 
 export type PluginLifecycleOperation =
   | "install"
   | "enable"
   | "disable"
   | "activate";
+
+export type RuntimeReconciliation =
+  | "not_required"
+  | "managed_reconnect"
+  | "manual_development_restart";
 
 export interface PluginLifecycleMutationOptions {
   readonly plugin: PluginLifecycleProjection;
@@ -14,13 +22,60 @@ export interface PluginLifecycleMutationOptions {
 export interface PluginLifecycleMutationResult {
   readonly operation: PluginLifecycleOperation;
   readonly pluginId: string;
+  readonly version: string;
   readonly state: string | null;
   readonly activated: boolean | null;
   readonly alreadyApplied: boolean;
-  readonly runtimeRestartRequired: boolean;
+  readonly manifestDigest: string | null;
+  readonly runtimeArtifactRevision: string | null;
+  readonly runtimeReconciliation: RuntimeReconciliation;
   readonly failureCode: string | null;
   readonly failureDetail: string | null;
 }
+
+export interface FullRestartRecoveryNotice {
+  readonly resolution: "full_restart_recovered";
+  readonly message: string;
+  acknowledge(): Promise<void>;
+}
+
+export type ManagedRuntimeMutationOutcome =
+  | {
+      readonly result: PluginLifecycleMutationResult | undefined;
+      readonly responseLost: boolean;
+      readonly resolution: "verified";
+      readonly recoveryNotice?: never;
+    }
+  | {
+      readonly result: undefined;
+      readonly responseLost: true;
+      readonly resolution: "full_restart_recovered";
+      readonly recoveryNotice: FullRestartRecoveryNotice;
+    };
+
+export type ManagedRuntimeReconciliationRequest =
+  | {
+      readonly kind: "mutation";
+      readonly operation: PluginLifecycleOperation;
+      readonly options: PluginLifecycleMutationOptions;
+      readonly verify: (
+        inventory: PluginInventoryOperations,
+        runtimeGenerationId: string,
+        result: PluginLifecycleMutationResult | undefined,
+      ) => Promise<boolean>;
+    }
+  | {
+      readonly kind: "verification";
+      readonly verify: (
+        inventory: PluginInventoryOperations,
+        runtimeGenerationId: string,
+        result: PluginLifecycleMutationResult | undefined,
+      ) => Promise<boolean>;
+    };
+
+export type ManagedRuntimeReconciler = (
+  request: ManagedRuntimeReconciliationRequest,
+) => Promise<ManagedRuntimeMutationOutcome>;
 
 export interface PluginLifecycleOperations {
   installPlugin(

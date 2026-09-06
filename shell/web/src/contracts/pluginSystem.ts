@@ -22,15 +22,34 @@ export interface PluginLifecycleProjection {
   readonly runtimeDetail: string | null;
 }
 
+export interface ActivatedPluginRuntimeIdentity {
+  readonly pluginId: string;
+  readonly manifestDigest: string;
+  readonly runtimeArtifactRevision: string | null;
+}
+
 export interface PluginInventory {
+  readonly runtimeGenerationId: string;
   readonly sourceDiscoveredCount: number;
   readonly sourceErrorCount: number;
   readonly sourceConflictCount: number;
   readonly lifecycleRecordCount: number;
   readonly lifecycleError: string | null;
   readonly activationError: string | null;
+  readonly runtimeSourceErrorCount: number;
+  readonly runtimeSourceConflictCount: number;
+  readonly runtimeLifecycleError: string | null;
+  readonly runtimeActivationError: string | null;
   readonly runtimeStarted: boolean;
+  readonly activatedRuntimeIdentityOmittedCount: number;
+  readonly activatedRuntimeIdentities: readonly ActivatedPluginRuntimeIdentity[];
   readonly entries: readonly PluginLifecycleProjection[];
+}
+
+export interface PluginInventoryOperations {
+  inspectPluginInventory(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<PluginInventory>;
 }
 
 export interface ActivatedPluginSettingsSchema {

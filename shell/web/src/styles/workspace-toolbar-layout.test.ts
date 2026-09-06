@@ -13,6 +13,23 @@ const PRODUCT_SURFACE = readFileSync(
 );
 
 describe("Workspace toolbar layout", () => {
+  test("reserves viewport space for managed-runtime recovery feedback", () => {
+    const productShell = ruleBody(PRODUCT_SHELL, ".product-shell");
+    const recoveryRegion = ruleBody(
+      PRODUCT_SHELL,
+      ".product-shell > .shell-recovery-region",
+    );
+
+    expect(productShell).toContain(
+      "grid-template-rows: auto 54px minmax(0, 1fr)",
+    );
+    expect(productShell).toContain("height: 100%");
+    expect(productShell).toContain("overflow: hidden");
+    expect(recoveryRegion).toContain("color: var(--shell-text)");
+    expect(recoveryRegion).toContain("background: var(--shell-panel)");
+    expect(recoveryRegion).not.toContain("display: none");
+  });
+
   test("keeps portaled workspace tabs inside the toolbar scrollport", () => {
     const portalHost = ruleBody(PRODUCT_SHELL, ".product-toolbar-tabs > div");
     const toolbarActions = ruleBody(
