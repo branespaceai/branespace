@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+import unittest
+
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.operations import (
+    RunToolLimits,
+    ToolInvocationReservation,
+    tool_invocation_dispatch_fact,
+    tool_invocation_settlement_fact,
+    validate_tool_invocation_dispatch_fact,
+    validate_tool_invocation_settlement_fact,
+)
+from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from tests.contract.tools.test_binding_authority import (
+    IDENTITY,
+    OTHER_IDENTITY,
+    remote_binding_payload,
+    typed_binding_payload,
+)
+from tests.contract.tools.test_run_approvals import DEADLINE, DIGEST, ISSUED, NOW, approval_payload
+
+
+def reservation_payload(*, remote=False, authentication="none"):
+    binding = SavedToolBinding(
+        remote_binding_payload(authentication) if remote else typed_binding_payload()
+    )
+    bindings = SavedToolBindingSet((binding,))
+    approved = ToolOperationApproval(approval_payload(bindings)).transition(
+        "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST
+    )
+    return {
+        "schema_id": "agent.run.tool_invocation.reservation.v1",
+        "schema_version": 1,
+        "invocation_id": IDENTITY,
+        "move_id": OTHER_IDENTITY,
+        "approved_record": approved.payload,
+        "limits": RunToolLimits.from_bindings(
+            bindings, issued_at=ISSUED, deadline=DEADLINE
+        ).payload,
+        "argument_bytes": 45,
+        "result_limit_bytes": 65536,
+        "issued_at": NOW,
+        "deadline": "2026-09-06T10:01:01Z",
+        "nonce": OTHER_IDENTITY,
+        "oauth_fences": {
+            "credential_revision": 1 if authentication == "oauth_bearer" else None,
+            "access_token_release_seal_digest": DIGEST
+            if authentication == "oauth_bearer"
+            else None,
+            "credential_use_fence_digest": DIGEST if authentication == "oauth_bearer" else None,
+        },
+    }
+
+
+def observation(reservation, *, success=False, confirmed=False, stage="response"):
+    return ToolObservation(
+        {
+            "schema_id": "agent.run.sequential.tool_observation.v1",
+            "schema_version": 1,
+            "model_call_id": reservation.approval.payload["proposal_id"],
+            "tool_alias": reservation.tool_alias,
+            "settlement": "succeeded" if success else "failed",
+            "failure_kind": None if success else "provider_failed",
+            "effect_certainty": "confirmed" if confirmed else "no_effect",
+            "stage": stage,
+            "recovery": "stop" if confirmed and not success else "engine_may_replan",
+            "diagnostic_code": None if success else "provider_failed",
+        }
+    )
+
+
+class ToolInvocationRecordContractTests(unittest.TestCase):
+    def test_reservation_replays_exact_content_free_commitments(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        self.assertEqual(
+            ToolInvocationReservation.from_reserved_fact(reservation.reserved_fact()), reservation
+        )
+        self.assertEqual(reservation.tool_alias, "tool_0001")
+        self.assertNotIn(
+            b"private-request-marker", canonical_json_bytes(reservation.reserved_fact())
+        )
+        self.assertNotEqual(reservation.digest, reservation.operation_seal_digest)
+        changed = ToolInvocationReservation(reservation.payload | {"nonce": IDENTITY})
+        self.assertNotEqual(changed.operation_seal_digest, reservation.operation_seal_digest)
+        with self.assertRaises(AgentToolContractValidationError):
+            ToolInvocationReservation.from_reserved_fact(
+                reservation.reserved_fact() | {"record": changed.payload}
+            )
+
+    def test_closed_reservation_and_exact_limits_reject_coercion_and_widening(self):
+        raw = reservation_payload()
+        for change in (
+            {"schema_version": True},
+            {"argument_bytes": True},
+            {"argument_bytes": 65537},
+            {"result_limit_bytes": 0},
+            {"deadline": "2026-09-06T10:01:02Z"},
+            {"arguments": {"private": "payload"}},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                ToolInvocationReservation(raw | change)
+        for change in (
+            {"maximum_calls": 33},
+            {"maximum_argument_bytes": 2097153},
+            {"maximum_result_bytes": 262145},
+            {"per_tool": []},
+            {"maximum_calls": 1},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                RunToolLimits(raw["limits"] | change)
+
+    def test_fact_replay_distinguishes_booleans_from_integer_revisions(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        for key in ("schema_version", "revision", "call_ordinal"):
+            with self.subTest(key=key), self.assertRaises(AgentToolContractValidationError):
+                ToolInvocationReservation.from_reserved_fact(
+                    reservation.reserved_fact() | {key: True}
+                )
+        fact = tool_invocation_dispatch_fact(reservation, dispatched_at=NOW)
+        validate_tool_invocation_dispatch_fact(reservation, fact)
+        with self.assertRaises(AgentToolContractValidationError):
+            validate_tool_invocation_dispatch_fact(reservation, fact | {"expected_revision": True})
+
+    def test_dispatch_fence_commits_exact_time_reservation_and_oauth_fence(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        fact = tool_invocation_dispatch_fact(reservation, dispatched_at=NOW)
+        with self.assertRaises(AgentToolContractValidationError):
+            validate_tool_invocation_dispatch_fact(
+                reservation, fact | {"dispatched_at": "2026-09-06T10:00:02Z"}
+            )
+        for instant in (ISSUED, reservation.payload["deadline"], DEADLINE):
+            with self.subTest(instant=instant), self.assertRaises(AgentToolContractValidationError):
+                tool_invocation_dispatch_fact(reservation, dispatched_at=instant)
+
+    def test_oauth_fence_presence_cannot_be_substituted_by_static_or_no_auth(self):
+        oauth = ToolInvocationReservation(
+            reservation_payload(remote=True, authentication="oauth_bearer")
+        )
+        self.assertEqual(
+            tool_invocation_dispatch_fact(oauth, dispatched_at=NOW)["credential_use_fence_digest"],
+            DIGEST,
+        )
+        for field in oauth.payload["oauth_fences"]:
+            with self.subTest(field=field), self.assertRaises(AgentToolContractValidationError):
+                ToolInvocationReservation(
+                    oauth.payload | {"oauth_fences": oauth.payload["oauth_fences"] | {field: None}}
+                )
+        for authentication in ("none", "static_bearer"):
+            with (
+                self.subTest(authentication=authentication),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
+                ToolInvocationReservation(
+                    reservation_payload(remote=True, authentication=authentication)
+                    | {"oauth_fences": oauth.payload["oauth_fences"]}
+                )
+
+    def test_remote_post_dispatch_failure_has_no_known_settlement(self):
+        reservation = ToolInvocationReservation(reservation_payload(remote=True))
+        for confirmed in (False, True):
+            with (
+                self.subTest(confirmed=confirmed),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
+                tool_invocation_settlement_fact(
+                    reservation,
+                    observation=observation(reservation, confirmed=confirmed),
+                    dispatched=True,
+                    response_admission_digest=None,
+                    result_bytes=0,
+                    settled_at=NOW,
+                )
+        fact = tool_invocation_settlement_fact(
+            reservation,
+            observation=observation(reservation, stage="dispatch"),
+            dispatched=False,
+            response_admission_digest=None,
+            result_bytes=0,
+            settled_at=NOW,
+        )
+        self.assertEqual(fact["revision"], 2)
+        self.assertEqual(fact["effect_certainty"], "no_effect")
+
+    def test_bearer_success_requires_admission_and_result_bytes_stay_bounded(self):
+        reservation = ToolInvocationReservation(
+            reservation_payload(remote=True, authentication="static_bearer")
+        )
+        success = observation(reservation, success=True, confirmed=True)
+        for changes in (
+            {"response_admission_digest": None},
+            {"result_bytes": 65537},
+            {"dispatched": False},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(AgentToolContractValidationError):
+                tool_invocation_settlement_fact(
+                    reservation,
+                    **(
+                        {
+                            "observation": success,
+                            "dispatched": True,
+                            "response_admission_digest": DIGEST,
+                            "result_bytes": 10,
+                            "settled_at": NOW,
+                        }
+                        | changes
+                    ),
+                )
+        fact = tool_invocation_settlement_fact(
+            reservation,
+            observation=success,
+            dispatched=True,
+            response_admission_digest=DIGEST,
+            result_bytes=10,
+            settled_at=NOW,
+        )
+        self.assertEqual(
+            validate_tool_invocation_settlement_fact(reservation, fact, dispatched=True), success
+        )
+
+    def test_read_only_and_failed_receipts_cannot_invent_confirmed_effect_or_material(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        for changes in (
+            {"observation": observation(reservation, confirmed=True)},
+            {"result_bytes": 1},
+            {"response_admission_digest": DIGEST},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(AgentToolContractValidationError):
+                tool_invocation_settlement_fact(
+                    reservation,
+                    **(
+                        {
+                            "observation": observation(reservation),
+                            "dispatched": True,
+                            "response_admission_digest": None,
+                            "result_bytes": 0,
+                            "settled_at": NOW,
+                        }
+                        | changes
+                    ),
+                )

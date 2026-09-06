@@ -49,8 +49,8 @@ checkout and installed homes available for session/embedding retests.
   events preserve their complete closed content-free records. Migration 0043
   adds a replayable approval projection and initial approval brane; restart,
   rebuild, stale-writer CAS, exact idempotency, single pending approval, rollback
-  and live-parent checks pass on disposable databases. Ordinary approval CAS
-  rejects consumption until atomic invocation reservation is connected.
+  and live-parent checks pass on disposable databases. Approval consumption is
+  restricted to an exact atomic invocation reservation.
 - Schema and migration verification ran 47 focused tests: 46 passed initially;
   one historical migration-0035 assertion was already one migration behind and
   now uses the actual remaining count. Its focused rerun passed. No installed
@@ -70,12 +70,37 @@ checkout and installed homes available for session/embedding retests.
   registration-module cleanup. After completing that cleanup and removing the
   module's size exception, all eight architecture/facet rerun checks passed.
   Architecture guard and Ruff on changed Python files pass. A wider Ruff read
-  reports seven existing findings outside this change. Inventory discovery now finds 8,098 tests
+  reports seven existing findings outside this change. That inventory found 8,098 tests
   in 851 modules. A disposable worktree Python environment ensures isolated
   child workers import this worktree rather than the original main checkout.
-- Next within Phase 1: trusted presenter proof verification, atomic approval/
-  budget/Move/intent/seal consumption, the dedicated Run/Move coordinator, and
-  deterministic effect/settlement fixtures. The spawned worker fixture now
+- The exact Web operation-decision proof now verifies its independent MAC
+  domain, prepared request/rendering, session, Origin, actor, authority and
+  lifetime. Nonce consumption and the bounded approval CAS share the presenter
+  lock; concurrent replay and a lost response after commit cannot reuse consent.
+  The existing presenter proof and controlling-terminal branch remain distinct.
+- The transaction journal now joins the approved request to presealed scopes
+  and the finite Run requirement. It atomically reserves call/byte budgets,
+  creates the running tool Move, records replayable content-free intent and
+  causal brane/relation, consumes approval and creates the private invocation
+  seal. A seal is exposed to its host owner only after commit and exact readback.
+  Dispatch marker consumption is one-use. Known settlements and completed Moves
+  commit together; confirmed-effect failure stops later calls. An unresolved
+  dispatch survives database reopen with Job/Run/Move still running and no
+  settlement or reconstructed seal. UTC and monotonic deadlines both apply.
+- This slice passed 28 presenter checks, 34 approval/reservation regression
+  checks, and 32 final focused checks after deadline and immutable-argument
+  hardening. The final run includes the real presenter-to-journal path, known
+  failure followed by another call, rollback, post-dispatch restart, exact
+  schemas, architecture, and representative migration-0008 upgrade. Migration
+  0044 adds only canonical invocation-ledger indexes. Changed-file Ruff and the
+  architecture guard pass (3,037 source files, 431 packages, 341 warnings).
+  Inventory discovery is now 8,125 tests in 854 modules, not a full-suite run.
+- Next within Phase 1: connect actual registry/grant/provider currentness to
+  the dedicated Run/Move coordinator, derive the eligible existing typed leaf
+  scopes before proposals, and implement registered provider effect/settlement
+  fixtures and Run-delegated allowance consumption. The journal's currentness
+  callback is a host composition seam; its test fixture does not establish
+  production capability admission or invoke a provider. The spawned worker fixture
   proves proposal, host custody, observation, and subsequent model disclosure,
   but performs no leaf effect. Conversation dispatch, provider-native
   model adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows

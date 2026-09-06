@@ -1,0 +1,467 @@
+"""Disposable transaction/uncertainty fixtures; no provider or grant admission is faked as production."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hmac
+import pickle
+import sqlite3
+import unittest
+from contextlib import closing
+from datetime import datetime
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from branespace.app.services.agent_tools.function_tool_operations import (
+    FunctionToolInvocationJournal,
+    ToolInvocationJournalError,
+    _InvocationSeal,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+)
+from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+    TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
+    ToolOperationPresenterProof,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+    SQLiteToolInvocationStore,
+    ToolInvocationPersistenceError,
+)
+from branespace.data_layer.sqlite.database.manager import connect_database
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.operations import (
+    TOOL_INVOCATION_DISPATCH_EVENT,
+    TOOL_INVOCATION_RESERVED_EVENT,
+    TOOL_INVOCATION_SETTLED_EVENT,
+    RunToolLimits,
+)
+from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
+from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from tests.contract.tools.test_binding_authority import (
+    model_scope,
+    tool_scope,
+    typed_binding_payload,
+)
+from tests.contract.tools.test_run_approvals import (
+    DEADLINE,
+    ISSUED,
+    NOW,
+    agent_release,
+    approval_payload,
+)
+from tests.integration.agents.function_tools import test_operation_approval_store as store_fixture
+
+ARGUMENTS = {"document_id": "private-request-marker"}
+
+
+class ToolInvocationJournalTests(unittest.TestCase):
+    def setUp(self):
+        store_fixture.ToolOperationApprovalStoreTests.setUp(self)
+        self.parents = {
+            key: self.prepared.payload[key]
+            for key in ("job_id", "run_id", "source_model_move_id", "worker_generation")
+        }
+        self.currentness = Mock(return_value=None)
+        self.monotonic_now = 100.0
+        self.configure()
+
+    def configure(self, *, effect="read_only", maximum_calls=32):
+        binding = typed_binding_payload()
+        binding["effective_policy"]["effect_floor"] = effect
+        self.bindings = SavedToolBindingSet((SavedToolBinding(binding),))
+        self.requirement = ToolLeafConsumerRequirement.from_bound_run(
+            bindings=self.bindings,
+            binding_id=binding["binding_id"],
+            execution_profile=approval_payload(self.bindings)["execution_profile"],
+            **{key: self.parents[key] for key in ("job_id", "run_id", "worker_generation")},
+            agent_release=agent_release(),
+        )
+        raw_limits = RunToolLimits.from_bindings(
+            self.bindings, issued_at=ISSUED, deadline=DEADLINE
+        ).payload
+        self.limits = RunToolLimits(
+            raw_limits
+            | {
+                "maximum_calls": maximum_calls,
+                "per_tool": [
+                    dict(item) | {"maximum_calls": maximum_calls} for item in raw_limits["per_tool"]
+                ],
+            }
+        )
+        self.prepared = ToolOperationApproval(
+            approval_payload(self.bindings)
+            | self.parents
+            | {"leaf_consumer_requirement_digest": self.requirement.digest}
+        )
+        self.journal = self.new_journal()
+        self.addCleanup(self.journal.close)
+
+    def new_journal(self):
+        return FunctionToolInvocationJournal(
+            connection=self.connection,
+            transactions=self.transactions,
+            bindings=self.bindings,
+            limits=self.limits,
+            run_id=self.parents["run_id"],
+            worker_generation=self.parents["worker_generation"],
+            requirements=(self.requirement,),
+            agent_use_scopes=(tool_scope(self.bindings),),
+            leaf_scopes=(
+                (
+                    self.prepared.payload["leaf_scope_schema_id"],
+                    self.prepared.payload["leaf_scope_digest"],
+                ),
+            ),
+            model_scope=model_scope(self.bindings),
+            require_current=self.currentness,
+            utc_now=lambda: datetime.fromisoformat(NOW),
+            monotonic_now=lambda: self.monotonic_now,
+        )
+
+    def approve(self):
+        store_fixture.ToolOperationApprovalStoreTests.create(self)
+        return store_fixture.ToolOperationApprovalStoreTests.approve(self)
+
+    def reserve(self):
+        approved = self.approve()
+        return self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+
+    def approve_via_presenter(self):
+        store_fixture.ToolOperationApprovalStoreTests.create(self)
+        key = b"k" * 32
+        handoff = base64.urlsafe_b64encode(b"h" * 32).rstrip(b"=").decode("ascii")
+        origin, actor, authority = (
+            "http://127.0.0.1:8766",
+            "local.node.operator",
+            "app_home:/tmp/tool-journal-fixture",
+        )
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=self.parents["worker_generation"],
+            shell_origin=origin,
+            actor_id=actor,
+            authority_scope=authority,
+            handoff_code=handoff,
+            utc_now=lambda: datetime.fromisoformat(NOW),
+            random_bytes=lambda count: key[:count],
+            new_uuid=lambda: self.prepared.payload["presenter_session_id"],
+        )
+        self.addCleanup(registry.close)
+        registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=handoff),
+            shell_origin=origin,
+            actor_id=actor,
+            authority_scope=authority,
+            host_generation_id=self.parents["worker_generation"],
+        )
+        unsigned = {
+            "schema_id": TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
+            "schema_version": 1,
+            "target_kind": "tool_operation",
+            "decision": "approve",
+            **{
+                key: self.prepared.payload[key]
+                for key in (
+                    "presenter_session_id",
+                    "approval_id",
+                    "challenge_id",
+                    "canonical_request_digest",
+                    "trusted_rendering_digest",
+                )
+            },
+            "fingerprint": self.prepared.payload["trusted_rendering_digest"].removeprefix(
+                "sha256:"
+            )[:16],
+            "actor_id": actor,
+            "authority_scope": authority,
+            "shell_origin": origin,
+            "issued_at": NOW,
+            "expires_at": DEADLINE,
+            "presenter_nonce": self.prepared.payload["nonce"],
+        }
+        mac = hmac.digest(
+            key,
+            (TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + "\0").encode("ascii")
+            + canonical_json_bytes(unsigned),
+            "sha256",
+        )
+        proof = ToolOperationPresenterProof(unsigned | {"mac": "hmac-sha256:" + mac.hex()})
+
+        def decide(expected, replacement, now):
+            with self.transactions.transaction() as scope:
+                return self.store.compare_and_set(
+                    scope=scope, expected=expected, replacement=replacement, transitioned_at=now
+                )
+
+        return registry.apply_verified_tool_operation_proof(
+            proof=proof,
+            approval=self.prepared,
+            host_generation_id=self.parents["worker_generation"],
+            approval_cas=decide,
+        )
+
+    def observation(self, *, success=False, confirmed=False, stage="response"):
+        return ToolObservation(
+            {
+                "schema_id": "agent.run.sequential.tool_observation.v1",
+                "schema_version": 1,
+                "model_call_id": self.prepared.payload["proposal_id"],
+                "tool_alias": "tool_0001",
+                "settlement": "succeeded" if success else "failed",
+                "failure_kind": None if success else "provider_failed",
+                "effect_certainty": "confirmed" if confirmed else "no_effect",
+                "stage": stage,
+                "recovery": "stop" if confirmed and not success else "engine_may_replan",
+                "diagnostic_code": None if success else "provider_failed",
+            }
+        )
+
+    def next_proposal(self):
+        with self.transactions.transaction() as scope:
+            move = self.runtime.create_move_in_current_transaction(
+                scope=scope,
+                run_id=self.parents["run_id"],
+                move_type="agent.run.model_inference.v1",
+                payload={"schema_version": 1},
+                actor_id="local.node.operator",
+            )
+            for state in (MoveState.RUNNING, MoveState.COMPLETED):
+                self.runtime.transition_move_in_current_transaction(
+                    scope=scope, move_id=move.id, state=state, actor_id="local.node.operator"
+                )
+        self.prepared = ToolOperationApproval(
+            self.prepared.payload
+            | {
+                "approval_id": str(uuid4()),
+                "challenge_id": str(uuid4()),
+                "nonce": str(uuid4()),
+                "proposal_id": str(uuid4()),
+                "source_model_move_id": move.id,
+                "call_ordinal": self.prepared.payload["call_ordinal"] + 1,
+            }
+        )
+
+    def test_reservation_consumption_fence_and_known_success_are_atomic_and_content_free(self):
+        seal = self.journal.reserve(approval=self.approve_via_presenter(), arguments=ARGUMENTS)
+        initial = self.journal.inspect(seal)
+        self.assertEqual(initial.revision, 1)
+        consumed = self.store.get_by_id(self.prepared.payload["approval_id"])
+        self.assertEqual((consumed.payload["state"], consumed.payload["revision"]), ("consumed", 3))
+        self.assertEqual(
+            self.runtime_store.get_move(initial.reservation.payload["move_id"]).state,
+            MoveState.RUNNING,
+        )
+        self.assertIsNone(initial.dispatch)
+        self.currentness.assert_called_once()
+        for operation in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(TypeError):
+                operation(seal)
+            with self.assertRaises(TypeError):
+                operation(self.journal)
+        dispatched = self.journal.mark_dispatch_started(seal)
+        self.assertEqual(dispatched.revision, 2)
+        self.assertEqual(self.currentness.call_count, 2)
+        with self.assertRaisesRegex(ToolInvocationJournalError, "consumed"):
+            self.journal.mark_dispatch_started(seal)
+        result = self.journal.settle(
+            seal, observation=self.observation(success=True), result_bytes=19
+        )
+        self.assertEqual(result.revision, 3)
+        self.assertEqual(result.settlement["settlement"], "succeeded")
+        self.assertEqual(
+            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
+            MoveState.COMPLETED,
+        )
+        self.assertEqual(
+            [
+                event.event_type
+                for event in self.events.list_events()
+                if event.event_type.startswith("kernel.agent_tool.invocation.")
+            ],
+            [
+                TOOL_INVOCATION_RESERVED_EVENT,
+                TOOL_INVOCATION_DISPATCH_EVENT,
+                TOOL_INVOCATION_SETTLED_EVENT,
+            ],
+        )
+        payloads = " ".join(
+            row[0] for row in self.connection.execute("SELECT payload_json FROM events")
+        )
+        self.assertNotIn("private-request-marker", payloads)
+        self.assertNotIn('"arguments"', payloads)
+
+    def test_reservation_failure_rolls_back_move_intent_budget_and_approval(self):
+        approved = self.approve()
+        before = tuple(event.id for event in self.events.list_events())
+        with (
+            patch.object(
+                SQLiteRelationStore,
+                "create_relation",
+                side_effect=sqlite3.OperationalError("private database marker"),
+            ),
+            self.assertRaisesRegex(
+                ToolInvocationPersistenceError, "^tool_invocation_persistence_unavailable$"
+            ),
+        ):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 1)
+        with self.assertRaises(ToolInvocationJournalError):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+
+    def test_changed_arguments_scope_or_currentness_never_persists_a_tool_move(self):
+        approved = self.approve()
+        for change in (
+            {"arguments": {"document_id": "substituted"}},
+            {
+                "approval": ToolOperationApproval(
+                    approved.payload | {"leaf_scope_digest": "sha256:" + "b" * 64}
+                )
+            },
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaises((ToolInvocationJournalError, AgentToolContractValidationError)),
+            ):
+                self.journal.reserve(**({"approval": approved, "arguments": ARGUMENTS} | change))
+        self.currentness.side_effect = RuntimeError("current grant revoked")
+        with self.assertRaisesRegex(RuntimeError, "grant revoked"):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 1)
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+
+    def test_late_pre_dispatch_denial_settles_failed_without_crossing_fence(self):
+        seal = self.reserve()
+        with self.assertRaises(ToolInvocationJournalError):
+            self.journal.mark_dispatch_started(_InvocationSeal())
+        self.currentness.side_effect = RuntimeError("late grant revoked")
+        with self.assertRaisesRegex(RuntimeError, "grant revoked"):
+            self.journal.mark_dispatch_started(seal)
+        result = self.journal.settle(seal, observation=self.observation(stage="dispatch"))
+        self.assertIsNone(result.dispatch)
+        self.assertEqual(result.settlement["effect_certainty"], "no_effect")
+        self.assertEqual(
+            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
+            MoveState.COMPLETED,
+        )
+
+    def test_restart_after_dispatch_preserves_unknown_running_prefix_and_no_replay(self):
+        seal = self.reserve()
+        dispatched = self.journal.mark_dispatch_started(seal)
+        self.journal.close()
+        with closing(connect_database(self.path)) as connection:
+            store = SQLiteToolInvocationStore(connection, transactions=SQLiteUnitOfWork(connection))
+            record = store.get(dispatched.reservation.payload["invocation_id"])
+            self.assertEqual(record, dispatched)
+            self.assertIsNone(record.settlement)
+            runtime = SQLiteRuntimeStore(connection)
+            self.assertEqual(runtime.get_job(self.parents["job_id"]).state, JobState.RUNNING)
+            self.assertEqual(runtime.get_run(self.parents["run_id"]).state, RunState.RUNNING)
+            self.assertEqual(
+                runtime.get_move(record.reservation.payload["move_id"]).state, MoveState.RUNNING
+            )
+        with self.assertRaises(ToolInvocationJournalError):
+            self.journal.mark_dispatch_started(seal)
+        self.assertFalse(
+            any(
+                event.event_type == TOOL_INVOCATION_SETTLED_EVENT
+                for event in self.events.list_events()
+            )
+        )
+
+    def test_known_no_effect_failure_allows_next_proposal_and_enforces_call_budget(self):
+        self.configure(maximum_calls=1)
+        seal = self.reserve()
+        self.journal.mark_dispatch_started(seal)
+        result = self.journal.settle(seal, observation=self.observation())
+        self.assertEqual(result.settlement["settlement"], "failed")
+        self.assertEqual(
+            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
+            MoveState.COMPLETED,
+        )
+        self.next_proposal()
+        approved = self.approve()
+        before = tuple(event.id for event in self.events.list_events())
+        with self.assertRaisesRegex(ToolInvocationPersistenceError, "budget_exhausted"):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+
+    def test_confirmed_failure_stops_subsequent_calls_with_known_completed_move(self):
+        self.configure(effect="non_idempotent_write")
+        seal = self.reserve()
+        self.journal.mark_dispatch_started(seal)
+        result = self.journal.settle(seal, observation=self.observation(confirmed=True))
+        self.assertEqual(result.settlement["recovery"], "stop")
+        self.assertEqual(
+            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
+            MoveState.COMPLETED,
+        )
+        self.next_proposal()
+        with self.assertRaisesRegex(ToolInvocationJournalError, "reservation_unavailable"):
+            self.journal.reserve(approval=self.approve(), arguments=ARGUMENTS)
+
+    def test_known_failure_can_be_followed_by_another_admitted_call(self):
+        first = self.reserve()
+        self.journal.mark_dispatch_started(first)
+        self.journal.settle(first, observation=self.observation())
+        self.next_proposal()
+        second = self.reserve()
+        self.journal.mark_dispatch_started(second)
+        result = self.journal.settle(
+            second, observation=self.observation(success=True), result_bytes=12
+        )
+        self.assertEqual(result.reservation.approval.payload["call_ordinal"], 2)
+        self.assertEqual(result.settlement["settlement"], "succeeded")
+        self.assertEqual(
+            [move.state for move in self.runtime_store.list_moves_for_run(self.parents["run_id"])],
+            [MoveState.COMPLETED] * 4,
+        )
+
+    def test_waiting_for_authority_cannot_consume_an_expired_approval(self):
+        approved = self.approve()
+
+        def expire_while_checking(scope, approval):
+            self.journal._utc_now = lambda: datetime.fromisoformat(DEADLINE)
+
+        self.currentness.side_effect = expire_while_checking
+        with (
+            patch.object(
+                self.journal._runtime, "create_move_in_current_transaction"
+            ) as create_move,
+            self.assertRaisesRegex(ToolInvocationJournalError, "approval_expired"),
+        ):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        create_move.assert_not_called()
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+
+    def test_wall_clock_rollback_cannot_extend_an_invocation_deadline(self):
+        seal = self.reserve()
+        self.monotonic_now += 61
+        with self.assertRaisesRegex(ToolInvocationJournalError, "deadline_expired"):
+            self.journal.mark_dispatch_started(seal)
+        result = self.journal.settle(seal, observation=self.observation(stage="dispatch"))
+        self.assertIsNone(result.dispatch)
+        self.assertEqual(result.settlement["effect_certainty"], "no_effect")
+
+    def test_invalid_or_lost_settlement_rolls_back_completion_and_preserves_dispatch(self):
+        seal = self.reserve()
+        record = self.journal.mark_dispatch_started(seal)
+        with self.assertRaises((ToolInvocationPersistenceError, AgentToolContractValidationError)):
+            self.journal.settle(seal, observation=self.observation(), result_bytes=5)
+        store = SQLiteToolInvocationStore(self.connection, transactions=self.transactions)
+        self.assertEqual(store.get(record.reservation.payload["invocation_id"]), record)
+        self.assertEqual(
+            self.runtime_store.get_move(record.reservation.payload["move_id"]).state,
+            MoveState.RUNNING,
+        )

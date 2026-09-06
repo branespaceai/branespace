@@ -8,11 +8,12 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 from uuid import uuid4
 
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 from .dtos import (
@@ -35,6 +36,10 @@ from .dtos import (
     _timestamp,
     _uuid,
 )
+from .tool_operation_proof import (
+    MAX_TOOL_OPERATION_PRESENTER_DECISIONS,
+    ToolOperationPresenterProof,
+)
 
 WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS = 300
 WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS = 28_800
@@ -53,11 +58,13 @@ class WebShellPresenterProofRejectedError(RuntimeError):
 class _PresenterSessionRecord:
     binding: WebShellPresenterSessionBinding
     key: bytearray
+    used_tool_nonces: set[str] = field(default_factory=set)
 
     def wipe(self) -> None:
         for index in range(len(self.key)):
             self.key[index] = 0
         self.key.clear()
+        self.used_tool_nonces.clear()
 
     def __repr__(self) -> str:
         return "<_PresenterSessionRecord key=redacted>"
@@ -579,6 +586,57 @@ class InMemoryWebShellPresenterRegistry:
             if not hmac.compare_digest(computed, supplied):
                 raise _proof_rejected()
             return approval_cas()
+
+    def apply_verified_tool_operation_proof[T](
+        self,
+        *,
+        proof: ToolOperationPresenterProof,
+        approval: ToolOperationApproval,
+        host_generation_id: str,
+        approval_cas: Callable[[ToolOperationApproval, ToolOperationApproval, str], T],
+    ) -> T:
+        """Consume a verified nonce before the bounded durable decision CAS.
+
+        The callback may only CAS/read back the approval, never dispatch an
+        effect or reenter this registry. Exceptions preserve nonce consumption:
+        uncertain persistence is inspected, never retried with the same proof.
+        """
+        if (
+            type(proof) is not ToolOperationPresenterProof
+            or type(approval) is not ToolOperationApproval
+            or not callable(approval_cas)
+        ):
+            raise _proof_rejected()
+        try:
+            exact = ToolOperationPresenterProof(proof.payload)
+            target = ToolOperationApproval(approval.payload)
+            generation = _uuid("host_generation_id", host_generation_id)
+        except ValueError, TypeError:
+            raise _proof_rejected() from None
+        with self._lock:
+            now = self._utc_snapshot()
+            record = self._active_record(exact.payload["presenter_session_id"], now=now)
+            if (
+                record is None
+                or generation != self._host_generation_id
+                or not self._presenter_authority_is_active(record.binding)
+                or exact.payload["presenter_nonce"] in record.used_tool_nonces
+                or len(record.used_tool_nonces) >= MAX_TOOL_OPERATION_PRESENTER_DECISIONS
+            ):
+                raise _proof_rejected()
+            timestamp = _format_timestamp(now)
+            try:
+                replacement = exact.decision_record(
+                    approval=target, binding=record.binding, now=timestamp
+                )
+            except ValueError, TypeError:
+                raise _proof_rejected() from None
+            computed = hmac.digest(bytes(record.key), exact.mac_preimage(), "sha256")
+            supplied = bytes.fromhex(exact.payload["mac"].removeprefix("hmac-sha256:"))
+            if not hmac.compare_digest(computed, supplied):
+                raise _proof_rejected()
+            record.used_tool_nonces.add(exact.payload["presenter_nonce"])
+            return approval_cas(target, replacement, timestamp)
 
     def close(self) -> None:
         """Invalidate the generation and wipe retained key bytes best-effort."""

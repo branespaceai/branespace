@@ -1,0 +1,360 @@
+"""Transaction composition for a host-owned, serial tool invocation journal.
+
+The Run coordinator supplies current authority checks. This journal never
+selects a provider, acquires credentials, invokes a handler, or grants access.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from threading import get_ident
+from typing import Any
+from uuid import uuid4
+
+from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+    SQLiteToolInvocationStore,
+    ToolInvocationRecord,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority import (
+    ModelToolsAuthorityScope,
+    ToolUseAuthorityScope,
+)
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.operations import (
+    TOOL_INVOCATION_MOVE_TYPE,
+    TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
+    RunToolLimits,
+    ToolInvocationReservation,
+    tool_invocation_move_metadata,
+)
+from branespace.kernel.domain.agent_tools.primitives import (
+    MAX_RESULT_BYTES,
+    MAX_TOOL_OPERATION_SECONDS,
+    require_correlation_id,
+    tool_timestamp,
+)
+from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
+from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.services.runtime.service import RuntimeService
+
+
+class ToolInvocationJournalError(RuntimeError):
+    """A fixed host-integrity error. No exception text proves an external outcome."""
+
+
+class _InvocationSeal:
+    __slots__ = ()
+
+    def __copy__(self):
+        raise TypeError("tool_invocation_seal_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("tool_invocation_seal_is_identity_only")
+
+    def __reduce__(self):
+        raise TypeError("tool_invocation_seal_is_nonserializable")
+
+    def __repr__(self) -> str:
+        return "<private tool invocation seal>"
+
+
+class FunctionToolInvocationJournal:
+    def __init__(
+        self,
+        *,
+        connection: Any,
+        transactions: SQLiteUnitOfWork,
+        bindings: SavedToolBindingSet,
+        limits: RunToolLimits,
+        run_id: str,
+        worker_generation: str,
+        requirements: tuple[ToolLeafConsumerRequirement, ...],
+        agent_use_scopes: tuple[ToolUseAuthorityScope, ...],
+        leaf_scopes: tuple[tuple[str, str], ...],
+        model_scope: ModelToolsAuthorityScope,
+        require_current: Callable[[TransactionScope, ToolOperationApproval], None],
+        utc_now: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0),
+        monotonic_now: Callable[[], float] = time.monotonic,
+    ):
+        if (
+            type(bindings) is not SavedToolBindingSet
+            or type(limits) is not RunToolLimits
+            or not callable(require_current)
+        ):
+            raise ToolInvocationJournalError("tool_journal_binding_invalid")
+        limits.require_bindings(bindings)
+        self._run_id, self._worker_generation = (
+            require_correlation_id(run_id),
+            require_correlation_id(worker_generation),
+        )
+        self._bindings, self._limits = bindings, limits
+        if type(model_scope) is not ModelToolsAuthorityScope or any(
+            len(items) != len(bindings.bindings)
+            for items in (requirements, agent_use_scopes, leaf_scopes)
+        ):
+            raise ToolInvocationJournalError("tool_journal_authority_binding_invalid")
+        model_scope.require_binding_set(bindings)
+        self._model_scope = model_scope
+        self._authority = {}
+        for binding, requirement, agent_use, leaf in zip(
+            bindings.bindings, requirements, agent_use_scopes, leaf_scopes, strict=True
+        ):
+            if (
+                type(requirement) is not ToolLeafConsumerRequirement
+                or type(agent_use) is not ToolUseAuthorityScope
+                or type(leaf) is not tuple
+                or len(leaf) != 2
+                or requirement.payload["run_id"] != self._run_id
+                or requirement.payload["worker_generation"] != self._worker_generation
+                or requirement.payload["saved_profile_tool_binding_digest"] != binding.digest
+            ):
+                raise ToolInvocationJournalError("tool_journal_authority_binding_invalid")
+            self._authority[binding.digest] = (requirement, agent_use, leaf)
+        self._transactions = transactions
+        self._store = SQLiteToolInvocationStore(connection, transactions=transactions)
+        self._runtime = RuntimeService(
+            runtime=SQLiteRuntimeStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=transactions,
+        )
+        self._require_current, self._utc_now = require_current, utc_now
+        self._monotonic_now = monotonic_now
+        self._last_monotonic = float("-inf")
+        self._run_deadline_monotonic = (
+            self._monotonic_time()
+            + (
+                tool_timestamp(limits.payload["deadline"]) - tool_timestamp(self._now())
+            ).total_seconds()
+        )
+        self._seal_deadline_monotonic = None
+        self._thread = get_ident()
+        self._closed = self._busy = self._consumed = self._stopped = False
+        self._seal: _InvocationSeal | None = None
+        self._record: ToolInvocationRecord | None = None
+
+    def _check(self) -> None:
+        if self._closed or self._busy or get_ident() != self._thread:
+            raise ToolInvocationJournalError("tool_journal_unavailable")
+
+    def _now(self) -> str:
+        value = self._utc_now()
+        if type(value) is not datetime or value.tzinfo is not UTC or value.microsecond:
+            raise ToolInvocationJournalError("tool_journal_clock_invalid")
+        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _monotonic_time(self) -> float:
+        value = self._monotonic_now()
+        if (
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or value < self._last_monotonic
+        ):
+            raise ToolInvocationJournalError("tool_journal_clock_invalid")
+        self._last_monotonic = value
+        return value
+
+    def reserve(
+        self,
+        *,
+        approval: ToolOperationApproval,
+        arguments: Mapping[str, Any],
+        result_limit_bytes: int = MAX_RESULT_BYTES,
+        oauth_fences: Mapping[str, Any] | None = None,
+    ) -> _InvocationSeal:
+        self._check()
+        if self._seal is not None or self._stopped or type(approval) is not ToolOperationApproval:
+            raise ToolInvocationJournalError("tool_journal_reservation_unavailable")
+        arguments = bounded_json_value(arguments)
+        value = approval.payload
+        candidates = [
+            item
+            for item in self._bindings.bindings
+            if item.digest == value["saved_profile_tool_binding_digest"]
+        ]
+        if (
+            len(candidates) != 1
+            or value["state"] != "approved"
+            or value["run_id"] != self._run_id
+            or value["worker_generation"] != self._worker_generation
+            or value["saved_profile_tool_binding_set_digest"] != self._bindings.digest
+            or candidates[0].request_commitment(arguments) != value["canonical_request_digest"]
+        ):
+            raise ToolInvocationJournalError("tool_journal_request_changed")
+        requirement, agent_use, leaf = self._authority[candidates[0].digest]
+        approval.require_context(
+            bindings=self._bindings,
+            requirement=requirement,
+            agent_use=agent_use,
+            model=self._model_scope,
+            leaf_scope_schema_id=leaf[0],
+            leaf_scope_digest=leaf[1],
+            canonical_request_digest=candidates[0].request_commitment(arguments),
+        )
+        invocation_id = str(uuid4())
+        self._busy = True
+        try:
+            with self._transactions.transaction() as scope:
+                if self._require_current(scope, approval) is not None:
+                    raise ToolInvocationJournalError("tool_journal_currentness_invalid")
+                # Lock acquisition and authority reads may outlive an approval.
+                now = self._now()
+                started_monotonic = self._monotonic_time()
+                remaining = int(self._run_deadline_monotonic - started_monotonic)
+                deadline = min(
+                    tool_timestamp(now)
+                    + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),
+                    tool_timestamp(value["deadline"]),
+                    tool_timestamp(self._limits.payload["deadline"]),
+                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+                if now >= deadline:
+                    raise ToolInvocationJournalError("tool_journal_approval_expired")
+                approval.transition("consumed", expected_revision=2, now=now)
+                move = self._runtime.create_move_in_current_transaction(
+                    scope=scope,
+                    run_id=self._run_id,
+                    move_type=TOOL_INVOCATION_MOVE_TYPE,
+                    payload=tool_invocation_move_metadata(
+                        invocation_id=invocation_id, approval=approval
+                    ),
+                    actor_id="local.node.operator",
+                )
+                self._runtime.transition_move_in_current_transaction(
+                    scope=scope,
+                    move_id=move.id,
+                    state=MoveState.RUNNING,
+                    actor_id="local.node.operator",
+                )
+                reservation = ToolInvocationReservation(
+                    {
+                        "schema_id": TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
+                        "schema_version": 1,
+                        "invocation_id": invocation_id,
+                        "move_id": move.id,
+                        "approved_record": approval.payload,
+                        "limits": self._limits.payload,
+                        "argument_bytes": len(canonical_json_bytes(arguments)),
+                        "result_limit_bytes": result_limit_bytes,
+                        "issued_at": now,
+                        "deadline": deadline,
+                        "nonce": str(uuid4()),
+                        "oauth_fences": {
+                            "credential_revision": None,
+                            "access_token_release_seal_digest": None,
+                            "credential_use_fence_digest": None,
+                        }
+                        if oauth_fences is None
+                        else oauth_fences,
+                    }
+                )
+                record = self._store.create_reserved(scope=scope, reservation=reservation)
+                seal = _InvocationSeal()
+            if self._store.get(invocation_id) != record:
+                raise ToolInvocationJournalError("tool_journal_reservation_readback_uncertain")
+            self._seal, self._record, self._consumed = seal, record, False
+            self._seal_deadline_monotonic = (
+                started_monotonic + (tool_timestamp(deadline) - tool_timestamp(now)).total_seconds()
+            )
+            return seal
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            self._busy = False
+
+    def inspect(self, seal: _InvocationSeal) -> ToolInvocationRecord:
+        self._check()
+        if seal is not self._seal or self._record is None:
+            raise ToolInvocationJournalError("tool_invocation_seal_invalid")
+        return self._record
+
+    def mark_dispatch_started(self, seal: _InvocationSeal) -> ToolInvocationRecord:
+        record = self.inspect(seal)
+        if self._consumed:
+            raise ToolInvocationJournalError("tool_invocation_seal_consumed")
+        self._consumed = True
+        self._busy = True
+        try:
+            with self._transactions.transaction() as scope:
+                if self._require_current(scope, record.reservation.approval) is not None:
+                    raise ToolInvocationJournalError("tool_journal_currentness_invalid")
+                if (
+                    self._seal_deadline_monotonic is None
+                    or self._monotonic_time() >= self._seal_deadline_monotonic
+                ):
+                    raise ToolInvocationJournalError("tool_journal_deadline_expired")
+                dispatched = self._store.mark_dispatch_started(
+                    scope=scope, expected=record, dispatched_at=self._now()
+                )
+            if self._store.get(record.reservation.payload["invocation_id"]) != dispatched:
+                raise ToolInvocationJournalError("tool_journal_dispatch_readback_uncertain")
+            self._record = dispatched
+            return dispatched
+        finally:
+            self._busy = False
+
+    def settle(
+        self,
+        seal: _InvocationSeal,
+        *,
+        observation: ToolObservation,
+        response_admission_digest: str | None = None,
+        result_bytes: int = 0,
+    ) -> ToolInvocationRecord:
+        record = self.inspect(seal)
+        self._busy = True
+        try:
+            with self._transactions.transaction() as scope:
+                self._runtime.transition_move_in_current_transaction(
+                    scope=scope,
+                    move_id=record.reservation.payload["move_id"],
+                    state=MoveState.COMPLETED,
+                    actor_id="local.node.operator",
+                )
+                settled = self._store.record_settlement(
+                    scope=scope,
+                    expected=record,
+                    observation=observation,
+                    response_admission_digest=response_admission_digest,
+                    result_bytes=result_bytes,
+                    settled_at=self._now(),
+                )
+            if self._store.get(record.reservation.payload["invocation_id"]) != settled:
+                raise ToolInvocationJournalError("tool_journal_settlement_readback_uncertain")
+            self._stopped = settled.settlement["recovery"] == "stop"
+            self._record = self._seal = None
+            return settled
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            self._busy = False
+
+    def close(self) -> None:
+        if get_ident() != self._thread:
+            raise ToolInvocationJournalError("tool_journal_unavailable")
+        self._closed = True
+        self._record = self._seal = None
+        self._seal_deadline_monotonic = None
+
+    def __repr__(self) -> str:
+        return "<private function tool invocation journal>"
+
+    def __reduce__(self):
+        raise TypeError("tool_invocation_journal_is_nonserializable")
+
+    def __copy__(self):
+        raise TypeError("tool_invocation_journal_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("tool_invocation_journal_is_identity_only")

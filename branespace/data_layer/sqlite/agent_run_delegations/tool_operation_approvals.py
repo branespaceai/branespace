@@ -18,6 +18,11 @@ from branespace.kernel.domain.agent_tools.approvals import (
     tool_approval_transition_fact,
 )
 from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.operations import (
+    TOOL_INVOCATION_EVENT_SOURCE,
+    TOOL_INVOCATION_RESERVED_EVENT,
+    ToolInvocationReservation,
+)
 from branespace.kernel.domain.agent_tools.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
@@ -116,6 +121,7 @@ class SQLiteToolOperationApprovalStore:
         expected: ToolOperationApproval,
         replacement: ToolOperationApproval,
         transitioned_at: str,
+        reservation: ToolInvocationReservation | None = None,
     ) -> ToolOperationApproval:
         with self._mutation(scope):
             if (
@@ -125,9 +131,9 @@ class SQLiteToolOperationApprovalStore:
                 raise ToolApprovalPersistenceError("approval_record_invalid")
             expected.require_successor(replacement, now=transitioned_at)
             if replacement.payload["state"] == "consumed":
-                raise ToolApprovalPersistenceError(
-                    "approval_consumption_requires_atomic_invocation_reservation"
-                )
+                self._require_reserved_invocation(expected, reservation)
+            elif reservation is not None:
+                raise ToolApprovalPersistenceError("approval_reservation_not_applicable")
             current = self.get_by_id(expected.payload["approval_id"])
             if current is None or current.payload != expected.payload:
                 raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
@@ -159,6 +165,44 @@ class SQLiteToolOperationApprovalStore:
             if changed.rowcount != 1:
                 raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
             return self._readback(replacement)
+
+    def _require_reserved_invocation(
+        self, approved: ToolOperationApproval, reservation: ToolInvocationReservation | None
+    ) -> None:
+        if type(reservation) is not ToolInvocationReservation:
+            raise ToolApprovalPersistenceError(
+                "approval_consumption_requires_atomic_invocation_reservation"
+            )
+        row = self._connection.execute(
+            """SELECT payload_json FROM events WHERE source = ? AND event_type = ?
+               AND json_extract(payload_json, '$.invocation_id') = ? LIMIT 2""",
+            (
+                TOOL_INVOCATION_EVENT_SOURCE,
+                TOOL_INVOCATION_RESERVED_EVENT,
+                reservation.payload["invocation_id"],
+            ),
+        ).fetchall()
+        if (
+            len(row) != 1
+            or reservation.approval != approved
+            or ToolInvocationReservation.from_reserved_fact(
+                parse_bounded_json(row[0]["payload_json"], maximum_bytes=49_152)
+            )
+            != reservation
+        ):
+            raise ToolApprovalPersistenceError("approval_reservation_missing")
+        live = self._connection.execute(
+            """SELECT m.id FROM moves m JOIN runs r ON r.id = m.run_id JOIN jobs j ON j.id = r.job_id
+               WHERE m.id = ? AND r.id = ? AND j.id = ? AND m.move_type = 'agent.run.tool_invocation.v1'
+               AND m.state = 'running' AND r.state = 'running' AND j.state = 'running'""",
+            (
+                reservation.payload["move_id"],
+                approved.payload["run_id"],
+                approved.payload["job_id"],
+            ),
+        ).fetchone()
+        if live is None:
+            raise ToolApprovalPersistenceError("approval_reservation_parent_not_live")
 
     def rebuild_projection(
         self, *, scope: TransactionScope, approval_id: str

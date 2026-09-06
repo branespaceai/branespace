@@ -3698,6 +3698,107 @@ record. Its host presenter validates those transient materials before approval.
 The separately sealed Run deadline and currentness checks bound its lifetime;
 a matching request digest alone confers no allowance or leaf authority.
 
+### Exact Web tool-operation decision proof
+
+The closed proof object has exactly `schema_id`, `schema_version`,
+`presenter_session_id`, `target_kind`, `approval_id`, `challenge_id`, `decision`,
+`canonical_request_digest`, `trusted_rendering_digest`, `fingerprint`, `actor_id`,
+`authority_scope`, `shell_origin`, `issued_at`, `expires_at`, `presenter_nonce`,
+and `mac`. Its schema id is
+`agent.run.web_shell_tool_operation_presenter_proof.v1`, version is integer 1,
+target kind is `tool_operation`, and decision is `approve` or `deny`. The two
+digests and approval/challenge/session identities equal the prepared approval's
+commitments. Its UUID presenter nonce equals that approval's host-issued nonce.
+The fingerprint is the first 16 lowercase hexadecimal digits of the trusted
+rendering SHA-256 digest. The complete object is at most 16,384 canonical bytes.
+
+MAC is HMAC-SHA-256 under the existing memory-only presenter session key, over
+the ASCII schema id, one NUL byte, and the existing canonical JSON UTF-8 encoding
+of the exact proof without `mac`. MAC text is `hmac-sha256:` plus 64 lowercase
+hexadecimal digits. The persisted decision-proof digest is H using the proof
+schema id plus `.digest` as domain and the complete authenticated proof as value.
+The generic v1 presenter proof is not interchangeable with this proof.
+
+Actor, authority and Origin match the active generation-bound presenter session.
+Both session and prepared approval issuance precede proof issuance; issuance is
+not in the future, and now precedes expiry, which cannot exceed either session
+or approval expiry. Only a Web prepared record can receive this proof. Under
+the session lock Core verifies the target and MAC, consumes the nonce, and
+performs only the bounded prepared-to-approved/denied durable CAS and readback.
+It never dispatches under the presenter lock. Nonce consumption survives a
+callback exception, including an uncertain CAS outcome; no retry of that proof
+is permitted. Session loss wipes keys and nonce custody. A session admits at
+most 4,096 tool-operation decision nonces before renewal is required; it never
+evicts a nonce from a live session, including on clock rollback.
+
+### Exact invocation reservation and limits
+
+`agent.run.tool_limits.v1` has exactly `schema_id`, integer `schema_version=1`,
+`binding_set_digest`, `maximum_calls`, `maximum_argument_bytes`,
+`maximum_result_bytes`, `per_tool`, `issued_at`, and `deadline`. `per_tool` follows
+the complete saved binding order; each entry has exactly `binding_digest` and
+the three maximum fields. Aggregate and per-tool ceilings are 32 calls,
+2,097,152 argument bytes and 262,144 successful result bytes. Positive narrower
+limits are permitted; each per-tool maximum cannot exceed its aggregate maximum.
+Core seals this finite value before proposals. Every reservation in a Run
+commits the same limits. Call and argument spend are permanent; successful result
+spend counts admitted bytes. A new call's result limit fits both remaining result
+budgets and never exceeds 65,536 bytes. No resumed worker reconstructs authority
+from these records.
+
+The per-operation reservation is the closed
+`agent.run.tool_invocation.reservation.v1` object with exactly `schema_id`,
+integer `schema_version=1`, `invocation_id`, `move_id`, `approved_record`, `limits`,
+`argument_bytes`, `result_limit_bytes`, `issued_at`, `deadline`, `nonce`, and
+`oauth_fences`. Its full approved record is the exact immutable revision-2
+content-free record, enabling replay of the authority commitments; it is not
+another approval. The record is bounded to 32,768 canonical bytes. Invocation,
+Move and nonce are host-issued UUIDs. Canonical argument size is from 2 through
+65,536 bytes. Deadline is after issuance, at most 60 seconds later and within
+both approved and Run deadlines. OAuth fences have exactly `credential_revision`,
+`access_token_release_seal_digest`, and `credential_use_fence_digest`; all are
+null except for OAuth, which requires a positive signed-64-bit credential
+revision and both exact digest commitments. They contain no credentials.
+
+The reservation digest is H under its schema id. The invocation seal digest is
+H under `agent.run.tool_invocation.operation_seal.v1` of the exact object
+`{reservation, approved_record_digest, consumed_revision: 3,
+dispatch_fence_revision: 1}`. Only the host's matching one-use identity object
+can reach the dedicated dispatch fence; its digest or replayed record cannot
+reconstruct it. Reserve, budget check, running Move, intent event, invocation
+brane/causal relation, approved-to-consumed CAS, and seal creation share one
+transaction. The seal is published to its host owner only after acknowledged
+commit and exact readback. Any loss dispatches nothing and never retries.
+
+The Move metadata schema `agent.run.tool_invocation.move_metadata.v1` contains
+integer `schema_version=1`, `invocation_id`, `approval_id`,
+`approval_record_digest`, `job_id`, `run_id`, `source_model_move_id`, `proposal_id`,
+`call_ordinal`, `binding_digest`, `request_commitment_digest`, and both
+`payload_persisted=false` and `response_data_persisted=false`, plus `schema_id`.
+The proposal id is the host-admitted model-call correlation UUID. The tool Move
+immediately follows its completed source model Move in a completed contiguous
+prefix. Call ordinals are contiguous reservation ordinals. A causal relation
+whose id equals the invocation id links, in order, the invocation brane, tool
+Move, source model Move, Run, operation-approval brane, and reservation event,
+using roles `invocation`, `tool_move`, `source_model_move`, `run`,
+`operation_approval`, and `reservation_event`. Its type is
+`agent.run.tool_invocation.causal.v1`; its source is the reservation event.
+
+Dispatch moves event revision 1 to 2 exactly once. The fence digest is H under
+`agent.run.tool_invocation.dispatch_fence.v1` of `{reservation_digest,
+operation_seal_digest, fact}`, where fact is the complete closed dispatch event
+payload before adding `dispatch_fence_digest`. Its host `dispatched_at` is within
+the reserved deadline. `credential_use_fence_digest` equals the reserved OAuth
+fence, or null. A known settlement advances the current revision by one and
+records `result_bytes` and host `settled_at` in addition to its closed axes.
+Failed settlement has zero result bytes. A bearer success requires its exact
+response-admission digest; other settlements have null. A pre-dispatch
+settlement can only be failed/no-effect. A dispatched unclassified MCP failure
+has no known settlement. A read-only policy cannot claim a confirmed effect.
+The settlement event and completed Move atomically form the receipt projection;
+no raw result is persisted. Unknown dispatch retains a running Move and no
+settlement, and cannot be consumed or replayed again.
+
 ## Frozen durable event and CAS rules
 
 Every event uses the existing substrate envelope and one closed metadata payload.
@@ -3718,9 +3819,9 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest | complete admitted catalog; bearer admission required exactly for bearer source |
 | kernel.agent_tool.catalog.rejected | operation_id, source_binding_digest, client_binding_digest, diagnostic_code | one terminal catalog outcome; no rejected content or content digest |
 | kernel.agent_tool.operation_approval.transitioned | approval_id, expected_revision, from_state, to_state, record_digest, record, run_id, source_model_move_id, transitioned_at | closed approval graph; initial prepared revision=1 has expected_revision=0/from_state=null |
-| kernel.agent_tool.invocation.reserved | invocation_id, run_id, move_id, source_model_move_id, binding_digest, request_commitment_digest, approval_record_digest, allowance_digest, leaf_requirement_digest, operation_seal_digest, call_ordinal | exactly one approval/allowance digest nonnull; atomic budget/Move/intent/consumption |
-| kernel.agent_tool.invocation.dispatch_started | invocation_id, run_id, move_id, expected_revision, dispatch_fence_digest, credential_use_fence_digest | one-use exact revision/currentness; fence committed before credential or bytes; credential fence null iff no OAuth |
-| kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
+| kernel.agent_tool.invocation.reserved | invocation_id, run_id, move_id, source_model_move_id, binding_digest, request_commitment_digest, approval_record_digest, allowance_digest, leaf_requirement_digest, operation_seal_digest, call_ordinal, record, record_digest | exactly one approval/allowance digest nonnull; complete content-free reservation record; atomic budget/Move/intent/consumption |
+| kernel.agent_tool.invocation.dispatch_started | invocation_id, run_id, move_id, expected_revision, dispatch_fence_digest, credential_use_fence_digest, dispatched_at | one-use exact revision/currentness; fence committed before credential or bytes; credential fence null iff no OAuth |
+| kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest, result_bytes, settled_at | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
 | kernel.agent_tool.proposal.rejected | run_id, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code | completed source model Move; no tool Move; unknown alias uses binding_digest=null |
 | kernel.agent_tool.recipient_acceptance.invalidated | source_binding_digest, acceptance_digest, expected_revision, diagnostic_code | exact current acceptance; only credential_reflection_blocked; atomic dependent readiness fence |
 
